@@ -1,0 +1,10 @@
+{
+  "framework": "nextjs",
+  "buildCommand": "npm run build",
+  "regions": ["lhr1"],
+  "functions": {
+    "src/app/api/chess/rooms/[roomId]/route.ts": {
+      "maxDuration": 10
+    }
+  }
+}

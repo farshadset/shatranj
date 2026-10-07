@@ -17,7 +17,7 @@ def trim_transparent(im):
         return im.crop(bbox)
     return im
 
-path = 'retro-cursor-friend-invite-time-sync-5487/public/icons/logo/logo.png'
+path = 'public/icons/logo/logo.png'
 img = Image.open(path)
 
 # Try trimming based on transparency first

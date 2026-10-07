@@ -1,11 +1,11 @@
 #!/bin/bash
 
 # Script to fully start the chess site
-# This script navigates to the project directory, installs dependencies, builds, and starts the dev server
+# This script navigates to the project directory (where this script lives), installs dependencies, builds, and starts the dev server
 
 set -e  # Exit on any error
 
-PROJECT_DIR="/home/farshad/Desktop/chessai-5/retro-cursor-friend-invite-time-sync-5487"
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "Navigating to project directory: $PROJECT_DIR"
 cd "$PROJECT_DIR"

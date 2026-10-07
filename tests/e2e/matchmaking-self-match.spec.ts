@@ -1,0 +1,277 @@
+import { test, expect, type APIRequestContext } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+/**
+ * Guards the self-match defect: clicking "تلاش مجدد" repeatedly used to leave a
+ * waiting room behind on every click, and a later matchmaking pass claimed the
+ * oldest of those rooms and seated the same client in the black seat, so the
+ * player ended up playing their own earlier attempt.
+ *
+ * These tests drive the real matchmaking API because the defect lives in the
+ * server's claim path. They create rooms on the shared database, so every room
+ * they touch is tracked and deleted afterwards.
+ */
+
+const CREATED_ROOMS = new Set<string>()
+
+/** Playwright does not load .env.local, so the cleanup needs it explicitly. */
+const supabaseEnv = (key: string): string => {
+  const fromProcess = process.env[key]?.trim()
+  if (fromProcess) return fromProcess
+  try {
+    const contents = readFileSync(resolve(process.cwd(), '.env.local'), 'utf8')
+    for (const line of contents.split('\n')) {
+      const [name, ...rest] = line.trim().split('=')
+      if (name?.trim() === key) {
+        return rest.join('=').trim().replace(/^["']|["']$/g, '')
+      }
+    }
+  } catch {
+    // No .env.local; cleanup degrades to a no-op.
+  }
+  return ''
+}
+
+interface MatchResult {
+  http: number
+  roomId?: string
+  color?: string
+  status?: string
+  whiteName?: string
+  blackName?: string
+  error?: string
+}
+
+const quickMatch = async (
+  request: APIRequestContext,
+  options: { name: string; clientId: string; minutes: number; excludeRoomId?: string; abandonRoomId?: string }
+): Promise<MatchResult> => {
+  const response = await request.post('/api/chess/rooms', {
+    data: {
+      name: options.name,
+      timeControlMinutes: options.minutes,
+      incrementSeconds: 2,
+      quickMatch: true,
+      clientId: options.clientId,
+      excludeRoomId: options.excludeRoomId ?? '',
+      abandonRoomId: options.abandonRoomId ?? '',
+    },
+  })
+  const body = await response.json()
+  if (body?.snapshot?.roomId) {
+    CREATED_ROOMS.add(body.snapshot.roomId)
+  }
+  return {
+    http: response.status(),
+    roomId: body?.snapshot?.roomId,
+    color: body?.session?.color,
+    status: body?.snapshot?.status,
+    whiteName: body?.snapshot?.players?.white?.name,
+    blackName: body?.snapshot?.players?.black?.name,
+    error: body?.error?.message,
+  }
+}
+
+const isSelfMatch = (result: MatchResult, name: string): boolean =>
+  result.whiteName === name && result.blackName === name
+
+/**
+ * Reads a room straight from the database. The HTTP route requires a session
+ * token, so it answers 401 for a deleted room and for a live one alike and cannot
+ * be used to tell the two apart.
+ */
+const roomRowExists = async (roomId: string): Promise<boolean> => {
+  const url = supabaseEnv('SUPABASE_URL')
+  const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
+  if (!url || !key) {
+    throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for this test.')
+  }
+  const response = await fetch(`${url}/rest/v1/games?room_id=eq.${roomId}&select=room_id`, {
+    headers: { apikey: key, Authorization: `Bearer ${key}` },
+  })
+  const rows = (await response.json()) as unknown[]
+  return rows.length > 0
+}
+
+// Each test uses its own time control so unrelated rooms left on the shared
+// database by other players cannot be claimed and blur the result.
+const timeControl = (() => {
+  const base = 50
+  let counter = 0
+  return () => base + counter++
+})()
+
+/**
+ * Deletes the rooms these tests created.
+ *
+ * Run after every test, not only at the end: each of them puts a waiting room into
+ * the shared matchmaking queue on purpose, and a room left behind is claimed by
+ * whichever test runs next. That is what made this file fail as a group while every
+ * test passed on its own — the failures came from each test inheriting the previous
+ * one's leftovers, not from the behaviour under test.
+ */
+const deleteTrackedRooms = async () => {
+  const roomIds = [...CREATED_ROOMS]
+  const url = supabaseEnv('SUPABASE_URL')
+  const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
+  if (!url || !key || roomIds.length === 0) {
+    return
+  }
+  const headers = { apikey: key, Authorization: `Bearer ${key}` }
+  const filter = `room_id=in.(${roomIds.join(',')})`
+  // Child rows first, then the rooms themselves.
+  for (const table of ['game_moves', 'game_chat', 'game_sessions', 'games']) {
+    await fetch(`${url}/rest/v1/${table}?${filter}`, { method: 'DELETE', headers })
+  }
+  CREATED_ROOMS.clear()
+}
+
+test.afterEach(async () => {
+  await deleteTrackedRooms()
+})
+
+test.afterAll(async () => {
+  await deleteTrackedRooms()
+})
+
+/**
+ * A guest who never typed a name used to reach the board as a bare "Guest", so
+ * every anonymous player in a lobby looked identical. The name is generated once
+ * and kept in localStorage, which is what makes it a stable identity rather than
+ * a fresh stranger on every reload.
+ */
+test.describe('guest identity', () => {
+  test('anonymous guests get distinct Guest-XXXXXX names', async ({ browser }) => {
+    // Distinct time controls keep the two guests in separate rooms. Paired into one
+    // room they would render each other's names, and the assertion could not tell
+    // whose name it was reading.
+    const controls = ['1-0', '2-1']
+    const names: string[] = []
+
+    for (const control of controls) {
+      // A fresh context per guest: no shared localStorage, so each one generates its
+      // own code instead of inheriting the other's.
+      const context = await browser.newContext()
+      const page = await context.newPage()
+      await page.goto('/')
+      await page.evaluate(() => localStorage.clear())
+      await page.reload()
+      await page.getByTestId(`online-time-option-${control}`).click()
+      await page.getByTestId('online-play-btn').click()
+      await page.getByTestId('guest-level-improver').click()
+      await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
+      CREATED_ROOMS.add(new URL(page.url()).searchParams.get('room') ?? '')
+      // The room page connects before the board renders, and the name only reaches
+      // the player bar once the snapshot arrives.
+      await expect(page.getByTestId('own-name')).not.toHaveText('You', { timeout: 30_000 })
+      names.push((await page.getByTestId('own-name').textContent())?.trim() ?? '')
+      await context.close()
+    }
+
+    for (const name of names) {
+      expect(name, 'a guest should be shown as Guest-XXXXXX').toMatch(/^Guest-[A-Z0-9]{6}$/)
+    }
+    expect(names[0], 'two different browsers should not share a guest name').not.toBe(names[1])
+  })
+})
+
+test.describe('matchmaking self-match guard', () => {
+  test('repeated retries never seat a client opposite itself', async ({ request }) => {
+    const name = 'Guest-SelfMatch'
+    const clientId = `selfmatch-${Date.now()}`
+    const minutes = timeControl()
+
+    let previousRoomId = ''
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      // Deliberately no abandonRoomId: this is the worst case, a client that
+      // leaves every room behind, which is what used to cause the defect.
+      const result = await quickMatch(request, { name, clientId, minutes, excludeRoomId: previousRoomId })
+      expect(result.http).toBe(200)
+      expect(
+        isSelfMatch(result, name),
+        `attempt ${attempt} seated ${name} against itself in room ${result.roomId}`
+      ).toBe(false)
+      previousRoomId = result.roomId ?? ''
+    }
+  })
+
+  test('retrying abandons the previous room so none accumulate', async ({ request }) => {
+    const name = 'Guest-Retry'
+    const clientId = `retry-${Date.now()}`
+    const minutes = timeControl()
+
+    const first = await quickMatch(request, { name, clientId, minutes })
+    expect(first.color).toBe('white')
+    expect(first.blackName).toBeUndefined()
+
+    // abandonRoomId mirrors what the retry button sends.
+    const second = await quickMatch(request, {
+      name,
+      clientId,
+      minutes,
+      excludeRoomId: first.roomId,
+      abandonRoomId: first.roomId,
+    })
+
+    expect(second.color).toBe('white')
+    expect(second.roomId).not.toBe(first.roomId)
+    expect(isSelfMatch(second, name)).toBe(false)
+
+    // The abandoned room must be gone, not left in the queue.
+    expect(
+      await roomRowExists(first.roomId!),
+      `abandoned room ${first.roomId} should no longer exist`
+    ).toBe(false)
+    expect(
+      await roomRowExists(second.roomId!),
+      'the current room must still exist'
+    ).toBe(true)
+  })
+
+  test('two different clients still match each other normally', async ({ request }) => {
+    const minutes = timeControl()
+
+    const first = await quickMatch(request, {
+      name: 'Guest-Alice',
+      clientId: `alice-${Date.now()}`,
+      minutes,
+    })
+    expect(first.color).toBe('white')
+    expect(first.status).toBe('waiting')
+
+    const second = await quickMatch(request, {
+      name: 'Guest-Bob',
+      clientId: `bob-${Date.now()}`,
+      minutes,
+    })
+
+    // The guard must block self-matching without breaking real matchmaking.
+    expect(second.roomId).toBe(first.roomId)
+    expect(second.color).toBe('black')
+    expect(second.status).toBe('active')
+    expect(second.whiteName).toBe('Guest-Alice')
+    expect(second.blackName).toBe('Guest-Bob')
+  })
+
+  test('a different client can still claim a waiting room', async ({ request }) => {
+    const minutes = timeControl()
+
+    const waiting = await quickMatch(request, {
+      name: 'Guest-Waiting',
+      clientId: `waiting-${Date.now()}`,
+      minutes,
+    })
+    expect(waiting.status).toBe('waiting')
+
+    const joiner = await quickMatch(request, {
+      name: 'Guest-Joiner',
+      clientId: `joiner-${Date.now()}`,
+      minutes,
+    })
+
+    expect(joiner.roomId).toBe(waiting.roomId)
+    expect(joiner.color).toBe('black')
+    expect(joiner.status).toBe('active')
+  })
+})

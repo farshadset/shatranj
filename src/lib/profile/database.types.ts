@@ -1,0 +1,1012 @@
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[]
+
+export type Database = {
+  __InternalSupabase: {
+    PostgrestVersion: '14.18'
+  }
+  public: {
+    Tables: {
+      cheating_warnings: {
+        Row: {
+          acknowledged: boolean
+          created_at: string
+          id: string
+          player_key: string
+          room_id: string
+        }
+        Insert: {
+          acknowledged?: boolean
+          created_at?: string
+          id: string
+          player_key: string
+          room_id: string
+        }
+        Update: {
+          acknowledged?: boolean
+          created_at?: string
+          id?: string
+          player_key?: string
+          room_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'cheating_warnings_room_id_fkey'
+            columns: ['room_id']
+            isOneToOne: false
+            referencedRelation: 'games'
+            referencedColumns: ['room_id']
+          }
+        ]
+      }
+      friendships: {
+        Row: {
+          addressee_id: string
+          created_at: string
+          requester_id: string
+          responded_at: string | null
+          status: string
+        }
+        Insert: {
+          addressee_id: string
+          created_at?: string
+          requester_id: string
+          responded_at?: string | null
+          status?: string
+        }
+        Update: {
+          addressee_id?: string
+          created_at?: string
+          requester_id?: string
+          responded_at?: string | null
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'friendships_addressee_id_fkey'
+            columns: ['addressee_id']
+            isOneToOne: false
+            referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'friendships_requester_id_fkey'
+            columns: ['requester_id']
+            isOneToOne: false
+            referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      game_invites: {
+        Row: {
+          created_at: string
+          from_id: string
+          id: string
+          increment_seconds: number
+          room_id: string
+          start_fen?: string
+          status: string
+          time_control_minutes: number
+          to_id: string
+        }
+        Insert: {
+          created_at?: string
+          from_id: string
+          id: string
+          increment_seconds: number
+          room_id: string
+          status?: string
+          time_control_minutes: number
+          to_id: string
+        }
+        Update: {
+          created_at?: string
+          from_id?: string
+          id?: string
+          increment_seconds?: number
+          room_id?: string
+          status?: string
+          time_control_minutes?: number
+          to_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'game_invites_from_id_fkey'
+            columns: ['from_id']
+            isOneToOne: false
+            referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'game_invites_to_id_fkey'
+            columns: ['to_id']
+            isOneToOne: false
+            referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      profile_notifications: {
+        Row: {
+          actor_username: string
+          created_at: string
+          id: string
+          read: boolean
+          type: string
+          user_id: string
+        }
+        Insert: {
+          actor_username: string
+          created_at?: string
+          id: string
+          read?: boolean
+          type: string
+          user_id: string
+        }
+        Update: {
+          actor_username?: string
+          created_at?: string
+          id?: string
+          read?: boolean
+          type?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'profile_notifications_user_id_fkey'
+            columns: ['user_id']
+            isOneToOne: false
+            referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      profiles: {
+        Row: {
+          auth_user_id: string | null
+          created_at: string
+          id: string
+          last_active_at: string | null
+          games_played: number
+          normalized_username: string
+          password_hash: string | null
+          rating: number
+          rating_key: string | null
+          username: string
+        }
+        Insert: {
+          auth_user_id?: string | null
+          created_at?: string
+          id?: string
+          last_active_at?: string | null
+          normalized_username: string
+          password_hash?: string | null
+          rating?: number
+          rating_key?: string | null
+          username: string
+        }
+        Update: {
+          auth_user_id?: string | null
+          created_at?: string
+          games_played?: number
+          id?: string
+          last_active_at?: string | null
+          normalized_username?: string
+          password_hash?: string | null
+          rating?: number
+          rating_key?: string | null
+          username?: string
+        }
+        Relationships: []
+      }
+      game_sessions: {
+        Row: {
+          client_id: string
+          color: string | null
+          created_at: string
+          last_seen_at: string
+          player_id: string
+          player_name: string
+          room_id: string
+          token_hash: string
+        }
+        Insert: {
+          client_id?: string
+          color?: string | null
+          created_at?: string
+          last_seen_at?: string
+          player_id: string
+          player_name: string
+          room_id: string
+          token_hash: string
+        }
+        Update: {
+          client_id?: string
+          color?: string | null
+          created_at?: string
+          last_seen_at?: string
+          player_id?: string
+          player_name?: string
+          room_id?: string
+          token_hash?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'game_sessions_room_id_fkey'
+            columns: ['room_id']
+            isOneToOne: false
+            referencedRelation: 'games'
+            referencedColumns: ['room_id']
+          }
+        ]
+      }
+      game_chat: {
+        Row: {
+          created_at: string
+          id: string
+          room_id: string
+          sender_color: string
+          sender_name: string
+          type: string
+          value: string
+        }
+        Insert: {
+          created_at?: string
+          id: string
+          room_id: string
+          sender_color: string
+          sender_name?: string
+          type?: string
+          value: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          room_id?: string
+          sender_color?: string
+          sender_name?: string
+          type?: string
+          value?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'game_chat_room_id_fkey'
+            columns: ['room_id']
+            isOneToOne: false
+            referencedRelation: 'games'
+            referencedColumns: ['room_id']
+          }
+        ]
+      }
+      game_moves: {
+        Row: {
+          black_time_ms: number
+          created_at: string
+          from_square: string
+          id: number
+          piece: string | null
+          ply: number
+          room_id: string
+          san: string
+          to_square: string
+          white_time_ms: number
+        }
+        Insert: {
+          black_time_ms?: number
+          created_at?: string
+          from_square: string
+          id?: never
+          piece?: string | null
+          ply: number
+          room_id: string
+          san: string
+          to_square: string
+          white_time_ms?: number
+        }
+        Update: {
+          black_time_ms?: number
+          created_at?: string
+          from_square?: string
+          id?: never
+          piece?: string | null
+          ply?: number
+          room_id?: string
+          san?: string
+          to_square?: string
+          white_time_ms?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'game_moves_room_id_fkey'
+            columns: ['room_id']
+            isOneToOne: false
+            referencedRelation: 'games'
+            referencedColumns: ['room_id']
+          }
+        ]
+      }
+      games: {
+        Row: {
+          active_since: string | null
+          black_player: Json | null
+          black_player_id: string | null
+          black_time_ms: number
+          created_at: string
+          draw_offer: Json | null
+          draw_reason: string | null
+          fen: string
+          increment_ms: number
+          last_move: Json | null
+          pgn: string
+          matchmaking_open: boolean
+          opponent_is_bot: boolean
+          bot_rating: number | null
+          rated_applied: boolean
+          rating_black_delta: number | null
+          rating_white_delta: number | null
+          rematch_offer: Json | null
+          room_id: string
+          spectator_count: number
+          start_fen: string
+          status: string
+          time_control_ms: number
+          turn: string
+          updated_at: string
+          version: number
+          white_player: Json | null
+          white_player_id: string | null
+          white_time_ms: number
+          winner: string | null
+        }
+        Insert: {
+          active_since?: string | null
+          black_player?: Json | null
+          black_player_id?: string | null
+          black_time_ms?: number
+          created_at?: string
+          draw_offer?: Json | null
+          draw_reason?: string | null
+          fen: string
+          increment_ms?: number
+          last_move?: Json | null
+          matchmaking_open?: boolean
+          opponent_is_bot?: boolean
+          bot_rating?: number | null
+          pgn?: string
+          rated_applied?: boolean
+          rating_black_delta?: number
+          rating_white_delta?: number
+          rematch_offer?: Json | null
+          room_id: string
+          spectator_count?: number
+          start_fen?: string
+          status?: string
+          time_control_ms?: number
+          turn?: string
+          updated_at?: string
+          version?: number
+          white_player?: Json | null
+          white_player_id?: string | null
+          white_time_ms?: number
+          winner?: string | null
+        }
+        Update: {
+          active_since?: string | null
+          black_player?: Json | null
+          black_player_id?: string | null
+          black_time_ms?: number
+          created_at?: string
+          matchmaking_open?: boolean
+          opponent_is_bot?: boolean
+          bot_rating?: number | null
+          rated_applied?: boolean
+          rating_black_delta?: number
+          rating_white_delta?: number
+          draw_offer?: Json | null
+          draw_reason?: string | null
+          fen?: string
+          increment_ms?: number
+          last_move?: Json | null
+          pgn?: string
+          rematch_offer?: Json | null
+          room_id?: string
+          spectator_count?: number
+          start_fen?: string
+          status?: string
+          time_control_ms?: number
+          turn?: string
+          updated_at?: string
+          version?: number
+          white_player?: Json | null
+          white_player_id?: string | null
+          white_time_ms?: number
+          winner?: string | null
+        }
+        Relationships: []
+      }
+      anti_cheat_settings: {
+        Row: {
+          armed: boolean
+          engine_depth: number
+          id: boolean
+          min_agreeing_signals: number
+          min_baseline_samples: number
+          min_games_flagged: number
+          min_plies: number
+          skip_opening_plies: number
+          updated_at: string
+          warning_cooldown_days: number
+        }
+        Insert: {
+          armed?: boolean
+          engine_depth?: number
+          id?: boolean
+          min_agreeing_signals?: number
+          min_baseline_samples?: number
+          min_games_flagged?: number
+          min_plies?: number
+          skip_opening_plies?: number
+          updated_at?: string
+          warning_cooldown_days?: number
+        }
+        Update: {
+          armed?: boolean
+          engine_depth?: number
+          id?: boolean
+          min_agreeing_signals?: number
+          min_baseline_samples?: number
+          min_games_flagged?: number
+          min_plies?: number
+          skip_opening_plies?: number
+          updated_at?: string
+          warning_cooldown_days?: number
+        }
+        Relationships: []
+      }
+      cheat_reports: {
+        Row: {
+          created_at: string
+          id: number
+          reason: string | null
+          reported_key: string
+          reporter_key: string
+          room_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: never
+          reason?: string | null
+          reported_key: string
+          reporter_key: string
+          room_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: never
+          reason?: string | null
+          reported_key?: string
+          reporter_key?: string
+          room_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'cheat_reports_room_id_fkey'
+            columns: ['room_id']
+            isOneToOne: false
+            referencedRelation: 'games'
+            referencedColumns: ['room_id']
+          }
+        ]
+      }
+      game_analysis_queue: {
+        Row: {
+          attempts: number
+          enqueued_at: string
+          last_error: string | null
+          room_id: string
+        }
+        Insert: {
+          attempts?: number
+          enqueued_at?: string
+          last_error?: string | null
+          room_id: string
+        }
+        Update: {
+          attempts?: number
+          enqueued_at?: string
+          last_error?: string | null
+          room_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'game_analysis_queue_room_id_fkey'
+            columns: ['room_id']
+            isOneToOne: true
+            referencedRelation: 'games'
+            referencedColumns: ['room_id']
+          }
+        ]
+      }
+      game_strength_analyses: {
+        Row: {
+          analyzed_at: string
+          analyzer_version: string
+          black_forced_move_ms: number | null
+          black_key: string | null
+          black_mean_cp_loss: number | null
+          black_p25_elo: number | null
+          black_p50_elo: number | null
+          black_score: number | null
+          black_tail_gap: number | null
+          black_think_cv: number | null
+          black_top_move_rate: number | null
+          black_branching_move_ms: number | null
+          detail: Json
+          room_id: string
+          verdict: string
+          white_forced_move_ms: number | null
+          white_key: string | null
+          white_mean_cp_loss: number | null
+          white_p25_elo: number | null
+          white_p50_elo: number | null
+          white_score: number | null
+          white_tail_gap: number | null
+          white_think_cv: number | null
+          white_top_move_rate: number | null
+          white_branching_move_ms: number | null
+        }
+        Insert: {
+          analyzed_at?: string
+          analyzer_version: string
+          black_forced_move_ms?: number | null
+          black_key?: string | null
+          black_mean_cp_loss?: number | null
+          black_p25_elo?: number | null
+          black_p50_elo?: number | null
+          black_score?: number | null
+          black_tail_gap?: number | null
+          black_think_cv?: number | null
+          black_top_move_rate?: number | null
+          black_branching_move_ms?: number | null
+          detail?: Json
+          room_id: string
+          verdict?: string
+          white_forced_move_ms?: number | null
+          white_key?: string | null
+          white_mean_cp_loss?: number | null
+          white_p25_elo?: number | null
+          white_p50_elo?: number | null
+          white_score?: number | null
+          white_tail_gap?: number | null
+          white_think_cv?: number | null
+          white_top_move_rate?: number | null
+          white_branching_move_ms?: number | null
+        }
+        Update: {
+          analyzed_at?: string
+          analyzer_version?: string
+          black_forced_move_ms?: number | null
+          black_key?: string | null
+          black_mean_cp_loss?: number | null
+          black_p25_elo?: number | null
+          black_p50_elo?: number | null
+          black_score?: number | null
+          black_tail_gap?: number | null
+          black_think_cv?: number | null
+          black_top_move_rate?: number | null
+          black_branching_move_ms?: number | null
+          detail?: Json
+          room_id?: string
+          verdict?: string
+          white_forced_move_ms?: number | null
+          white_key?: string | null
+          white_mean_cp_loss?: number | null
+          white_p25_elo?: number | null
+          white_p50_elo?: number | null
+          white_score?: number | null
+          white_tail_gap?: number | null
+          white_think_cv?: number | null
+          white_top_move_rate?: number | null
+          white_branching_move_ms?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'game_strength_analyses_room_id_fkey'
+            columns: ['room_id']
+            isOneToOne: true
+            referencedRelation: 'games'
+            referencedColumns: ['room_id']
+          }
+        ]
+      }
+      guest_ratings: {
+        Row: {
+          client_id: string
+          games_played: number
+          rating: number
+          updated_at: string
+        }
+        Insert: {
+          client_id: string
+          games_played?: number
+          rating?: number
+          updated_at?: string
+        }
+        Update: {
+          client_id?: string
+          games_played?: number
+          rating?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      player_strength_profiles: {
+        Row: {
+          baseline_elo: number | null
+          baseline_mad: number
+          baseline_samples: number
+          baseline_updated_at: string | null
+          clean_plays: number
+          created_at: string
+          flagged_plays: number
+          last_warned_at: string | null
+          player_key: string
+          quality_m2: number | null
+          quality_mean: number | null
+          quality_samples: number
+          reports_received: number
+          updated_at: string
+          warnings_issued: number
+        }
+        Insert: {
+          baseline_elo?: number | null
+          baseline_mad?: number
+          baseline_samples?: number
+          baseline_updated_at?: string | null
+          clean_plays?: number
+          created_at?: string
+          flagged_plays?: number
+          last_warned_at?: string | null
+          player_key: string
+          quality_m2?: number | null
+          quality_mean?: number | null
+          quality_samples?: number
+          reports_received?: number
+          updated_at?: string
+          warnings_issued?: number
+        }
+        Update: {
+          baseline_elo?: number | null
+          baseline_mad?: number
+          baseline_samples?: number
+          baseline_updated_at?: string | null
+          clean_plays?: number
+          flagged_plays?: number
+          last_warned_at?: string | null
+          player_key?: string
+          quality_m2?: number | null
+          quality_mean?: number | null
+          quality_samples?: number
+          reports_received?: number
+          updated_at?: string
+          warnings_issued?: number
+        }
+        Relationships: []
+      }
+    }
+    Views: Record<never, never>
+    Functions: {
+      replace_profile_graph: {
+        Args: { p_users: Json }
+        Returns: undefined
+      }
+      create_game: {
+        Args: {
+          p_room_id: string
+          p_fen: string
+          p_time_control_ms: number
+          p_increment_ms: number
+          p_status?: string
+          p_matchmaking_open?: boolean
+          p_opponent_is_bot?: boolean
+          p_bot_rating?: number | null
+          p_white_player?: Json
+          p_black_player?: Json
+          p_white_player_id?: string | null
+          p_black_player_id?: string | null
+        }
+        Returns: Database['public']['Tables']['games']['Row']
+      }
+      join_game: {
+        Args: {
+          p_room_id: string
+          p_player: Json
+          p_player_id: string
+          p_expected_version: number
+        }
+        Returns: Database['public']['Tables']['games']['Row']
+      }
+      apply_game_move: {
+        Args: {
+          p_room_id: string
+          p_from: string
+          p_to: string
+          p_san: string
+          p_piece: string
+          p_fen: string
+          p_pgn: string
+          p_turn: string
+          p_white_time_ms: number
+          p_black_time_ms: number
+          p_increment_ms: number
+          p_expected_version: number
+          p_winner?: string | null
+          p_draw_reason?: string | null
+          p_last_move?: Json | null
+          p_active_since?: string | null
+          p_status?: string
+          p_clear_draw_offer?: boolean
+        }
+        Returns: Database['public']['Tables']['games']['Row']
+      }
+      finish_game: {
+        Args: {
+          p_room_id: string
+          p_winner?: string | null
+          p_draw_reason?: string | null
+          p_status?: string
+        }
+        Returns: Database['public']['Tables']['games']['Row']
+      }
+      set_game_offer: {
+        Args: {
+          p_room_id: string
+          p_kind: string
+          p_offer?: Json | null
+          p_expected_version?: number | null
+        }
+        Returns: Database['public']['Tables']['games']['Row']
+      }
+      add_game_chat: {
+        Args: {
+          p_room_id: string
+          p_id: string
+          p_sender_color: string
+          p_sender_name: string
+          p_type: string
+          p_value: string
+        }
+        Returns: Database['public']['Tables']['game_chat']['Row']
+      }
+      prune_stale_games: {
+        Args: { p_interval?: string }
+        Returns: number
+      }
+      first_move_seconds: {
+        Args: { p_time_control_ms: number }
+        Returns: number
+      }
+      start_first_move_timer: {
+        Args: { p_room_id: string }
+        Returns: undefined
+      }
+      first_move_state: {
+        Args: { p_room_id: string }
+        Returns: {
+          ms_left: number | null
+          seconds: number | null
+          aborted: boolean
+        }[]
+      }
+      abort_expired_first_moves: {
+        Args: Record<PropertyKey, never>
+        Returns: { room_id: string }[]
+      }
+      abort_first_move_by_player: {
+        Args: { p_room_id: string; p_player_id: string }
+        Returns: boolean
+      }
+      expire_first_move_timer: {
+        Args: { p_room_id: string }
+        Returns: boolean
+      }
+      is_seated_in_game: {
+        Args: { p_room_id: string }
+        Returns: boolean
+      }
+      room_id_from_channel: {
+        Args: { p_channel: string }
+        Returns: string | null
+      }
+      token_hash: {
+        Args: { p_token: string }
+        Returns: string
+      }
+      issue_warning: {
+        Args: { p_player_key: string }
+        Returns: number
+      }
+      void_game_rating: {
+        Args: { p_reason: string; p_room_id: string }
+        Returns: boolean
+      }
+      submit_cheat_report: {
+        Args: {
+          p_reason: string
+          p_reported_key: string
+          p_reporter_key: string
+          p_room_id: string
+        }
+        Returns: boolean
+      }
+      increment_reports_received: {
+        Args: { p_player_key: string }
+        Returns: undefined
+      }
+      create_game_with_start_fen: {
+        Args: {
+          p_black_player?: Json
+          p_black_player_id?: string
+          p_fen: string
+          p_increment_ms: number
+          p_matchmaking_open?: boolean
+          p_opponent_is_bot?: boolean
+          p_room_id: string
+          p_start_fen?: string
+          p_status?: string
+          p_time_control_ms: number
+          p_white_player?: Json
+          p_white_player_id?: string
+        }
+        Returns: Json
+      }
+      set_game_start_fen: {
+        Args: { p_room_id: string; p_start_fen: string }
+        Returns: undefined
+      }
+      create_game_session: {
+        Args: {
+          p_token: string
+          p_room_id: string
+          p_player_id: string
+          p_player_name: string
+          p_color: string
+          p_client_id?: string
+        }
+        Returns: Database['public']['Tables']['game_sessions']['Row']
+      }
+      resolve_game_session: {
+        Args: { p_room_id: string; p_token: string }
+        Returns: Database['public']['Tables']['game_sessions']['Row']
+      }
+      claim_waiting_room: {
+        Args: {
+          p_player_id: string
+          p_player_name: string
+          p_time_control_ms: number
+          p_client_id?: string | null
+          p_increment_ms: number
+          p_match_any_time_control?: boolean
+          p_exclude_room_id?: string | null
+          p_player_rating?: number | null
+        }
+        Returns: {
+          out_color: string
+          out_room_id: string
+          out_status: string
+          out_version: number
+        }[]
+      }
+      apply_rated_result: {
+        Args: { p_result: string; p_room_id: string }
+        Returns: undefined
+      }
+      get_rating: {
+        Args: { p_player_key: string }
+        Returns: {
+          games_played: number
+          rating: number
+        }[]
+      }
+      seat_rating: {
+        Args: { p_color: string; p_room_id: string }
+        Returns: number
+      }
+      set_guest_starting_rating: {
+        Args: { p_client_id: string; p_rating: number }
+        Returns: undefined
+      }
+      accept_rematch: {
+        Args: {
+          p_old_room_id: string
+          p_new_room_id: string
+          p_white_player_id: string
+          p_white_player_name: string
+          p_black_player_id: string
+          p_black_player_name: string
+          p_time_control_ms: number
+          p_increment_ms: number
+          p_start_fen: string
+        }
+        Returns: Database['public']['Tables']['games']['Row']
+      }
+    }
+    Enums: Record<never, never>
+    CompositeTypes: Record<never, never>
+  }
+}
+
+type DatabaseWithoutInternals = Omit<Database, '__InternalSupabase'>
+
+type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, 'public'>]
+
+export type Tables<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof (DefaultSchema['Tables'] & DefaultSchema['Views'])
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'] &
+        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Views'])
+    : never = never,
+> = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'] &
+      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Views'])[TableName] extends {
+      Row: infer R
+    }
+    ? R
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema['Tables'] & DefaultSchema['Views'])
+    ? (DefaultSchema['Tables'] & DefaultSchema['Views'])[DefaultSchemaTableNameOrOptions] extends {
+        Row: infer R
+      }
+      ? R
+      : never
+    : never
+
+export type TablesInsert<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof (DefaultSchema['Tables'] & DefaultSchema['Views'])
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables']
+    : never = never,
+> = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'][TableName] extends {
+      Insert: infer I
+    }
+    ? I
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DatabaseWithoutInternals
+    ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'][TableName] extends {
+        Insert: infer I
+      }
+      ? I
+      : never
+    : never
+
+export type TablesUpdate<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof (DefaultSchema['Tables'] & DefaultSchema['Views'])
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables']
+    : never = never,
+> = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'][TableName] extends {
+      Update: infer U
+    }
+    ? U
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DatabaseWithoutInternals
+    ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'][TableName] extends {
+        Update: infer U
+      }
+      ? U
+      : never
+    : never
