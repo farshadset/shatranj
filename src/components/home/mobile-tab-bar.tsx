@@ -36,6 +36,7 @@ import type { FooterTab } from "@/components/home/footer-items";
 export function MobileTabBar({
   activeTab,
   tone = "navy",
+  onSelect,
 }: {
   /** Which tab is lit. A string rather than the union so a page can pass what it was
    *  handed, and optional so a page with no tab of its own can pass nothing. */
@@ -47,6 +48,24 @@ export function MobileTabBar({
    *  gradient is made of sat on them as a bright blue smear. A flat near-black reads as
    *  the same chrome while staying out of the way of the board. */
   tone?: "navy" | "ink";
+  /**
+   * Where a chosen tab goes, for a page that is already mounted and holds the state
+   * itself.
+   *
+   * `HomeShell` passes its own `goToDestination`, which is the same one the rail uses.
+   * That is what makes the two halves of the navigation agree: the rail switched
+   * sections by setting the shell's own state, and this bar used to switch them by
+   * `router.push` instead. A push to the same page with a new query is a soft
+   * navigation — the component is not unmounted and remounted, so the shell's effect
+   * that reads `?tab=` (which runs once, on mount) never ran again. The address
+   * changed and nothing else did: the pill stayed lit on the old tab and the section
+   * never appeared.
+   *
+   * Optional because most pages draw this bar without owning a section to switch, and
+   * those still want a tap to work. Without it the bar falls back to navigating, which
+   * is right on a page that is entirely its own thing and wrong on one that is not.
+   */
+  onSelect?: (tab: FooterTab) => void;
 }) {
   const router = useRouter();
   const items = useAdminFooterItems();
@@ -86,6 +105,12 @@ export function MobileTabBar({
                 key={item.id}
                 type="button"
                 onClick={() => {
+                  // A page that owns its own sections says where to go; everything else
+                  // is a page of its own, so a navigation is the whole of it.
+                  if (onSelect) {
+                    onSelect(item.id);
+                    return;
+                  }
                   // A tab that is its own page is opened directly; the rest are a section
                   // of the home page and are opened through `?tab=`, the same way the
                   // rail opens them.

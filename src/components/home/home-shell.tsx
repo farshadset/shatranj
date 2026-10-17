@@ -3856,7 +3856,26 @@ export function HomeShell() {
           still paid on a notched phone, which is what it is for. */}
       {/* The puzzle is played on a warm grey board, so the bar wears ink there and the
           navy everywhere else on the home page. */}
-      <MobileTabBar activeTab={activeTab} tone={activeTab === "puzzle" ? "ink" : "navy"} />
+      <MobileTabBar
+        activeTab={activeTab}
+        tone={activeTab === "puzzle" ? "ink" : "navy"}
+        onSelect={(tab) => {
+          // The destination the rail would open for this section. `game` rather than
+          // `bot` for home, because home is the lobby and the bot page is reached
+          // from it — the rail's own row for the lobby is the one that means "home".
+          //
+          // Matched on the section rather than taken as the first row that has it:
+          // profile is `friends`, `games` and `profile` all at once, and the first of
+          // those is the friends panel rather than the account view a tap on the tab
+          // is asking for.
+          const destination = SIDEBAR_DESTINATIONS.find(
+            (candidate) => candidate.tab === tab && candidate.id === tab,
+          ) ?? SIDEBAR_DESTINATIONS.find(
+            (candidate) => candidate.tab === tab && !candidate.href,
+          );
+          if (destination) goToDestination(destination);
+        }}
+      />
 
       {/* Answering starts the game that opened the question. */}
       <GuestLevelPrompt

@@ -1,0 +1,118 @@
+# AGENTS.md
+
+Instructions for anyone working on this repository, human or otherwise.
+
+## Test against the local Supabase stack. Never against the hosted project.
+
+**This is the single most important rule in this file.**
+
+The E2E suites write rooms, sessions and moves to a database. Pointed at the hosted
+free-tier project, that is not a slow test suite — it is an outage. It has already
+happened once and it cost five hours:
+
+- every endpoint returned `PGRST002` with a 503, so the site was down
+- PostgREST was crash-looping: 148 catalog-introspection calls per 25 seconds,
+  44% of one core, on a database of 22 MB
+- 348 new connections per second
+- 482 games were left `active` with an expired clock, because nothing was ever
+  going to close them
+
+### Before you run anything
+
+```bash
+npm run db:local:status     # is the local stack up?
+npm run db:local            # no? start it
+npm run db:local:on         # point .env.local at it
+npm test                    # the guard refuses to run against the hosted project
+```
+
+`npm test` fails immediately if `.env.local` points at the hosted project. That is
+deliberate: the guard is the rule, this file is the explanation.
+
+### Getting back to the hosted project
+
+Only when you are deploying or verifying against production:
+
+```bash
+npm run db:local:off
+```
+
+The hosted values are kept in `.env.local.hosted` (git-ignored). Never commit either
+file.
+
+### The stack
+
+`supabase start` — the official local stack: Postgres, PostgREST, GoTrue, Storage,
+Realtime. It needs a container runtime; on macOS that is OrbStack.
+
+```bash
+export PATH="/Applications/OrbStack.app/Contents/MacOS/bin:$PATH"
+npx supabase start
+```
+
+Its schema is `supabase/migrations/000_remote_schema.sql`, extracted from the hosted
+project so the local database is the same database the site runs on. After changing
+the hosted schema, regenerate it — see "Refreshing the local schema" below.
+
+### Regenerating the local schema
+
+The dump is generated, not hand-edited. It needs the CLI's access token, never the
+database password:
+
+```bash
+npx supabase login
+scripts/dump-remote-schema.py
+npm run db:local:reset        # recreate the local database and apply it
+```
+
+## Other things that will bite you
+
+**`prune_abandoned_rooms` deletes rows; `close_stale_games` closes them.** A game that
+ran out of time is a result, and results are history. Use the second one.
+
+**Bot games have no clock.** `clocksAfterMove` returns the stored times untouched and
+`settleExpiredTimeout` returns before reading them, so a bot game's `time_control_ms`
+is a column value and never a deadline. Any logic that infers "this game is over
+because its clock ran out" is wrong for `opponent_is_bot = true`, and has been wrong
+before in exactly that way.
+
+**`playerId` is minted per room.** `createRoom` calls `randomUUID()` every time, so
+there is no player identity to find a player's games by. `game_sessions.client_id` is
+the only identity that survives a reload.
+
+**Bot games are resumed, not restarted.** `/api/chess/bot-games/open` lists this
+browser's unfinished bot games and the ladder offers them back, because nothing was
+lost by closing the tab. Choosing another opponent closes the previous game.
+
+**`.next` goes stale and silently serves old code.** It has twice made a change look
+like it "did not happen" — including a function that was never called looking exactly
+like a function that was never wired up. When a change you can see in the file appears
+not to run:
+
+```bash
+lsof -ti:3001 | xargs kill -9; rm -rf .next && npm run dev
+```
+
+**Do not swallow errors that look harmless.** `closePreviousBotGames` returned 0 on
+failure for a while, which was indistinguishable from never being called. If something
+must not stop the request, log it.
+
+**Run suites one at a time.** `playwright.config.ts` sets `workers: 1` because they
+share one database. A suite that walks away from a held request leaves a transaction
+open; `tests/e2e/room-cleanup.ts` is what stops those accumulating.
+
+**Build is currently broken on files unrelated to any change**: the test files under
+`src/components/__tests__` and the anti-cheat `*.probe.ts` entry points, plus stale
+generated types for `white_deviation` / `black_deviation`. `tsc --noEmit` and
+`next lint` are the checks that currently pass. Do not read a failing `npm run build`
+as something you broke.
+
+## Conventions
+
+- No comments that restate the code. A comment earns its place by explaining *why* —
+  what breaks otherwise, what was tried, what the number means.
+- `console.info`/`console.warn` in the chess room are deliberate breadcrumbs; they
+  have been load-bearing more than once.
+- Tests that need a database skip when it is unavailable
+  (`tests/e2e/data-api-guard.ts`) rather than failing. That is why a wall of identical
+  timeouts never appears.
