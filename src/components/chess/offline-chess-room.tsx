@@ -755,7 +755,7 @@ export function OfflineChessRoom() {
               </div>
             </section>
 
-            <MoveList moves={snapshot.moves} />
+            <MoveList moves={snapshot.moves} surface="#262421" />
 
             <section className="rounded-[4px] bg-[#1e1e1e] p-3">
               <p className="mb-2 text-xs font-semibold text-[#7e766f]">تنظیم سریع</p>

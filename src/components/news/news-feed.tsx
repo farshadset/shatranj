@@ -442,20 +442,20 @@ export function NewsFeed() {
                   <span>
                     آخرین به‌روزرسانی: {formatRelativeTime(state.fetchedAt)}
                   </span>
-                  {/* How much arrived and how much is kept. The list below is a window onto
-                    the archive rather than everything there is, and without these numbers
-                    a reader would assume they had seen it all. */}
-                  <span
-                    data-testid="news-new-count"
-                    className="rounded-full bg-cyan-400/15 px-2 py-0.5 font-bold text-cyan-300"
-                  >
-                    {toPersianDigits(String(state.newArticleCount))} خبر جدید
-                  </span>
+{/* How much arrived and how much is there. The list below is a window onto
+                      the archive rather than everything there is, and without these numbers a
+                      reader would assume they had seen it all.
+
+                      `storedCount` is what the store holds, which now includes drafts — and a
+                      reader is shown the number the store reported without knowing what a draft
+                      is, so "۹۱ خبر ذخیره‌شده" beside six visible stories reads as ninety-one
+                      stories being withheld. Counted here instead, from what actually came back:
+                      a reader's count can only ever be a count of what a reader may see. */}
                   <span
                     data-testid="news-stored-count"
                     className="rounded-full bg-slate-800 px-2 py-0.5 font-bold text-slate-400"
                   >
-                    {toPersianDigits(String(state.storedCount))} خبر ذخیره‌شده
+                    {toPersianDigits(String(state.articles.length))} خبر منتشرشده
                   </span>
                   {state.stale ? (
                     <span

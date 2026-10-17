@@ -640,6 +640,38 @@ export type Database = {
           }
         ]
       }
+      game_reviews: {
+        Row: {
+          computed_at: string
+          engine_depth: number
+          payload: Json
+          review_version: string
+          room_id: string
+        }
+        Insert: {
+          computed_at?: string
+          engine_depth: number
+          payload: Json
+          review_version: string
+          room_id: string
+        }
+        Update: {
+          computed_at?: string
+          engine_depth?: number
+          payload?: Json
+          review_version?: string
+          room_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'game_reviews_room_id_fkey'
+            columns: ['room_id']
+            isOneToOne: true
+            referencedRelation: 'games'
+            referencedColumns: ['room_id']
+          }
+        ]
+      }
       guest_ratings: {
         Row: {
           client_id: string

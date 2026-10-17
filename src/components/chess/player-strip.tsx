@@ -297,20 +297,35 @@ function ResultLabel({
  * from its id, which is stable for the length of the game and differs between the two
  * seats. The alternative was an empty circle, which tells a player nothing about who
  * they are looking at.
+ *
+ * Exported because the analysis column has to name the same two players and draw them
+ * the same way: a second portrait implementation would give the same person two
+ * colours in two places on the same page.
  */
-function PlayerAvatar({
+export function PlayerAvatar({
   name,
   playerId,
   isBot,
   testId,
+  size = 'md',
 }: {
   name: string
   playerId: string | null
   isBot: boolean
   testId?: string
+  /**
+   * `md` is the room's own size, for a row the avatar heads.
+   *
+   * `sm` and `lg` are the analysis column's: a portrait beside a number has to leave the
+   * number room, and a portrait that heads a column of two players has to be big enough
+   * to be recognised as a person rather than as a token.
+   */
+  size?: 'sm' | 'md' | 'lg'
 }) {
-  const base =
-    'flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[4px] text-sm font-bold'
+  const box =
+    size === 'lg' ? 'h-16 w-16 text-lg' : size === 'sm' ? 'h-8 w-8 text-xs' : 'h-10 w-10 text-sm'
+  const glyph = size === 'lg' ? 'h-7 w-7' : size === 'sm' ? 'h-4 w-4' : 'h-5 w-5'
+  const base = `flex ${box} shrink-0 items-center justify-center overflow-hidden rounded-[4px] font-bold`
 
   if (isBot) {
     // The picture, not a word, is what says this seat is a bot. The name beside it
@@ -323,7 +338,7 @@ function PlayerAvatar({
         title="این حریف یک ربات است، نه یک بازیکن"
         aria-hidden
       >
-        <Bot className="h-5 w-5" />
+        <Bot className={glyph} />
       </span>
     )
   }
@@ -334,7 +349,7 @@ function PlayerAvatar({
         data-testid={testId}
         aria-hidden
       >
-        <User className="h-5 w-5" />
+        <User className={glyph} />
       </span>
     )
   }

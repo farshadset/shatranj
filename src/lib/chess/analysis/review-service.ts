@@ -1,11 +1,33 @@
 import { buildReview } from '@/lib/chess/anti-cheat/review'
 import type { ClassifiedMove, GameReview, PlayerReview } from '@/lib/chess/anti-cheat/review'
-import { analyseGame } from '@/lib/chess/anti-cheat/replay'
+import { analyseGame, DEFAULT_ENGINE_DEPTH } from '@/lib/chess/anti-cheat/replay'
 import { readGameForAnalysis } from '@/lib/chess/anti-cheat/store'
 import { readRating } from '@/lib/chess/supabase-game-store'
 import { MAIA_OPPONENT_NAME } from '@/lib/chess/maia/levels'
 import type { RoomSnapshot } from '@/lib/chess/types'
+import {
+  dropCachedReview,
+  hasCachedReview,
+  readCachedReview,
+  writeCachedReview,
+  REVIEW_VERSION,
+  type ReviewIdentity,
+} from './review-store'
 import type { AnalysisMove, AnalysisPlayer, GameAnalysis } from './types'
+
+/**
+ * What a stored review has to match to be served, which is the depth the analysis ran
+ * at and the version of the review itself.
+ *
+ * The depth is read from the analyser rather than repeated here, so that tuning it
+ * invalidates every stored review on its own. That is the point: a review is only
+ * worth keeping if it is the answer the page would give now, and a row that outlives a
+ * change to the thing that produced it is a row quietly lying.
+ */
+const IDENTITY: ReviewIdentity = {
+  engineDepth: DEFAULT_ENGINE_DEPTH,
+  reviewVersion: REVIEW_VERSION,
+}
 
 /**
  * Turns a finished game into the review the analysis page draws.
@@ -16,26 +38,16 @@ import type { AnalysisMove, AnalysisPlayer, GameAnalysis } from './types'
  * client-supplied move list would let anyone generate a review of whichever game
  * they liked and then argue with the one about their own.
  *
- * The cost is a full engine pass over the game, roughly two searches per ply, which
- * is why the result is cached: a finished game cannot change, so the review for one
- * room id is the same answer for as long as the process lives.
+ * The cost is a full engine pass over the game, which is why the result is stored: a
+ * finished game cannot change, so the review for one room id is the same answer for as
+ * long as it is kept. It is kept in the database rather than in this process, so the
+ * next request, another instance and the next deploy all read one answer instead of
+ * paying for it again.
  */
 
 /** Opening plies treated as theory and labelled Book. */
 export const SKIP_OPENING_PLIES = 8
 
-/** How long a computed review stays in memory. */
-const REVIEW_TTL_MS = 30 * 60_000
-
-/** Ceiling on cached reviews, so a busy instance cannot grow without bound. */
-const MAX_CACHED_REVIEWS = 64
-
-interface CacheEntry {
-  at: number
-  payload: GameAnalysis
-}
-
-const cache = new Map<string, CacheEntry>()
 
 /**
  * Thrown when a room cannot be reviewed at all, carrying the status the route
@@ -60,31 +72,24 @@ export class AnalysisError extends Error {
  * caller is holding. It also carries the token check, so the review is only ever
  * built for someone who was in the room.
  *
- * `force` recomputes rather than serving the cache. Nothing needs it today, but a
- * cache with no way out is a thing that becomes impossible to correct later.
+ * `force` recomputes rather than serving the stored review, and discards what was
+ * stored so the room is analysed again on the next read too.
  */
 export async function getGameAnalysis(
   roomId: string,
   options: { snapshot: RoomSnapshot; force?: boolean }
 ): Promise<GameAnalysis> {
   const { snapshot } = options
-  const cached = cache.get(roomId)
-  if (!options.force && cached && Date.now() - cached.at < REVIEW_TTL_MS) {
-    return cached.payload
+
+  if (options.force) {
+    await dropCachedReview(roomId)
+  } else {
+    const stored = await readCachedReview(roomId, IDENTITY)
+    if (stored) return stored
   }
 
   const payload = await computeAnalysis(roomId, snapshot)
-  cache.set(roomId, { at: Date.now(), payload })
-
-  // Evicted in insertion order. A cache hit rewrites the entry, which makes the
-  // order the order of last use rather than of first, which is what should be
-  // discarded first anyway. Every entry expires on the same schedule, so the
-  // distinction buys nothing and is not worth a second map.
-  while (cache.size > MAX_CACHED_REVIEWS) {
-    const oldest = cache.keys().next()
-    if (oldest.done) break
-    cache.delete(oldest.value)
-  }
+  await writeCachedReview(roomId, payload, IDENTITY)
   return payload
 }
 
@@ -94,9 +99,8 @@ export async function getGameAnalysis(
  * The page polls this to decide whether to show a spinner, so that a reload lands
  * on the review rather than on a loading state for work that is already done.
  */
-export function hasCachedAnalysis(roomId: string): boolean {
-  const entry = cache.get(roomId)
-  return Boolean(entry && Date.now() - entry.at < REVIEW_TTL_MS)
+export async function hasCachedAnalysis(roomId: string): Promise<boolean> {
+  return hasCachedReview(roomId, IDENTITY)
 }
 
 async function computeAnalysis(
@@ -160,8 +164,8 @@ async function computeAnalysis(
   return {
     roomId,
     status: snapshot.status,
-    white: seatFor(review.white, game.whiteName, whiteRating, botColor === 'white'),
-    black: seatFor(review.black, game.blackName, blackRating, botColor === 'black'),
+    white: seatFor(review.white, game.whiteName, game.whiteKey, whiteRating, botColor === 'white'),
+    black: seatFor(review.black, game.blackName, game.blackKey, blackRating, botColor === 'black'),
     result: resultFor(snapshot),
     available: review.available,
     unavailableReason: review.available
@@ -208,6 +212,7 @@ function toWireMove(move: ClassifiedMove): AnalysisMove {
 function seatFor(
   review: PlayerReview,
   storedName: string | null,
+  playerId: string | null,
   rating: number | null,
   isBot: boolean
 ): AnalysisPlayer {
@@ -224,6 +229,7 @@ function seatFor(
     name: storedName ?? review.name,
     rating,
     isBot,
+    playerId,
   }
 }
 

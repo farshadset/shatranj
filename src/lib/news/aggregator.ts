@@ -57,11 +57,14 @@ export interface NewsArticle {
   /**
    * When the administrator published this story, or null while it is a draft.
    *
-   * A reader never receives a null here — the feed is built from published rows only —
-   * but the field is on the type because the desk needs the whole archive, drafts
+   * Distinct from `publishedAt` above, which is the publisher's own date: one says when
+   * the story was written, the other when this site chose to show it.
+   *
+   * A reader never receives a null here — the reader's feed is built from approved rows
+   * only — but the field is on the type because the desk needs the whole archive, drafts
    * included, and one shape for both is easier than two that have to be kept in step.
    */
-  articlePublishedAt: string | null;
+  approvedAt: string | null;
   /** A picture to show on the card, when the feed gave one this site will fetch. */
   imageUrl: string | null;
 }
@@ -251,6 +254,10 @@ async function buildFeed(): Promise<NewsFeedResult> {
       candidates.push({
         id: key,
         title: item.title,
+        // Everything the scraper finds is a draft until an administrator says otherwise.
+        // This is the only place in the pipeline that knows a story exists, and it is
+        // deliberately not the place that decides anybody should read it.
+        approvedAt: null,
         titleOriginal: item.title,
         // Cut at a word boundary: a teaser sliced mid-word ends in half a word in a
         // language where that is much more visible than in English.
@@ -492,6 +499,7 @@ function toArticle(article: {
     sourceLabel: string;
     sourceAccent: string;
     publishedAt: string | null;
+    approvedAt?: string | null;
     imageUrl: string | null;
   },
   fallbackImageUrl: string | null = null,
@@ -508,6 +516,7 @@ function toArticle(article: {
     sourceAccent: article.sourceAccent,
     imageUrl: article.imageUrl ?? fallbackImageUrl,
     publishedAt: article.publishedAt,
+    approvedAt: article.approvedAt ?? null,
   };
 }
 
@@ -567,6 +576,17 @@ async function readStoredHeroImages(
  * Used by both paths that produce a feed, so a process that has just restarted shows the
  * same pictures as one that has been running.
  *
+ * ## Drafts never reach a reader
+ *
+ * The filter takes published rows only. This is the one place the reader's feed is built,
+ * and both paths that build it go through here, so a draft cannot leak by being served
+ * from the snapshot one way and from disk the other.
+ *
+ * The pictures are read for the whole archive and only then filtered. That is
+ * deliberate: `readStoredHeroImages` opens a cached body per article to find a picture,
+ * and it heals what it finds by writing the picture back. Filtering first would mean the
+ * next publish shows a card whose picture is still missing, for no reason a draft caused.
+ *
  * An article whose headline never came back translated is dropped rather than shown in
  * English. Nothing is lost by leaving it out — it is not cached anywhere, so the next
  * build asks again and shows it when the answer comes — and on a list that is otherwise
@@ -575,6 +595,38 @@ async function readStoredHeroImages(
 async function toFeedArticles(articles: StoredArticle[]): Promise<NewsArticle[]> {
   const heroes = await readStoredHeroImages(articles);
 
+  return articles
+    .map((article) => toArticle(article, heroes.get(article.key) ?? null))
+    .filter((article) => article.approvedAt !== null)
+    .filter(
+      (article) =>
+        isPersian(article.title) || article.title !== article.titleOriginal,
+    );
+}
+
+/**
+ * Every stored article for the administrator's desk, drafts included.
+ *
+ * Deliberately not `getNewsFeed`: that one answers a reader's question and so has to
+ * return only what a reader may see. This one answers the administrator's, which is the
+ * opposite question — what is waiting to be decided — and it must not filter, or the
+ * desk could not show what has not been published yet.
+ *
+ * Bypasses the snapshot on purpose. The desk is where a decision is made about a row
+ * that the snapshot was built before, so reading a cached answer here would show a
+ * publish that has already happened as still pending until the ten minutes are up.
+ */
+export async function getNewsDesk(options: { limit?: number } = {}): Promise<NewsArticle[]> {
+  const limit = Math.max(1, Math.floor(options.limit ?? 200));
+  const stored = await newsStore.listArticles(limit);
+  return toFeedArticlesIncludingDrafts(stored);
+}
+
+/** The same mapping as the reader's feed, without the publication filter. */
+async function toFeedArticlesIncludingDrafts(
+  articles: StoredArticle[],
+): Promise<NewsArticle[]> {
+  const heroes = await readStoredHeroImages(articles);
   return articles
     .map((article) => toArticle(article, heroes.get(article.key) ?? null))
     .filter(
@@ -590,7 +642,7 @@ export async function getNewsFeed(
   const isFresh = snapshot !== null && now - snapshot.builtAt < FRESH_FOR_MS;
 
   if (isFresh && !options.force) {
-    return snapshot!.result;
+    return reappliedPublication(snapshot!.result);
   }
 
   // The refresh button means "do not wait", and it is the one case where waiting would be
@@ -599,7 +651,7 @@ export async function getNewsFeed(
   if (options.force) {
     const result = await buildFeedOnce();
     snapshot = { result, builtAt: Date.now() };
-    return result;
+    return reappliedPublication(result);
   }
 
   // A process that has just started has nothing in memory, but the store almost always has
@@ -616,7 +668,7 @@ export async function getNewsFeed(
         .catch(() => {
           // Nothing to do: the stored list is already on screen.
         });
-      return stored;
+      return reappliedPublication(stored);
     }
   }
 
@@ -630,7 +682,7 @@ export async function getNewsFeed(
       .catch(() => {
         // Nothing to do but keep the old snapshot, which is still better than an error.
       });
-    return { ...snapshot.result, stale: true };
+    return reappliedPublication({ ...snapshot.result, stale: true });
   }
 
   // Only reached when there is genuinely nothing stored — the very first run, before any
@@ -638,7 +690,46 @@ export async function getNewsFeed(
   // waiting is the only honest option.
   const result = await buildFeedOnce();
   snapshot = { result, builtAt: Date.now() };
-  return result;
+  return reappliedPublication(result);
+}
+
+/**
+ * Re-reads which stories are published and rebuilds the list around that.
+ *
+ * The snapshot exists so a cold process answers in a file read rather than four network
+ * round trips, and it is held for ten minutes. That is the right trade for the scraper,
+ * whose work is what is expensive — but publishing is not the scraper's work. It is a
+ * single key written to the store, and a reader who has just watched the administrator
+ * publish a story should not be told, for ten minutes, that nothing has changed.
+ *
+ * So every answer is checked against the store before it goes out, and the snapshot is
+ * only trusted for the part it is actually a cache of: which articles exist and what they
+ * say. The filter runs on the article list, so an article taken down stops being served
+ * just as promptly as one newly published starts.
+ *
+ * A read that fails here falls back to the cached answer rather than throwing: the store
+ * being briefly unreadable is not a reason to take the news page down, and a list that is
+ * ten minutes stale is much better than an error.
+ */
+async function reappliedPublication(result: NewsFeedResult): Promise<NewsFeedResult> {
+  try {
+    // Rebuilt from the store rather than filtered against `result`. The snapshot is a
+    // cache of the scraper's work — which articles exist and what they say — and
+    // publication is not the scraper's work: an article published a second ago is in the
+    // store and not in any snapshot, so a filter could only ever take stories away and
+    // the newly published one would never appear until the ten minutes were up.
+    //
+    // So the store is the answer, and the snapshot is only kept for the counts and the
+    // `stale` flag, which are about the scrape rather than about what is visible.
+    const articles = await toFeedArticles(
+      await newsStore.listArticles(SNAPSHOT_SIZE),
+    );
+
+    return { ...result, articles, storedCount: articles.length };
+  } catch (error) {
+    console.warn('[news] could not re-read publication state; serving the snapshot', error);
+    return result;
+  }
 }
 
 /**

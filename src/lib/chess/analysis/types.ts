@@ -15,6 +15,14 @@ export interface AnalysisPlayer extends Omit<PlayerReview, 'moves'> {
   rating: number | null
   /** True when this seat was played by the bot rather than a person. */
   isBot: boolean
+  /**
+   * The seat's id, which is what the generated portrait is coloured from.
+   *
+   * Null only where the room never recorded one. It is carried because the analysis
+   * page draws the same portrait the room drew, and a portrait coloured from the name
+   * instead would give the same player a different colour on the two pages.
+   */
+  playerId: string | null
 }
 
 export interface AnalysisResult {

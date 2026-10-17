@@ -7,17 +7,22 @@ import {
 import { safeNextPath } from '@/lib/admin/next-path'
 
 /**
- * Keeping the news section to the administrator.
+ * Keeping the news desk to the administrator.
  *
- * The news pages and the news API are one feature, so they are guarded together. Guarding
- * only the page would be the worst of both: the list would vanish while
- * `/api/news` went on handing the same stories — translated, scraped and cached — to
- * anyone who asked, and every photograph would still be served through the image proxy.
- * A link that is hidden is not a link that is closed.
+ * The desk is the only guarded part now. `/news` and `/api/news` are open, because an
+ * article is only visible there once an administrator has published it — the pipeline
+ * itself decides nothing about what a reader sees, so there is nothing in the store for
+ * an unauthorised request to reach that has not been chosen already. Reading the feed
+ * costs a file read and no scraper or translator call: the body of an article is fetched
+ * only for a story that is already public.
  *
- * The check lives here rather than in the page or the route handlers so that it cannot be
- * forgotten by the next route added under `/api/news`, and so it runs before the handler
- * does: an unauthorised request never reaches the scraper, the translator or the store.
+ * `/api/news/article` is the one reader-facing route that does work on demand, so it is
+ * guarded the same way it always was: an unpublished story is a 404 for everybody but the
+ * administrator, checked in the handler where the store is in hand.
+ *
+ * The check lives here rather than in the route handlers so that it cannot be forgotten by
+ * the next desk route added under `/api/admin/news`, and so it runs before the handler
+ * does: an unauthorised request never reaches the store.
  *
  * Unauthorised readers are sent to the sign-in page rather than shown an error, because
  * the overwhelmingly common reason to arrive here is to have followed the link without
@@ -25,8 +30,8 @@ import { safeNextPath } from '@/lib/admin/next-path'
  */
 
 const ADMIN_ONLY = [
-  { prefix: '/api/news', api: true },
-  { prefix: '/news', api: false },
+  { prefix: '/api/admin/news', api: true },
+  { prefix: '/admin/news', api: false },
 ]
 
 export async function middleware(request: NextRequest) {
@@ -63,10 +68,13 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   /**
-   * The news pages and the news API, and nothing else. Named rather than written as a
-   * negative lookahead over everything, so that a page added later is unprotected by
-   * default and has to be added here on purpose — the failure being guarded against here
-   * is publishing something by accident, not forgetting to protect it.
+   * The news desk, and nothing else. The reader's `/news` is deliberately absent — it is
+   * a public page now, and what it shows is only what an administrator published.
+   *
+   * `/api/news/article` is not in the matcher either: it is public for published stories
+   * and hides drafts in the handler, which is the only place that knows the difference.
+   * Guarding the whole `/api/news` prefix here would put the reader's feed back behind a
+   * sign-in form, which is what the publishing step exists to avoid.
    */
-  matcher: ['/news', '/news/:path*', '/api/news/:path*'],
+  matcher: ['/admin/news', '/admin/news/:path*', '/api/admin/news/:path*'],
 }

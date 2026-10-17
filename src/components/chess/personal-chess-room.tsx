@@ -270,7 +270,7 @@ export function PersonalChessRoom() {
           </div>
 
           <aside className="flex w-full flex-col overflow-hidden bg-[#1e1e1e] pt-4 lg:pt-0">
-            <MoveList moves={snapshot.moves} />
+            <MoveList moves={snapshot.moves} fill />
           </aside>
         </section>
       </div>

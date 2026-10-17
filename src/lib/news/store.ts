@@ -49,6 +49,12 @@ export interface StoredArticle {
   /**
    * When the administrator published this article, or null while it is still a draft.
    *
+   * Named `approvedAt` rather than `publishedAt` because the article already has one of
+   * those, and they are different dates: `publishedAt` is when the publisher wrote it,
+   * which is the date on the card and the thing the archive sorts by. This one is when
+   * the site decided to show it. Overloading one name for both would make a withdrawal
+   * look like an unpublishing.
+   *
    * Absent on articles stored before publishing existed, which the file's two-space
    * format makes likely rather than unlikely: `JSON.stringify` drops an `undefined`, and
    * these rows were written by a build that had no such field. So every read treats
@@ -60,7 +66,7 @@ export interface StoredArticle {
    * worth showing, because a machine publishing a headline is a machine nobody chose to
    * read.
    */
-  publishedAt?: string | null;
+  approvedAt?: string | null;
 }
 
 export interface NewsStore {
@@ -128,7 +134,7 @@ export interface NewsStore {
   /**
    * Publishes articles, or takes them back down.
    *
-   * `publishedAt` is the moment of publication and `null` is a withdrawal, so one method
+   * `approvedAt` is the moment of publication and `null` is a withdrawal, so one method
    * covers both directions rather than leaving `publishArticle` and `unpublishArticle` to
    * disagree about what a second call means. Publishing twice keeps the first timestamp:
    * the reader is told when a story appeared, and re-publishing a story that was briefly
@@ -141,7 +147,7 @@ export interface NewsStore {
    * in the state asked for, are not counted and are not an error.
    */
   setPublication(
-    rows: Array<{ key: string; publishedAt: string | null }>,
+    rows: Array<{ key: string; approvedAt: string | null }>,
   ): Promise<number>;
   /**
    * The newest stored articles, most recent first.

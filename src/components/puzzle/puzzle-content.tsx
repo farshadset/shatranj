@@ -393,28 +393,28 @@ function MoveCell({
 /**
  * The width the board column is held to.
  *
- * Below `lg` it is as wide as the window allows and no wider, with the window
- * height as the limit rather than a fixed pixel width, because the board is square
- * and on a phone held sideways the height is what bounds it. The 140px allowance is
- * the same one the game room uses, for the same reason: the chrome around the board
- * has to stay on screen. `dvh` rather than `vh` so a phone's collapsing browser
- * bars are not counted twice.
+ * As wide as the window allows and no wider, with the window height as the limit
+ * rather than a fixed pixel width, because the board is square and on a phone held
+ * sideways the height is what bounds it. The 140px allowance is the one the game room
+ * uses, for the same reason: the chrome around the board has to stay on screen.
+ * `dvh` rather than `vh` so a phone's collapsing browser bars are not counted twice.
  *
- * From `lg` up the cap is a size rather than a share of the window, and that is the
- * whole trick: a viewport unit is measured in the window, so a board held to one
- * keeps its size on screen while the browser's zoom scales everything else around
- * it — the board was the one thing on the page that Ctrl-plus did not touch. A
- * `rem` cap scales with the zoom like the rest of the page, and the column's own
- * width (`100%`) still narrows the board when the window narrows, so closing the
- * window shrinks it as well. What is given up is the height guard: on a desktop
- * window too short for it, the page scrolls rather than the board shrinking, which
- * is the same thing every fixed-size board on the web does.
+ * There was a `52rem` cap from `lg` up as well, on the argument that a viewport unit is
+ * measured in the window, so a board held to one keeps its size on screen while the
+ * browser's zoom scales everything else around it — the board was the one thing on the
+ * page that Ctrl-plus did not touch. That is true, and it is why the cap was there, but
+ * it also stopped the board growing at 832px, so on any monitor with room to spare this
+ * tab's board was visibly smaller than the same board in the game room beside it — and
+ * that is the one comparison a player actually makes. The height bound is the room's own
+ * bound, so the two are the same size in the same window now, and the height guard comes
+ * back with it: on a desktop window too short for the board, the page scrolls rather than
+ * the board shrinking, which is what every fixed-size board on the web does.
  *
  * On the board column rather than on the tab, because from `lg` up the tab is two
  * columns: capping the whole of it would squeeze the move list's column to whatever
  * was left over instead of giving it its own width.
  */
-const BOARD_COLUMN_CLASS = 'max-w-[min(100%,calc(100dvh-140px))] lg:max-w-[min(100%,52rem)]'
+const BOARD_COLUMN_CLASS = 'max-w-[min(100%,calc(100dvh-140px))]'
 
 
 
@@ -1432,20 +1432,31 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
   }
 
   return (
-    /* One column on a phone, two on a desktop, and the same split the game room
-       makes: the board keeps the flexible first column and the move list takes a
-       fixed one beside it. This layout is RTL, so the first column is the one on the
-       right — which puts the move list on the left, where a reader's other hand is.
-       Decided by the breakpoint rather than by a measured boolean, so the two-column
-       layout is in the first paint instead of arriving a paint later.
+    /* One column on a phone, two on a desktop, and the room's own two columns from lg up:
+       the board keeps the flexible one and the move list takes the fixed 300px beside
+       it — chess.com's own sidebar width, which is what the room's is too. This layout is RTL, so the first column is the one on the right — which puts
+       the move list on the left, where a reader's other hand is, exactly where the room
+       puts its own sidebar. Decided by the breakpoint rather than by a measured boolean,
+       so the two-column layout is in the first paint instead of arriving a paint later.
 
-       A row of two columns rather than a grid of four, because the board's own stack
-       — the row above it, the board, the row below it — is one object that has to be
-       able to close its own gaps. A grid keeps a gap between every row of every
-       column, and no margin on an item cancels that, so the header and the board
-       stayed a grid-gap apart however hard they were pulled together. */
+       A flex row inside, for the board's own stack — the row above it, the board, the
+       row below it — which is one object that has to be able to close its own gaps. A
+       grid of the whole thing would keep a gap between every row of every column, and
+       no margin on an item cancels that, so the header and the board would stay a
+       grid-gap apart however hard they were pulled together. The grid is therefore only
+       the outer pair of columns, and the board's stack stays a row inside its cell.
+
+       The outer pair is the room's grid and not a flex row, because a flex row puts the
+       leftover width wherever the board's width cap happens to leave it: past a certain
+       window the board stopped growing, the slack fell at the end of the row, and the
+       panel drifted off the left edge to sit against the board with a column of dead
+       page down the side. A fixed track cannot do that — the panel holds the left edge
+       at every width, and the board centres itself in what is left, which is what the
+       room's board does. Nothing here needs `items-start` either: the default stretch is
+       what gives the panel the board's height, where it used to be a 127px stub at the
+       top of an 870px column with bare page under it. */
     <section
-      className="w-full lg:flex lg:items-start lg:gap-4"
+      className="w-full lg:grid lg:flex-1 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-x-4"
       data-testid="puzzle-content"
       // Where the fetch of the game's past has got to. On the section because the
       // state is the tab's and nothing else on the page draws it: what is waiting,
@@ -1453,7 +1464,15 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
       // makes them sayable to a test and to anyone reading the page's markup.
       data-game-history={gameHistoryStatus}
     >
-      <div className={`w-full min-w-0 space-y-3 lg:flex-1 ${BOARD_COLUMN_CLASS}`}>
+      {/* The room's board band, in the room's own terms: the whole flexible column in
+          the board's own colour, with the board itself centred inside it rather than
+          filling it. On a window with room to spare the slack in the column used to be
+          bare page down both sides of the board, which put the board on a navy card
+          instead of in the room it is played in — the same board in the game room sits
+          in the room's band from lg up, and this tab is that room. `self-start` so the
+          band is as tall as the board and its rows and stops there, which is what stops
+          the colour carrying on past the foot of the board. */}
+      <div className="w-full min-w-0 space-y-3 lg:self-start lg:bg-[#1E1E1E]">
       {/* The solver's own player row, in the same language as the one below the
           board: a dark bar, the side to move as its portrait, the identity in the
           bright white and everything else in the grey the row uses for it. Two bars
@@ -1464,7 +1483,48 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
           `-mb-3` cancels the stack's gap, and the corners are squared on the side
           that touches it so the board's own rounded edge is the only boundary
           between them. */}
-      <header className="-mb-3 flex h-[58px] items-center justify-center gap-3 rounded-t-[4px] bg-[#1E1E1E] px-3">
+      {/* Taller than one row only where it has to be. The level, the solver's rating, the
+          piece, the side to move and the four counters come to about 590px, which is
+          wider than the board column at a 1024-1200 window; fixed at 58px the row either
+          clipped the counters or pushed the select off the end. So it wraps and grows
+          there and stays one row from 1280 up. Centred rather than spread, because a
+          wrapped row with its groups pushed to opposite ends reads as two rows that were
+          not meant to be there. */}
+      {/* The board's own measure and centring, so the header keeps the board's edges: the
+          band is the whole column, but a row wider than the board above a narrower
+          board is a bar that belongs to nothing. */}
+      <header
+        className={`-mb-3 mx-auto flex w-full min-h-[58px] flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-t-[4px] bg-[#1E1E1E] px-3 py-2 ${BOARD_COLUMN_CLASS}`}
+      >
+        {/* The level, and the solver's own rating, from lg up.
+
+          The name and the portrait came across with it and are not drawn here: this row
+          already opens with the piece that says which side the solver is on, so a second
+          portrait beside it said the same thing twice and the row was two pictures wide
+          before it had said anything. Under the board both are still drawn — a phone has
+          nowhere else to put them, and on a desktop they are simply not on the page.
+
+          The rating stays, and its two test ids stay here, because this is the copy on
+          screen at the width the tests run at. The row under the board carries the
+          derived ones and nothing reads those. */}
+        <span className="hidden shrink-0 items-center gap-3 lg:flex">
+          <PuzzleLevelSelect
+            difficultyId={difficultyId}
+            onChange={setDifficultyId}
+            testId="puzzle-difficulty"
+          />
+          <span className="shrink-0 text-sm text-[#b9b5ae]">
+            (<span data-testid="puzzle-player-rating" className="font-semibold text-[#f0f0f0]">
+              {playerRating}
+            </span>)
+          </span>
+          {/* Not shown: whether the rating has settled is a detail of how the number is
+              worked out. Kept in the DOM for the tests that assert it is still
+              provisional. */}
+          <span data-testid="puzzle-rating-provisional" className="sr-only">
+            {ratingProvisional ? 'مقدم' : ''}
+          </span>
+        </span>
         <span
           className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#403d39]"
           aria-hidden="true"
@@ -1559,8 +1619,16 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
       {/* No card around the board: the board is its own object and the solver's row
           is its other half, and a frame around the two puts a border between what
           is meant to read as one thing. The board's own edges and the row below it
-          are the whole boundary. */}
-      <div className={`lg:col-start-1 ${BOARD_COLUMN_CLASS}`}>
+          are the whole boundary.
+
+          Held to the board's own measure and centred in the band, like the header
+          above it. Nothing paints this one: the band behind it already draws the
+          board's grey, and a dozen pixels of the page's navy used to come between the
+          board's foot and the panel below it — the board is its own square and this
+          box is not, so the space under it belonged to nobody. The board covers the
+          box wherever the board is, so what shows is exactly the part the board does
+          not reach. */}
+      <div className={`mx-auto w-full ${BOARD_COLUMN_CLASS}`}>
         {/* ChessBoard pins itself to LTR, so the board stays oriented correctly. */}
         <ChessBoard
           fen={chess.fen()}
@@ -1581,40 +1649,28 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
             both about this puzzle rather than about the position above it, and on
             the page they were two blocks with the page's own background showing
             between them. The corner that used to be the strip's is now this
-            panel's, because the strip is no longer its edge. */}
+            panel's, because the strip is no longer its edge.
+
+            The strip itself is the phone's: from lg up the header above the board
+            carries the solver's identity and the level, and what is left under the
+            board is the buttons, so the strip is not drawn at all. It stays in the
+            DOM because it is what the panel is asserted against, and a panel that
+            is only there when something is in it is not one panel. */}
         <div className="rounded-b-[4px] bg-[#1E1E1E] pb-3">
         <PlayerIdentityBar
+          className="lg:hidden"
           name={playerName}
           playerId={ratingKey ?? playerName}
           rating={playerRating}
-          ratingTestId="puzzle-player-rating"
+          /* No test ids here: the header's copy above the board is the one the tests
+             read, and it is on screen at the width they run at. Writing either id
+             twice would make every lookup of it ambiguous about which copy it found. */
           provisional={ratingProvisional}
-          provisionalTestId="puzzle-rating-provisional"
           start={
-            /* The level, in the solver's own row rather than above the board: it
-               chooses what this player is doing, which is what that row is about,
-               and the row above the board is left saying only what the position
-               is. At its reading end, where a Persian reader starts. */
-            <label className="flex shrink-0 items-center gap-1.5">
-              <select
-                value={difficultyId}
-                onChange={(event) => setDifficultyId(event.target.value as PuzzleDifficultyId)}
-                data-testid="puzzle-difficulty"
-                /* The row is right-to-left, so the chosen level reads from the right
-                   and the browser's own arrow sits on the left: the padding is the
-                   other way round from what an English form wants. */
-                className="w-fit max-w-[9rem] rounded-[4px] border border-transparent bg-[#403d39] py-1 pr-2 pl-6 text-[13px] text-[#f0f0f0] outline-none focus:border-cyan-400"
-              >
-                {/* "all" is first and reads as the default: it is the rating-relative
-                    selection, not the whole 610-2796 catalogue. */}
-                <option value="all">{ALL_DIFFICULTIES_LABEL}</option>
-                {DIFFICULTIES.map((difficulty) => (
-                  <option key={difficulty.id} value={difficulty.id}>
-                    {difficulty.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <PuzzleLevelSelect
+              difficultyId={difficultyId}
+              onChange={setDifficultyId}
+            />
           }
           testId="puzzle-player-strip"
           edge="bottom"
@@ -1726,21 +1782,33 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
           thing wherever it appears on the site. Beside the board from lg up, and
           below it on a phone, which is the order the reader wants on a screen too
           narrow to give the list a column of its own. */}
-      {/* One panel: the controls and the list are one surface, the way the room's own
-          sidebar is. They used to be two — a dark rounded strip with the buttons on
-          it, and a second dark rounded box under it with the list — so the pair met
-          at a seam with a rounded corner facing each other and read as two objects
-          stacked rather than one object. The surface moved out to the wrapper and the
-          corner out with it; the buttons are now just the first row of the panel. */}
+      {/* The room's sidebar, in the room's own terms: one surface in the panel's
+          colour, filling the grid's fixed 300px column and running the height of the
+          board column.
+
+          No width of its own and no `mx-auto`, both of which the room's aside carries.
+          The track is the width: the room's aside is centred in a track it shares with
+          nothing, where centring and filling are the same thing until a cap narrows it.
+          The panel's track is a column the panel is meant to be flush with, and both
+          of those turn into a gap down its outer side the moment anything narrows it —
+          the one side of the page a sidebar cannot have a gap on. So the height cap the
+          room's aside carries is not copied either: it exists to stop the panel
+          outlasting a short window's board, which a column 300px wide cannot do.
+
+          It was #1E1E1E in a 300px track with rounded corners, which put a second,
+          darker object beside the board's own #1E1E1E chrome and read as a different
+          kind of panel rather than as the same one — and a 127px stub at the top of an
+          870px column left the rest of that column as bare page. */}
       <div
-        className="w-full shrink-0 overflow-hidden rounded-[4px] bg-[#1E1E1E] lg:w-[300px]"
+        className="flex w-full flex-col overflow-hidden bg-[#262421]"
         data-testid="puzzle-history"
       >
         {/* Centred like the row above the board, and inset by the panel rather than
             by a strip of its own: the controls belong to the list they sit over, not
-            to either edge of it. */}
+            to either edge of it. The padding is the room's action row's padding, so
+            the two bars stand the same distance off their own panel. */}
         <div
-          className="flex w-full items-center justify-center gap-2 px-3 pb-3 pt-2"
+          className="flex w-full items-center justify-center gap-2 px-3 pb-4 pt-2"
           data-testid="puzzle-move-controls"
           /* The order of this row is a statement about the walk — start and back
              on the left, play in the middle, forward and end on the right — and it
@@ -1780,33 +1848,42 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
             هنوز حرکتی انجام نشده.
           </div>
         ) : (
-          <div className="w-full">
-            {/* Taller beside the board than under it: the column has the window's
-                height to itself there, where below the board it competes with it. */}
-            <div className="max-h-[38vh] overflow-y-auto lg:max-h-[58vh]">
-              {/* Two columns, one per side, because a move is not only a move:
-                  whose it was is half of what it says. The old list said it in a
-                  word at the end of every row, which is a word to read on each of
-                  them; a column says it once, at the top, and then only shows the
-                  moves. The side a move is put in is read off the piece that made
-                  it, not off which half of the puzzle it is from, so the game's own
-                  moves above the puzzle land in their side's column too. */}
-              {/* The side that moves first comes first in the row, which on a
-                  right-to-left page is the right-hand column: a list read in the
-                  reading direction is then read in the order the moves were
-                  played. */}
-              <div
-                className="grid grid-cols-[26px_1fr_1fr] gap-x-1 px-1 pb-1 pt-2 text-[11px] text-[#7e766f]"
-                data-testid="puzzle-move-columns"
-              >
-                <span />
-                {/* Over the left of each cell, where the figurine is: a heading
-                    anywhere else in the box labels nothing. The cells read left to
-                    right inside an RTL page, so "left" is where the notation
-                    starts. */}
-                <span className="px-2 text-left">حریف</span>
-                <span className="px-2 text-left">شما</span>
-              </div>
+          <div className="flex min-h-0 w-full flex-1 flex-col">
+            {/* Two columns, one per side, because a move is not only a move:
+                whose it was is half of what it says. The old list said it in a
+                word at the end of every row, which is a word to read on each of
+                them; a column says it once, at the top, and then only shows the
+                moves. The side a move is put in is read off the piece that made
+                it, not off which half of the puzzle it is from, so the game's own
+                moves above the puzzle land in their side's column too. */}
+            {/* The side that moves first comes first in the row, which on a
+                right-to-left page is the right-hand column: a list read in the
+                reading direction is then read in the order the moves were
+                played. */}
+            {/* Outside the scroll, `shrink-0`, which is the room's own arrangement: the
+                two headings say which column is whose, so they have to still be there
+                once the moves have scrolled under them. Inside it they were the first
+                thing to go, and a column of notation with nothing over it is a column
+                of notation you have to count to read. */}
+            <div
+              className="grid shrink-0 grid-cols-[26px_1fr_1fr] gap-x-1 px-1 pb-1 pt-2 text-[11px] text-[#7e766f]"
+              data-testid="puzzle-move-columns"
+            >
+              <span />
+              {/* Over the left of each cell, where the figurine is: a heading
+                  anywhere else in the box labels nothing. The cells read left to
+                  right inside an RTL page, so "left" is where the notation
+                  starts. */}
+              <span className="px-2 text-left">حریف</span>
+              <span className="px-2 text-left">شما</span>
+            </div>
+            {/* The cap is the phone's — under the board the list competes with it for
+                the window — and from lg up it comes off, because the panel is the full
+                height of the column and a capped list left bare panel under it.
+                `min-h-0` because a flex child will not shrink below its content
+                without it, which is what would push the list out of the panel instead
+                of into a scroll. */}
+            <div className="max-h-[38vh] overflow-y-auto px-1 pb-1 lg:max-h-none lg:min-h-0 lg:flex-1">
               {listRounds.map((round) => (
                 <div
                   key={round.number}
@@ -1827,14 +1904,67 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
 }
 
 /**
+ * The level the solver is playing at.
+ *
+ * One control, drawn in whichever row has room for it: the header above the board from
+ * lg up, and the row under the board on a phone, which is all the room a phone has.
+ * Both copies are in the DOM at once and CSS decides which one is on screen, so `testId`
+ * is passed in rather than fixed here — a test id written twice makes every lookup of it
+ * ambiguous about which of the two it found, and the tests read the one that is visible.
+ */
+function PuzzleLevelSelect({
+  difficultyId,
+  onChange,
+  testId,
+}: {
+  difficultyId: PuzzleDifficultyId
+  onChange: (value: PuzzleDifficultyId) => void
+  testId?: string
+}) {
+  return (
+    /* At its reading end, where a Persian reader starts. */
+    <label className="flex shrink-0 items-center gap-1.5">
+      <select
+        value={difficultyId}
+        onChange={(event) => onChange(event.target.value as PuzzleDifficultyId)}
+        data-testid={testId}
+        /* The row is right-to-left, so the chosen level reads from the right and the
+           browser's own arrow sits on the left: the padding is the other way round from
+           what an English form wants. */
+        className="w-fit max-w-[9rem] rounded-[4px] border border-transparent bg-[#403d39] py-1 pr-2 pl-6 text-[13px] text-[#f0f0f0] outline-none focus:border-cyan-400"
+      >
+        {/* "all" is first and reads as the default: it is the rating-relative
+            selection, not the whole 610-2796 catalogue. */}
+        <option value="all">{ALL_DIFFICULTIES_LABEL}</option>
+        {DIFFICULTIES.map((difficulty) => (
+          <option key={difficulty.id} value={difficulty.id}>
+            {difficulty.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+/**
  * One of the controls above the move list.
  *
- * chess.com's own control row: a filled square per step with a drawn glyph in it,
+ * chess.com's own control row: a filled tile per step with a drawn glyph in it,
  * not a character typed at the keyboard. `|<` and `<` are legible but they are
  * typed, they sit at a different weight and size from everything around them, and
  * they cannot be drawn at the size the rest of the row wants. A disabled control
- * keeps its square and loses its colour, which is how a disabled one reads as
+ * keeps its tile and loses its colour, which is how a disabled one reads as
  * "nothing to do here" rather than as a broken button.
+ *
+ * The tile is the room's own, down to the class list: a rounded square rather than a
+ * flat one, sized off the width it is given rather than off a fixed height, shaded from
+ * the panel's grey at the top down to its own darker colour at the foot, with a shadow
+ * under it. A flat `rounded-xl` rectangle of one colour sat on the `#262421` panel at
+ * almost exactly the panel's own value, so a row of five of them read as five holes
+ * rather than as five controls — the lighter top, the gradient and the shadow are what
+ * lift a tile off a surface it is nearly the same colour as. 47px tall whatever the
+ * panel is, and as wide as the row divides into, with 47px as the floor so the
+ * narrowest panel gives five squares rather than five slivers.
  */
 function PuzzleNavButton({
   onClick,
@@ -1857,12 +1987,12 @@ function PuzzleNavButton({
       title={title}
       aria-label={title}
       className={[
-        'flex h-12 min-w-0 flex-1 items-center justify-center rounded-xl transition-colors',
+        'flex h-[47px] min-w-[47px] flex-1 items-center justify-center rounded-xl transition-colors',
         disabled
-          ? 'cursor-not-allowed bg-[#2c2a27] text-[#4a4744]'
+          ? 'cursor-not-allowed bg-gradient-to-b from-[#38352f] to-[#2c2a27] text-[#7e766f]'
           : active
-            ? 'bg-[#4a4744] text-[#f0f0f0]'
-            : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
+            ? 'bg-gradient-to-b from-[#57544f] to-[#403d39] text-[#f0f0f0] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)]'
+            : 'bg-gradient-to-b from-[#403d39] to-[#2c2a27] text-[#c8c4bd] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)] hover:from-[#4a4744] hover:to-[#403d39] hover:text-[#f0f0f0]',
       ].join(' ')}
     >
       {icon}

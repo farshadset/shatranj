@@ -136,6 +136,28 @@ interface MoveListProps {
    * reader of it, but a number next to every move would claim the game was timed.
    */
   showClock?: boolean
+  /**
+   * The colour the list paints itself, so it can be the panel it sits in rather than a
+   * second object inside it.
+   *
+   * The room's sidebar is `#262421` and its action row sits on it, so a list on
+   * `#1e1e1e` under it read as a dark box dropped into a panel that is otherwise one
+   * surface. Where the panel really is near-black — the personal games list, the
+   * analysis page — the default is what it wants, so this is a per-caller choice
+   * rather than a change to the list.
+   */
+  surface?: string
+  /**
+   * Whether the list takes the whole height of the panel it is in, from lg up.
+   *
+   * Only for the panels where the list is the last thing in them. The room's sidebar
+   * ends at the list, so a list capped at a share of the window left bare panel under
+   * it for the length of a game. A panel with controls below the list — the offline
+   * board's own quick settings — has the opposite problem: the list grows, the panel
+   * does not, and the panel clips what it cannot fit rather than scrolling, so those
+   * controls stop being reachable at all.
+   */
+  fill?: boolean
 }
 
 /**
@@ -153,11 +175,22 @@ interface MoveListProps {
  * its place in the line, so a game opened part-way through, or one whose history
  * begins mid-game, still puts each side in its own column.
  */
-export function MoveList({ moves, activeIndex = null, onSelectMove, showClock = true }: MoveListProps) {
+export function MoveList({
+  moves,
+  activeIndex = null,
+  onSelectMove,
+  showClock = true,
+  surface = '#1e1e1e',
+  fill = false,
+}: MoveListProps) {
+  // Written as two literals rather than an arbitrary value, because Tailwind only
+  // emits a class it can see in the source; the same trick `PlayerIdentityBar` uses.
+  const surfaceClass = surface === '#262421' ? 'bg-[#262421]' : `bg-[${surface}]`
+
   if (moves.length === 0) {
     return (
       <div className="w-full" data-testid="move-list">
-        <div className="bg-[#1e1e1e] px-3 py-4 text-center text-sm text-[#7e766f]">
+        <div className={`${surfaceClass} px-3 py-4 text-center text-sm text-[#7e766f]`}>
           هنوز حرکتی انجام نشده.
         </div>
       </div>
@@ -177,10 +210,27 @@ export function MoveList({ moves, activeIndex = null, onSelectMove, showClock = 
   })
 
   return (
-    <div className="w-full" data-testid="move-list">
-      <div className="overflow-hidden bg-[#1e1e1e]">
+    /* A flex column of its own from lg up, so a filling list takes whatever height the
+       panel has left rather than standing at `38vh` with bare panel under it.
+       `min-h-0` because a flex child will not shrink below its content without it,
+       which is what would otherwise push the list out of the panel instead of into a
+       scroll. */
+    <div
+      className={[
+        'w-full',
+        fill ? 'lg:flex lg:min-h-0 lg:flex-1 lg:flex-col' : '',
+      ].join(' ')}
+      data-testid="move-list"
+    >
+      <div
+        className={[
+          'overflow-hidden',
+          fill ? 'lg:flex lg:min-h-0 lg:flex-1 lg:flex-col' : '',
+          surfaceClass,
+        ].join(' ')}
+      >
         <div
-          className="grid grid-cols-[26px_1fr_1fr] gap-x-1 px-1 pb-1 pt-2 text-[11px] text-[#7e766f]"
+          className="grid shrink-0 grid-cols-[26px_1fr_1fr] gap-x-1 px-1 pb-1 pt-2 text-[11px] text-[#7e766f]"
           data-testid="move-list-columns"
         >
           <span />
@@ -191,7 +241,16 @@ export function MoveList({ moves, activeIndex = null, onSelectMove, showClock = 
           <span className="px-2 text-left">سفید</span>
           <span className="px-2 text-left">سیاه</span>
         </div>
-        <div className="max-h-[38vh] overflow-y-auto px-1 pb-1">
+        {/* The cap is the phone's, and a filling list's cap off: under the board the
+            list competes with it for the window, so it takes a share and the page
+            scrolls. Beside the board there is nothing to compete with — the panel is
+            the full height of the column — so it takes what is there instead. */}
+        <div
+          className={[
+            'max-h-[38vh] overflow-y-auto px-1 pb-1',
+            fill ? 'lg:max-h-none lg:min-h-0 lg:flex-1' : '',
+          ].join(' ')}
+        >
           {rounds.map((round) => (
             <div
               key={round.number}

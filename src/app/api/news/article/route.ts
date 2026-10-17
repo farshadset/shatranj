@@ -6,6 +6,8 @@ import { scrapeArticle } from '@/lib/news/article-scraper'
 import { translateToPersian } from '@/lib/news/translator'
 import { isAllowedImageUrl } from '@/lib/news/image-allowlist'
 import { invalidateNewsFeed } from '@/lib/news/aggregator'
+import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
+import { cookies } from 'next/headers'
 
 /**
  * One article in full, scraped and translated.
@@ -189,6 +191,21 @@ export async function GET(request: Request): Promise<Response> {
   const store = getNewsStore()
   const articles = await store.listArticles(Number.MAX_SAFE_INTEGER)
   const article = articles.find((candidate) => slugFor(candidate.key) === slug)
+
+  // A draft is not reachable by URL. The list is filtered so a reader never sees one, but
+  // a link can be copied, guessed or found by a crawler, and a body that is fetched on
+  // demand is a request to a publisher and a translation — an unpublished story should
+  // cost nobody anything until somebody publishes it.
+  //
+  // The administrator is let through so the desk can be read before a story is published:
+  // deciding whether a headline and its summary are what they want to show means seeing
+  // what the card and the article actually look like, and publishing first to find out
+  // would put an unreviewed story in front of readers.
+  const jar = cookies()
+  const isAdmin = await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value)
+  if (!article?.approvedAt && !isAdmin) {
+    return jsonResponse({ error: { code: 'ARTICLE_NOT_FOUND', message: 'This article is not in the feed.' } }, 404)
+  }
 
   if (!article) {
     return jsonResponse({ error: { code: 'ARTICLE_NOT_FOUND', message: 'This article is not in the feed.' } }, 404)

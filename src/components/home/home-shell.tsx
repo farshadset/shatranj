@@ -3614,13 +3614,14 @@ export function HomeShell() {
     <main
       className={[
         "flex min-h-[100dvh] flex-col text-slate-100 lg:flex-row",
-        // Two grounds, on purpose this time. A phone gets the near-black the board is
-        // drawn on, so the board is not a bright island in a lit room; above the
-        // breakpoint the shell is the site's navy. It used to vary the other way round
-        // and worse: the puzzle tab sat on #101831 while every other tab was on a
-        // different navy, so which one a reader saw depended on the tab and the width
-        // at once.
-        "bg-[#1E1E1E] lg:bg-[#0C1226]",
+        // Two grounds, and which one is the phone's follows the tab.
+        //
+        // The puzzle tab is the reason there are two at all: a phone gets the near-black
+        // the board is drawn on, so the board is not a bright island in a lit room. No
+        // other tab has a board, and on a phone the near-black only put a navy card on a
+        // black page — so they are the site's navy at every width, which is also what the
+        // mobile tab bar under them has always worn.
+        activeTab === "puzzle" ? "bg-[#1E1E1E] lg:bg-[#0C1226]" : "bg-[#0C1226]",
       ].join(" ")}
     >
       {/* The rail is on screen from the first paint rather than being mounted once a
@@ -3653,11 +3654,26 @@ export function HomeShell() {
           gap above it that grows with every extra inch of window, and the board reads
           as floating rather than as the thing the page opened to show. The other tabs
           are centred as they were: they are one card, and a card in the middle of the
-          page is a card in its place. */}
+          page is a card in its place.
+
+          Stretched rather than top-aligned from lg up, which is the room's own
+          arrangement: its sidebar is a `flex-1` grid that runs to the foot of the
+          window, and the puzzle's move panel is that sidebar. Sized to its content it
+          stopped 70-odd pixels short of the bottom, so the panel that is supposed to
+          be the full height of the column read as a panel that had been cut off.
+
+          And unpadded from lg up, which is the other half of that arrangement. The room's
+          own content column carries no horizontal padding — the board band and the
+          sidebar run to the window's edge on both sides — so this tab's sixteen pixels
+          of `px-4` were the one thing still standing between the move panel and the left
+          edge of the page. A phone keeps them: there the two are stacked, and the
+          padding is what stops the board touching the bezel. */}
       <div
         className={[
           "flex flex-1 justify-center px-4",
-          activeTab === "puzzle" ? "items-start pt-0" : "items-center py-8",
+          activeTab === "puzzle"
+            ? "items-start pt-0 lg:items-stretch lg:px-0"
+            : "items-center py-8",
         ].join(" ")}
       >
         {/* The lobby needs more room than the phone-width column the other sections are
@@ -3676,7 +3692,7 @@ export function HomeShell() {
             // height the same way the game board does, and a phone-width column around
             // it would throw that away.
             activeTab === "puzzle"
-              ? "max-w-none"
+              ? "max-w-none lg:flex lg:min-h-0 lg:flex-col"
               : // The profile column widens on a desktop for the same reason the lobby
                 // does: at the phone width it was a small card adrift in the middle of
                 // an empty screen rather than a form anybody would read as a page.
@@ -3862,19 +3878,18 @@ export function HomeShell() {
         activeTab={activeTab}
         tone={activeTab === "puzzle" ? "ink" : "navy"}
         onSelect={(tab) => {
-          // The destination the rail would open for this section. `game` rather than
-          // `bot` for home, because home is the lobby and the bot page is reached
-          // from it — the rail's own row for the lobby is the one that means "home".
+          // The rail's own destination for this tab, by id, and then by the section it
+          // belongs to. Matched by id first because a tab and a row with the same name
+          // mean the same thing — `profile` is `friends`, `games` and `profile` all in
+          // one section, and taking the first of those would open the friends panel when
+          // the tap asked for the account view.
           //
-          // Matched on the section rather than taken as the first row that has it:
-          // profile is `friends`, `games` and `profile` all at once, and the first of
-          // those is the friends panel rather than the account view a tap on the tab
-          // is asking for.
+          // `href` rows included deliberately: news is a page of its own rather than a
+          // section of this one, so `goToDestination` navigates for it, which is the
+          // same thing the rail's row does.
           const destination = SIDEBAR_DESTINATIONS.find(
-            (candidate) => candidate.tab === tab && candidate.id === tab,
-          ) ?? SIDEBAR_DESTINATIONS.find(
-            (candidate) => candidate.tab === tab && !candidate.href,
-          );
+            (candidate) => candidate.id === tab,
+          ) ?? SIDEBAR_DESTINATIONS.find((candidate) => candidate.tab === tab);
           if (destination) goToDestination(destination);
         }}
       />

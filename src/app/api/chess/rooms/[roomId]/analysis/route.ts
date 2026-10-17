@@ -95,7 +95,7 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
 
     // Read before computing: the flag is about whether the work had already been
     // done, and asking afterwards would always say yes.
-    const cached = hasCachedAnalysis(roomId)
+    const cached = await hasCachedAnalysis(roomId)
     const analysis = await getGameAnalysis(roomId, { snapshot })
 
     return jsonResponse({ analysis, cached }, 200)

@@ -294,10 +294,32 @@ const PROMOTION_PIECE_IMAGE: Record<
  * Drawn rather than typed: the glyphs these were written in — `|<`, `<`, `>` — sit
  * in a monospace font and lean on the reader already knowing what a pipe means, and
  * they sit at 32px because a row of five of them fits beside the other controls in
- * the bar. They are icons at 48px on a rounded tile instead, so the row reads as the
- * five steps of a walk rather than as punctuation, and a control that cannot be
- * pressed is a tile in the panel's own colour rather than a character that fades
- * out.
+ * the bar. They are icons on a tile instead, so the row reads as the five steps of a
+ * walk rather than as punctuation, and a control that cannot be pressed is a tile in
+ * the panel's own colour rather than a character that fades out.
+ *
+ * The tile is a rounded square rather than a flat one, 47px tall, shaded from the
+ * panel's grey at the top down to its own darker colour at the foot with a shadow
+ * under it. A flat `rounded-xl` rectangle of one colour sat on the `#262421` panel at
+ * almost exactly the panel's own value, so
+ * a row of five of them read as five holes rather than as five controls: the lighter
+ * top, the gradient and the shadow are what lift a tile off a surface it is nearly the
+ * same colour as. The gradient runs light-above-dark, so each tile is lit from the top
+ * like the panel it sits in rather than glowing at the foot. The disabled tile keeps
+ * the same shape and the same shadow — it is the same object with the light gone out
+ * of it, not a different object — but it does not go dark. Shaded down to the panel's
+ * own `#262421` its foot vanished into the panel behind it, and a glyph at `#4a4744`
+ * was barely there, so three unreachable steps read as three gaps in the sidebar
+ * rather than as three controls that are off. Both ends of its gradient now sit above
+ * the panel and its glyph is the site's own secondary grey: a clear step below the lit
+ * one, rather than off the page.
+ *
+ * 47px tall, whatever else happens, and as wide as the row can divide itself into.
+ * Height is the one measurement that is not negotiable: it is what the glyph is drawn
+ * to and what the row beside it was measured against, so a tile that changed height
+ * with the panel changed the one thing every other row on the panel had agreed on. The
+ * width is the row's to divide — five tiles share whatever the panel is — with 47px as
+ * the floor, so the narrowest panel gives five 47px squares rather than five slivers.
  */
 function NavButton({
   onClick,
@@ -320,12 +342,12 @@ function NavButton({
       title={title}
       aria-label={title}
       className={[
-        "flex h-12 min-w-0 flex-1 items-center justify-center rounded-xl transition-colors",
+        "flex h-[47px] min-w-[47px] flex-1 items-center justify-center rounded-xl transition-colors",
         disabled
-          ? "cursor-not-allowed bg-[#2c2a27] text-[#4a4744]"
+          ? "cursor-not-allowed bg-gradient-to-b from-[#38352f] to-[#2c2a27] text-[#7e766f]"
           : active
-            ? "bg-[#4a4744] text-[#f0f0f0]"
-            : "bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]",
+            ? "bg-gradient-to-b from-[#57544f] to-[#403d39] text-[#f0f0f0] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)]"
+            : "bg-gradient-to-b from-[#403d39] to-[#2c2a27] text-[#c8c4bd] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)] hover:from-[#4a4744] hover:to-[#403d39] hover:text-[#f0f0f0]",
       ].join(" ")}
     >
       {icon}
@@ -3313,7 +3335,7 @@ export function ChessRoom() {
     // go back to, and silence about why the game did not start is worse than a line.
     if (!error) return null;
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#101831] px-4 lg:bg-[#302e2c]">
+      <main className="flex min-h-screen items-center justify-center bg-[#1E1E1E] px-4 lg:bg-[#302e2c]">
         <div
           className="flex flex-wrap items-center justify-center gap-3 rounded-[4px] bg-[#262421] px-5 py-4 text-sm text-[#e6e3de] ring-1 ring-inset ring-[#3f3b38]"
           data-testid="room-boot-error"
@@ -3378,8 +3400,14 @@ export function ChessRoom() {
   // No margin at the top: the room starts at the top of the window, so the board sits
   // against it rather than below a band of empty page. The padding it had is kept at
   // the bottom, which is where the controls need room to breathe.
+  //
+  // The phone's ground is the near-black the board is drawn on, for the reason the home
+  // shell's puzzle tab is: a board on its own light squares sits in a lit navy room as a
+  // bright island, and the two player rows either side of it are drawn on near-black
+  // already, so a navy ground put a second colour under a band that is already one
+  // object. Above the breakpoint it is the room's own darker navy. */
   return (
-    <main className="flex min-h-screen flex-col bg-[#101831] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:flex-row lg:pb-2 lg:bg-[#080D1E]">
+    <main className="flex min-h-screen flex-col bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:flex-row lg:pb-2 lg:bg-[#080D1E]">
       {/* The rail belongs to the room as well as to the home page: a game is where
           somebody realises they want to leave for the puzzles, and making them walk back
           through the home page to get there is the sort of detour that ends with them
@@ -3431,17 +3459,23 @@ export function ChessRoom() {
         {/* The first column is the flexible one, and in a right-to-left page the first
             column is the one on the right. The board therefore takes it and ends up
             flush against the right edge, while the chat and move list keep the fixed
-            360px on the left. Swapping which child goes in which column without also
-            swapping the widths put the board in the 360px column instead, which is
+            column on the left. Swapping which child goes in which column without also
+            swapping the widths put the board in the fixed column instead, which is
             worth remembering: `order` decides who goes where, the template decides how
-            wide that is. */}
+            wide that is.
+
+            300px rather than the 360px it was, which is chess.com's own sidebar width:
+            a panel beside a board is a piece of furniture, and the two are drawn to one
+            measure. Sixty pixels of it here was not room for anything — the move list is
+            two columns of notation and the controls are a row of 48px tiles — it just
+            made the sidebar read as wider than the one everybody knows. */}
         {/* The sidebar sits under the board on a narrow screen, and it is sized to its
             own content — so whatever height the viewport had left over stayed the page's
             own background: an empty band between the board and the panel, and another
             below it. The leftover height goes to the panel's row rather than the board's,
             because the board has a size of its own and only the panel has something to do
             with the rest of the screen. */}
-        <section className="grid flex-1 grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:grid-cols-[minmax(0,1fr)_360px] lg:grid-rows-[auto] lg:gap-y-4">
+        <section className="grid flex-1 grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto] lg:gap-y-4">
           {/* The air above the board belongs to the board, not to the page.
 
               A board hard against the top edge of the window reads as clipped, so it gets
@@ -3947,33 +3981,36 @@ export function ChessRoom() {
                       )}
                     </>
                   ) : (
-                    <>
-                      {/* The review of a finished game. Full navigation rather than
-                          an icon, because it is the one post-game action that is not
-                          another game: a player who clicks it expects to go somewhere
-                          and read, and an icon in a row of three icons that all start
-                          new games does not say that. */}
-                      <a
-                        href={`/analysis?room=${hydratedSnapshot.roomId}`}
-                        data-testid="analyze-game-btn"
-                        className="mr-auto flex items-center gap-1.5 rounded-[4px] px-2.5 py-2 text-sm font-semibold text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
-                        title="تحلیل حرکت‌به‌حرکت بازی"
-                      >
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          className="h-5 w-5"
+<>
+                        {/* The review of a finished game, as a picture rather than a
+                            word. The two controls either side of it are the rematch and
+                            the new game, and both say what they are with a picture
+                            alone; a word here made it the only thing in the row whose
+                            size was not the size of the other two, and it was the one
+                            that said the least — where it leads is already in the
+                            `title`, and the picture is the same rising line the other
+                            two are drawn from. */}
+                        <a
+                          href={`/analysis?room=${hydratedSnapshot.roomId}`}
+                          data-testid="analyze-game-btn"
+                          className="mr-auto rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
+                          title="تحلیل حرکت‌به‌حرکت بازی"
+                          aria-label="تحلیل حرکت‌به‌حرکت بازی"
                         >
-                          <path d="M3 3v18h18" />
-                          <path d="m7 14 3.5-4 3 3L21 6" />
-                        </svg>
-                        تحلیل بازی
-                      </a>
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="h-5 w-5"
+                          >
+                            <path d="M3 3v18h18" />
+                            <path d="m7 14 3.5-4 3 3L21 6" />
+                          </svg>
+                        </a>
                       <button
                         type="button"
                         onClick={() => void handleRematchOffer()}
@@ -4215,6 +4252,12 @@ export function ChessRoom() {
               <MoveList
                 moves={hydratedSnapshot.moves}
                 showClock={!isBotGame}
+                /* The panel's own grey, so the list is part of the sidebar rather than a
+                   darker box dropped into it, and it fills what the sidebar has left —
+                   this list is the last thing in the panel, so anything it does not use
+                   is bare panel for the length of a game. */
+                surface="#262421"
+                fill
                 activeIndex={boardMoveIndex}
                 onSelectMove={(index) => {
                   stopAutoPlay();

@@ -5,11 +5,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Chess, Square } from "chess.js";
 
 import { ChessBoard } from "../chess/chess-board";
+import { PlayerStrip } from "../chess/player-strip";
 import { AnalysisMoveList } from "./analysis-move-list";
-import { AnalysisTakeaways, PlayerAccuracy } from "./analysis-summary";
+import { AccuracyOverview, AnalysisTakeaways } from "./analysis-summary";
 import { EvaluationBar } from "./evaluation-bar";
 import { GameArcChart, toArcData } from "./game-arc-chart";
-import { MoveFeedback } from "./move-feedback";
 import { fetchGameAnalysis, fetchRoom } from "@/lib/chess/client";
 import type {
   AnalysisMove,
@@ -18,6 +18,7 @@ import type {
 } from "@/lib/chess/analysis/types";
 import type { MoveHistoryEntry, PlayerColor } from "@/lib/chess/types";
 import { readStoredSession } from "@/lib/chess/session-storage";
+import { botSeatLabel } from "@/lib/chess/bot-ladder";
 
 /**
  * The move-by-move review of a finished game.
@@ -41,17 +42,80 @@ type Ply = number;
 /**
  * How long a move is held before the next one plays, in milliseconds.
  *
- * Two values because the moves are not worth the same. An ordinary move is on screen
- * long enough to be read and then gone, and the game moves on; a capture, a check or the
- * last move of the game is held, because that is the moment a reader who was not watching
- * would want to catch. The replay is a progress report for a wait they did not choose, so
- * the wait itself should not become the thing being watched.
+ * Ordinary is quick enough to read as a game being played rather than as a list being
+ * advanced. It used to be 380ms against 1150ms for the interesting moves, and because the
+ * interesting ones — a capture, a check, a rook stepping aside — are most of what a real
+ * game is made of, the replay spent most of its time standing still: a reader watching it
+ * saw a second pass per move and called it a slideshow.
+ *
+ * So the ordinary move is now quick and the notable one is a beat rather than a pause.
+ * What is worth stopping on has not changed in kind, it has changed in company with two
+ * more: the move the opening ends on and the move the endgame starts on. Those are the two
+ * moments a game changes shape, and they are the two a reader who was not watching would
+ * most want to catch — the same reason a capture is held.
  */
-const ORDINARY_DWELL_MS = 380;
-const NOTABLE_DWELL_MS = 1150;
+const ORDINARY_DWELL_MS = 150;
+const NOTABLE_DWELL_MS = 800;
 
-/** The step of the review's own autoplay, once the engine has answered. */
-const AUTOPLAY_INTERVAL_MS = 1400;
+/**
+ * The plies after which the game is out of its opening.
+ *
+ * Twenty plies is ten moves each, which is as far as a book is worth carrying and where
+ * the middlegame is generally agreed to begin. A count rather than a test of the position,
+ * because what is wanted here is the moment the reader can see changing, not a judgement
+ * about the position.
+ */
+const OPENING_PLIES = 20;
+
+/**
+ * The material left on the board at which the game is an endgame, in points and counting
+ * neither pawns nor kings.
+ *
+ * Thirteen is a rook and a bishop. Below that what the rest of the game is about is the
+ * pawns and where the kings stand, which is worth a beat on screen and is also the last
+ * structural change a game goes through.
+ */
+const ENDGAME_MATERIAL = 13;
+
+/**
+ * How long the review's own autoplay holds an ordinary move, once the engine has answered.
+ *
+ * It used to be 1400ms for every move, which is a third of a second of standing still
+ * per half-move and about forty seconds to walk a twenty-five move game — while the replay
+ * that runs *before* the engine answers had just been made fast for exactly that reason.
+ * The reader has by then stopped watching a progress report and started reading a review,
+ * so it moves at nearly the loading replay's pace and stops where the loading replay
+ * stopped: on the same array, so the two walks agree about which moves were the ones that
+ * mattered.
+ */
+const AUTOPLAY_ORDINARY_MS = 220;
+
+/**
+ * The pace breathing in and out, rather than running flat.
+ *
+ * A replay that advances every ordinary move at one speed reads as a list being stepped
+ * through, however fast it is stepped: the eye settles on the interval and stops looking.
+ * So the wait eases up and eases down on a two-second cycle — a second of the game running
+ * quickly, a second of it slowing — which keeps the page saying it is working without
+ * making the reader wait for anything. The range is narrow on purpose: the breathing is
+ * there to be felt rather than counted, and a held move has to stay unmistakably a stop
+ * at the slowest point of the cycle as well as at the quickest.
+ */
+const BREATH_PERIOD_MS = 2000;
+const BREATH_QUICKEST = 0.6;
+const BREATH_SLOWEST = 1.5;
+
+/**
+ * Where in the cycle the replay is, as a multiplier on a dwell.
+ *
+ * A raised cosine rather than a linear ramp, because a linear one arrives at each end with
+ * the same abruptness it left the middle with and the board visibly stutters. The cycle
+ * opens at its slowest and closes at its slowest, so the turn is smooth in both directions.
+ */
+function breathAt(elapsed: number): number {
+  const cycle = ((elapsed % BREATH_PERIOD_MS) / BREATH_PERIOD_MS) * Math.PI * 2;
+  return BREATH_QUICKEST + ((BREATH_SLOWEST - BREATH_QUICKEST) * (1 - Math.cos(cycle))) / 2;
+}
 
 /**
  * How far the pacing is allowed to be stretched either way.
@@ -63,6 +127,21 @@ const AUTOPLAY_INTERVAL_MS = 1400;
  */
 const MIN_SPEED_FACTOR = 0.35;
 const MAX_SPEED_FACTOR = 2.6;
+
+/**
+ * What is left on the board that a game is still decided by: everything except the kings
+ * and the pawns, because those are the two things every position has.
+ */
+function materialOnBoard(chess: Chess): number {
+  let total = 0;
+  chess.board().forEach((row) =>
+    row.forEach((piece) => {
+      if (!piece || piece.type === "k" || piece.type === "p") return;
+      total += piece.type === "q" ? 9 : piece.type === "r" ? 5 : 3;
+    }),
+  );
+  return total;
+}
 
 export function GameAnalysisView({ roomId }: { roomId: string }) {
   const [analysis, setAnalysis] = useState<GameAnalysis | null>(null);
@@ -85,10 +164,11 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
   /**
    * Walks the game from the first move while the review is being computed.
    *
-   * Runs only for as long as `analysis` is null, and it stops at the last move rather
-   * than looping: a replay that restarts itself is a screensaver, and the point of this
-   * is to be a progress report. A game that ends sooner than the engine takes is left
-   * sitting on its last position with the message beneath it.
+   * Runs only for as long as `analysis` is null, and it runs the same loop again if the
+   * game ends before the engine does. It used to stop on the last position, which was
+   * right for a progress report and wrong for this one: the depth-12 pass over a long
+   * game runs for longer than the game itself takes to play, so a slow engine turned the
+   * wait into a still board with a message underneath it claiming the opposite.
    *
    * The first interval waits longer than the rest, because the very first reveal of a
    * board that has nothing on it but twelve pieces is the moment the reader decides
@@ -110,8 +190,10 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
     if (moves.length === 0) return dwells;
 
     const chess = new Chess();
-    for (const move of moves) {
+    let wasEndgame = false;
+    for (const [index, move] of moves.entries()) {
       let notable = false;
+      let isEndgame: boolean = wasEndgame;
       try {
         const played = chess.move(move.san);
         // Anything that changed the board beyond a piece walking into an empty square:
@@ -125,14 +207,43 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
           chess.isCheckmate() ||
           chess.isStalemate() ||
           chess.isDraw();
+        isEndgame = materialOnBoard(chess) <= ENDGAME_MATERIAL;
       } catch {
         // Left as an ordinary move: the review will either replace this screen or fail
         // on its own, and a wrong dwell time is not worth an error here.
       }
-      dwells.push(notable ? NOTABLE_DWELL_MS : ORDINARY_DWELL_MS);
+      // The two moments the game changes shape, held even when nothing else about the
+      // move is remarkable: the first move past the book, the first move played with
+      // nothing left but pawns and a few pieces. The last move is the third, because
+      // whatever it is, it is the one the reader was waiting for.
+      const openedOut = index === OPENING_PLIES;
+      const endedIntoEndgame = isEndgame && !wasEndgame;
+      const isLast = index === moves.length - 1;
+      dwells.push(
+        notable || openedOut || endedIntoEndgame || isLast
+          ? NOTABLE_DWELL_MS
+          : ORDINARY_DWELL_MS,
+      );
+      wasEndgame = isEndgame;
     }
     return dwells;
   }, [moves]);
+
+  /**
+   * The same pacing the loading replay used, counted in whole moves.
+   *
+   * The autoplay steps a move at a time because every control on the page does, while
+   * `dwellMs` is counted in plies, so the two move's dwells are folded into the slower of
+   * the two. A move that is quiet for White and a capture for Black is one interesting
+   * moment to the reader, not half of one and half of nothing.
+   */
+  const moveDwellMs = useMemo<number[]>(() => {
+    const dwells: number[] = [];
+    for (let move = 0; move * 2 < dwellMs.length; move += 1) {
+      dwells.push(Math.max(dwellMs[move * 2] ?? ORDINARY_DWELL_MS, dwellMs[move * 2 + 1] ?? ORDINARY_DWELL_MS));
+    }
+    return dwells;
+  }, [dwellMs]);
 
   /**
    * Plays the game while the review is being computed, at a pace that answers the engine.
@@ -155,14 +266,12 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
     if (analysis || moves.length === 0 || dwellMs.length === 0) return;
 
     setReplayPly(0);
-    const startedAt = Date.now();
+    let startedAt = Date.now();
     let index = 0;
     let factor = 1;
     let timer = 0;
 
     const step = () => {
-      if (index >= dwellMs.length) return;
-
       const elapsed = Date.now() - startedAt;
       if (elapsed > 0 && index > 0) {
         // How much of the wait each ply is costing against how much of the game it
@@ -175,9 +284,25 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
         );
       }
 
-      const wait = dwellMs[index] / factor;
+      const wait = (dwellMs[index] * breathAt(elapsed)) / factor;
       index += 1;
-      setReplayPly(index);
+
+      if (index > dwellMs.length) {
+        /* The game has been played out and the engine has still not answered, so it
+           starts again rather than stopping. It used to stop on the last position and
+           leave a still board under a page that says it is still working, which is the
+           one thing that message cannot survive: a reader who cannot tell a finished
+           replay from a stalled one reads the whole wait as broken. Running the same loop
+           again keeps the page moving until the review replaces it, and the review is the
+           only thing that stops it. */
+        index = 0;
+        startedAt = Date.now();
+        factor = 1;
+        setReplayPly(0);
+      } else {
+        setReplayPly(index);
+      }
+
       timer = window.setTimeout(step, wait);
     };
 
@@ -364,9 +489,9 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
       setStep((current) =>
         current === null ? null : Math.min(totalMoves, current + 1),
       );
-    }, AUTOPLAY_INTERVAL_MS);
+    }, moveDwellMs[step] ?? AUTOPLAY_ORDINARY_MS);
     return () => window.clearTimeout(timer);
-  }, [isPlaying, step, totalMoves]);
+  }, [isPlaying, step, totalMoves, moveDwellMs]);
 
   /**
    * Clicking the board.
@@ -525,11 +650,6 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
   const blackSeat = analysis.black;
   const topSeat = perspective === "white" ? blackSeat : whiteSeat;
   const bottomSeat = perspective === "white" ? whiteSeat : blackSeat;
-  const feedbackSeat = currentMove
-    ? currentMove.color === "white"
-      ? whiteSeat
-      : blackSeat
-    : null;
 
   return (
     <main className="flex min-h-screen flex-col bg-[#302e2c] px-2 py-4 text-[#f0f0f0] sm:px-4 sm:py-5">
@@ -539,24 +659,24 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
             which is also what keeps the board first for tab order and screen readers. */}
         <section className="grid gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
           {/* Read top to bottom in the order the questions arrive: what happened in the
-              game, then how each side did, then the move being looked at, then the
-              list to pick the next one from. The detail of the selected move used to sit
-              above everything, so the page opened on an empty panel telling the reader to
-              choose a move before saying anything about the game. */}
+              game, then how each side did, then the list to pick a move from. A panel
+              describing the selected move used to sit between the two, and it repeated
+              what the board already marks and the list already names — the badge for
+              the move being looked at was printed twice on the same page. */}
           <div className="flex flex-col gap-3">
-            <AnalysisTakeaways
-              whiteMoves={analysis.whiteMoves}
-              blackMoves={analysis.blackMoves}
-              white={whiteSeat}
-              black={blackSeat}
+            {/* The arc of the whole game comes before the tally of it. Both summarise the
+                same game and both are read top to bottom, so the shape of what happened
+                belongs above the count of how it was played: a reader who stops after the
+                graph still knows the story, and one who wants the numbers has them next. */}
+            <GameArcChart
+              data={toArcData(analysis.whiteMoves, analysis.blackMoves)}
+              totalPlies={analysis.totalPlies}
+              activePly={currentMove?.ply ?? null}
               onSelectPly={(ply) => goTo(ply)}
             />
 
             {analysis.available ? (
-              <>
-                <PlayerAccuracy player={whiteSeat} color="white" />
-                <PlayerAccuracy player={blackSeat} color="black" />
-              </>
+              <AccuracyOverview white={whiteSeat} black={blackSeat} />
             ) : (
               <section className="rounded-[6px] border border-[#3a3734] bg-[#262421] p-3.5">
                 <p className="text-sm leading-6 text-[#b9b5ae]">
@@ -565,7 +685,16 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
               </section>
             )}
 
-            <MoveFeedback move={currentMove} turn={feedbackSeat} />
+            {/* The tally comes after the two figures it decomposes rather than before
+                them: the reader takes the number first and then wants to know what it was
+                made of, and the table's own header repeats the names printed above it. */}
+            <AnalysisTakeaways
+              whiteMoves={analysis.whiteMoves}
+              blackMoves={analysis.blackMoves}
+              white={whiteSeat}
+              black={blackSeat}
+              onSelectPly={(ply) => goTo(ply)}
+            />
 
             <AnalysisMoveList
               moves={allMoves}
@@ -574,23 +703,19 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
             />
           </div>
 
-          <div className="flex flex-col items-center gap-3 lg:order-last">
+          {/* First on a phone and last on a wide screen. Stacked, the board is what the page is
+              for and it is the only part of it that needs to be seen without scrolling;
+              side by side there is room for both and the analysis reads first from the
+              right, which is where the first grid column is in a right-to-left page. */}
+          <div className="order-first flex flex-col items-center gap-3 lg:order-last">
             <div className="w-full max-w-[min(94vw,660px)]">
-              <AnalysisPlayerTag
-                player={topSeat}
-                edge="top"
-                running={
-                  step !== null &&
-                  step < totalMoves &&
-                  turnColor(currentMove) === topSeat.color
-                }
-              />
+              <AnalysisPlayerTag player={topSeat} edge="top" fen={boardFen} />
               {/* The evaluation bar sits between the two tags, along the board's own
                   edge. Inside the board's container rather than beside it so it shares
                   the board's height exactly, which is what makes the bar readable as
-                  a measurement of this position rather than of the page. */}
+                  a measurement of this position rather than of the page. After the board
+                  in the source, which in a right-to-left row is the board's left edge. */}
               <div className="flex items-stretch gap-1.5">
-                <EvaluationBar cp={currentMove ? currentEvalCp : 0} />
                 <div className="min-w-0 flex-1">
                   <ChessBoard
                     fen={boardFen}
@@ -609,12 +734,9 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
                     onSquareClick={handleSquareClick}
                   />
                 </div>
+                <EvaluationBar cp={currentMove ? currentEvalCp : 0} />
               </div>
-              <AnalysisPlayerTag
-                player={bottomSeat}
-                edge="bottom"
-                running={false}
-              />
+              <AnalysisPlayerTag player={bottomSeat} edge="bottom" fen={boardFen} />
             </div>
 
             <MoveControls
@@ -628,15 +750,6 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
               onLast={goToLast}
               onTogglePlay={() => setIsPlaying((playing) => !playing)}
             />
-
-            <div className="w-full max-w-[min(94vw,660px)]">
-              <GameArcChart
-                data={toArcData(analysis.whiteMoves, analysis.blackMoves)}
-                totalPlies={analysis.totalPlies}
-                activePly={currentMove?.ply ?? null}
-                onSelectPly={(ply) => goTo(ply)}
-              />
-            </div>
           </div>
         </section>
       </div>
@@ -651,58 +764,59 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
  * Null at the starting position, where the board is before anybody has played, so the
  * two tags are both inactive rather than one of them claiming the move.
  */
-function turnColor(move: AnalysisMove | null): PlayerColor | null {
-  return move ? move.color : null;
-}
-
 /**
- * One seat's tag, as the room's tag but with an accuracy in place of the clock.
+ * One seat's tag, which is the room's own player strip rather than a copy of it.
  *
- * The clock is not shown because the game is over and its clock is not running: a
- * stopped clock beside an accuracy is the one number on the page that cannot change,
- * which is the number a reader is least interested in. The captures stay, because
- * they are what the material count in the move list is checked against.
+ * The tag this replaced was drawn to look like the room's row and did not quite: no
+ * portrait, no rating, no captures, and a badge of its own where the room has the picture.
+ * A second version of a row the reader has just been looking at is a row they have to
+ * read twice, so this renders the strip component itself — the same portrait, the same
+ * name and rating, the same captured material under the name — and leaves out the two
+ * things that make no sense once a game is over: the clock, which has stopped, and the
+ * result delta, which the review states in words above it.
+ *
+ * The corner facing away from the board is rounded here rather than in the strip, which
+ * has none because in the room it runs the full width of the window. Clipped, so the
+ * strip's own background is rounded with it.
+ *
+ * The accuracy used to sit at the end of this row. It is printed once in the panel above,
+ * as a figure the size of the portrait it belongs to, and a third copy of it beside the
+ * board is one more number than the page needs.
  */
 function AnalysisPlayerTag({
   player,
   edge,
-  running,
+  fen,
 }: {
   player: AnalysisPlayer;
   edge: "top" | "bottom";
-  running: boolean;
+  /** The position being looked at, which is what the captured material is read off. */
+  fen: string;
 }) {
-  const accuracy = player.accuracy;
   return (
     <div
-      className={[
-        "flex h-[58px] items-center gap-3 px-3",
-        edge === "top" ? "rounded-t-[4px]" : "rounded-b-[4px]",
-        running ? "bg-[#403d39]" : "bg-[#262421]",
-      ].join(" ")}
+      className={
+        edge === "top"
+          ? "overflow-hidden rounded-t-[4px]"
+          : "overflow-hidden rounded-b-[4px]"
+      }
       data-testid={`analysis-tag-${player.color}`}
     >
-      <div dir="ltr" className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="truncate text-base font-semibold leading-tight text-[#f0f0f0]">
-          {player.name}
-          {player.isBot ? (
-            <span className="ml-1.5 rounded bg-cyan-400/20 px-1.5 py-0.5 align-middle text-xs font-bold text-cyan-100">
-              ربات
-            </span>
-          ) : null}
-        </span>
-        {player.rating === null ? null : (
-          <span className="shrink-0 text-sm text-[#b9b5ae]">
-            ({player.rating})
-          </span>
-        )}
-        <span
-          className="ms-auto shrink-0 font-mono text-xl font-bold tabular-nums text-[#f0f0f0]"
-          title="دقت این بازی"
-        >
-          {accuracy === null ? "—" : `${accuracy.toFixed(1)}%`}
-        </span>
-      </div>
+      <PlayerStrip
+        color={player.color}
+        name={botSeatLabel(player.name)}
+        playerId={player.playerId}
+        rating={player.rating}
+        deviation={null}
+        isBot={player.isBot}
+        fen={fen}
+        remainingMs={0}
+        activeSince={null}
+        running={false}
+        result={null}
+        testIdPrefix={player.color === "white" ? "own" : "opponent"}
+        showClock={false}
+      />
     </div>
   );
 }

@@ -1,119 +1,158 @@
 'use client'
 
 import { CLASS_LABELS } from '@/lib/chess/anti-cheat/review'
-import { MoveClassIcon, SUMMARY_ORDER, classColor } from './move-class-icon'
+import { PlayerAvatar } from '@/components/chess/player-strip'
+import { MoveClassIcon, TALLY_ORDER, classColor } from './move-class-icon'
 import type { AnalysisMove, AnalysisPlayer } from '@/lib/chess/analysis/types'
 
 /**
- * A player's accuracy and what it was made of.
+ * The columns both panels are laid out on.
  *
- * The score leads and the evidence follows it: the number is the share of winning
- * chances a player kept, and the bar beneath is where that share went. A reader can
- * check one against the other at a glance — 62% with an almost entirely green bar would
- * be a scoring bug — and that check is impossible with the number alone.
+ * The players, their accuracy and the tally of their moves are three rows of one table
+ * split across two boxes, and a count only reads as "this player's" if it stands under
+ * the portrait that names them. That holds only if all three are on the same columns and
+ * the same padding, so the template is named once here rather than written into each
+ * panel and left to drift:
  *
- * The tally underneath is written out rather than left as a row of coloured discs. Six
- * discs in six shades of green and orange is a puzzle rather than a summary: it asks
- * the reader to learn which hue means which and hold that mapping while looking. Naming
- * them costs a few lines and turns the same information into something read rather than
- * decoded.
+ *   label · slack · White · badge · Black
  *
- * The colours stay, because they are what let a reader find the same move in the list
- * below by eye. The words are there for the reader who cannot rely on hue.
+ * The two flexible columns at the start push everything else to the far end of a
+ * right-to-left row, and the badge column between the two players is what the tally puts
+ * its class badge in — empty in the panel above, so the two columns of figures in the
+ * tally sit under the two portraits in the panel above them.
  */
-export function PlayerAccuracy({
-  player,
-  color,
+const SEAT_COLUMNS =
+  'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_4.5rem_auto_4.5rem] items-center gap-x-3'
+/** The width of the panel's inside, so both panels' columns land in the same places. */
+const SEAT_PADDING = 'px-5'
+
+/**
+ * The two players and their accuracy, as the reference's overview prints it.
+ *
+ * Two rows sharing one set of columns: the players with their portraits, and the
+ * accuracy underneath them, so each rating sits under the face it belongs to. That is
+ * the reference's arrangement and the reason for it — a row of two numbers needs the
+ * portraits to say whose they are, and once the portraits are there the ratings belong
+ * under them rather than in a separate block that has to say so again.
+ *
+ * It replaces a card per player, and the cards were saying almost nothing the tally
+ * above them does not: the written tally is the same classes and the same counts, and
+ * the book moves were that table's own row. Two copies of one fact is a page the reader
+ * has to reconcile rather than one that says anything new. One number survives, because
+ * it is the one the tally has no column for; what the score was made of is left to the
+ * tally, which counts every class and says the same thing in full.
+ *
+ * The portraits are the room's own rather than new ones drawn here, so a player is the
+ * same colour and the same picture in both places, and each rating is printed in its
+ * player's own colour the way the reference prints its two rating components. Neither
+ * carries a percent sign: the row is labelled, the figure beside the board carries one,
+ * and the reference prints the bare number.
+ */
+export function AccuracyOverview({
+  white,
+  black,
 }: {
-  player: AnalysisPlayer
-  color: 'white' | 'black'
+  white: AnalysisPlayer
+  black: AnalysisPlayer
 }) {
-  const segments = SUMMARY_ORDER.filter(
-    (moveClass) => moveClass !== 'book' && player.counts[moveClass] > 0
-  )
-  const scored = segments.reduce((total, moveClass) => total + player.counts[moveClass], 0)
-  const bookMoves = player.counts.book
+  const seats = [white, black]
 
   return (
     <section
-      className="rounded-[6px] border border-[#3a3734] bg-[#262421] p-3.5"
-      data-testid={`accuracy-${color}`}
+      className="rounded-[6px] border border-[#3a3734] bg-[#262421]"
+      data-testid="accuracy-overview"
     >
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="min-w-0">
-          <span className="block truncate text-sm font-semibold text-[#f0f0f0]">
-            {player.name}
-          </span>
-          <span className="block text-xs text-[#8f8a84]">
-            {color === 'white' ? 'بازیکن سفید' : 'بازیکن سیاه'}
-          </span>
-        </span>
-        <span className="shrink-0 text-left">
-          <span className="block font-mono text-2xl font-bold leading-none tabular-nums text-[#f0f0f0]">
-            {player.accuracy === null ? '—' : `${player.accuracy.toFixed(1)}%`}
-          </span>
-          <span className="block text-xs text-[#8f8a84]">دقت</span>
-        </span>
+      {/* One grid for both rows, not one grid per row: a grid sizes its own `auto`
+          column, so two stacked grids would give each row the width of its own label and
+          every rating would end up under the wrong portrait.
+
+          The two seats are packed against the far end of the panel rather than spread
+          across it — a flexible column sits between them and the label, so the gap
+          between the two players is the gap between them and nothing else, and whatever
+          is left over collects as one empty stretch instead of as distance between the
+          two of them. */}
+      <div className={`${SEAT_COLUMNS} ${SEAT_PADDING} py-2.5`}>
+        <span className="text-sm font-semibold text-[#f0f0f0]">بازیکنان</span>
+        <span />
+        {seats[0] ? <PlayerCell player={seats[0]} /> : null}
+        {/* The badge column of the shared template, empty here: it is what keeps the two
+            portraits the same distance apart as the two columns of counts below them. */}
+        <span className="w-[22px]" />
+        {seats[1] ? <PlayerCell player={seats[1]} /> : null}
+
+        {/* Spanning the label too, so the rule between the rows is one line and not
+            three. */}
+        <div className="col-span-full my-2 h-px bg-[#3a3734]" />
+        <span className="text-sm font-semibold text-[#f0f0f0]">دقت</span>
+        <span />
+        {seats[0] ? <AccuracyChip player={seats[0]} /> : null}
+        <span className="w-[22px]" />
+        {seats[1] ? <AccuracyChip player={seats[1]} /> : null}
       </div>
-
-      {/* Widths are shares of the moves that were actually scored, so a player with
-          twenty scored moves and one with fifty are both drawn across the full width
-          and the two can be compared by eye. */}
-      {scored > 0 ? (
-        <div className="mt-3 flex h-[7px] w-full overflow-hidden rounded-full bg-[#1f1d1b]">
-          {segments.map((moveClass) => (
-            <div
-              key={moveClass}
-              className="h-full"
-              style={{
-                width: `${(player.counts[moveClass] / scored) * 100}%`,
-                backgroundColor: classColor(moveClass),
-              }}
-            />
-          ))}
-        </div>
-      ) : null}
-
-      {scored > 0 ? (
-        <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5">
-          {segments.map((moveClass) => (
-            <li key={moveClass} className="flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 shrink-0 rounded-full"
-                style={{ backgroundColor: classColor(moveClass) }}
-              />
-              <span className="min-w-0 flex-1 truncate text-xs text-[#b9b5ae]">
-                {CLASS_LABELS[moveClass]}
-              </span>
-              <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-[#d9d4cd]">
-                {player.counts[moveClass]}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-2 text-xs text-[#8f8a84]">حرکتی برای امتیازدهی نبود.</p>
-      )}
-
-      {/* Two facts that used to share one line and read as a single sentence. */}
-      <dl className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[#3a3734] pt-2.5 text-xs text-[#8f8a84]">
-        {bookMoves > 0 ? (
-          <div className="flex items-center gap-1.5">
-            <dt>حرکت کتاب</dt>
-            <dd className="font-mono tabular-nums text-[#b9b5ae]">{bookMoves}</dd>
-          </div>
-        ) : null}
-        {player.estimatedElo === null ? null : (
-          <div className="flex items-center gap-1.5">
-            <dt>سطح تخمینی</dt>
-            <dd className="font-mono font-semibold tabular-nums text-[#b9b5ae]">
-              {player.estimatedElo}
-            </dd>
-          </div>
-        )}
-      </dl>
     </section>
+  )
+}
+
+/**
+ * One seat: the seat's role over the room's own portrait.
+ *
+ * Named by role rather than by name, because the reader of this page is one of the two
+ * players and the page presents itself from White's side: writing "you" over their own
+ * portrait says which of the two figures below is theirs without having to read a name
+ * and check it against one. The names are not lost — they are the tally's own header
+ * directly underneath, and the tooltip on every count.
+ *
+ * The name is above the portrait rather than beside it because that is the order the
+ * reference prints them in, and because a seat name this long has nowhere to go beside a
+ * portrait without being cut off.
+ */
+function PlayerCell({ player }: { player: AnalysisPlayer }) {
+  return (
+    // Filling the column rather than a width of its own, so the portrait stands exactly
+    // where the count under it stands. A width here would put the two out of line as
+    // soon as the two were not the same size.
+    <div className="flex min-w-0 flex-col items-center gap-1.5">
+      <span className="max-w-full truncate text-base font-semibold text-[#f0f0f0]">
+        {player.color === 'white' ? 'شما' : 'حریف'}
+      </span>
+      <PlayerAvatar
+        name={player.name}
+        playerId={player.playerId}
+        isBot={player.isBot}
+        size="lg"
+      />
+    </div>
+  )
+}
+
+/**
+ * One seat's accuracy, as the tile the portrait above it is.
+ *
+ * The same width as the portrait, the same four pixel corners, the same heavy weight and
+ * the same own-colour ground, so the two figures in the column are visibly the same kind
+ * of thing about the same person. It is shorter than the portrait rather than square: at
+ * a square it read as a second portrait, and a white square with a number in it is a tile
+ * of something else. As a wide bar under the portrait it reads as the caption to it.
+ *
+ * White is printed on white and Black on the panel, which is how the reference tells the
+ * two apart without writing either colour down, and the figure is the bare number the
+ * reference prints — the row beside it is labelled, and the figure by the board carries
+ * the sign.
+ */
+function AccuracyChip({ player }: { player: AnalysisPlayer }) {
+  return (
+    <span
+      title={`دقت ${player.name}`}
+      data-testid={`accuracy-${player.color}`}
+      className={[
+        'flex h-10 w-16 items-center justify-center justify-self-center rounded-[4px] font-mono text-xl font-bold tabular-nums',
+        player.color === 'white'
+          ? 'bg-[#f0f0f0] text-[#262421]'
+          : 'border border-[#57534e] bg-[#403d39] text-[#f0f0f0]',
+      ].join(' ')}
+    >
+      {player.accuracy === null ? '—' : player.accuracy.toFixed(1)}
+    </span>
   )
 }
 
@@ -126,28 +165,29 @@ export function PlayerAccuracy({
  * given as well so it can be found in the list without counting.
  */
 export function describePly(move: AnalysisMove): string {
-  const number = Math.ceil(move.ply / 2)
-  return move.color === 'white'
+  const number = Math.ceil(move.ply / 2);
+  return move.color === "white"
     ? `حرکت ${number}. سفید`
-    : `حرکت ${number}. مشکی`
+    : `حرکت ${number}. مشکی`;
 }
 
 /**
- * The two or three things worth saying about the game.
+ * The written tally: what each class of move was actually played, by each side.
  *
- * Each card states one fact and offers the move it is about, rather than describing a
- * category. An earlier version titled one card "low accuracy" and then described the
- * move as the more accurate one, which is how a player with 98% came to be told, in
- * those words, that accuracy was his problem.
+ * chess.com's table, down to the order and the badge in the middle of the row, and it
+ * replaces the three cards this used to be. The cards named one move — the worst, the
+ * sloppiest, the best — and a review is not three moves: a game is mostly good moves and
+ * mostly ordinary ones, and none of that was on the page. Worse, the best-move card said
+ * "بهترین بازی" over a single move when the engine's verdict was a count, so the one
+ * number a reader could have checked it against was the one thing not shown.
+ *
+ * Every number is a count of moves, which is what the engine actually returns per player,
+ * and each row keeps the class's own colour so it can be matched to the same move in the
+ * list below by eye.
+ *
+ * The counts are buttons and the labels are not: a count is a place you can go — the
+ * first move of that class by that side — and a label is a name.
  */
-interface TakeawayCard {
-  key: string
-  title: string
-  body: string
-  move: AnalysisMove
-  tone: string
-}
-
 export function AnalysisTakeaways({
   whiteMoves,
   blackMoves,
@@ -161,85 +201,71 @@ export function AnalysisTakeaways({
   black: AnalysisPlayer
   onSelectPly: (ply: number) => void
 }) {
-  const moves = [...whiteMoves, ...blackMoves].filter(
-    (move) => move.class !== 'book'
+  /** The first move of a class by one side, which is what a count of them links to. */
+  const firstOf = (moves: AnalysisMove[], moveClass: string) =>
+    moves.find((move) => move.class === moveClass) ?? null
+
+  const scored = TALLY_ORDER.reduce(
+    (total, moveClass) => total + white.counts[moveClass] + black.counts[moveClass],
+    0,
   )
-  const nameOf = (move: AnalysisMove | undefined) =>
-    move ? (move.color === 'white' ? white.name : black.name) : null
-
-  const worst = moves
-    .filter((move) => move.class === 'blunder' || move.class === 'mistake')
-    .sort((a, b) => b.expectedPointsLost - a.expectedPointsLost)[0]
-  const worstInaccuracy = moves
-    .filter((move) => move.class === 'inaccuracy')
-    .sort((a, b) => b.expectedPointsLost - a.expectedPointsLost)[0]
-  const best = moves
-    .filter((move) => move.class === 'brilliant' || move.class === 'great' || move.class === 'best')
-    .sort((a, b) => a.expectedPointsLost - b.expectedPointsLost)[0]
-
-  const cards = [
-    worst
-      ? {
-          key: 'worst',
-          title: 'بزرگ‌ترین اشتباه',
-          body: `${nameOf(worst)} در ${describePly(worst)} بیشترین امتیاز را از دست داد.`,
-          move: worst,
-          tone: 'text-[#e9544f]',
-        }
-      : null,
-    worstInaccuracy
-      ? {
-          key: 'sloppy',
-          title: 'نادقیق‌ترین حرکت',
-          body: `${nameOf(worstInaccuracy)} در ${describePly(worstInaccuracy)} حرکتی کم‌دقت‌تر از حد معمول بازی کرد.`,
-          move: worstInaccuracy,
-          tone: 'text-[#f0b32e]',
-        }
-      : null,
-    best
-      ? {
-          key: 'best',
-          title: 'بهترین بازی',
-          body: `${nameOf(best)} در ${describePly(best)} بهترین انتخاب ممکن را زد.`,
-          move: best,
-          tone: 'text-[#26c2a3]',
-        }
-      : null,
-  ].filter(Boolean) as Array<TakeawayCard>
-
-  if (cards.length === 0) {
-    return (
-      <section className="rounded-[6px] border border-[#3a3734] bg-[#262421] p-3.5" data-testid="analysis-takeaways">
-        <p className="text-sm leading-6 text-[#b9b5ae]">
-          در این بازی اشتباه بزرگی دیده نشد؛ حرکت‌ها روان و نزدیک به بهترین انتخاب بودند.
-        </p>
-      </section>
-    )
-  }
 
   return (
-    <section className="grid gap-2" data-testid="analysis-takeaways">
-      {cards.map((card) => (
-        <button
-          key={card.key}
-          type="button"
-          onClick={() => onSelectPly(card.move.ply)}
-          className="group flex items-start gap-2.5 rounded-[6px] border border-[#3a3734] bg-[#262421] p-3 text-right transition hover:border-[#4a4744] hover:bg-[#2c2a27]"
-        >
-          {/* The wire type says `class` is a plain string, so the cast is the same one
-              the move list makes at the same boundary. */}
-          <MoveClassIcon moveClass={card.move.class as never} size={22} />
-          <span className="min-w-0 flex-1">
-            <span className={`block text-sm font-bold ${card.tone}`}>{card.title}</span>
-            <span className="mt-0.5 block text-xs leading-5 text-[#b9b5ae]">
-              {card.body}
+    <section
+      className="overflow-hidden rounded-[6px] border border-[#3a3734] bg-[#262421]"
+      data-testid="analysis-takeaways"
+    >
+      {TALLY_ORDER.map((moveClass) => {
+        const color = classColor(moveClass)
+        const whiteFirst = firstOf(whiteMoves, moveClass);
+        const blackFirst = firstOf(blackMoves, moveClass);
+        return (
+          <div
+            key={moveClass}
+            className={`${SEAT_COLUMNS} ${SEAT_PADDING} border-b border-[#3a3734] py-1.5 last:border-0`}
+          >
+            <span className="truncate text-sm font-semibold text-[#f0f0f0]">
+              {CLASS_LABELS[moveClass]}
             </span>
-            <span className="mt-1 block font-mono text-xs text-[#7e766f]">
-              {card.move.san} · {card.move.cpLoss > 0 ? `${card.move.cpLoss.toFixed(0)} سانتی‌پاون` : 'بدون افت'}
-            </span>
-          </span>
-        </button>
-      ))}
+            <span />
+            {whiteFirst === null ? (
+              <span className="text-center font-mono text-sm font-bold tabular-nums" style={{ color }}>
+                {white.counts[moveClass]}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onSelectPly(whiteFirst.ply)}
+                title={`${white.name} — ${describePly(whiteFirst)}`}
+                className="rounded-[4px] text-center font-mono text-sm font-bold tabular-nums transition-colors hover:bg-[#403d39]"
+                style={{ color }}
+              >
+                {white.counts[moveClass]}
+              </button>
+            )}
+            <MoveClassIcon moveClass={moveClass} size={22} />
+            {blackFirst === null ? (
+              <span className="text-center font-mono text-sm font-bold tabular-nums" style={{ color }}>
+                {black.counts[moveClass]}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onSelectPly(blackFirst.ply)}
+                title={`${black.name} — ${describePly(blackFirst)}`}
+                className="rounded-[4px] text-center font-mono text-sm font-bold tabular-nums transition-colors hover:bg-[#403d39]"
+                style={{ color }}
+              >
+                {black.counts[moveClass]}
+              </button>
+            )}
+          </div>
+        )
+      })}
+
+      {scored === 0 ? (
+        <p className="px-5 py-2 text-xs text-[#8f8a84]">هیچ حرکتی برای امتیازدهی نبود.</p>
+      ) : null}
     </section>
   )
 }

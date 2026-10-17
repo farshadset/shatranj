@@ -43,6 +43,51 @@ export function formatEvalAbbreviated(cp: number): string {
   return `${pawns > 0 ? '' : pawns < 0 ? '-' : ''}${Math.abs(pawns).toFixed(1)}`
 }
 
+/**
+ * The same bar, laid down: a horizontal strip for each row of the move list.
+ *
+ * The reference draws a small bar beside every move instead of printing its evaluation
+ * as a number, and a row of six-digit figures is not what a reader scans anyway — the
+ * question the column answers is "who is better now, and by how much", which is a shape
+ * and not a value. It is the same `whiteShareFromCp` the bar beside the board uses and
+ * the same split-from-the-centre idea, turned on its side: even is a strip in two equal
+ * halves, and White's share grows towards the right of it while Black's grows left.
+ *
+ * The exact evaluation is not lost, only not printed: it is the strip's tooltip and it
+ * is read out by a screen reader, which is what a column of numbers was for.
+ */
+export function EvaluationStrip({
+  cp,
+  className = '',
+}: {
+  /** Centipawns from White's side, or null when the engine has no opinion. */
+  cp: number | null
+  className?: string
+}) {
+  const share = cp === null ? 0.5 : whiteShareFromCp(cp)
+
+  return (
+    <div
+      className={`relative h-[6px] w-[38px] shrink-0 overflow-hidden rounded-[2px] bg-[#4a4744] ${className}`}
+      title={cp === null ? 'ارزیابی نامشخص' : `ارزیابی موتور پس از این حرکت: ${formatEval(cp)}`}
+      dir="ltr"
+    >
+      <div
+        className="absolute inset-y-0 right-0 bg-[#f0f0f0]"
+        style={{ width: `${share * 100}%` }}
+      />
+      {/* Black's share is the track showing through, so only White's is drawn and the
+          two always tile the strip exactly. Anchored to the right rather than the left
+          because this page is right to left: the white end of the strip is then the same
+          edge as the white end of the board, and a reader does not have to remember which
+          way round the page goes to know whose advantage they are looking at. */}
+      <span className="sr-only">
+        {cp === null ? 'ارزیابی نامشخص' : `ارزیابی موتور پس از این حرکت: ${formatEval(cp)}`}
+      </span>
+    </div>
+  )
+}
+
 export function EvaluationBar({
   cp,
   className = '',

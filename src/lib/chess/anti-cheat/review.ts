@@ -96,7 +96,7 @@ export interface ClassifiedMove {
 export interface PlayerReview {
   color: 'white' | 'black'
   name: string
-  /** Estimated strength for this game alone, from the lower mode of their moves. */
+  /** Strength this game alone is consistent with. See `estimateElo`. */
   estimatedElo: number | null
   /** Mean points of winning chance given up per move, 0 to 100 as a score. */
   accuracy: number | null
@@ -339,6 +339,7 @@ export function buildReview(
     const classified: ClassifiedMove[] = []
     const moveAccuracies: number[] = []
     const winPercents: number[] = []
+    const pointsLostPerMove: number[] = []
 
     // The sign that puts an engine evaluation into White's frame of reference.
     //
@@ -383,6 +384,10 @@ export function buildReview(
           lichessMoveAccuracy(lichessWinPercent(ply.evalBeforeCp), lichessWinPercent(ply.evalAfterCp))
         )
         winPercents.push(lichessWinPercent(ply.evalAfterCp))
+        // Kept per move rather than averaged into the estimate below, because the
+        // estimate is null unless there are enough of them to average, and that can
+        // only be decided while the moves are still separate.
+        pointsLostPerMove.push(pointsLost)
       }
 
       let moveClass: MoveClass = isBook
@@ -431,10 +436,18 @@ export function buildReview(
     }
 
     const accuracy = accuracyFrom(moveAccuracies, winPercents, moves.length)
+    const estimatedElo =
+      pointsLostPerMove.length >= MIN_MOVES_FOR_AN_ESTIMATE
+        ? estimateElo(
+            pointsLostPerMove.reduce((total, lost) => total + lost, 0) /
+              pointsLostPerMove.length,
+            engineElo,
+          )
+        : null
     return {
       color,
       name: names[color] ?? (color === 'white' ? 'سفید' : 'مشکی'),
-      estimatedElo: side.p25Elo,
+      estimatedElo,
       accuracy,
       counts,
       moves: classified,
@@ -654,6 +667,59 @@ function emptyCounts(): Record<MoveClass, number> {
     blunder: 0,
     miss: 0,
   }
+}
+
+/** Moves a player has to have played before their play can be placed on a scale. */
+const MIN_MOVES_FOR_AN_ESTIMATE = 8
+
+/**
+ * Rating points one full point of winning chance given up on every move costs.
+ *
+ * Chosen so the scale lines up with the review's own thresholds rather than with a
+ * table of measurements this project has not made: giving up 0.05 of the win chance on
+ * every move is what this review calls an inaccuracy, 0.10 a mistake and 0.20 a blunder.
+ * A player who averages one mistake per move therefore lands four hundred points below
+ * the engine, a player whose every move is a clean one lands two hundred below, and a
+ * player throwing the game away runs to the floor. That is the whole calibration, and
+ * it is a judgement rather than a derivation: the alternative was leaving the number
+ * anchored to the engine, which is not an estimate of anything.
+ */
+const ELO_PER_POINT_OF_WIN_CHANCE = 4000
+
+/** Below this an estimate is noise, so the row says nothing instead of guessing. */
+const LOWEST_ESTIMATED_ELO = 600
+
+/**
+ * The strength one player's moves in one game are consistent with.
+ *
+ * Measured against the engine that judged them, so the engine's own rating is the
+ * ceiling: a single game cannot place anybody above the engine that read every move of
+ * it, and a number that claimed to would be reporting the engine's strength rather than
+ * the player's.
+ *
+ * What it is built from is the mean winning chance given up per move, and the choice is
+ * forced by what the alternatives do with real games. The previous version took the 25th
+ * percentile of a per-move Elo derived from centipawn loss, and centipawn loss from a
+ * depth-12 engine is not a quantity that survives being turned into a rating: measured
+ * over a stored game, it was zero for more than half of each player's moves and reached
+ * 9382 centipawns on the worst one, so its low quartile sat at the engine's own rating
+ * and both players were reported within fifty points of it however differently they had
+ * played. The classification thresholds above (0.05, 0.10, 0.20) were drawn so that the
+ * losing of winning chance means something on its own, and this reuses them.
+ *
+ * The mean is deliberate rather than a trimmed one: the tail of a game's points lost is
+ * the two blunders that decided it, and a rating built from the moves in between is the
+ * one that describes how the player plays rather than how the game ended. Accuracy is
+ * the number on the page that does weigh the tail — it uses Lichess's harmonic mean for
+ * exactly that reason — and two players whose means match here are two players whose
+ * accuracy the page will still separate.
+ *
+ * Null rather than a guess when there are too few judged moves to average, because a
+ * rating read off three moves is a fact about three moves.
+ */
+export function estimateElo(meanPointsLost: number, engineElo: number): number | null {
+  const deduction = meanPointsLost * ELO_PER_POINT_OF_WIN_CHANCE
+  return Math.max(LOWEST_ESTIMATED_ELO, Math.round(engineElo - deduction))
 }
 
 /**

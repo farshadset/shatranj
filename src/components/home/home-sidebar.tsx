@@ -197,7 +197,11 @@ export function HomeSidebar({
 }: HomeSidebarProps) {
   const isAdmin = useIsAdmin()
   const destinations = SIDEBAR_DESTINATIONS.filter(
-    (destination) => !destination.adminOnly || isAdmin,
+    // No destination is admin-only any more. News used to be, which hid it from readers
+    // as well as protecting it — and the thing that needed protecting is the desk, not
+    // the stories. Publishing is a tick on the archive now, so the row is public and the
+    // list a reader reaches shows only what somebody published.
+    () => true,
   )
 
   return (

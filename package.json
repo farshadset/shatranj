@@ -28,7 +28,8 @@
     "anti-cheat:eval:tournament": "tsx src/lib/chess/anti-cheat/evalChessFraud.ts /tmp/chessfraud/moves.json",
     "anti-cheat:eval:assist": "tsx src/lib/chess/anti-cheat/evalSynthAssist.ts /tmp/chessfraud/synth.jsonl",
     "anti-cheat:calibrate": "tsx src/lib/chess/anti-cheat/calibrate.ts",
-    "anti-cheat:probe": "for f in thresholds deviation bimodality calibration warning-ladder review evasion marker; do npx tsx src/lib/chess/anti-cheat/$f.probe.ts || exit 1; done",
+    "anti-cheat:probe": "for f in thresholds deviation bimodality calibration warning-ladder review after-position evasion marker; do npx tsx src/lib/chess/anti-cheat/$f.probe.ts || exit 1; done",
+    "analysis:probe": "npx tsx src/lib/chess/analysis/review-store.probe.ts",
     "anti-cheat:status": "tsx src/lib/chess/anti-cheat/status.ts",
     "anti-cheat:eval:lichess": "tsx src/lib/chess/anti-cheat/evalLichessPgn.ts /tmp/lichess/sample.pgn",
     "anti-cheat:eval:engine": "tsx src/lib/chess/anti-cheat/evalLichessEngine.ts /tmp/lichess/picked14.json",
@@ -36,7 +37,8 @@
     "sync:probe:lichess": "npx tsx scripts/probe/lichess-sync.probe.ts",
     "anti-cheat:floor": "tsx src/lib/chess/anti-cheat/chooseHistoryFloor.ts /tmp/lichess/merged.jsonl",
     "engine:copy": "node scripts/copy-engine.mjs",
-    "news:backfill": "npx tsx scripts/backfill-news.mts"
+    "news:backfill": "npx tsx scripts/backfill-news.mts",
+    "news:migrate": "npx tsx scripts/migrate-news-to-supabase.mts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.2",

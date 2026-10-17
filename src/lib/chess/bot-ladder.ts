@@ -371,3 +371,22 @@ export const BOT_OPPONENT_MARKER = 'ربات شطرنج'
 export function getBotDisplayName(tier: BotTier): string {
   return `${BOT_OPPONENT_MARKER} — ${tier.label}`
 }
+
+/**
+ * The name to write under a bot seat, on a page that already shows a picture of it.
+ *
+ * The stored name leads with the marker because a page with no picture has nothing else
+ * to identify the seat by, and the marker is what it matches on. Next to the bot's own
+ * portrait the marker is the part nobody needs: the rung the player chose is the part
+ * they recognise, and «ربات شطرنج — زکریا» on a row that already draws a robot is three
+ * names for one opponent.
+ *
+ * Only the marker is removed. A seat that does not start with it is a person and is
+ * returned untouched, and a name that is nothing but the marker is returned whole rather
+ * than blanked, so nothing is ever shown with no name at all.
+ */
+export function botSeatLabel(name: string): string {
+  if (!name.startsWith(BOT_OPPONENT_MARKER)) return name
+  const rest = name.slice(BOT_OPPONENT_MARKER.length).replace(/^[\s—–-]+/, '').trim()
+  return rest === '' ? name : rest
+}

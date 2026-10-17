@@ -5,22 +5,24 @@ import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
 import { useEffect, useRef } from 'react'
 
 import { MoveClassIcon, classLabel } from './move-class-icon'
-import { formatEval } from './evaluation-bar'
+import { EvaluationStrip } from './evaluation-bar'
 import type { AnalysisMove } from '@/lib/chess/analysis/types'
 
 
 /**
  * The move list of a review.
  *
- * The same list the room shows, with three things added because this is a review
- * rather than a record: each move carries the badge for how well it was played, each
- * carries the evaluation the move left behind, and each can be clicked to send the
- * board there.
+ * The same list the room shows, with two things added because this is a review
+ * rather than a record: each move carries the badge for how well it was played, and
+ * each can be clicked to send the board there.
  *
- * The evaluation column is the reason the rows are not paired. A score sheet puts two
- * moves on one line, which is compact and unreadable the moment each of them has its
- * own badge and its own number: chess.com's review list is one move per row for
- * exactly that reason, and it is what this follows.
+ * The evaluation used to be a third addition, printed as a figure in pawns. It is a
+ * small bar now, which is what the reference draws and what the column is actually for:
+ * the reader scanning the list wants to see where the game turned, and a column of
+ * six-character numbers hides that where a shape shows it at a glance.
+ *
+ * Moves are paired by number, as a score sheet reads: one number, White's move and then
+ * Black's, with the pair split down the middle by a rule.
  */
 export function AnalysisMoveList({
   moves,
@@ -94,12 +96,19 @@ export function AnalysisMoveList({
       </div>
 
       <div className="max-h-[46vh] overflow-y-auto">
-        {pairs.map((pair) => (
+        {pairs.map((pair, index) => (
           <div
             key={pair.number}
-            className="flex items-center gap-1 border-b border-[#2c2a27] px-2 py-0.5 last:border-b-0"
+            className={[
+              'flex items-center gap-1 border-b border-[#2c2a27] px-2 py-0.5 last:border-b-0',
+              // Striped, a shade apart, so a row can be followed across the panel by its
+              // own background rather than by a rule under it: two moves of the same
+              // colour beside each other are otherwise one grey field. Indexed by pair
+              // because the pair is the row.
+              index % 2 === 0 ? 'bg-[#272522]' : 'bg-[#2B2926]',
+            ].join(' ')}
           >
-            <span className="w-[20px] shrink-0 text-right text-xs tabular-nums text-[#7e766f]">
+            <span className="w-[20px] shrink-0 text-right text-xs tabular-nums text-[#969493]">
               {pair.number}.
             </span>
 
@@ -150,18 +159,7 @@ export function AnalysisMoveList({
                   />
                   <span className="shrink-0 text-sm font-semibold">{move.san}</span>
                   <MoveClassIcon moveClass={move.class as never} size={14} />
-                  <span
-                    className="ms-auto shrink-0 font-mono text-xs tabular-nums text-[#7e766f]"
-                    title="زمان فکر کردن"
-                  >
-                    {formatThinkTime(move.thinkMs)}
-                  </span>
-                  <span
-                    className="w-[38px] shrink-0 text-right font-mono text-xs tabular-nums"
-                    title="ارزیابی موتور پس از این حرکت"
-                  >
-                    {formatEval(move.evalAfterCp)}
-                  </span>
+                  <EvaluationStrip cp={move.evalAfterCp} className="ms-auto" />
                   <span className="sr-only">{classLabel(move.class)}</span>
                 </div>
               )
@@ -171,18 +169,4 @@ export function AnalysisMoveList({
       </div>
     </div>
   )
-}
-
-/**
- * How long a move took, the way chess.com writes it in the review list.
- *
- * Seconds with one decimal below a minute and minutes above, because the question a
- * reader is answering changes: under a minute it is "did they think at all", above
- * it the tenths are noise and the minutes are the number that matters.
- */
-function formatThinkTime(ms: number): string {
-  const seconds = Math.max(0, ms) / 1000
-  if (seconds < 60) return `${seconds.toFixed(1)}s`
-  const minutes = Math.floor(seconds / 60)
-  return `${minutes}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
 }

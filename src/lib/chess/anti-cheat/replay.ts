@@ -537,47 +537,50 @@ export async function analyseGame(
 
   // Opening plies are dropped before the engine is asked anything, so its time is
   // not spent on theory both players would have played identically.
-  const scoredFens = measured.positions.slice(skipOpeningPlies).map((position) => position.fenBefore)
-  const engineResults = await askEngine(scoredFens, engineDepth, recordFailure)
-
-  // The position after each move is asked about too, so the review can judge a move
-  // by what it actually gave up rather than by how far it sat from the best
-  // alternative.
-  //
-  // Index i holds the position before ply skipOpeningPlies + i, so index i + 1 is
-  // the position after it.
-  //
-  // The final ply's "after" position is the one the game ended in, which the replay
-  // carries separately because it has no ply of its own. Without it the last move of
-  // every game would go unjudged, and the move list would be missing the move that
-  // actually decided the game.
-  //
-  // A placeholder is kept for any index the replay could not reach rather than
-  // dropped from the request: dropping one would shift every later result down by a
-  // ply, so each move would be judged against the position before the next move.
-  // That is silent and wrong: it makes every move look harmless.
-  const afterFens: Array<string | null> = measured.positions
+  const beforeFens = measured.positions
     .slice(skipOpeningPlies)
-    .map((_, index) =>
-      measured.positions[index + skipOpeningPlies + 1]?.fenBefore ??
-      (index + skipOpeningPlies === measured.positions.length - 1 ? measured.finalFen : null)
-    )
-  const afterResults = await askEngine(
-    afterFens.filter((fen): fen is string => fen !== null),
+    .map((position) => position.fenBefore)
+  // The position the game ended in belongs at the end of this same request rather
+  // than in a request of its own: it is a position like any other, and appending it
+  // keeps the whole game to one pass over one warm engine.
+  //
+  // It does not appear in `beforeFens` because it is the position *after* the last
+  // move, and the replay only carries the position *before* each move. Without it the
+  // last move of every game would go unjudged, and the move list would be missing the
+  // move that actually decided the game.
+  const engineResults = await askEngine(
+    [...beforeFens, measured.finalFen],
     engineDepth,
     recordFailure
   )
-  // Re-expanded to match the request's original length so index i still lines up
-  // with ply i.
+  // The trailing final-position result is not a "before" evaluation and no ply reads
+  // it as one, so it is cut back off before the results are paired with plies.
+  const beforeResults = engineResults.slice(0, beforeFens.length)
+
+  // The position after each move is read out of the same results, never asked for a
+  // second time. It is still needed, so that the review can judge a move by what it
+  // actually gave up rather than by how far it sat from the best alternative.
+  //
+  // Index i holds the position before ply skipOpeningPlies + i, so index i + 1 is the
+  // position after it. That is the whole reason there is only one pass over the engine:
+  // the position after move i is the position before move i + 1, so a second request
+  // would put the same set of positions to the engine a second time, immediately after
+  // it had already searched every one of them. Measured over a seventy-nine ply game at
+  // depth 12 that was seventy-nine wasted searches out of a hundred and fifty-eight, and
+  // none of them returned anything the first pass had not already returned. The scores
+  // are the same numbers either way, so this costs nothing and saves half the wall
+  // clock.
+  //
+  // A position the engine did not return leaves a null rather than shifting every later
+  // result down a ply, which would judge each move against the position before the next
+  // one. That is silent and wrong: it makes every move look harmless.
+  //
   // Only the score is read out of these, so they are typed as carrying just that rather
   // than as full engine results: the terminal value below has no variations at all,
   // because a position with no legal move has none.
-  let afterCursor = 0
-  const afterByIndex: Array<{ cp: number } | null> = afterFens.map((fen) => {
-    if (fen === null) return null
-    const value = afterResults[afterCursor] ?? null
-    afterCursor += 1
-    return value
+  const afterByIndex: Array<{ cp: number } | null> = beforeResults.map((_, index) => {
+    const next = engineResults[index + 1]
+    return next ? { cp: next.cp } : null
   })
 
   // A position with no legal moves cannot be evaluated, because there is no move to
@@ -600,7 +603,7 @@ export async function analyseGame(
   // Indexed from skipOpeningPlies because the engine was asked about exactly
   // those positions: pairing result i with ply i would attach the evaluation of
   // an opening position to a midgame move.
-  const scoredPlies = attachEngine(measured, engineResults, skipOpeningPlies, afterByIndex)
+  const scoredPlies = attachEngine(measured, beforeResults, skipOpeningPlies, afterByIndex)
   for (const ply of scoredPlies) {
     if (ply.cpLoss !== null) {
       ply.plyElo = centipawnLossToElo(ply.cpLoss, engineElo)
