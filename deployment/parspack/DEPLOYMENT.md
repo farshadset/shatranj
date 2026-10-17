@@ -53,11 +53,39 @@ CHESS_ROOM_STORE_TTL_MS=21600000
 ## 3) Build web + Go API
 
 ```bash
+npm run model:quantize   # ← REQUIRED, see the note below
+npm run assets:fetch     # ← REQUIRED, see the note below
 npm run build
 npm run go:build
 ```
 
 This creates the Go binary in project root as `./chess-api`.
+
+> ### مایا: دو دستور فراموش‌شدنی
+>
+> `npm run build` **هر دو** را نمی‌سازد و هیچ خطایی هم نمی‌دهد اگر جا بمانند.
+>
+> **`npm run assets:fetch`** وزن‌های Maia و فایل‌های wasm رانتایم را می‌آورد. بدون
+> آن‌ها سایت بالا می‌آید ولی ربات هیچ‌وقت حرکت نمی‌کند.
+>
+> **`npm run model:quantize`** فایل `public/models/maia3-int8.onnx` را می‌سازد — ۲۵
+> مگابایت کوانتیزه‌شده‌ی همین مدل، که دستگاه‌های بدون WebGPU به‌جای ۴۵ مگابایت
+> float16 دانلود می‌کنند. این فایل از جایی دانلود نمی‌شود؛ کوانتیزه‌ی خودمان است و
+> باید **همین‌جا** ساخته شود. نیاز دارد به:
+>
+> ```bash
+> pip install onnx onnxruntime==1.23.2 chess
+> ```
+>
+> پین `onnxruntime` مهم است: نسخه‌های جدیدتر گرافی می‌نویسند که رانتایمِ خودِ سایت
+> نمی‌تواند باز کند.
+>
+> اگر سرور پایتون ندارد، به‌جایش `MAIA_INT8_MODEL_URL` را به یک کپی ساخته‌شده در
+> جای دیگر بدهید.
+>
+> رد کردنش خرابی نیست: engine خودش به وزن‌های float16 برمی‌گردد و بازی کار می‌کند،
+> فقط ۲۰ مگابایت سنگین‌تر. ولی `assets:fetch` برای همین مورد با `MISSING` و exit
+> code غیرصفر هشدار می‌دهد تا بی‌سروصدا رد نشود.
 
 ## 4) Start with PM2
 
@@ -103,9 +131,22 @@ sudo certbot --nginx -d your-domain.ir
 ```bash
 git pull
 npm install
+npm run model:quantize   # only when public/models/maia3.onnx changed
+npm run assets:fetch
 npm run build
 npm run go:build
 npx pm2 reload realtime-chess-web realtime-chess-api --update-env
+```
+
+`assets:fetch` leaves files that are already there alone, so it is cheap to run every
+time. `model:quantize` is only needed when the float16 weights change: its output is
+derived from them, and re-running it overwrites a file that is already correct.
+
+The one thing worth checking after a deploy, because nothing else will tell you:
+
+```bash
+# 200 and about 25MB means the int8 weights shipped; 404 means they did not
+curl -sI https://your-domain.ir/models/maia3-int8.onnx | head -1
 ```
 
 ## 8) Useful checks

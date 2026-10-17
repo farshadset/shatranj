@@ -3,16 +3,21 @@ import { Chess, type Move } from 'chess.js'
 import {
   RoomFullError,
   StaleGameVersionError,
+  LobbyRequestExpiredError,
   abandonWaitingRoom,
   abortExpiredFirstMoves,
   abortFirstMoveByPlayer,
   applyGameMove,
   applyRatedResult,
+  clientHoldsSeat,
+  closePreviousBotGames,
   createGame,
+  findClientLobbyRoomIds,
   findClientWaitingRoomIds,
   finishGame,
   gameRowToSnapshotParts,
   joinGame,
+  listLobbyGames,
   readFirstMoveState,
   readGame,
   readRating,
@@ -23,6 +28,7 @@ import {
   type FirstMoveState,
   type GameRow,
 } from './supabase-game-store'
+import { notifyRoomChanged } from '@/lib/chess/realtime-notify'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import type {
   ChatMessage,
@@ -33,9 +39,10 @@ import type {
   RoomPlayer,
   RoomSession,
   RoomSnapshot,
+  LobbyGame,
 } from './types'
 import { ChessApiError } from './api-error'
-import { getMaiaLevel, MAIA_OPPONENT_NAME } from './maia/levels'
+import { getBotDisplayName, getBotTier } from './bot-ladder'
 import { resolveOutcome, type MoveOutcome } from './outcome'
 
 /**
@@ -51,6 +58,100 @@ import { resolveOutcome, type MoveOutcome } from './outcome'
  *   - `version = p_expected_version` rejects a write built on a stale read.
  *   - `pg_advisory_xact_lock` serializes two writers on the same room.
  */
+/**
+ * How long a matchmaking ticket stays redeemable.
+ *
+ * This is the whole window a player gets to be found, and it is the number the
+ * room page counts down. It lives here rather than in the browser because the
+ * browser's copy is only ever a display: the queue is the database, so the
+ * authority over when a player stops being matchable has to be the same code that
+ * puts them in the queue.
+ *
+ * Fifteen seconds is short, and deliberately so. It was chosen as "long enough
+ * that two people pressing play online at the same moment find each other", and
+ * the panel that appears at the end of it offers three ways forward — retry,
+ * share a link, play the bot. A window that ran on much past that point would
+ * leave someone watching a countdown for a queue the site had already given up
+ * on for them.
+ */
+export const MATCHMAKING_TICKET_SECONDS = 15
+
+/**
+ * The instant a matchmaking ticket minted now lapses, as an ISO timestamp.
+ *
+ * Sent to Postgres rather than added to a number there, so the deadline is
+ * stamped against the same clock that decides whether it has passed. Comparing
+ * against a time computed on the serverless instance would put the queue's idea
+ * of now at the mercy of wherever that request happened to be scheduled.
+ */
+function matchmakingTicketDeadline(): string {
+  return new Date(Date.now() + MATCHMAKING_TICKET_SECONDS * 1000).toISOString()
+}
+
+/**
+ * How long a game published to the lobby stays on offer.
+ *
+ * Long enough for somebody who is mid-game to finish it and then come and look, short
+ * enough that a request nobody ever answers is not still listed tomorrow. The quick-match
+ * ticket is fifteen seconds because that queue is answering itself — somebody is always
+ * arriving — and this list is not, so the number is much longer and is still a number:
+ * a lobby row with no deadline is a row that is still there next week.
+ */
+export const LOBBY_REQUEST_TTL_SECONDS = 180
+
+/**
+ * How long a correspondence game stays on offer, given how long the game itself is.
+ *
+ * Proportional rather than a single number, and the reasoning is the shape of the
+ * pool. A flat fortnight sounds generous and is in practice the slowest way to fill a
+ * lobby: a one-day game advertised for a fortnight is an advertisement that outlives
+ * the game it is advertising by a factor of fourteen, and every one of those days it
+ * is a row the lobby read has to walk past. The waiting-lobby corpus is the number of
+ * offers published per day multiplied by how long each one sits there, so what the
+ * corpus is made of is the *average* window — and the average correspondence pool is
+ * a day or three, not a fortnight.
+ *
+ * So: twice the length of the game, which is long enough that somebody who opens the
+ * tab tomorrow still sees it, and short enough that a game nobody answered in a
+ * reasonable while stops being an advertisement. Bounded at both ends — three days
+ * under, so a one-day game is not a game that has to be joined the same afternoon, and
+ * fourteen over, which is the longest game on offer.
+ */
+const CORRESPONDENCE_REQUEST_FLOOR_SECONDS = 3 * 24 * 60 * 60
+const CORRESPONDENCE_REQUEST_CEILING_SECONDS = 14 * 24 * 60 * 60
+
+/**
+ * The instant a published correspondence game lapses.
+ *
+ * The same column as the two shorter windows above, and for the same reason it is safe:
+ * the row's own deadline is what the sweep and `join_game` read, so a longer one simply
+ * takes longer to come due.
+ *
+ * `timeControlMs` is the game's own clock rather than the pool it came from, so a room
+ * reached by the API rather than by a tile is given the same window as one reached by
+ * the tile.
+ */
+function correspondenceRequestDeadline(timeControlMs: number): string {
+  const twiceTheGame = Math.round((timeControlMs / 1000) * 2)
+  const seconds = Math.min(
+    CORRESPONDENCE_REQUEST_CEILING_SECONDS,
+    Math.max(CORRESPONDENCE_REQUEST_FLOOR_SECONDS, twiceTheGame),
+  )
+  return new Date(Date.now() + seconds * 1000).toISOString()
+}
+
+/**
+ * The instant a lobby request minted now lapses, as an ISO timestamp.
+ *
+ * Written to the same column as the matchmaking ticket, which is safe because the two
+ * are told apart by `matchmaking_open`, and a published game never sets it. Stamped here
+ * for the same reason as the ticket: the deadline is compared against Postgres's clock,
+ * not against whichever instance happened to serve the request.
+ */
+function lobbyRequestDeadline(): string {
+  return new Date(Date.now() + LOBBY_REQUEST_TTL_SECONDS * 1000).toISOString()
+}
+
 export class SupabaseRoomService {
   async createRoom(input: {
     name: string
@@ -62,12 +163,37 @@ export class SupabaseRoomService {
      * to be matched should be offered to the matchmaking queue.
      */
     matchmakingOpen?: boolean
+/**
+   * Marks the second seat as the Maia bot instead of waiting for a stranger. Bot games
+   * are never rated: the bot's moves are produced in the player's own browser, so
+   * there is no opponent rating that a result could honestly be attributed to.
+   */
+  botLevelId?: string
+  /**
+   * Lists this waiting game publicly, so any visitor may take the second seat from
+   * the lobby tab.
+   *
+   * Not the same as `matchmakingOpen`: a lobby game is entered by a person who picks
+   * it out of a list, so it carries no ticket and no deadline of its own making, and
+   * it is deliberately kept out of the quick-match queue that would seat a stranger
+   * into it without anybody choosing.
+   *
+   * It does carry a window — `LOBBY_REQUEST_TTL_SECONDS`, or one scaled to the length
+   * of the game for one played over days — because a row nobody ever clicks is not
+   * waiting for an opponent, it is just left there. The two never overlap: the queue
+   * scan requires `matchmakingOpen`, which this never sets.
+   */
+  lobbyOpen?: boolean
     /**
-     * Seat the Maia bot as Black instead of waiting for a stranger. Bot games are
-     * never rated: the bot's moves are produced in the player's own browser, so
-     * there is no opponent rating that a result could honestly be attributed to.
+     * A game played over days rather than minutes.
+     *
+     * Puts the game in the correspondence lobby instead of the fast one, gives it the
+     * window a game measured in days is on offer for, and keeps the two lists from
+     * withdrawing each other when the same player asks twice. Honoured only alongside
+     * `lobbyOpen`: a correspondence game nobody is waiting for is a private room, and a
+     * private room has no deadline because it is waiting for whoever follows the link.
      */
-    botLevelId?: string
+    correspondence?: boolean
     /**
      * A waiting room this client created and is now giving up, so that switching to
      * the bot does not leave the abandoned search behind in the queue where the same
@@ -83,14 +209,43 @@ export class SupabaseRoomService {
 
     // Released first: if this fails, the caller is left where they were rather than
     // in two rooms at once, with only the original one still queued.
+    //
+    // Checked, for the same reason quickMatch checks it. "I am still searching" is
+    // a claim about a snapshot the caller may be holding from before an opponent
+    // arrived, and starting a bot game on a stale claim would pull the player out
+    // of a live game without either of them noticing.
     if (input.abandonRoomId && input.clientId) {
-      await abandonWaitingRoom(input.abandonRoomId, input.clientId)
+      const released = await abandonWaitingRoom(input.abandonRoomId, input.clientId)
+      if (!released) {
+        throw new ChessApiError(
+          409,
+          'ROOM_NO_LONGER_WAITING',
+          'That search has already ended. Refresh to see the game it became.',
+        )
+      }
+    }
+
+    // At most one advertisement per player, per lobby. Asking again replaces the
+    // previous one in the same list rather than stacking a second row on top of it,
+    // because a player listed twice is two chances for the same person to be handed
+    // to two strangers, and from the lobby there is no way to tell which of your own
+    // rows is the current one. The correspondence lobby is counted separately: it is a
+    // different list, and a fast game somebody is still waiting for is not the row
+    // being replaced here.
+    //
+    // Strict on purpose: if a row cannot be withdrawn, creating a new one anyway is the
+    // one outcome the player did not ask for, so the failure is surfaced instead.
+    const isCorrespondence = input.correspondence === true
+    if (input.lobbyOpen && input.clientId) {
+      for (const roomId of await findClientLobbyRoomIds(input.clientId, isCorrespondence)) {
+        await abandonWaitingRoom(roomId, input.clientId)
+      }
     }
 
     const roomId = randomRoomId()
     const playerId = randomUUID()
     const token = randomUUID()
-    const bot = input.botLevelId ? getMaiaLevel(input.botLevelId) : null
+    const bot = input.botLevelId ? getBotTier(input.botLevelId) : null
 
     const row = await createGame({
       roomId,
@@ -99,12 +254,26 @@ export class SupabaseRoomService {
       incrementMs: input.incrementMs,
       status: 'waiting',
       matchmakingOpen: input.matchmakingOpen ?? false,
+      // Only a queued room carries a ticket, and only a published one carries a
+      // window. A private room has no deadline because it was never looking for a
+      // stranger: it is waiting for whoever follows the link, and that can take any
+      // amount of time.
+      matchmakingExpiresAt:
+        input.matchmakingOpen === true
+          ? matchmakingTicketDeadline()
+          : input.lobbyOpen === true
+            ? isCorrespondence
+              ? correspondenceRequestDeadline(input.timeControlMs)
+              : lobbyRequestDeadline()
+            : null,
       opponentIsBot: bot !== null,
       // Resolved from the level here rather than passed through from the client,
       // so the number stored is the one this server considers that level to be.
       // The client's id is resolved too, but a client that sent a rating directly
       // would be storing its own claim about the bot rather than ours.
       botRating: bot?.rating ?? null,
+      lobbyOpen: input.lobbyOpen ?? false,
+      correspondence: isCorrespondence,
     })
 
     // The creator always takes white, so a room is never published as open while
@@ -124,14 +293,68 @@ export class SupabaseRoomService {
       await seatPlayer({
         roomId,
         playerId: botPlayerId,
-        playerName: `${MAIA_OPPONENT_NAME} ${bot.rating}`,
+        playerName: getBotDisplayName(bot),
       })
+      // Choosing an opponent is the answer to "which game am I playing", so the
+      // games this browser had open against other bots are now history. Done after
+      // the new room exists and with it named, so the room being sent to cannot be
+      // the one closed.
+      if (input.clientId) {
+        await closePreviousBotGames(input.clientId, roomId)
+      }
     }
 
     return {
       snapshot: await this.getRoomSnapshot(roomId),
       session: { token, playerId, color: 'white', name },
     }
+  }
+
+  /**
+   * The waiting games open to anybody, newest first.
+   *
+   * A read, not a reservation: a row here can be taken between this call and the join
+   * that follows it, and the join is where that race is settled. The cap is what keeps
+   * the public list from growing without bound as finished games pile up in the same
+   * table.
+   *
+   * `clientId` is what marks a row as the caller's own, so a player is not offered the
+   * game they opened. `correspondence` chooses which of the two lists is being drawn,
+   * because the two hold different games and a merged list would offer a three-day game
+   * to somebody reading `10080+0` as though it were a bullet game.
+   */
+  async listLobbyGames(clientId?: string, correspondence = false): Promise<LobbyGame[]> {
+    const games = await listLobbyGames(50, clientId ?? null, correspondence)
+    return games.map((game) => ({
+      roomId: game.roomId,
+      playerName: game.playerName,
+      timeControlMs: game.timeControlMs,
+      incrementMs: game.incrementMs,
+      createdAt: game.createdAt,
+      isOwn: game.isOwn,
+    }))
+  }
+
+  /**
+   * Withdraws one waiting game this player published to the lobby.
+   *
+   * Answers `released` rather than throwing, because the two ways it comes back false
+   * are not failures but outcomes the caller already has: somebody took the seat a
+   * moment earlier, or the row was never the caller's to begin with. Both leave the
+   * lobby in the state the cancel was meant to produce, and an error status would only
+   * invite a second press on a row that is already gone.
+   *
+   * Ownership is decided by `abandonWaitingRoom`, never by the caller: a browser that
+   * named any room it liked could delete somebody else's advertisement.
+   */
+  async cancelLobbyRoom(input: {
+    roomId: string
+    clientId?: string
+  }): Promise<{ released: boolean }> {
+    if (!input.clientId) {
+      return { released: false }
+    }
+    return { released: await abandonWaitingRoom(input.roomId, input.clientId) }
   }
 
   async joinRoom(input: {
@@ -144,13 +367,68 @@ export class SupabaseRoomService {
       throw new ChessApiError(400, 'INVALID_NAME', 'Player name must be at least 2 characters.')
     }
 
+    // A creator cannot sit down at their own table. The lobby row is not clickable and
+    // the seat is keyed on a player id minted per call rather than on the browser, so
+    // without this a second tab of the same player would take the black seat in the
+    // game they are already waiting in.
+    if (input.clientId && (await clientHoldsSeat(input.roomId, input.clientId))) {
+      throw new ChessApiError(
+        409,
+        'SELF_JOIN_FORBIDDEN',
+        'این بازی را خودتان ساخته‌اید و نمی‌توانید به بازی خودتان بپیوندید.',
+      )
+    }
+
+    // Sitting down somewhere withdraws whatever this player was advertising in the
+    // lobby. Left standing, their row keeps offering them for a game they are no longer
+    // waiting for, and the next person to click it is seated against somebody who is
+    // already in this one.
+    //
+    // Best effort, unlike the same sweep in createRoom: a row that will not go is a
+    // cosmetic problem the player can cancel by hand, and refusing the join over it
+    // would leave them in the lobby instead, which is the thing they just chose to
+    // leave.
+    if (input.clientId) {
+      for (const roomId of await findClientLobbyRoomIds(input.clientId)) {
+        try {
+          await abandonWaitingRoom(roomId, input.clientId)
+        } catch {
+          // Left standing, and still listed. Nothing else to do about it here.
+        }
+      }
+    }
+
     const playerId = randomUUID()
     const token = randomUUID()
-    const color = await seatPlayer({
-      roomId: input.roomId,
-      playerId,
-      playerName: name,
-    })
+// The ways a row that was on screen a moment ago can be refused are all sentences for
+    // the person who pressed it, so they are said here in their own words rather than
+    // surfacing as an internal code. The verdicts themselves are not decided here —
+    // the row lock and the deadline in SQL are, which is what makes them hold when two
+    // people press the same row at the same instant. This is only the translation.
+    let color: PlayerColor
+    try {
+      color = await seatPlayer({
+        roomId: input.roomId,
+        playerId,
+        playerName: name,
+      })
+    } catch (error: unknown) {
+      // Two sentences for the player who pressed a row that is no longer open.
+      // "Full" and "closed" rather than a reason each: from the list, a request that
+      // was taken, one that ran out of time and one the sweep already removed are the
+      // same event — this row is not the way into a game any more — and spelling out
+      // which one it was only tells the player something they cannot act on.
+      if (error instanceof LobbyRequestExpiredError) {
+        throw new ChessApiError(409, 'LOBBY_REQUEST_EXPIRED', 'اتاق بسته شده')
+      }
+      if (error instanceof RoomFullError) {
+        throw new ChessApiError(409, 'ROOM_FULL', 'اتاق پر شد')
+      }
+      if (error instanceof ChessApiError && error.code === 'ROOM_NOT_FOUND') {
+        throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'اتاق بسته شده')
+      }
+      throw error
+    }
 
     await insertSession({
       token,
@@ -191,8 +469,44 @@ export class SupabaseRoomService {
     // Releasing the room the caller is giving up comes first: otherwise a player
     // who retries still owns a waiting seat, and the guard below would keep them
     // from ever matching again.
+    //
+    // The release has to be checked rather than assumed. A client that offers a
+    // room is saying "I am still only searching", and that is a claim about a
+    // snapshot it may be holding from before an opponent arrived. Releasing is a
+    // no-op once the game is live — the delete is deliberately scoped to waiting
+    // rooms — so an unchecked release would quietly do nothing and the caller
+    // would go on to open a second room, leaving the player seated in a game they
+    // can no longer see while waiting for another one nobody asked for. Refusing
+    // makes the stale snapshot visible instead: the client reloads the room and
+    // finds the game already running.
     if (input.abandonRoomId && input.clientId) {
-      await abandonWaitingRoom(input.abandonRoomId, input.clientId)
+      const released = await abandonWaitingRoom(input.abandonRoomId, input.clientId)
+      if (!released) {
+        throw new ChessApiError(
+          409,
+          'ROOM_NO_LONGER_WAITING',
+          'That search has already ended. Refresh to see the game it became.',
+        )
+      }
+    }
+
+    // Picking a clock to be matched on withdraws whatever this player was advertising
+    // in the lobby. Left standing, their row keeps offering them for a game they are
+    // no longer waiting for, and the next person to click it is seated against
+    // somebody who is already in the queue — which the join would refuse, and which
+    // costs that person the click.
+    //
+    // Best effort, like the same sweep in joinRoom: a row that will not go is cosmetic,
+    // and failing the match over it would leave them in the lobby, which is the thing
+    // they just chose to leave.
+    if (input.clientId) {
+      for (const roomId of await findClientLobbyRoomIds(input.clientId)) {
+        try {
+          await abandonWaitingRoom(roomId, input.clientId)
+        } catch {
+          // Left standing, and still listed. Nothing else to do about it here.
+        }
+      }
     }
 
     // A client that already holds a waiting seat must never claim another room.
@@ -253,6 +567,17 @@ export class SupabaseRoomService {
       clientId: input.clientId,
     })
 
+    // The seat is written and this player's own session now exists, so the snapshot
+    // the other side fetches on this knock is fully settled.
+    //
+    // This is the one match-start path that has to ring the doorbell itself. The
+    // claimant is answered by its own response, but the player already sitting in
+    // the room is not in this request at all: without the knock they only learn the
+    // game started from the polling fallback, and a room left waiting long enough to
+    // show "no opponent found" has a client that is not on a tight poll. That is how
+    // a live game ended up sitting behind the retry / share / play-with-bot panel.
+    notifyRoomChanged(claimed.roomId)
+
     return {
       snapshot: await this.getRoomSnapshot(claimed.roomId),
       session: { token, playerId, color: claimed.color, name },
@@ -312,7 +637,9 @@ export class SupabaseRoomService {
     token?: string
   ): Promise<{ row: GameRow; firstMove: FirstMoveState | null }> {
     const [sessionOutcome, rowOutcome] = await Promise.allSettled([
-      token === undefined ? Promise.resolve(null) : requireSession(roomId, token),
+      token === undefined
+        ? Promise.resolve(null)
+        : requireSession(roomId, token),
       readGame(roomId),
     ])
     if (sessionOutcome.status === 'rejected') throw sessionOutcome.reason
@@ -399,13 +726,19 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
   private async settleExpiredTimeout(row: GameRow): Promise<GameRow> {
     if (row.status !== 'active' || !row.active_since) return row
 
+    // A bot game has no clock, so there is nothing here to run out. The row still
+    // carries a time control — the column is not nullable — so this guard is what
+    // keeps the stored number from being read as a deadline.
+    if (row.opponent_is_bot) return row
+
     const elapsed = Math.max(0, Date.now() - new Date(row.active_since).getTime())
     const turn = row.turn as PlayerColor
     const remaining = turn === 'white' ? row.white_time_ms - elapsed : row.black_time_ms - elapsed
     if (remaining > 0) return row
 
     try {
-      return await applyGameMove({
+      const winner = turn === 'white' ? 'black' : 'white'
+      const finished = await applyGameMove({
         roomId: row.room_id,
         from: '',
         to: '',
@@ -419,10 +752,33 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
         incrementMs: row.increment_ms,
         expectedVersion: row.version,
         status: 'timeout',
-        winner: turn === 'white' ? 'black' : 'white',
+        winner,
         drawReason: `${turn === 'white' ? 'White' : 'Black'} ran out of time`,
         lastMove: null,
       })
+
+      // The rating, which this path used to skip.
+      //
+      // Every other way a game ends records one: the move that checkmates, the
+      // resignation, the agreed draw. A flag falling was the exception, and it was the
+      // wrong exception — it left the game finished, the winner recorded on it, and
+      // both ratings untouched, so a player who won by their opponent's clock was
+      // credited with a game and no points.
+      //
+      // It was rare when the fastest thing that could happen was a three-minute
+      // collapse, because the loser would usually come back and try to move, and
+      // `makeMove` rates that. Here it is the ordinary case: a correspondence game is
+      // decided by its loser not returning at all, which means the flag falling in a
+      // poll is not an edge but the normal way the game ends.
+      //
+      // Safe to call from a read because `apply_rated_result` is a no-op once
+      // `rated_applied` is set, under a row lock — so however many tabs notice at once,
+      // the rating moves once. `recordRating` swallows its own failures, which is the
+      // other half of it: a rating write must never cost a player their game, and by
+      // this point the game is already over whether this line runs or not.
+      await this.recordRating(row.room_id, winner)
+
+      return finished
     } catch (error: unknown) {
       if (error instanceof StaleGameVersionError) {
         const fresh = await readGame(row.room_id)
@@ -471,6 +827,46 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
     return this.makeMove({ ...input, actingColor: botColor })
   }
 
+  /**
+   * The position an engine opponent has to answer, and the strength it plays at.
+   *
+   * Split from `makeBotMove` because an engine search costs real CPU and the
+   * checks that decide whether one is warranted are the same checks that guard
+   * the move. Doing them here first means an unauthorised caller, or a player
+   * asking on the bot's turn, is refused before anything is searched rather than
+   * after.
+   */
+  async botEngineTurn(input: { roomId: string; token: string }): Promise<{
+    fen: string
+    rating: number
+    color: PlayerColor
+  }> {
+    const session = await requireSession(input.roomId, input.token)
+    const row = await readGame(input.roomId)
+    if (!row) {
+      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+    }
+    if (!row.opponent_is_bot) {
+      throw new ChessApiError(403, 'NOT_A_BOT_GAME', 'This game has no bot opponent.')
+    }
+    if (row.status !== 'active') {
+      throw new ChessApiError(409, 'GAME_OVER', 'This game is not in progress.')
+    }
+    const botColor: PlayerColor =
+      row.white_player_id === session.player_id ? 'black' : 'white'
+    if ((row.turn as PlayerColor) !== botColor) {
+      throw new ChessApiError(409, 'NOT_BOT_TURN', "It is not the bot's turn.")
+    }
+    if (row.bot_rating === null || row.bot_rating === undefined) {
+      throw new ChessApiError(
+        409,
+        'NO_BOT_STRENGTH',
+        'This game has no recorded strength for its bot.'
+      )
+    }
+    return { fen: row.fen, rating: row.bot_rating, color: botColor }
+  }
+
   async makeMove(input: {
     roomId: string
     token: string
@@ -480,6 +876,16 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
     /** Set when a caller has already established which seat it is acting for. */
     actingColor?: PlayerColor
   }): Promise<RoomSnapshot> {
+    // The instant this move reached the server, taken before anything is awaited.
+    //
+    // Everything below costs Supabase round trips, and `elapsed` runs from this
+    // anchor to the moment the move arrived. Reading the clock after those round
+    // trips instead charged the player for the server's own latency: they would
+    // lose a few hundred milliseconds on every move for time they spent thinking
+    // rather than waiting. This is the earliest moment the server can honestly say
+    // the player had moved.
+    const receivedAt = Date.now()
+
     // Neither read depends on the other, and each costs a Supabase round trip, so
     // they are issued together. `allSettled` keeps the session error authoritative:
     // a rejected token must surface before the room is known to exist.
@@ -511,7 +917,7 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
     // A flag runs on until someone acts on it, so the timeout has to be recorded
     // here rather than just reported. Without this write the room would stay
     // `active` forever and the opponent would never be told they won.
-    const preClocks = this.clocksAfterMove(row, color, Date.now())
+    const preClocks = this.clocksAfterMove(row, color, receivedAt)
     if (preClocks.timedOut) {
       const winner: PlayerColor = color === 'white' ? 'black' : 'white'
       const finished = await finishGame({
@@ -564,7 +970,7 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
       throw new ChessApiError(400, 'INVALID_MOVE', 'Illegal move.')
     }
 
-    const now = Date.now()
+    const now = receivedAt
     const clocks = this.clocksAfterMove(row, color, now)
     const outcome = resolveOutcome(chess)
 
@@ -629,8 +1035,12 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
     // If nobody has made the first move yet (opening not complete), treating a
     // resignation as abandoning the opening keeps the result unrated and avoids
     // penalising a player for leaving before the game actually starts.
+    //
+    // A bot game is exempt: it has no opening window, so there is nothing to
+    // abandon, and resigning from it is an ordinary resignation. Bot games are
+    // unrated anyway, so the rating consequence this avoids does not exist.
     const moves = await readGameMoves(input.roomId)
-    if (moves.length < 2) {
+    if (!row.opponent_is_bot && moves.length < 2) {
       await abortFirstMoveByPlayer(input.roomId, session.player_id)
       const finished = await readGame(input.roomId)
       return this.hydrate(finished ?? row)
@@ -762,6 +1172,13 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
       incrementMs: nextIncrement,
       startFen: new Chess().fen(),
     })
+
+    // Two rooms need telling. The old one still has an opponent polling it who has
+    // to be pulled into the new game, and the new one has nobody in it yet, so a
+    // subscription started against it would otherwise hear nothing at all until the
+    // first move.
+    notifyRoomChanged(input.roomId)
+    notifyRoomChanged(nextRoomId)
 
     // The token is unchanged: SQL re-pointed the existing session row at the new
     // room, so the caller keeps its credential and only the colour swaps.
@@ -913,6 +1330,12 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
       return this.hydrate(row)
     }
 
+    // Nothing to charge and nothing to declare. A bot game is played without time,
+    // so its clock is served as it was stored rather than written back every poll.
+    if (row.opponent_is_bot) {
+      return this.hydrate(row)
+    }
+
     const now = Date.now()
     const elapsed = Math.max(0, now - new Date(row.active_since).getTime())
     const turn = row.turn as PlayerColor
@@ -953,6 +1376,14 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
     movedColor: PlayerColor,
     now: number
   ): { whiteTimeMs: number; blackTimeMs: number; timedOut: boolean } {
+    // A bot game is played without time, so nothing is charged and nothing is
+    // granted. The stored numbers are returned untouched so that every reader of
+    // them — this room, a later one, the history page — sees the same untouched
+    // value rather than a clock that drained to nothing.
+    if (row.opponent_is_bot) {
+      return { whiteTimeMs: row.white_time_ms, blackTimeMs: row.black_time_ms, timedOut: false }
+    }
+
     const anchor = row.active_since ? new Date(row.active_since).getTime() : null
     const elapsed = anchor === null ? 0 : Math.max(0, now - anchor)
 
@@ -982,16 +1413,44 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
    * Returns the finished snapshot when the game was aborted here, null when the
    * window is still open or was already dealt with.
    */
-private async settleExpiredFirstMove(row: GameRow): Promise<SettledFirstMove> {
+  private async settleExpiredFirstMove(row: GameRow): Promise<SettledFirstMove> {
     if (row.status !== 'active') return { row, firstMove: null }
+
+    // A bot game is never abandoned for not moving. The window exists so that two
+    // people who both walked away from a table do not sit in it forever, and a bot
+    // has no way of walking away from anything.
+    if (row.opponent_is_bot) {
+      rememberOpeningWindowOver(row.room_id)
+      return { row, firstMove: null }
+    }
+
+    // Once the window is known to be over, reading it again cannot change the
+    // answer: `cleared_at` and `aborted_at` are only ever set, and a rematch moves
+    // both players into a brand new room id. A row with a recorded move therefore
+    // needs no read at all, because the database clears the window in the same
+    // transaction that records the move.
+    if (row.last_move !== null && row.last_move !== undefined) {
+      rememberOpeningWindowOver(row.room_id)
+      return { row, firstMove: null }
+    }
+    if (openingWindowsOver.has(row.room_id)) return { row, firstMove: null }
 
     try {
       const opening = await readFirstMoveState(row.room_id)
       // Still counting, or never counted: leave the row untouched.
-      if (opening.msLeft === null && !opening.aborted) return { row, firstMove: opening }
+      if (opening.msLeft === null && !opening.aborted) {
+        // The window was cleared or never started. Neither can reopen, so the read
+        // is skipped from here on — see the note above.
+        rememberOpeningWindowOver(row.room_id)
+        return { row, firstMove: opening }
+      }
       if (opening.msLeft !== null && opening.msLeft > 0) return { row, firstMove: opening }
 
       await abortExpiredFirstMoves()
+      // The sweep aborts whichever rooms had expired, including this one. Ringing
+      // only for this room is deliberate: the others are already being served by
+      // whoever happened to poll them.
+      notifyRoomChanged(row.room_id)
       // The room just changed underneath us, so the timer read above no longer
       // describes it. Reported as absent, which makes the caller read it again.
       return { row: (await readGame(row.room_id)) ?? row, firstMove: null }
@@ -1016,10 +1475,7 @@ private async settleExpiredFirstMove(row: GameRow): Promise<SettledFirstMove> {
     const [moves, chat, firstMove] = await Promise.all([
       readGameMoves(row.room_id),
       readGameChat(row.room_id),
-      row.status === 'active'
-        ? preloadedFirstMove ??
-          readFirstMoveState(row.room_id).catch(() => NO_FIRST_MOVE_TIMER)
-        : NO_FIRST_MOVE_TIMER,
+      row.status === 'active' ? this.readOpeningTimer(row, preloadedFirstMove) : NO_FIRST_MOVE_TIMER,
     ])
     const parts = gameRowToSnapshotParts(row)
 
@@ -1029,9 +1485,47 @@ private async settleExpiredFirstMove(row: GameRow): Promise<SettledFirstMove> {
       moves: moves.map(toMoveEntry),
       chatMessages: chat.map(toChatMessage),
       firstMove,
+      // Sent as a duration rather than as an absolute instant on purpose.
+      //
+      // The client needs to know how much of its matchmaking window is left, and
+      // the two clocks involved are not the same: the deadline lives in Postgres
+      // and the countdown runs in a browser whose clock may be seconds off. Handing
+      // over an absolute timestamp asks the client to compare two clocks, and the
+      // error lands in whichever direction the player's clock is wrong — a client
+      // running fast would show "no opponent found" while the queue was still
+      // accepting them, which is the exact bug the ticket was added to remove.
+      //
+      // A duration measured here and spent there cannot drift that way. The client
+      // starts counting from the moment the response lands, and the network only
+      // ever adds to the time before the ticket actually lapses, so the browser
+      // always reaches zero after the queue does.
+      matchmakingExpiresInMs: remainingTicketMs(row),
       createdAt: new Date(row.created_at).getTime(),
       updatedAt: new Date(row.updated_at).getTime(),
     }
+  }
+
+  /**
+   * The opening countdown to report alongside a snapshot.
+   *
+   * A room with a recorded move is past its window by definition — the database
+   * clears the timer in the same transaction that records a move — and a room
+   * already known to be past one needs no read either. Either answer is "no
+   * countdown", so in both cases the request is skipped and a round trip comes off
+   * every poll for the rest of the game.
+   */
+  private readOpeningTimer(
+    row: GameRow,
+    preloaded?: FirstMoveState | null
+  ): Promise<FirstMoveState> | FirstMoveState {
+    if (preloaded !== undefined && preloaded !== null) return preloaded
+    if (row.opponent_is_bot) return NO_FIRST_MOVE_TIMER
+    if (row.last_move !== null && row.last_move !== undefined) {
+      rememberOpeningWindowOver(row.room_id)
+      return NO_FIRST_MOVE_TIMER
+    }
+    if (openingWindowsOver.has(row.room_id)) return NO_FIRST_MOVE_TIMER
+    return readFirstMoveState(row.room_id).catch(() => NO_FIRST_MOVE_TIMER)
   }
 }
 
@@ -1096,6 +1590,36 @@ async function requireSession(roomId: string, token: string): Promise<GameSessio
 interface SettledFirstMove {
   row: GameRow
   firstMove: FirstMoveState | null
+}
+
+/**
+ * Rooms whose opening countdown can no longer matter.
+ *
+ * The window is closed either by the first move or by its own expiry, and both
+ * outcomes are permanent: `cleared_at` and `aborted_at` are only ever set, never
+ * cleared, and a rematch seats both players in a new room id. So a room observed
+ * closed never needs the `first_move_state` read again, which takes one round trip
+ * off every poll for the rest of the game.
+ *
+ * A cache is only an optimisation here. It is per server instance and bounded, so
+ * a cold instance or a full cache just means the read happens again and the same
+ * answer comes back.
+ */
+const openingWindowsOver = new Set<string>()
+const OPENING_WINDOW_CACHE_LIMIT = 2_000
+
+/**
+ * Records that a room's opening window is closed, keeping the cache bounded.
+ *
+ * The oldest entry is the first one inserted, so dropping it evicts in insertion
+ * order. Nothing depends on what survives: a forgotten room is simply read again.
+ */
+function rememberOpeningWindowOver(roomId: string): void {
+  if (openingWindowsOver.size >= OPENING_WINDOW_CACHE_LIMIT) {
+    const oldest = openingWindowsOver.values().next()
+    if (!oldest.done) openingWindowsOver.delete(oldest.value)
+  }
+  openingWindowsOver.add(roomId)
 }
 
 interface GameSessionRow {
@@ -1240,6 +1764,21 @@ function toChatMessage(row: {
 
 function randomRoomId(): string {
   return randomUUID().replace(/-/g, '').slice(0, 10)
+}
+
+/**
+ * How much of a matchmaking ticket is left, in milliseconds, clamped at zero.
+ *
+ * Null means the room carries no ticket — a private invite room, or a game already
+ * under way — and the client is expected to read that as "no countdown", not as
+ * "expired". An expired ticket still reports zero, which is what lets the room page
+ * distinguish a player who has run out of time from one who was never queued.
+ */
+function remainingTicketMs(row: GameRow): number | null {
+  if (!row.matchmaking_open || row.matchmaking_expires_at === null) return null
+  const expiresAt = new Date(row.matchmaking_expires_at).getTime()
+  if (Number.isNaN(expiresAt)) return null
+  return Math.max(0, expiresAt - Date.now())
 }
 
 /**

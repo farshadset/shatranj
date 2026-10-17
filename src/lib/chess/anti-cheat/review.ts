@@ -1,5 +1,6 @@
 import type { SideMeasurement, PlyMeasurement } from './types'
-import { Chess } from 'chess.js'
+import type { PieceCode } from '@/lib/chess/types'
+import { Chess, Square } from 'chess.js'
 
 /**
  * Classifying each move the way a game review does.
@@ -51,6 +52,8 @@ export interface ClassifiedMove {
   san: string
   from: string
   to: string
+  /** The piece that made the move, for the figurine the move list shows. */
+  piece: PieceCode
   color: 'white' | 'black'
   class: MoveClass
   /** Points of winning chance given up, 0 to 1. */
@@ -61,8 +64,32 @@ export interface ClassifiedMove {
   isBestMove: boolean
   /** The engine's preferred move, for showing what was missed. */
   bestMoveSan: string | null
+  /**
+   * The squares the engine's preferred move covers, when it had one.
+   *
+   * Sent alongside the SAN because the page draws an arrow on the board from these,
+   * and the board is one position further on by the time the arrow would be drawn.
+   * Recovering the squares from the SAN there would mean resolving an ambiguous
+   * notation against the wrong position, which on a board with two knights can name
+   * the other one.
+   */
+  bestMoveFrom: string | null
+  bestMoveTo: string | null
   /** Set on a brilliant move, describing the sacrifice that made it one. */
   note: string | null
+  /**
+   * The engine's evaluation before the move, in centipawns from White's side.
+   *
+   * White-relative rather than mover-relative because this is drawn on a chart
+   * and on an evaluation bar, both of which run one way for the whole game: a
+   * number that flipped sign every other ply would make the graph a zigzag that
+   * says nothing.
+   */
+  evalBeforeCp: number
+  /** The engine's evaluation after the move, same convention as evalBeforeCp. */
+  evalAfterCp: number
+  /** Milliseconds the player spent choosing this move. */
+  thinkMs: number
 }
 
 /** One player's summary, as shown beside the board. */
@@ -75,6 +102,19 @@ export interface PlayerReview {
   accuracy: number | null
   counts: Record<MoveClass, number>
   moves: ClassifiedMove[]
+}
+
+/**
+ * One point on the game arc, in the order the moves were played.
+ *
+ * The chart needs the position after every move including the ones the review
+ * does not judge, and it needs them from White's side, so this is built from the
+ * whole game rather than from either player's list of classified moves.
+ */
+export interface ArcPoint {
+  ply: number
+  /** Centipawns from White's side, negative meaning Black is better. */
+  cp: number
 }
 
 /**
@@ -105,6 +145,56 @@ export function expectedWinChance(cp: number): number {
   // plausible inaccuracy.
   const CENTIPAWNS_PER_WIN = 800
   return 1 / (1 + Math.exp(-cp / CENTIPAWNS_PER_WIN))
+}
+
+/**
+ * Winning chance as a percentage of the game, the way Lichess reports it.
+ *
+ * This is the published Lichess model, not an approximation of it, and the difference
+ * from `expectedWinChance` above is the scale rather than the shape. Lichess's logistic
+ * is calibrated on games between 2300-rated players, which makes it far less steep than
+ * the curve used for classifications here: an equal advantage of one pawn is worth
+ * roughly 57% expected score on Lichess, where this project's curve reads it as about
+ * 55% of a win. Both say "better", but they are not interchangeable, and which one a
+ * number came from has to be stated wherever the number is shown.
+ *
+ * The coefficient was fitted by logistic regression against real game results, which is
+ * why it is quoted to eight decimals: it is an empirical constant, not a round number,
+ * and rounding it visibly moves the curve.
+ *
+ *   Win% = 50 + 50 * (2 / (1 + exp(-0.00368208 * centipawns)) - 1)
+ *
+ * Lichess's own documentation notes the curve may be refitted, and that a player needs
+ * about +3 to hold a 75% expected score, so evaluations saturate much later than the
+ * curve used for classification bands.
+ */
+export function lichessWinPercent(cp: number): number {
+  const mateLike = Math.abs(cp) >= 5000
+  if (mateLike) return cp > 0 ? 100 : 0
+  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1)
+}
+
+/**
+ * The accuracy of a single move, as a percentage, on Lichess's published curve.
+ *
+ * Unlike the win chance this is not a logistic: it is an exponential decay in how much
+ * winning chance the move gave up, and it has an important consequence that motivates
+ * the redesign below. A move that improves the position scores exactly 100, because a
+ * good move cannot be distinguished from a best one here — only the loss matters. That
+ * is a deliberate property of the metric, not an oversight in the constants: in chess,
+ * from an engine's point of view, you cannot raise your winning chances, only lower them.
+ *
+ *   Accuracy% = 103.1668 * exp(-0.04354 * (winPercentBefore - winPercentAfter)) - 3.1669
+ *
+ * The subtraction and the coefficient work together to put a move that lost nothing at
+ * 100 and a move that threw the game at 0, rather than leaving the curve to asymptote
+ * somewhere near 103.
+ */
+export function lichessMoveAccuracy(winPercentBefore: number, winPercentAfter: number): number {
+  const diff = winPercentBefore - winPercentAfter
+  if (diff <= 0) return 100
+  const raw = 103.1668100711649 * Math.exp(-0.04354415386753951 * diff) - 3.166924740191411
+  return Math.max(1, Math.min(raw, 100))
 }
 
 /**
@@ -214,6 +304,8 @@ export interface GameReview {
   black: PlayerReview
   /** True when the engine was unavailable and nothing could be classified. */
   available: boolean
+  /** Evaluation after every move, for the game arc chart. */
+  arc: ArcPoint[]
 }
 
 /**
@@ -233,20 +325,38 @@ export function buildReview(
 ): GameReview {
   const { engineElo = 2200, skipOpeningPlies = 8 } = options
 
+  // The board on both sides of every move, replayed once.
+  //
+  // Held as an array rather than recomputed per ply because the loop below needs the
+  // position before a move to convert the engine's UCI reply into SAN and to find the
+  // piece that moved, and the position after it to judge a sacrifice. Replaying per
+  // ply would walk the whole game again for each move, which is quadratic in a game
+  // that can be a hundred plies long.
+  const positions = replayPositions(startFen, moves)
+
   const reviewFor = (side: SideMeasurement, color: 'white' | 'black'): PlayerReview => {
     const counts = emptyCounts()
     const classified: ClassifiedMove[] = []
-    const losses: number[] = []
+    const moveAccuracies: number[] = []
+    const winPercents: number[] = []
 
-    // The player's level for this game, taken from the lower mode of their own
-    // moves rather than their profile rating, which is the whole point of showing
-    // this at all.
-    const playerElo = side.p25Elo ?? 1500
+    // The sign that puts an engine evaluation into White's frame of reference.
+    //
+    // The engine reports from the side to move, so Black's own evaluations are the
+    // mirror image of White's. Without this the move list would show Black's moves
+    // improving the position every time they played well.
+    const toWhiteFrame = (cp: number) => (color === 'white' ? cp : -cp)
 
     for (const ply of side.plies) {
+      // A ply the engine never saw cannot be judged. Skipped rather than given a
+      // neutral classification, because with both evaluations missing the move looks
+      // as if it cost nothing and would be counted as perfect play.
       if (ply.evalBeforeCp === null || ply.evalAfterCp === null) continue
       const move = moves[ply.ply - 1]
       if (!move) continue
+
+      const positionBefore = positions[ply.ply - 1] ?? null
+      const positionAfter = positions[ply.ply] ?? null
 
       // How much winning chance the move actually gave up.
       //
@@ -259,14 +369,28 @@ export function buildReview(
       const before = expectedWinChance(ply.evalBeforeCp)
       const after = expectedWinChance(ply.evalAfterCp)
       const pointsLost = Math.max(0, before - after)
-      losses.push(pointsLost)
 
-      let moveClass = classifyByExpectedPoints(pointsLost, ply.isTopMove === true)
+      // The opening is theory rather than the player's own choice, so it is counted
+      // in the tally but kept out of the accuracy average. Including it would make
+      // everyone who survived their opening book look accurate, which is a fact
+      // about the opening and not about them.
+      const isBook = ply.ply <= skipOpeningPlies
+      if (!isBook) {
+        // The move's own accuracy on the published curve, and the winning chances either
+        // side of it. Both are kept per move rather than averaged here, because the
+        // aggregation below needs the sequence and the volatility to weight it.
+        moveAccuracies.push(
+          lichessMoveAccuracy(lichessWinPercent(ply.evalBeforeCp), lichessWinPercent(ply.evalAfterCp))
+        )
+        winPercents.push(lichessWinPercent(ply.evalAfterCp))
+      }
+
+      let moveClass: MoveClass = isBook
+        ? 'book'
+        : classifyByExpectedPoints(pointsLost, ply.isTopMove === true)
       let note: string | null = null
 
-      if (moveClass === 'best' || moveClass === 'excellent') {
-        const positionBefore = positionAt(startFen, moves, ply.ply)
-        const positionAfter = positionAt(startFen, moves, ply.ply + 1)
+      if (!isBook && (moveClass === 'best' || moveClass === 'excellent')) {
         if (positionBefore && positionAfter) {
           const sacrifice = findSoundSacrifice(
             positionBefore,
@@ -283,23 +407,30 @@ export function buildReview(
         }
       }
 
+      const best = bestMoveFor(positionBefore, ply)
       counts[moveClass] += 1
       classified.push({
         ply: ply.ply,
         san: move.san,
         from: move.fromSquare,
         to: move.toSquare,
+        piece: pieceAt(positionBefore, move.fromSquare),
         color,
         class: moveClass,
         expectedPointsLost: Math.round(pointsLost * 1000) / 1000,
         cpLoss: ply.cpLoss ?? 0,
         isBestMove: ply.isTopMove === true,
-        bestMoveSan: null,
+        bestMoveSan: best.san,
+        bestMoveFrom: best.from,
+        bestMoveTo: best.to,
         note,
+        evalBeforeCp: toWhiteFrame(ply.evalBeforeCp),
+        evalAfterCp: toWhiteFrame(ply.evalAfterCp),
+        thinkMs: ply.thinkMs,
       })
     }
 
-    const accuracy = accuracyFrom(losses)
+    const accuracy = accuracyFrom(moveAccuracies, winPercents, moves.length)
     return {
       color,
       name: names[color] ?? (color === 'white' ? 'سفید' : 'مشکی'),
@@ -317,45 +448,197 @@ export function buildReview(
     white,
     black,
     available: white.moves.length > 0 || black.moves.length > 0,
+    arc: buildArc(analysis),
   }
 }
 
 /**
- * Replays to the position before a ply.
+ * The game arc: the evaluation after every move, from White's side.
  *
- * Replayed per move rather than once for the whole game because the review needs the
- * board on both sides of each move, and a single pass would have to hold every
- * position in memory. The game is short enough that the cost is not worth avoiding.
+ * Built from the measurements rather than from the two players' classified moves,
+ * because the chart has to cover the whole game including the opening the review
+ * does not judge. A missing point would leave the line stopping short of the final
+ * position, which reads as the game ending early.
+ *
+ * A ply with no engine evaluation is skipped rather than plotted as a draw, since a
+ * fabricated zero would show a balanced position where there is simply no data.
  */
-function positionAt(
-  startFen: string,
-  moves: Array<{ san: string }>,
-  ply: number
-): Chess | null {
-  try {
-    const chess = new Chess(startFen)
-    for (let index = 0; index < ply && index < moves.length; index += 1) {
-      chess.move(moves[index].san)
+function buildArc(analysis: { white: SideMeasurement; black: SideMeasurement }): ArcPoint[] {
+  const points: ArcPoint[] = []
+  for (const side of [analysis.white, analysis.black]) {
+    // Black's evaluations are from Black's side and the chart runs one way.
+    const sign = side.color === 'white' ? 1 : -1
+    for (const ply of side.plies) {
+      if (ply.evalAfterCp === null) continue
+      points.push({ ply: ply.ply, cp: Math.round(sign * ply.evalAfterCp) })
     }
-    return chess
+  }
+  return points.sort((a, b) => a.ply - b.ply)
+}
+
+/**
+ * Replays the game once, returning the position before each move plus the final one.
+ *
+ * Index i holds the position before ply i + 1, so index `plies.length` is the
+ * position after the last move. A move that cannot be replayed stops the walk and
+ * the rest is left null: a game that was interrupted or edited can contain a SAN
+ * that is illegal from the position before it, and inventing positions past that
+ * point would classify moves against a board that never existed.
+ */
+function replayPositions(
+  startFen: string,
+  moves: Array<{ san: string }>
+): Array<Chess | null> {
+  const out: Array<Chess | null> = []
+  let chess: Chess
+  try {
+    chess = new Chess(startFen)
   } catch {
-    return null
+    return out
+  }
+  for (const move of moves) {
+    out.push(copyOf(chess))
+    try {
+      chess.move(move.san)
+    } catch {
+      // The position before this move is still valid, so it is kept and the walk
+      // stops. Everything from here on is unknown rather than wrong.
+      return out
+    }
+  }
+  out.push(copyOf(chess))
+  return out
+}
+
+/**
+ * A detached copy of a position.
+ *
+ * chess.js has no clone, and one is needed because the replay below keeps every
+ * position while still advancing the walk. Serialising through the FEN is the
+ * supported way to copy, and it is exact: the FEN carries the whole position, and
+ * the move history these positions are only used to read squares from does not
+ * affect that.
+ */
+function copyOf(chess: Chess): Chess {
+  return new Chess(chess.fen())
+}
+
+/** The piece standing on a square, as the code the move list draws. */
+function pieceAt(chess: Chess | null, square: string): PieceCode {
+  if (!chess) return 'wp'
+  const piece = chess.get(square as Square)
+  // A square the position does not have cannot be read, and a move recorded against
+  // one is corrupt rather than merely unusual. The move list still needs a code to
+  // draw, so it falls back to a white pawn rather than throwing away the row.
+  if (!piece) return 'wp'
+  return `${piece.color}${piece.type}` as PieceCode
+}
+
+/**
+ * The move the engine preferred, written the way a player would.
+ *
+ * UCI is what the engine speaks and what the measurement carries, but "g1f3" is not
+ * something a person reads. The conversion needs the position the move was played
+ * from, which is why it happens here rather than where the ply was measured.
+ *
+ * All null for the engine's own choice, because then the answer is the move already
+ * on the board, and all null when the UCI is not a legal move from that position,
+ * which happens on a promotion the engine did not name a piece for.
+ */
+function bestMoveFor(
+  chess: Chess | null,
+  ply: PlyMeasurement
+): { san: string | null; from: string | null; to: string | null } {
+  if (!chess || ply.isTopMove === true || !ply.bestMoveUci) {
+    return { san: null, from: null, to: null }
+  }
+  const uci = ply.bestMoveUci
+  try {
+    const move = copyOf(chess).move({
+      from: uci.slice(0, 2) as Square,
+      to: uci.slice(2, 4) as Square,
+      promotion: uci.length > 4 ? (uci[4] as 'q' | 'r' | 'b' | 'n') : undefined,
+    })
+    return move
+      ? { san: move.san, from: move.from, to: move.to }
+      : { san: null, from: null, to: null }
+  } catch {
+    return { san: null, from: null, to: null }
   }
 }
 
 /**
- * Accuracy from the points of winning chance given up.
+ * A player's accuracy for the whole game.
  *
- * Expressed as the share of a game's total winning chance that was preserved, which
- * is what the score means: a player who kept every chance scores 100, and one whose
- * chances fell to nothing scores near 0. Multiplying by the number of moves would
- * punish long games for having more chances to lose, which is not what a player
- * reading the number expects.
+ * The previous version was an arithmetic mean of the points of winning chance given up,
+ * and it had a defect that showed up as soon as a game was won decisively: because every
+ * loss counted the same, a player who was already losing and kept losing scored the same
+ * as a player who was winning and threw it away. Blunders in a lost position are cheap
+ * under that rule, so the number described the state of the board rather than the play.
+ *
+ * This is Lichess's aggregation, and it is the shape the fix needs:
+ *
+ *   1. Split the game into sliding windows whose size scales with the game's length.
+ *   2. Measure each window's volatility as the standard deviation of the winning chance
+ *      across its moves.
+ *   3. Take the volatility-weighted mean of the move accuracies — a blunder in a quiet
+ *      position counts for more, because that is where it was avoidable.
+ *   4. Take the harmonic mean, which punishes a single very bad move far harder than an
+ *      arithmetic mean does. A game of excellent moves and one blunder cannot average out
+ *      to a respectable score.
+ *   5. Average the two.
+ *
+ * On the aggregation versus the curve: Chess.com uses an unpublished algorithm (CAPS2)
+ * whose scoring maths it has not published, so this cannot be an implementation of
+ * CAPS2 and does not claim to reproduce Chess.com's numbers. What is borrowed is Lichess's
+ * published model, which is verifiable from its source. What matches Chess.com is the
+ * goal CAPS2 states for itself — scores that read like a grade, with most players landing
+ * between 50 and 95 rather than clustered at 100 — which this curve produces for free
+ * because a move that gives up no winning chance at all scores 100.
+ *
+ * The window size is Lichess's `squeeze(2, 8)`: `(plies / 10)` clamped into that range,
+ * so a short game is measured in small windows and a long one in at most eight.
  */
-function accuracyFrom(losses: number[]): number | null {
-  if (losses.length === 0) return null
-  const averageLoss = losses.reduce((total, value) => total + value, 0) / losses.length
-  return Math.max(0, Math.round((1 - averageLoss) * 100))
+function accuracyFrom(
+  moveAccuracies: number[],
+  winPercents: number[],
+  totalPlies: number
+): number | null {
+  if (moveAccuracies.length === 0) return null
+
+  const windowSize = Math.min(8, Math.max(2, Math.floor(totalPlies / 10)))
+  const weights: number[] = []
+  for (let start = 0; start < moveAccuracies.length; start += windowSize) {
+    const window = winPercents.slice(start, start + windowSize)
+    const mean = window.reduce((total, value) => total + value, 0) / window.length
+    const variance =
+      window.reduce((total, value) => total + (value - mean) ** 2, 0) / window.length
+    // A window with no variation is weighted at 1 rather than 0: a perfectly quiet stretch
+    // is not less important, and giving it zero weight would drop those moves out of the
+    // average entirely and hand the score to the turbulent parts of the game.
+    const volatility = Math.sqrt(variance) || 1
+    for (let i = start; i < Math.min(start + windowSize, moveAccuracies.length); i += 1) {
+      weights[i] = volatility
+    }
+  }
+
+  let weightedSum = 0
+  let weightTotal = 0
+  let reciprocalSum = 0
+  let counted = 0
+  for (let i = 0; i < moveAccuracies.length; i += 1) {
+    const weight = weights[i]
+    if (weight === undefined) continue
+    weightedSum += moveAccuracies[i] * weight
+    weightTotal += weight
+    reciprocalSum += 1 / moveAccuracies[i]
+    counted += 1
+  }
+  if (counted === 0 || weightTotal === 0) return null
+
+  const weightedMean = weightedSum / weightTotal
+  const harmonicMean = counted / reciprocalSum
+  return Math.max(0, Math.round((weightedMean + harmonicMean) / 2))
 }
 
 function emptyCounts(): Record<MoveClass, number> {
@@ -373,7 +656,13 @@ function emptyCounts(): Record<MoveClass, number> {
   }
 }
 
-/** Order shown in the summary, worst last, matching how a review reads. */
+/**
+ * Order shown in the summary, worst last, matching how a review reads.
+ *
+ * `book` is last rather than among the others because it is not a judgement: those
+ * moves were played from theory, so they sit outside the scale the tally measures
+ * and a reader who saw them interleaved would assume they were being graded.
+ */
 export const CLASS_ORDER: MoveClass[] = [
   'brilliant',
   'great',
@@ -383,6 +672,7 @@ export const CLASS_ORDER: MoveClass[] = [
   'inaccuracy',
   'mistake',
   'blunder',
+  'book',
 ]
 
 export const CLASS_LABELS: Record<MoveClass, string> = {

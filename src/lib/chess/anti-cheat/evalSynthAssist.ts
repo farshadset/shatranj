@@ -114,6 +114,7 @@ function build(rows: Row[]): Seat[] {
       moveRank: top !== null && top === row.move_player ? 1 : null,
       cpLoss: row.centipawn_loss,
       isTopMove: top !== null ? top === row.move_player : null,
+      bestMoveUci: top,
       plyElo: plyElo(row.centipawn_loss)
     })
     if (row.is_used) seat.injected += 1

@@ -1,6 +1,9 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
+import { requireDataApi } from './data-api-guard'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+
+test.beforeAll(requireDataApi);
 
 /**
  * Guards the self-match defect: clicking "تلاش مجدد" repeatedly used to leave a

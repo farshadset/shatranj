@@ -107,6 +107,21 @@ export interface RoomSnapshot {
   activeSince: number | null
   createdAt: number
   updatedAt: number
+  /**
+   * Milliseconds left on this room's matchmaking ticket, or null when it carries
+   * none.
+   *
+   * A ticket is the room's right to be matched with a stranger, and it is bought
+   * and spent on the server. This is how much of it is left, measured by the same
+   * clock that will refuse to redeem it, which is why it is a duration and not a
+   * deadline the client is expected to compare against its own.
+   *
+   * Null means there was never a ticket — a private room reached by a shared link,
+   * or a game already running — and is not the same answer as zero. Zero means the
+   * ticket existed and has lapsed, and that the room is no longer in the queue
+   * however long the holder keeps the page open.
+   */
+  matchmakingExpiresInMs?: number | null
   rematchOffer?: {
     fromPlayerId: string
     fromPlayerName: string
@@ -131,4 +146,28 @@ export interface RoomSession {
   playerId: string
   color: PlayerColor | null
   name: string
+}
+
+/**
+ * One waiting game in the public lobby.
+ *
+ * Enough to render a row and take the seat: who opened it, how long a side has, and
+ * which room to join. Deliberately not a snapshot — the list is public, so it carries
+ * nothing about a game beyond what the row shows to anybody who walks in.
+ */
+export interface LobbyGame {
+  roomId: string
+  /** The creator's display name. */
+  playerName: string
+  timeControlMs: number
+  incrementMs: number
+  /** When the game was opened, used for the "waiting since" column and the ordering. */
+  createdAt: string
+  /**
+   * Whether the reader opened this game, decided from their own seat on the server.
+   *
+   * A creator cannot join their own game, and this is what the row uses to say so
+   * rather than offering a seat that would fail.
+   */
+  isOwn: boolean
 }

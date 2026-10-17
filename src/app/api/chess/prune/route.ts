@@ -1,0 +1,91 @@
+import { asApiError, jsonResponse } from '@/lib/chess/http'
+import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
+
+/**
+ * Closing rooms nobody finished.
+ *
+ * A manual trigger for the sweep. The database also runs it itself, hourly, through
+ * pg_cron — the Vercel cron below was never firing, which is how 45 rooms sat past
+ * their own expiry and 434 sat on an expired clock for two weeks. Kept because a test
+ * run can leave a room behind in seconds and this clears it now rather than in an
+ * hour.
+ *
+ * It calls `close_stale_games`, which closes a room with the outcome it actually has,
+ * rather than the older `prune_abandoned_rooms`, which deleted the row. A game that
+ * ran out of time is a result, and deleting it threw the result away.
+ *
+ * Guarded by `CRON_SECRET` because the function is `SECURITY DEFINER` and a scheduled
+ * route is a public URL otherwise. Vercel sends the secret as a bearer token; a plain
+ * invocation from a shell may send it in the header instead.
+ */
+export const dynamic = 'force-dynamic'
+
+/** How long an open room may sit untouched before it counts as abandoned. */
+const DEFAULT_WINDOW_HOURS = 24
+
+function isAuthorised(request: Request): boolean {
+  const secret = process.env.CRON_SECRET?.trim()
+  if (!secret) return false
+
+  const bearer = request.headers.get('authorization') ?? ''
+  if (bearer.replace(/^Bearer\s+/i, '') === secret) return true
+
+  const header = request.headers.get('x-cron-secret')
+  return header?.trim() === secret
+}
+
+export async function GET(request: Request): Promise<Response> {
+  if (!isAuthorised(request)) {
+    return jsonResponse(
+      { error: { code: 'UNAUTHORISED', message: 'دسترسی مجاز نیست.' } },
+      401
+    )
+  }
+
+  const admin = getSupabaseAdmin()
+  if (!admin) {
+    return jsonResponse(
+      { error: { code: 'PERSISTENCE_UNAVAILABLE', message: 'پایگاه داده در دسترس نیست.' } },
+      503
+    )
+  }
+
+  const requested = Number(new URL(request.url).searchParams.get('hours'))
+  const hours = Number.isFinite(requested) && requested > 0 ? requested : DEFAULT_WINDOW_HOURS
+
+  const { data, error } = await admin.rpc('close_stale_games', {
+    p_abandoned_after: `${hours} hours`,
+  })
+  if (error) {
+    const apiError = asApiError(error)
+    return jsonResponse(
+      { error: { code: apiError.code, message: apiError.message } },
+      apiError.status
+    )
+  }
+
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { closed_waiting?: number; closed_flag_fall?: number; closed_abandoned?: number }
+    | null
+
+  return jsonResponse(
+    {
+      ok: true,
+      closed: {
+        waiting: row?.closed_waiting ?? 0,
+        flagFell: row?.closed_flag_fall ?? 0,
+        abandoned: row?.closed_abandoned ?? 0,
+      },
+      abandonedAfterHours: hours,
+    },
+    200
+  )
+}
+
+/** Vercel calls a cron with GET; anything else is not a scheduler. */
+export async function POST(): Promise<Response> {
+  return jsonResponse(
+    { error: { code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed.' } },
+    405
+  )
+}

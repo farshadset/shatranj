@@ -60,6 +60,7 @@ async function runHydration(): Promise<Response | null> {
       const snapshot = await readSnapshotFromSupabase()
       if (snapshot) {
         getUserStore().importSnapshot(snapshot)
+        rememberBaseline(snapshot)
         return null
       }
     } catch {
@@ -75,6 +76,7 @@ async function runHydration(): Promise<Response | null> {
       const snapshot = await readSnapshotFromFile<UserStoreSnapshot>()
       if (snapshot) {
         getUserStore().importSnapshot(snapshot)
+        rememberBaseline(snapshot)
         return null
       }
     } catch {
@@ -100,6 +102,7 @@ async function runHydration(): Promise<Response | null> {
     }
     const snapshot = (await response.json()) as UserStoreSnapshot
     getUserStore().importSnapshot(snapshot)
+    rememberBaseline(snapshot)
     return null
   } catch {
     if (isProduction()) {
@@ -125,6 +128,57 @@ const HYDRATION_TTL_MS = 750
 let hydratedAt = 0
 
 /**
+ * A fingerprint per user of the graph as this process last read it.
+ *
+ * This is what lets a write name its own scope instead of rewriting everyone. The
+ * alternative — having each mutation announce the users it touched — puts the
+ * burden on every call site forever, and a site that forgets is a silently lost
+ * write rather than a loud failure. Diffing against what was actually read has no
+ * such failure mode: a mutation that announces nothing is still caught, because
+ * its effect is still a difference.
+ *
+ * Held as strings rather than as the objects themselves, on purpose. The store
+ * hands out clones, but a baseline that shared structure with what it was
+ * measuring would move when the live state moved and report no change at exactly
+ * the moment a change was made.
+ *
+ * Null means "nothing has been read yet", which is a write with no baseline to
+ * compare against and so has to write everyone.
+ */
+let hydratedBaseline: Map<string, string> | null = null
+
+function fingerprint(user: UserStoreSnapshot['users'][number]['user']): string {
+  return JSON.stringify(user)
+}
+
+function rememberBaseline(snapshot: UserStoreSnapshot): void {
+  hydratedBaseline = new Map(
+    snapshot.users.map((entry) => [entry.normalizedUsername, fingerprint(entry.user)]),
+  )
+}
+
+/**
+ * The users this process has changed since it read the graph, or null when there
+ * is no baseline and the answer has to be "everyone".
+ *
+ * Only additions and edits can show up here. Nothing in the store removes a user,
+ * so no user present at hydration can be missing from the snapshot now, and the
+ * orphaned-row question does not arise.
+ */
+function changedSinceHydration(snapshot: UserStoreSnapshot): Set<string> | null {
+  if (!hydratedBaseline) {
+    return null
+  }
+  const changed = new Set<string>()
+  for (const entry of snapshot.users) {
+    if (hydratedBaseline.get(entry.normalizedUsername) !== fingerprint(entry.user)) {
+      changed.add(entry.normalizedUsername)
+    }
+  }
+  return changed
+}
+
+/**
  * وضعیت استور را از منبع پایدار می‌خواند و در حافظه می‌گذارد.
  * اگر خطایی رخ دهد یک Response برمی‌گرداند که باید مستقیم به کلاینت داده شود.
  */
@@ -148,6 +202,12 @@ export async function hydrateProfileStore(): Promise<Response | null> {
  * کل گراف کاربران را در منبع پایدار ذخیره می‌کند.
  * اگر ذخیره انجام نشود یک Response برمی‌گرداند؛ نادیده گرفتن آن باعث
  * پاک شدن بی‌سروصدای داده‌ها می‌شود، پس باید همیشه بررسی شود.
+ *
+ * Only the users this process changed are written, when the durable source can
+ * take a subset — see writeSnapshotToSupabase. The file and remote-blob fallbacks
+ * are single blobs with no notion of a partial write, so they still receive the
+ * whole graph; they are also not the ones that were slow, since they are a single
+ * local file or a single PUT.
  */
 export async function saveProfileStore(): Promise<Response | null> {
   const snapshot = getUserStore().exportSnapshot()
@@ -156,10 +216,26 @@ export async function saveProfileStore(): Promise<Response | null> {
   hydratedAt = Date.now()
 
   if (isSupabasePersistenceAvailable()) {
-    const saved = await writeSnapshotToSupabase(snapshot)
-    if (!saved) {
-      return persistenceError('PERSISTENCE_WRITE_FAILED', 'ذخیره در دیتابیس ساپابیس انجام نشد.')
+    const changed = changedSinceHydration(snapshot)
+    if (changed === null) {
+      // No baseline: nothing has been read, so nothing can be said to be unchanged.
+      const saved = await writeSnapshotToSupabase(snapshot)
+      if (!saved) {
+        return persistenceError('PERSISTENCE_WRITE_FAILED', 'ذخیره در دیتابیس ساپابیس انجام نشد.')
+      }
+    } else if (changed.size > 0) {
+      const saved = await writeSnapshotToSupabase(snapshot, changed)
+      if (!saved) {
+        // The baseline is deliberately left where it was, so the same change is
+        // still outstanding and a later write in this process picks it up rather
+        // than silently treating it as saved.
+        return persistenceError('PERSISTENCE_WRITE_FAILED', 'ذخیره در دیتابیس ساپابیس انجام نشد.')
+      }
     }
+    // An empty change set skips the database entirely: nothing about the durable
+    // copy can be out of date, because this process holds what was read and has
+    // not altered it.
+    rememberBaseline(snapshot)
     return null
   }
 

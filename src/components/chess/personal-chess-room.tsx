@@ -5,6 +5,8 @@ import { Chess, Square } from 'chess.js'
 import { ChessBoard } from './chess-board'
 import { MoveList } from './move-list'
 import { MoveHistoryEntry, PieceCode, PlayerColor, RoomSnapshot } from '@/lib/chess/types'
+import { bothKingSquares, kingState } from '@/lib/chess/check-square'
+import { MobileTabBar } from "@/components/home/mobile-tab-bar";
 
 const PERSONAL_ROOM_ID = 'PERSONAL'
 type PromotionPiece = 'q' | 'r' | 'b' | 'n'
@@ -97,6 +99,12 @@ export function PersonalChessRoom() {
   const [perspective, setPerspective] = useState<PlayerColor>('white')
 
   const chessState = useMemo(() => new Chess(snapshot.fen), [snapshot.fen])
+  const king = kingState(snapshot.fen)
+  const checkSquare = king?.square ?? null
+  const checkmateSquare = king?.checkmate ? king.square : null
+  // A draw is badged on both kings at once: neither side lost, and a mark on one of
+  // them would say somebody did.
+  const drawnKings = snapshot.status === 'draw' ? bothKingSquares(snapshot.fen) : null
   const currentTurn = snapshot.turn
   const turnColor = currentTurn === 'white' ? 'w' : 'b'
 
@@ -205,11 +213,11 @@ export function PersonalChessRoom() {
   }
 
   return (
-    <main className="min-h-screen bg-[#1f1d1b] px-2 py-5 text-slate-100 sm:px-5 sm:py-6">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
-        {error ? <p className="rounded-lg bg-red-500/15 px-4 py-3 text-sm text-red-200">{error}</p> : null}
+    <main className="flex min-h-screen flex-col bg-[#101831] py-4 text-[#f0f0f0] sm:py-5 lg:bg-[#302e2c]">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-2 sm:px-4">
+        {error ? <p className="rounded-[4px] bg-[#b91b1b]/40 px-4 py-3 text-sm text-red-100">{error}</p> : null}
 
-        <section className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <section className="grid gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-y-5">
           <div className="flex flex-col items-center gap-4">
             <ChessBoard
               fen={snapshot.fen}
@@ -219,10 +227,15 @@ export function PersonalChessRoom() {
               selectedSquare={selectedSquare}
               highlightedMoves={moveTargets}
               onSquareClick={handleSquareClick}
+              checkSquare={checkSquare}
+              checkmate={
+                checkmateSquare ? { square: checkmateSquare, color: king?.color ?? 'w' } : null
+              }
+              drawKings={drawnKings}
             />
             {pendingPromotion ? (
-              <section className="w-full max-w-[min(96vw,680px)] rounded-md border border-[#3a3734] bg-[#262421] p-3">
-                <p className="mb-3 text-sm font-semibold text-[#f3efe8]" data-testid="personal-promotion-picker-title">
+              <section className="w-full rounded-[4px] bg-[#262421] p-3">
+                <p className="mb-3 text-sm font-semibold text-[#f0f0f0]" data-testid="personal-promotion-picker-title">
                   انتخاب مهره ارتقای سرباز
                 </p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -233,7 +246,7 @@ export function PersonalChessRoom() {
                         type="button"
                         onClick={() => handlePromotionChoice(promotion)}
                         data-testid={`personal-promotion-option-${promotion}`}
-                        className="flex items-center justify-center rounded-md border border-cyan-400/40 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-500/20"
+                        className="flex items-center justify-center rounded-[4px] bg-[#403d39] px-3 py-2 text-sm font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
                         aria-label={PROMOTION_LABELS[promotion]}
                       >
                         <img
@@ -248,7 +261,7 @@ export function PersonalChessRoom() {
                 <button
                   type="button"
                   onClick={() => setPendingPromotion(null)}
-                  className="mt-3 rounded-md border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+                  className="mt-3 rounded-[4px] bg-[#403d39] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
                 >
                   انصراف
                 </button>
@@ -256,11 +269,12 @@ export function PersonalChessRoom() {
             ) : null}
           </div>
 
-          <aside className="flex flex-col gap-4">
+          <aside className="flex w-full flex-col overflow-hidden bg-[#1e1e1e] pt-4 lg:pt-0">
             <MoveList moves={snapshot.moves} />
           </aside>
         </section>
       </div>
+      <MobileTabBar tone="ink" />
     </main>
   )
 }

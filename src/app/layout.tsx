@@ -1,10 +1,30 @@
 import type { Metadata } from 'next'
-import { Inter } from 'next/font/google'
+import localFont from 'next/font/local'
 import './globals.css'
 
-const inter = Inter({
-  subsets: ['latin'],
-  variable: '--font-inter',
+/**
+ * Estedad, for every piece of Persian text on the site.
+ *
+ * Drawn by Amin Abedi for Persian specifically, so it has taller ascenders and a larger
+ * x-height than the Latin stack the chess notation is set in. That difference is what makes
+ * a paragraph of Persian read at a glance: the same paragraph set in the Latin fallback
+ * reads as small Latin letters with Persian dropped into them.
+ *
+ * Self-hosted rather than pulled from `next/font/google`, because Estedad is distributed
+ * under the SIL Open Font License but is not one of the families Google Fonts serves. The
+ * file is the upstream variable font, which carries the whole 100–900 weight axis in one
+ * request, so `font-thin` through `font-black` all resolve from it instead of a file per
+ * weight. `src/fonts/Estedad-OFL.txt` ships alongside it as the licence requires.
+ *
+ * It replaces Inter outright as the document font rather than sitting beside it: Estedad
+ * covers the Latin range too, so a Latin word keeps the same letterforms as the Persian
+ * around it instead of switching family mid-sentence. Chess algebraic notation is unaffected
+ * because it is set in `font-mono`, which Tailwind resolves to its own stack.
+ */
+const estedad = localFont({
+  src: [{ path: '../fonts/Estedad-Variable.woff2', style: 'normal' }],
+  weight: '100 900',
+  variable: '--font-estedad',
   display: 'swap',
 })
 
@@ -33,7 +53,7 @@ export default function RootLayout({
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="theme-color" content="#020617" />
       </head>
-      <body className={`${inter.variable} antialiased`}>
+      <body className={`${estedad.variable} antialiased`}>
         {children}
       </body>
     </html>

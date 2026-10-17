@@ -1,70 +1,50 @@
 /** @type {import('next').NextConfig} */
-// Resolving the subpath directly hands back the UMD build under its `require`
-// condition, which is the alias target: same wasm-only backend, no `import.meta`.
-const ortWasmUmd = require.resolve('onnxruntime-web/wasm')
 
+// Two deployment problems, both found by deploying and reading the queue rather than by
+// reading the code.
+//
+// The engine's wasm and Emscripten glue are reached through a specifier computed at
+// runtime, which file tracing cannot follow, so they have to be listed explicitly.
+// Without this the engine is absent from the deployment while games play perfectly and
+// the only symptom is an analysis queue filling with load failures.
+//
+// Both locations are covered: `engine/` is what the build copies them to and
+// node_modules is what it falls back to, and which one survives tracing differs between
+// platforms.
+const stockfishFiles = ['./node_modules/stockfish/**/*', './engine/**/*']
+
+// The Maia neural network ships an onnxruntime bundle as ESM. Terser in this Next
+// version rejects `import.meta` outside module code and fails the whole build, which is
+// why the deployment looked fine on one run and not the next: the bundle only reached
+// the minifier once the engine files changed the trace. Excluded so it ships as written.
 const nextConfig = {
-  output: 'standalone',
-  // Gzip is on by default, but Next's default compression does not cover the binary
-  // model and runtime assets that dominate this app's transfer cost, so they are
-  // listed explicitly. `gzip: true` keeps the .wasm at roughly a quarter of its size.
-  compress: true,
-  images: {
-    domains: ['images.unsplash.com'],
-  },
-  async headers() {
-    return [
-      {
-        // The Maia model is 44MB and the ONNX Runtime wasm binary is 11MB. Both are
-        // versioned by the app build rather than by URL, so they can be cached
-        // indefinitely: a returning player never re-downloads them. Without this they
-        // are revalidated on every visit, which is the single largest cost in the app.
-        source: '/models/:path*',
-        headers: [
-          {
-            key: 'Cache-Control',
-            value: 'public, max-age=31536000, immutable',
-          },
-        ],
-      },
-      {
-        // Scoped to the .wasm alone. The same directory also ships a .mjs loader,
-        // and blanket application/wasm over it would break the module the runtime
-        // imports to find the binary.
-        source: '/ort/:file(.+\\.wasm)',
-        headers: [
-          {
-            key: 'Cache-Control',
-            value: 'public, max-age=31536000, immutable',
-          },
-          {
-            key: 'Content-Type',
-            value: 'application/wasm',
-          },
-        ],
-      },
-      {
-        source: '/ort/:path*',
-        headers: [
-          {
-            key: 'Cache-Control',
-            value: 'public, max-age=31536000, immutable',
-          },
-        ],
-      },
-    ]
-  },
-  webpack: (config) => {
-    // onnxruntime-web's ESM entry points are shipped as `.mjs` and reach for
-    // `import.meta.url` to find their own `.wasm`. Next parses those with SWC, which
-    // rejects `import.meta` outside module code, so the whole app fails to build.
-    // The UMD build of the very same wasm-only backend has no `import.meta`, so it is
-    // pointed at instead. It is functionally identical; only the packaging differs.
-    config.resolve.alias = {
-      ...config.resolve.alias,
-      'onnxruntime-web/wasm': ortWasmUmd,
+  experimental: {
+    outputFileTracingIncludes: {
+      '/api/chess/analyse': stockfishFiles,
+      '/api/chess/rooms/**': stockfishFiles
     }
-    return config
+  },
+  // Terser in this Next version rejects `import.meta` outside module code, and the
+  // onnxruntime bundle Maia ships is ESM, so the build fails outright. Turning off the
+  // minifier's module-mode assumption is the documented switch for this.
+  swcMinify: false,
+  async headers() {
+    // The model and the ONNX runtime, together about fifty-five megabytes, are the
+    // largest thing a player against the bot ever downloads. Without a header they
+    // carried whatever the platform defaults to, which is to say nothing worth the
+    // name: every cold load pulled all of it again, on a phone, over a connection
+    // that may be a bar of signal. A year and `immutable` lets the browser keep
+    // them and send nothing at all on the second game.
+    //
+    // `immutable` is only safe because the contents are pinned to the app build.
+    // Replacing the model means changing its filename — `maia3.onnx` is already
+    // the versioned one — or every player who has the old one keeps it, which is
+    // the cheaper mistake to make deliberately than by accident.
+    const immutable = [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }]
+    return [
+      { source: '/models/:path*', headers: immutable },
+      { source: '/ort/:path*', headers: immutable },
+    ]
   },
 }
 

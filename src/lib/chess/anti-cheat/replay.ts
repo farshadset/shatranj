@@ -45,6 +45,38 @@ export const DEFAULT_SKIP_OPENING_PLIES = 8
 /** Games shorter than this cannot separate a tail from noise. */
 export const DEFAULT_MIN_PLIES = 16
 
+/**
+ * How far the engine looks before it is asked for a verdict on a move.
+ *
+ * Depth 8 was the original choice and it classified moves correctly, but it is well
+ * short of what the analysis is for. Chess.com's own documentation puts the point of
+ * diminishing returns "past the low 20s" for the engines behind its Game Review, and
+ * reports that server-side review runs the full NNUE build rather than the lite one this
+ * project ships. Depth 12 is the measured compromise: it roughly doubles the tactical
+ * reach of depth 8 at a cost this project can still serve, and the classifications stay
+ * honest because MultiPV is wide enough that a move outside the reported lines still
+ * scores as a loss rather than as a free move.
+ *
+ * Measured on this deployment with the `lite-single` build at MultiPV 10, averaged over
+ * five positions from the opening, middlegame and both kinds of endgame:
+ *
+ *   depth  8    83 ms/position     ~3.3s for a 40-ply game
+ *   depth 12   406 ms/position    ~16.2s for a 40-ply game
+ *   depth 14  1180 ms/position    ~47.2s for a 40-ply game
+ *   depth 16  3025 ms/position   ~121.0s for a 40-ply game
+ *
+ * Depth 14 and above are ruled out by measurement rather than taste: at 47s for a single
+ * 40-ply game, and the review asking about the position before and after every move, a
+ * long game would exceed the route's time budget and answer with a partial review, which
+ * is worse than a slightly shallower one that always completes.
+ *
+ * The cost is superlinear, not linear: each ply costs roughly 2.5x the last. That is the
+ * documented behaviour of search ("as the engine looks deeper, each additional move takes
+ * exponentially longer to calculate", Chess.com), and it is why this is a single named
+ * constant rather than a per-position choice.
+ */
+export const DEFAULT_ENGINE_DEPTH = 12
+
 /** A stored move plus the colour that played it, which ply parity implies. */
 interface PositionedMove extends StoredMove {
   color: PlayerColor
@@ -138,10 +170,39 @@ function measureTiming(
  * before it, and a game that was interrupted or edited mid-flight can fail. A
  * game that cannot be replayed is skipped rather than measured wrong.
  */
+/**
+ * What a mate is worth, in centipawns.
+ *
+ * Any value past the point where `expectedWinChance` treats a score as certain will do;
+ * this one matches the engine's own clamp so the two never disagree about whether a
+ * position is won.
+ */
+const TERMINAL_MATE_CP = 10_000
+
+/**
+ * The evaluation of a position the game ended in, from the mover's point of view.
+ *
+ * Null when the position is not over, and null when it cannot be read at all. A mate is
+ * scored as a certainty rather than as a large number, and a stalemate as an even one,
+ * which is what both outcomes are.
+ */
+function terminalEvaluationOf(fen: string): number | null {
+  let chess: Chess
+  try {
+    chess = new Chess(fen)
+  } catch {
+    return null
+  }
+  if (chess.moves().length > 0) return null
+  // The side to move is the one that has been mated, so its evaluation is the losing
+  // one and the sign is flipped to speak for the player who delivered it.
+  return chess.inCheck() ? -TERMINAL_MATE_CP : 0
+}
+
 export function reconstructPositions(
   startFen: string,
   moves: StoredMove[]
-): Array<{ fenBefore: string; legalMoveCount: number }> | null {
+): { positions: Array<{ fenBefore: string; legalMoveCount: number }>; finalFen: string } | null {
   let chess: Chess
   try {
     chess = new Chess(startFen)
@@ -149,29 +210,33 @@ export function reconstructPositions(
     return null
   }
 
-  const out: Array<{ fenBefore: string; legalMoveCount: number }> = []
+  const positions: Array<{ fenBefore: string; legalMoveCount: number }> = []
   for (const move of moves) {
     try {
-      out.push({ fenBefore: chess.fen(), legalMoveCount: chess.moves().length })
+      positions.push({ fenBefore: chess.fen(), legalMoveCount: chess.moves().length })
       chess.move(move.san)
     } catch {
       return null
     }
   }
-  return out
+  // The position the game ended in, which is the "after" of the final move.
+  return { positions, finalFen: chess.fen() }
 }
 
 /** The game as replayed, with per-ply measurements that need no engine. */
 interface EngineFreeMeasurement {
   positions: Array<{ fenBefore: string; legalMoveCount: number }>
+  /** The position after the last move, which has no ply of its own. */
+  finalFen: string
   plies: PlyMeasurement[]
 }
 
 /** Replays and measures timing and branching, before any engine work happens. */
 function measureWithoutEngine(game: GameForAnalysis): EngineFreeMeasurement | null {
   const moves = positionMoves(game.moves)
-  const positions = reconstructPositions(game.startFen, game.moves)
-  if (!positions) return null
+  const replay = reconstructPositions(game.startFen, game.moves)
+  if (!replay) return null
+  const { positions } = replay
 
   const plies: PlyMeasurement[] = moves.map((move, index) => {
     const previous = index > 0 ? moves[index - 1] : null
@@ -188,11 +253,12 @@ function measureWithoutEngine(game: GameForAnalysis): EngineFreeMeasurement | nu
       moveRank: null,
       cpLoss: null,
       isTopMove: null,
+      bestMoveUci: null,
       plyElo: null,
     }
   })
 
-  return { positions, plies }
+  return { positions, finalFen: replay.finalFen, plies }
 }
 
 /**
@@ -251,6 +317,7 @@ function attachEngine(
       // would read as a better-than-best move.
       cpLoss: Math.max(0, Math.round(cpLoss)),
       isTopMove: playedIndex === 0,
+      bestMoveUci: best?.uci ?? null,
     }
   })
 }
@@ -396,6 +463,36 @@ export interface AnalyseOptions {
 }
 
 /**
+ * Asks the engine about a batch of positions, or reports that it could not be asked.
+ *
+ * The catch is the whole point. Loading the engine is the one step that can fail for
+ * reasons that have nothing to do with the game: the WASM module is a Node package
+ * resolved at runtime, and under a bundler it is reached through an indirection that
+ * a server build can compile into something that is not a function at all. When that
+ * happens the engine is gone for the life of the process, and every later call will
+ * fail the same way.
+ *
+ * Without this, one failed load took the whole analysis with it — a review page
+ * showing a 500, and the anti-cheat worker's game silently dropped from the queue as
+ * a failure it will retry forever. Degrading instead means the timing measurements
+ * survive, which is what the function has always claimed to do.
+ */
+async function askEngine(
+  fens: string[],
+  depth: number,
+  onFailure: (reason: string) => void
+): Promise<Array<{ uci: string; cp: number; topMoves: Array<{ uci: string; cp: number }> } | null>> {
+  if (fens.length === 0) return []
+  try {
+    return await analysePositions(fens, depth)
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error)
+    onFailure(message)
+    return fens.map(() => null)
+  }
+}
+
+/**
  * Analyses one finished game.
  *
  * Degrades rather than fails. If the engine is unavailable the timing and
@@ -408,7 +505,7 @@ export async function analyseGame(
   options: AnalyseOptions = {}
 ): Promise<GameAnalysis> {
   const {
-    engineDepth = 8,
+    engineDepth = DEFAULT_ENGINE_DEPTH,
     skipOpeningPlies = DEFAULT_SKIP_OPENING_PLIES,
     minPlies = DEFAULT_MIN_PLIES,
     engineElo = 2200,
@@ -425,39 +522,80 @@ export async function analyseGame(
     }
   }
 
+  /**
+   * The engine's own failure, if it had one.
+   *
+   * Held rather than thrown so that a game whose moves replayed cleanly is still
+   * measured and still reported: everything except the verdicts survives an engine
+   * that will not load, and a caller that knows the engine failed can say so instead
+   * of reporting a game as having produced no findings.
+   */
+  let engineFailure: string | null = null
+  const recordFailure = (reason: string) => {
+    if (engineFailure === null) engineFailure = reason
+  }
+
   // Opening plies are dropped before the engine is asked anything, so its time is
   // not spent on theory both players would have played identically.
   const scoredFens = measured.positions.slice(skipOpeningPlies).map((position) => position.fenBefore)
-  const engineResults = await analysePositions(scoredFens, engineDepth)
+  const engineResults = await askEngine(scoredFens, engineDepth, recordFailure)
 
   // The position after each move is asked about too, so the review can judge a move
   // by what it actually gave up rather than by how far it sat from the best
   // alternative.
   //
   // Index i holds the position before ply skipOpeningPlies + i, so index i + 1 is
-  // the position after it. The list is built with a placeholder for the final ply,
-  // which has no following position, and the placeholder is filtered out only after
-  // the results come back.
+  // the position after it.
   //
-  // Dropping the missing entry from the request instead would shift every later
-  // result down by one, so each move would be judged against the position before
-  // the next move. That is silent and wrong: it makes every move look harmless.
+  // The final ply's "after" position is the one the game ended in, which the replay
+  // carries separately because it has no ply of its own. Without it the last move of
+  // every game would go unjudged, and the move list would be missing the move that
+  // actually decided the game.
+  //
+  // A placeholder is kept for any index the replay could not reach rather than
+  // dropped from the request: dropping one would shift every later result down by a
+  // ply, so each move would be judged against the position before the next move.
+  // That is silent and wrong: it makes every move look harmless.
   const afterFens: Array<string | null> = measured.positions
     .slice(skipOpeningPlies)
-    .map((_, index) => measured.positions[index + skipOpeningPlies + 1]?.fenBefore ?? null)
-  const afterResults = await analysePositions(
+    .map((_, index) =>
+      measured.positions[index + skipOpeningPlies + 1]?.fenBefore ??
+      (index + skipOpeningPlies === measured.positions.length - 1 ? measured.finalFen : null)
+    )
+  const afterResults = await askEngine(
     afterFens.filter((fen): fen is string => fen !== null),
-    engineDepth
+    engineDepth,
+    recordFailure
   )
   // Re-expanded to match the request's original length so index i still lines up
   // with ply i.
+  // Only the score is read out of these, so they are typed as carrying just that rather
+  // than as full engine results: the terminal value below has no variations at all,
+  // because a position with no legal move has none.
   let afterCursor = 0
-  const afterByIndex = afterFens.map((fen) => {
+  const afterByIndex: Array<{ cp: number } | null> = afterFens.map((fen) => {
     if (fen === null) return null
     const value = afterResults[afterCursor] ?? null
     afterCursor += 1
     return value
   })
+
+  // A position with no legal moves cannot be evaluated, because there is no move to
+  // evaluate: the engine has nothing to search and returns nothing at all. That is
+  // exactly the position the game ended in, so the last move of every game was being
+  // dropped from the review entirely, including the move that delivered mate.
+  //
+  // The result is known without an engine, because the rules decide it: no legal move
+  // while in check is mate, and no legal move otherwise is stalemate. Written here in
+  // the mover's own frame, which is the frame `attachEngine` keeps its evaluations in,
+  // so a mating move is scored as winning the game and a stalemate as drawing it.
+  const terminalCp = terminalEvaluationOf(measured.finalFen)
+  if (terminalCp !== null && afterByIndex.length > 0) {
+    const lastIndex = afterByIndex.length - 1
+    if (afterByIndex[lastIndex] === null) {
+      afterByIndex[lastIndex] = { cp: terminalCp }
+    }
+  }
 
   // Indexed from skipOpeningPlies because the engine was asked about exactly
   // those positions: pairing result i with ply i would attach the evaluation of
@@ -475,8 +613,10 @@ export async function analyseGame(
     white: summarise('white', usable ? scoredPlies.filter((ply) => ply.color === 'white') : []),
     black: summarise('black', usable ? scoredPlies.filter((ply) => ply.color === 'black') : []),
     usable,
-    skippedReason: usable
-      ? null
-      : `Only ${scoredPlies.length} scored plies, which is below the minimum of ${minPlies}.`,
+    skippedReason: !usable
+      ? `Only ${scoredPlies.length} scored plies, which is below the minimum of ${minPlies}.`
+      : engineFailure !== null
+        ? `The engine could not be started, so no move was evaluated: ${engineFailure}`
+        : null,
   }
 }

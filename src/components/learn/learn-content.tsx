@@ -1,0 +1,685 @@
+/**
+ * The lessons page: an opening, one move at a time, with the reason for the move written
+ * out under the board.
+ *
+ * A lesson is a line of play with a sentence attached to each move, and the page is
+ * built from that rather than around a game: there is no opponent, no clock and no score,
+ * because the only thing a beginner cannot get from a book is why the move after this one
+ * is the move after this one. The board is therefore live rather than a diagram — the
+ * reader can play the line with their own hand on the mouse — and every move they make
+ * puts a new paragraph where the last one was.
+ */
+
+'use client'
+
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Chess, type Square } from 'chess.js'
+
+import { ChessBoard } from '@/components/chess/chess-board'
+import { LessonHistory } from '@/components/learn/lesson-history'
+import { PageRail } from '@/components/home/page-rail'
+import { LESSONS, type Lesson } from '@/data/lessons'
+import { markNote } from '@/lib/chess/lesson-marking'
+import type { LastMove, PlayerColor } from '@/lib/chess/types'
+
+const START_FEN = new Chess().fen()
+
+/** A stable empty list, so a caller that marks nothing does not rebuild it every render. */
+const NO_SQUARES: Square[] = []
+
+/**
+ * How long the opponent's move waits before it is made.
+ *
+ * Long enough to be seen arriving rather than appearing between two clicks, short enough
+ * that the page does not feel like it is waiting on anybody.
+ */
+const OPPONENT_MOVE_DELAY_MS = 550
+
+/** How long each move is held on screen when the line plays itself. */
+const AUTOPLAY_INTERVAL_MS = 1_400
+
+/** How long a rejected attempt stays on the board before it is taken back. */
+const REJECT_MS = 900
+
+interface LessonPly {
+  fen: string
+  lastMove: LastMove
+  san: string
+  /** Whose move it was, for the heading above the description. */
+  color: PlayerColor
+  /** The move number a score sheet would write for it. */
+  moveNumber: number
+  /** The piece that moved, as the image name it is drawn from: `wP`, `bN`. */
+  piece: string
+}
+
+/**
+ * Replays a lesson through the same rules engine the rest of the site plays by.
+ *
+ * The line is stored as moves rather than as positions so that the description and the
+ * move it belongs to cannot drift apart, and replaying it here means an illegal line
+ * fails loudly instead of being shown as if it were playable. The partial result is kept
+ * so a broken line still shows what it got to, next to the message saying what is wrong
+ * with it.
+ *
+ * A lesson that opens halfway through a game says so with `startFen`, and every move it
+ * makes is numbered from the position it started in rather than from the first move of
+ * the game, so that the headings under the board read the way the move list of the game
+ * would.
+ */
+function replayLesson(lesson: Lesson): { plies: LessonPly[]; brokenAt: string | null } {
+  const chess = new Chess(lesson.startFen)
+  const plies: LessonPly[] = []
+
+  for (const step of lesson.steps) {
+    const from = step.uci.slice(0, 2)
+    const to = step.uci.slice(2, 4)
+    const promotion = step.uci.length > 4 ? step.uci[4] : undefined
+    try {
+      // Read before the move: chess.js only counts a number up once Black has moved, so
+      // the position as it stands is the number this move belongs to.
+      const moveNumber = Number(chess.fen().split(' ')[5])
+      const move = chess.move({ from, to, promotion })
+      plies.push({
+        fen: chess.fen(),
+        lastMove: { from: move.from, to: move.to, san: move.san },
+        san: move.san,
+        color: move.color === 'w' ? 'white' : 'black',
+        moveNumber,
+        piece: `${move.color}${move.piece.toUpperCase()}`,
+      })
+    } catch {
+      return { plies, brokenAt: step.uci }
+    }
+  }
+
+  return { plies, brokenAt: null }
+}
+
+const PERSIAN_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹']
+
+function toPersian(value: number | string): string {
+  return String(value).replace(/\d/g, (digit) => PERSIAN_DIGITS[Number(digit)])
+}
+
+/** ۳. سفید, the way a score sheet numbers a move. */
+function plyHeading(ply: LessonPly): string {
+  return `${toPersian(ply.moveNumber)}. ${ply.color === 'white' ? 'سفید' : 'سیاه'}`
+}
+
+export function LearnContent() {
+  const [lessonId, setLessonId] = useState<string>(LESSONS[0].id)
+  const [ply, setPly] = useState(0)
+  const [selectedSquare, setSelectedSquare] = useState<Square | null>(null)
+  const [rejected, setRejected] = useState<{ from: Square; to: Square } | null>(null)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [showMarks, setShowMarks] = useState(false)
+  const [isPractising, setIsPractising] = useState(false)
+  /**
+   * The colour of the last move the reader made with their own hand.
+   *
+   * This is what tells the two sides apart, and it is the reader's move that decides it:
+   * whichever side they first pick up is theirs, and the other one belongs to the page.
+   * `null` means they have not moved yet, in which case the page plays nothing at all —
+   * a lesson that answered before the reader had touched anything would be playing both
+   * sides over their head.
+   */
+  const [handColor, setHandColor] = useState<PlayerColor | null>(null)
+  /**
+   * Whether the line is waiting to make the other side's move.
+   *
+   * Set the moment the reader makes a move of their own, and cleared when the reply has
+   * been made. Tracked as a flag rather than inferred from whose turn it is, because at
+   * the start of a line it is also the other side's turn and nothing has happened yet —
+   * the lesson waits for the reader there, and only then starts answering.
+   *
+   * Only set while the reader is practising: without the box ticked they are reading the
+   * lesson and stepping through it at their own pace, and a board that answers by itself
+   * would move the line on while they were still looking at it.
+   */
+  const [awaitingReply, setAwaitingReply] = useState(false)
+  /**
+   * The furthest move of the line the reader has reached.
+   *
+   * The history is written to this rather than to the move on the board, so that stepping
+   * back does not erase the moves already played: a reader who goes back two moves to
+   * re-read something must not find the moves after it missing when they step forward.
+   */
+  const [furthestPly, setFurthestPly] = useState(0)
+
+  const lesson = useMemo(
+    () => LESSONS.find((entry) => entry.id === lessonId) ?? LESSONS[0],
+    [lessonId]
+  )
+  const { plies, brokenAt } = useMemo(() => replayLesson(lesson), [lesson])
+
+  const current = ply > 0 ? plies[ply - 1] : null
+  const nextStep = ply < plies.length ? lesson.steps[ply] : null
+  const isAtEnd = ply >= plies.length
+
+  // Where the line begins on the board. An opening lesson starts at move 1; the
+  // second half of a two-part opening starts at whatever move it was picked up from.
+  const firstMoveNumber = plies.length > 0 ? plies[0].moveNumber : 1
+  const startFen = lesson.startFen ?? START_FEN
+
+  // The board a reader is allowed to touch: the lesson's own line, or the board as it
+  // stands on that line. Replayed rather than mutated so that going back a move does not
+  // have to be undone from the live position.
+  const position = useMemo(() => new Chess(current ? current.fen : startFen), [current, startFen])
+
+  /** Whose move the position on the board is waiting for. */
+  const sideToMove: PlayerColor = position.turn() === 'w' ? 'white' : 'black'
+
+  const highlights = useMemo(() => {
+    if (!selectedSquare) return []
+    return position.moves({ square: selectedSquare, verbose: true }).map((move) => move.to)
+  }, [position, selectedSquare])
+
+  useEffect(() => {
+    if (!isPlaying) return
+    if (isAtEnd) {
+      setIsPlaying(false)
+      return
+    }
+    const timer = window.setTimeout(() => setPly((value) => value + 1), AUTOPLAY_INTERVAL_MS)
+    return () => window.clearTimeout(timer)
+  }, [isPlaying, isAtEnd, ply])
+
+  /**
+   * The other side of the line, played in reply to a move the reader made while
+   * practising.
+   *
+   * A line is two sides' moves. A reader who is testing themselves moves a piece and
+   * expects the position to answer it — that is what playing against the lesson means —
+   * and the answer is already written down, so the page makes it rather than leaving them
+   * to find it as well. It is not autoplay: autoplay runs the whole line on its own, while
+   * this runs exactly one move, the reply to what they just played, and then waits.
+   *
+   * Armed by the practice box alone, so the two ways of reading a lesson stay separate:
+   * unticked, a reader works through the line at their own pace and nothing moves on its
+   * own.
+   */
+  useEffect(() => {
+    setFurthestPly((value) => Math.max(value, ply))
+  }, [ply])
+
+  useEffect(() => {
+    if (!awaitingReply) return
+    const next = plies[ply]
+    if (isAtEnd || (handColor && next && next.color === handColor)) {
+      // The line is finished, or the next move belongs to the reader's own side. Either
+      // way it is theirs to play: the page answers the other side and never its own.
+      setAwaitingReply(false)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setPly((value) => Math.min(value + 1, plies.length))
+      // Cleared as the move is made, not left for the effect's next run: the flag asks
+      // for one reply, and an effect that re-runs on the ply it just played would ask
+      // for another and play the rest of the line without the reader.
+      setAwaitingReply(false)
+    }, OPPONENT_MOVE_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [awaitingReply, handColor, isAtEnd, plies, ply])
+
+  const chooseLesson = useCallback((id: string) => {
+    setLessonId(id)
+    setPly(0)
+    setSelectedSquare(null)
+    setRejected(null)
+    setIsPlaying(false)
+    setAwaitingReply(false)
+    setHandColor(null)
+    setFurthestPly(0)
+  }, [])
+
+  const goToPly = useCallback((next: number) => {
+    setPly(Math.max(0, Math.min(next, plies.length)))
+    setSelectedSquare(null)
+    setIsPlaying(false)
+    setAwaitingReply(false)
+    // Stepping with the buttons is not playing a side, so which side is the reader's is
+    // no longer known: the next move of theirs may be either, and the page plays neither.
+    setHandColor(null)
+    // Only a jump all the way back is a fresh attempt; stepping back one move is a reader
+    // re-reading something, and the moves after it stay on the score sheet.
+    if (next === 0) setFurthestPly(0)
+  }, [plies.length])
+
+  const handleSquareClick = useCallback(
+    (square: Square) => {
+      if (rejected) return
+
+      const piece = position.get(square)
+      // Only the side whose turn it is may pick a piece up, so the board cannot be
+      // played out of order. Both sides are the reader's to play: which one they take is
+      // their choice, and the other answers by itself.
+      const isOwnPiece = piece !== undefined && piece.color === position.turn()
+
+      if (selectedSquare) {
+        if (square === selectedSquare) {
+          setSelectedSquare(null)
+          return
+        }
+        if (!highlights.includes(square)) {
+          // Not somewhere this piece can go. Another of the reader's own pieces is
+          // most likely being picked up instead, and a click that simply missed is
+          // best treated the same way: neither is a move worth reporting.
+          setSelectedSquare(isOwnPiece ? square : null)
+          return
+        }
+        if (nextStep && square === nextStep.uci.slice(2, 4)) {
+          // The reader has moved; the line answers on its own and then waits for them.
+          setPly((value) => value + 1)
+          setSelectedSquare(null)
+          setIsPlaying(false)
+          setHandColor(plies[ply].color)
+          if (isPractising) setAwaitingReply(true)
+          return
+        }
+        // A move the lesson does not ask for. The attempt is shown on the board for a
+        // moment and taken back: a lesson that simply refuses to move reads as broken,
+        // and one that quietly followed any move would teach nothing.
+        setRejected({ from: selectedSquare, to: square })
+        setSelectedSquare(null)
+        window.setTimeout(() => setRejected(null), REJECT_MS)
+        return
+      }
+
+      if (!isOwnPiece) return
+      setSelectedSquare(square)
+    },
+    [handColor, highlights, isPractising, nextStep, ply, plies, position, rejected, selectedSquare]
+  )
+
+  const description = current ? lesson.steps[ply - 1].note : lesson.intro
+
+  /**
+   * What the panel under the board says while the reader is playing the line themselves.
+   *
+   * Nothing about the move. A reader testing themselves has to be told when an attempt is
+   * wrong — a piece that springs back with no explanation reads as a broken board — and
+   * nothing else, or the test is not a test.
+   */
+  const practicePrompt = rejected
+    ? 'این حرکت در این آموزش نیست. مهره سر جایش برگشت؛ دوباره تلاش کنید.'
+    : isAtEnd
+      ? 'همه‌ی حرکت‌ها را خودت بازی کردی. آفرین!'
+      : awaitingReply
+        ? `نوبت ${sideToMove === 'white' ? 'سیاه' : 'سفید'} است؛ حرکت بعدی خودش بازی می‌شود.`
+        : `نوبت شماست: حرکت ${sideToMove === 'white' ? 'سفید' : 'سیاه'} را روی صفحه بازی کنید.`
+
+  // What the sentence under the board is talking about, read out of its notation: the
+  // squares it named, and the pieces it named with one. Recomputed per move, because the
+  // sentence changes per move and marking the wrong squares would be worse than none.
+  const marked = useMemo(() => markNote(description), [description])
+
+  // Marking is for reading the sentence. While the reader is playing the line themselves
+  // the sentence is not there, so neither are the marks: a violet piece and an orange
+  // square with nothing said about them is a puzzle of its own.
+  const markedSquares = useMemo(
+    () => (showMarks && !isPractising ? marked.squares : NO_SQUARES),
+    [isPractising, marked, showMarks]
+  )
+
+  // The piece the sentence is talking about is the one whose notation it uses, and failing
+  // that the one the move being explained moved: a lesson is about the move on the board,
+  // and its notation is the piece, written down.
+  const namedPieceSquares = useMemo(() => {
+    if (!showMarks || isPractising) return NO_SQUARES
+    const named = marked.pieceSquares.filter((square) => position.get(square) !== undefined)
+    if (named.length > 0) return named
+    if (!current) return NO_SQUARES
+    const to = current.lastMove.to as Square
+    return position.get(to) !== undefined ? [to] : NO_SQUARES
+  }, [current, isPractising, marked, position, showMarks])
+
+  return (
+    <main className="flex min-h-screen flex-col bg-[#080D1E] text-slate-100 lg:flex-row">
+      <PageRail activeDestinationId="learn" />
+
+      {/* `font-sans` rather than a style on the page: the Tailwind config already points
+          that utility at the Estedad variable the layout declares, so the lessons are set
+          in Persian without a second copy of the font-family written here. The rail is
+          left outside it on purpose — it is the same navigation every other page shows. */}
+      <div className="mx-auto w-full max-w-6xl px-4 py-6 font-sans">
+        <div className="grid gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
+          <aside className="order-2 space-y-3 lg:order-1">
+            <h1 className="px-1 text-sm font-bold text-slate-300">آموزش</h1>
+<ul className="space-y-2" data-testid="learn-lesson-list">
+              {/* The list in two blocks, because the side a reader plays is the first
+                  thing that decides which of these is worth opening: the openings a
+                  beginner reaches for with White, then the defences that answer them. */}
+              {(['white', 'black'] as const).map((side) => (
+                <li key={side}>
+                  <h2 className="px-1 pb-1.5 pt-2 text-[11px] font-bold text-slate-500">
+                    {side === 'white' ? 'پیشایش‌های سفید' : 'دفاع‌های سیاه'}
+                  </h2>
+                  <ul className="space-y-2">
+                    {LESSONS.filter((entry) => entry.side === side).map((entry) => {
+                      const isActive = entry.id === lesson.id
+                      return (
+                        <li key={entry.id}>
+                          <button
+                            type="button"
+                            onClick={() => chooseLesson(entry.id)}
+                            aria-current={isActive ? 'true' : undefined}
+                            data-testid={`learn-lesson-${entry.id}`}
+                            className={[
+                              'w-full rounded-xl border px-3 py-2.5 text-right transition',
+                              isActive
+                                ? 'border-cyan-400/70 bg-cyan-500/15'
+                                : 'border-slate-700 bg-slate-900/60 hover:border-slate-500',
+                            ].join(' ')}
+                          >
+                            <span
+                              className={`block text-sm font-bold ${isActive ? 'text-cyan-100' : 'text-slate-200'}`}
+                            >
+                              {entry.name}
+                            </span>
+                            <span className="mt-0.5 flex items-center justify-between gap-2">
+                              <span dir="ltr" className="text-[11px] text-slate-500">
+                                {entry.nameEn}
+                              </span>
+                              {entry.level ? (
+                                <span
+                                  className={[
+                                    'shrink-0 rounded px-1.5 py-px text-[10px] font-bold',
+                                    entry.level === 'beginner'
+                                      ? 'bg-emerald-500/15 text-emerald-300'
+                                      : 'bg-violet-500/15 text-violet-300',
+                                  ].join(' ')}
+                                >
+                                  {entry.level === 'beginner' ? 'مبتدی' : 'پیشرفته'}
+                                </span>
+                              ) : null}
+                            </span>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+
+            <section
+              className="rounded-xl border border-slate-700 bg-slate-900/60 p-4"
+              data-testid="learn-ideas"
+            >
+              <h2 className="text-xs font-bold text-slate-300">ایده‌های کلیدی</h2>
+              <ul className="mt-2 space-y-2 text-xs leading-6 text-slate-400">
+                {lesson.ideas.map((idea) => (
+                  <li key={idea} className="flex gap-2">
+                    <span aria-hidden="true" className="text-cyan-400">
+                      •
+                    </span>
+                    <span>{idea}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            {lesson.variations && lesson.variations.length > 0 ? (
+              <section
+                className="rounded-xl border border-slate-700 bg-slate-900/60 p-4"
+                data-testid="learn-variations"
+              >
+                <h2 className="text-xs font-bold text-slate-300">شاخه‌های دیگر این آغاز</h2>
+                <dl className="mt-2 space-y-3">
+                  {lesson.variations.map((variation) => (
+                    <div key={variation.name}>
+                      <dt className="text-xs font-bold text-cyan-200">{variation.name}</dt>
+                      <dd className="mt-0.5 text-xs leading-6 text-slate-400">
+                        {variation.note}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ) : null}
+          </aside>
+
+          <section className="order-1 min-w-0 space-y-3 lg:order-2">
+            <header className="rounded-2xl border border-slate-700 bg-slate-900/70 p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-100" data-testid="learn-title">
+                  {lesson.name}
+                </h2>
+                <span className="flex items-center gap-2 text-xs text-slate-500">
+                  {lesson.eco ? (
+                    <span
+                      dir="ltr"
+                      className="rounded-md border border-slate-700 px-1.5 py-0.5 font-mono text-xs"
+                    >
+                      {lesson.eco}
+                    </span>
+                  ) : null}
+                  {lesson.level ? (
+                    <span
+                      className={[
+                        'rounded-md px-1.5 py-0.5 text-[11px] font-bold',
+                        lesson.level === 'beginner'
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-violet-500/15 text-violet-300',
+                      ].join(' ')}
+                    >
+                      {lesson.level === 'beginner' ? 'مبتدی' : 'پیشرفته'}
+                    </span>
+                  ) : null}
+                  {lesson.side === 'white' ? 'پیشایش سفید' : 'دفاع سیاه'}
+                </span>
+              </div>
+              {/* The introduction is the lesson too, so it goes when the reader starts playing the
+                line themselves. */}
+              {isPractising ? null : (
+                <p className="mt-1 text-xs leading-6 text-slate-400" data-testid="learn-intro">
+                  {lesson.intro}
+                </p>
+              )}
+              <p className="mt-2 text-xs font-semibold text-slate-500" data-testid="learn-progress">
+                {isAtEnd
+                  ? `${toPersian(plies.length)} حرکت — پایان آموزش`
+                  : `حرکت ${toPersian(ply + 1)} از ${toPersian(plies.length)}${
+                      firstMoveNumber > 1 ? ` — از حرکت ${toPersian(firstMoveNumber)} بازی` : ''
+                    }`}
+              </p>
+            </header>
+
+            {brokenAt ? (
+              <p className="rounded-xl bg-red-500/15 px-4 py-3 text-sm text-red-200">
+                این آموزش در حرکت <span dir="ltr">{brokenAt}</span> قانونی نیست.
+              </p>
+            ) : null}
+
+            {/* The board column and the history column. The board comes first, so in a
+                right-to-left page it lands on the right and the history on the left,
+                which is where a score sheet would sit next to the position. */}
+            <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px]">
+              <div className="min-w-0 space-y-3">
+            <div className="rounded-2xl border border-slate-700 bg-slate-900/70 p-3">
+              <div style={{ maxWidth: 'min(100%, calc(100dvh - 430px))' }} className="me-auto">
+                <ChessBoard
+                  fen={current ? current.fen : startFen}
+                  lastMove={current ? current.lastMove : null}
+                  perspective="white"
+                  selectedSquare={selectedSquare}
+                  highlightedMoves={highlights}
+                  incorrectMove={rejected}
+                  markedSquares={markedSquares}
+                  namedPieceSquares={namedPieceSquares}
+                  onSquareClick={handleSquareClick}
+                  disabled={isAtEnd}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => goToPly(ply - 1)}
+                disabled={ply === 0}
+                data-testid="learn-prev"
+                className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-bold text-slate-200 transition hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                حرکت قبل
+              </button>
+              <button
+                type="button"
+                onClick={() => goToPly(ply + 1)}
+                disabled={isAtEnd || isPractising}
+                data-testid="learn-next"
+                className="rounded-lg bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                حرکت بعد
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsPlaying((value) => !value)}
+                disabled={isAtEnd || isPractising}
+                data-testid="learn-autoplay"
+                className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-bold text-slate-200 transition hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {isPlaying ? 'توقف' : 'پخش خودکار'}
+              </button>
+              <button
+                type="button"
+                onClick={() => goToPly(0)}
+                disabled={ply === 0}
+                data-testid="learn-restart"
+                className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-bold text-slate-200 transition hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                از ابتدا
+              </button>
+              {/* Off by default: the text reads on its own, and marking every square it
+                  mentions at once turns the board into noise for a reader who has not
+                  asked for it. */}
+              <label
+                className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-bold text-slate-200 transition hover:border-slate-500"
+                htmlFor="learn-mark-squares"
+              >
+                <input
+                  id="learn-mark-squares"
+                  type="checkbox"
+                  checked={showMarks}
+                  onChange={(event) => setShowMarks(event.target.checked)}
+                  data-testid="learn-mark-toggle"
+                  className="h-3.5 w-3.5 accent-violet-400"
+                />
+                نمایش خانه‌ها و مهره‌های نام‌برده
+              </label>
+              {/* The reader's own turn at the line. It hides the writing and takes the
+                  buttons that would give the answer away, so the only way forward is to
+                  play the move; a move that is not the lesson's is turned down and the
+                  piece goes back where it was. */}
+              <label
+                className={[
+                  'flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold transition',
+                  isPractising
+                    ? 'border-violet-400/70 bg-violet-500/15 text-violet-100'
+                    : 'border-slate-700 text-slate-200 hover:border-slate-500',
+                ].join(' ')}
+                htmlFor="learn-practice"
+              >
+                <input
+                  id="learn-practice"
+                  type="checkbox"
+                  checked={isPractising}
+                  onChange={(event) => {
+                    const practising = event.target.checked
+                    setIsPractising(practising)
+                    // Ticking it part-way along a line, where the reader's own move has
+                    // just been answered and the line is waiting for them again: nothing
+                    // plays itself. The page only ever makes the other side's move.
+                    if (!practising) setAwaitingReply(false)
+                  }}
+                  data-testid="learn-practice-toggle"
+                  className="h-3.5 w-3.5 accent-violet-400"
+                />
+                یاد گرفتم
+              </label>
+              {rejected ? (
+                <p className="text-xs font-semibold text-red-300" data-testid="learn-wrong-move">
+                  {isPractising
+                    ? 'این حرکت در این آموزش نیست؛ مهره برگشت سر جایش.'
+                    : 'این حرکت در این آموزش نیست؛ حرکت گفته‌شده را بازی کنید.'}
+                </p>
+              ) : null}
+            </div>
+
+            {/* The one place a description is written. Each move replaces what the
+                last one said, so the page never shows two explanations at once and the
+                reader never has to guess which one belongs to the board above. */}
+            <article
+              className="rounded-2xl border border-slate-700 bg-slate-900/70 p-5"
+              data-testid="learn-description"
+            >
+              <h3 className="text-xs font-bold text-cyan-300">
+                {current ? (
+                  <span className="flex items-center gap-2">
+                    <span>{plyHeading(current)}</span>
+                    {/* The move's own notation is the clearest piece name on the page: a
+                        letter and a square, and the square is the one the piece stands on. */}
+                    <span
+                      dir="ltr"
+                      data-marked={showMarks ? 'piece' : undefined}
+                      className={showMarks ? 'text-violet-400' : 'text-slate-100'}
+                    >
+                      {current.san}
+                    </span>
+                  </span>
+                ) : (
+                  'شروع آموزش'
+                )}
+              </h3>
+              <p className="mt-2 text-sm leading-7 text-slate-200">
+                {/* The sentence, cut at every piece and every square it names. Cut only
+                    when the reader asks for it, so the words and the squares on the board
+                    are marked together or not at all — and neither is shown at all while
+                    the reader is playing the line themselves. */}
+                {isPractising ? (
+                  <span data-testid="learn-practice-prompt">{practicePrompt}</span>
+                ) : showMarks ? (
+                  marked.segments.map((segment, index) =>
+                    segment.kind === 'plain' ? (
+                      <span key={index}>{segment.text}</span>
+                    ) : (
+                      <span
+                        key={index}
+                        data-marked={segment.kind}
+                        // Two colours for two things: a piece is violet, a square is
+                        // orange — and the board marks each of them in the same colour
+                        // it is written in here. Nothing here is the colour of a man in
+                        // the game, so a marked word is never mistaken for a piece.
+                        className={
+                          segment.kind === 'piece'
+                            ? 'font-bold text-violet-400'
+                            : 'text-[#F27821]'
+                        }
+                      >
+                        {segment.text}
+                      </span>
+                    )
+                  )
+                ) : (
+                  description
+                )}
+              </p>
+            </article>
+              </div>
+
+              <div>
+                <LessonHistory
+                  plies={plies}
+                  furthest={furthestPly}
+                  activePly={ply}
+                  onSelect={goToPly}
+                />
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  )
+}

@@ -73,6 +73,16 @@ export interface PlyMeasurement {
   /** Whether the played move was the engine's first choice. */
   isTopMove: boolean | null
   /**
+   * The move the engine would have played, in UCI, e.g. "e2e4".
+   *
+   * Kept as UCI rather than SAN because the measurement is taken from the engine,
+   * which speaks UCI, and converting it needs the position the move was played
+   * from. That position is available where the ply is measured but not here, so
+   * the conversion happens in the review, which replays anyway to judge a
+   * sacrifice. Null when no engine ran over this ply.
+   */
+  bestMoveUci: string | null
+  /**
    * Estimated strength of the player for this single move, in Elo.
    *
    * Read as "how strong a player who found this move", not as a rating. One

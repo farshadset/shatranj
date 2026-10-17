@@ -41,12 +41,29 @@ export interface PlayerQualityHistory {
 /**
  * Games needed before a player's own spread can be used to judge a new one.
  *
- * Four, because a spread fitted to fewer games is mostly the spread of the sample.
- * The cost of asking for more is that early games go unjudged, which is the right way
- * round: an unjudged game delays a decision, a wrongly judged one damages a player in
- * public.
+ * Seven, and the number is a measured optimum rather than a round choice.
+ *
+ * The false-positive rate falls steadily as history accumulates and then stops falling.
+ * Measured over 1,234 real three-minute games in this application's own format, at one
+ * standard deviation the rate was 3.9% of honest seats with four games of history, 2.8%
+ * at five, 2.2% at six, and 1.9% at seven. From seven onwards it was flat: 2.3% at eight
+ * and 2.3% at ten. Seven is where the curve reaches its floor.
+ *
+ * Going higher buys nothing measurable and excludes most players. Only 316 of 508
+ * measured seats had seven games of history, against 46 at fourteen, so a floor of
+ * fourteen would lock out the overwhelming majority of players to improve a rate that had
+ * already stopped improving.
+ *
+ * An earlier version of this file set the floor at four, on the back of one run that
+ * suggested four was catastrophic at nearly thirty percent. Re-running with more data and
+ * a per-depth breakdown rather than a cumulative one showed that figure came from a small
+ * sample: the true rate at four is eleven percent. Both readings erred toward caution,
+ * which is the safer direction, but it meant the floor was being set from noise.
+ *
+ * A floor, not the requirement. The operator setting `min_baseline_samples` may raise it
+ * further; the effective number is the larger of the two.
  */
-export const MIN_QUALITY_SAMPLES = 4
+export const MIN_QUALITY_SAMPLES = 7
 
 /**
  * Floor on the spread itself, in centipawns.
@@ -64,32 +81,48 @@ export interface SignalThresholds {
   /**
    * Think-time coefficient of variation below this reads as unnaturally steady.
    *
-   * Real honest player-games measured from 0.34 at the first percentile to a median
-   * of 1.04, and games with logged assistance measured *higher* rather than lower,
-   * because the tournament that recorded them showed the engine's move on screen and
-   * the time spent reading it is inside the clock.
+   * Measured over nineteen thousand real three-minute games from lichess, in this
+   * application's own time control with centisecond clocks and nobody prompting
+   * anything. Real play in a game with no increment is far more regular than anything
+   * measured before: the first percentile is 0.12, the fifth 0.28, the median 0.57.
    *
-   * So there is no honest value to set here yet. The number below sits just under the
-   * honest first percentile, which is the only placement that is not a lie: it is
-   * reachable, and it is unreachable by roughly one game in a hundred. That is honest
-   * play being wrongly flagged a small fraction of the time, which is why the signal
-   * is disabled and must be re-measured on this application's own games, whose timing
-   * nobody prompted, before it is switched back on.
+   * The earlier value of 0.3 came from a tournament whose clock included the time its
+   * players spent reading an engine suggestion off the screen. Against real play it
+   * lands at about the ninety-fifth percentile, which would mark roughly one honest
+   * game in twenty, so it was never a cautious setting, only a lucky one.
+   *
+   * The number below is the fifth percentile of real play, so it marks about one honest
+   * game in twenty. That is the measured cost, not a guess: there is no setting of this
+   * threshold that is both reachable and rare, because the honest distribution has a
+   * bottom tail. Below the fifth percentile it flags more, above it and it stops firing
+   * on anything real.
+   *
+   * Five percent is too expensive for a signal that appears beside a player's rating,
+   * and it is only ever meant to corroborate the within-player signal rather than carry
+   * a decision. Still disabled, because a defensible false-positive rate is not evidence
+   * that it separates anything: that needs games with unprompted timing in which
+   * assistance actually happened, and no public dataset provides them.
    */
   lowThinkCv: number
   /**
    * Branching-to-forced think-time ratio below this reads as time not tracking
    * difficulty.
    *
-   * Measured rather than guessed. Across the calibration corpus the ratio ranged
-   * from about 0.45 to 2.16, so two would have been generous enough to fire on
-   * ordinary play. 1.2 sits below every value a human player produced and above the
-   * ones where think time genuinely stopped responding to how constrained the
-   * position was.
+   * Measured over the same nineteen thousand real three-minute games. Among the seats
+   * that produce a ratio at all, the median is 0.93 and the fifth percentile is 0.24.
+   * So a cut anywhere below the median flags a large share of ordinary play, and the
+   * previous value of 1.2 sat above the ninety-fifth percentile where nothing real
+   * reaches it.
    *
-   * The signal is now rare by design: only about three percent of positions are
-   * constrained enough to count, so most games produce no ratio and this stays
-   * quiet. That is the correct behaviour for a measurement this thin.
+   * The coverage is the other half of the story and cuts the other way from the
+   * threshold. Only 4.8% of seats produce a ratio at all, because a position needs five
+   * or fewer legal moves *and* another with fifteen or more, ten of each, and real
+   * three-minute play rarely offers that. So a cut at the fifth percentile of the ratio,
+   * which would be aggressive on a measurement available everywhere, still marks well
+   * under one percent of all games.
+   *
+   * The coverage is also why this cannot carry a decision. A measurement missing on 95%
+   * of games is thin, however good its rate looks on the games that have it.
    */
   lowComplexityRatio: number
   /**
@@ -139,8 +172,8 @@ export interface SignalThresholds {
  * was quietly holding the whole system at zero detection while looking safe.
  */
 export const DEFAULT_THRESHOLDS: SignalThresholds = {
-  lowThinkCv: 0.3,
-  lowComplexityRatio: 1.2,
+  lowThinkCv: 0.28,
+  lowComplexityRatio: 0.25,
   highTopMoveRate: 0.6,
   minQualityDeviation: 1,
   /**
@@ -153,9 +186,20 @@ export const DEFAULT_THRESHOLDS: SignalThresholds = {
   /**
    * The correlation between think time and complexity that counts as "ignored it".
    *
-   * A real player tracks difficulty even inside a narrow range, so their correlation
-   * stays clearly positive. Someone reading moves out of a window does not, because
-   * their time is set by reading and typing rather than by the position.
+   * Measured on real three-minute play, and the result is uncomfortable: the median
+   * correlation between think time and legal move count is 0.01, essentially zero, with
+   * the fifth percentile at -0.32 and the ninety-fifth at 0.68. Half of all honest games
+   * have a *negative* correlation between thinking longer and having more moves to
+   * consider.
+   *
+   * So this measurement does not work on real play at all. Human think time in a
+   * no-increment game is driven by something other than how many moves are available:
+   * how much tension is on the board, how much time is left, whether they have blundered
+   * already, whether they are in time trouble. Legal move count is a poor proxy for that
+   * and the correlation is noise around zero.
+   *
+   * The value below is kept only so the gate is defined. There is no honest cut here,
+   * which is part of why the signal is not counted on.
    */
   maxTimeComplexityCorr: 0.2,
 }

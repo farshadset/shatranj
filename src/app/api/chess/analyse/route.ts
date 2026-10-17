@@ -1,0 +1,70 @@
+import { NextResponse } from 'next/server'
+import { drainAnalysisQueue } from '@/lib/chess/anti-cheat/worker'
+
+/**
+ * Drains the anti-cheat analysis queue.
+ *
+ * Exists because the worker used to run on a fifteen-second interval, and an interval
+ * does not survive a serverless function: the runtime freezes the instance as soon as the
+ * response is sent, so the timer simply never fires again. Games were being queued by
+ * `recordMove` and nothing was ever analysing them. The thirteen analyses on record came
+ * from running the harness by hand, not from play.
+ *
+ * A cron job is the right shape for this. The work is a background cost that should not
+ * sit on the path of a live player's move, it takes far longer than a request is allowed
+ * to run, and it has to keep going whether or not anyone is currently playing.
+ *
+ * The queue is drained in small batches so each invocation stays inside the function
+ * timeout. Whatever is left is picked up by the next tick rather than being forced
+ * through, because a batch that overruns its budget loses all of its work.
+ */
+export const maxDuration = 300
+// Vercel Hobby caps cron frequency at once a day; Pro allows much more often. Kept at a
+// value that works on both, because analysis a day late is still better than never.
+export const dynamic = 'force-dynamic'
+
+export async function GET(request: Request) {
+  // Authorised by CRON_SECRET, which Vercel sends as a bearer token on every scheduled
+  // invocation.
+  //
+  // Deliberately not the service role key. That one does get through, and it is what a
+  // local drain would send, but the secret is checked first because Vercel rotates it and
+  // a key that outlasts its rotation window is one worth replacing. Keeping the two
+  // separate means the endpoint can be opened up for manual draining without widening
+  // which credential is load-bearing.
+  const secret = process.env.CRON_SECRET
+  if (!secret) {
+    return NextResponse.json(
+      { error: 'analysis is not configured: CRON_SECRET is unset' },
+      { status: 503 }
+    )
+  }
+  if ((request.headers.get('authorization') ?? '') !== `Bearer ${secret}`) {
+    return NextResponse.json({ error: 'unauthorised' }, { status: 401 })
+  }
+
+  const started = Date.now()
+  try {
+    const outcomes = await drainAnalysisQueue(4)
+    return NextResponse.json({
+      analysed: outcomes.length,
+      // Reported so a stalled queue is visible rather than silent. A count of zero here
+      // is normal; a count of zero across every tick with a non-empty queue is not.
+      results: outcomes.map((outcome) => ({
+        roomId: outcome.roomId,
+        analysed: outcome.analysed,
+        warned: outcome.warned.length,
+        reason: outcome.reason ?? null
+      })),
+      elapsedMs: Date.now() - started
+    })
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error: error instanceof Error ? error.message : 'analysis failed',
+        elapsedMs: Date.now() - started
+      },
+      { status: 500 }
+    )
+  }
+}

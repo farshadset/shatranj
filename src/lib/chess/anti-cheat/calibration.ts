@@ -67,6 +67,18 @@ export const MAX_CLEAN_SIGNAL_RATE = 0.07
  */
 export const MIN_AGREEING_SIGNALS = 2
 
+/**
+ * Signals that are enabled and can contribute to a decision.
+ *
+ * Kept as an explicit list rather than derived from the signal object, because that
+ * object still carries the three disabled measurements for the record and their presence
+ * in a shape is not the same as their being available to act on. Having one name for the
+ * live surface means the tests and the status output can state how narrow it is, which
+ * is otherwise invisible from the code: six signals are computed, three are switched
+ * off, and two of the remaining three produce nothing.
+ */
+export const LIVE_SIGNALS = ['playedAboveLevel', 'timeIgnoresComplexity', 'newAccount'] as const
+
 export interface CalibrationReport {
   /** Whether the gate passes and warnings may be issued. */
   ready: boolean

@@ -10,6 +10,16 @@ interface PlayerBarProps {
   tone?: 'opponent' | 'self'
 }
 
+/**
+ * The offline room's player row, matching the online room's PlayerStrip.
+ *
+ * It carries less than the online strip does — no rating test id, no generated
+ * avatar, no live clock — because an offline game has no seat ids and its clock
+ * is written by the local state machine rather than by a server snapshot. What it
+ * shares is the shape: a lifted background for the side to move and a clock slab
+ * that goes light when that side is on the clock, so the two rooms read as one
+ * product.
+ */
 export function PlayerBar({
   name,
   subtitle,
@@ -22,35 +32,36 @@ export function PlayerBar({
   return (
     <div
       className={[
-        'flex items-center justify-between gap-3 px-4 py-2 transition-colors',
-        tone === 'opponent' ? 'rounded-t-md border border-[#3a3734] bg-[#2a2826]' : '',
-        tone === 'self' ? 'rounded-b-md border border-[#3a3734] bg-[#2a2826]' : '',
+        'flex h-[58px] items-center gap-3 px-3 transition-colors',
+        tone === 'opponent' ? 'rounded-t-[4px]' : 'rounded-b-[4px]',
+        isActive ? 'bg-[#403d39]' : 'bg-[#262421]',
       ].join(' ')}
       data-testid={`player-bar-${tone}`}
     >
-      <div className="flex min-w-0 items-center gap-2 text-sm text-[#cbc7c2]">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         <span
           className={[
-            'relative inline-flex h-2.5 w-2.5 shrink-0 rounded-full transition-colors',
-            isActive ? 'bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.25)]' : 'bg-[#5c574f]',
+            'flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] bg-[#33404a] text-cyan-200',
+            isThinking ? 'animate-pulse' : '',
           ].join(' ')}
+          aria-hidden
         >
-          {isThinking ? (
-            <span className="absolute inset-0 animate-ping rounded-full bg-cyan-400/70" />
-          ) : null}
+          <span className="text-lg leading-none">🤖</span>
         </span>
-        <div className="flex min-w-0 flex-col">
-          <span className="truncate font-semibold text-slate-100">{name}</span>
-          {subtitle ? <span className="truncate text-[10px] text-[#9f9a93]">{subtitle}</span> : null}
+        <div dir="ltr" className="flex min-w-0 flex-col">
+          <span className="truncate text-base font-semibold leading-tight text-[#f0f0f0]">
+            {name}
+          </span>
+          {subtitle ? <span className="truncate text-sm text-[#b9b5ae]">{subtitle}</span> : null}
         </div>
         {capturedPieces.length > 0 ? (
-          <span className="hidden items-center gap-0.5 sm:flex" aria-hidden="true">
+          <span className="hidden items-center gap-px sm:flex" aria-hidden="true">
             {capturedPieces.map((piece, index) => (
               <img
                 key={`${piece}-${index}`}
                 src={piece}
                 alt=""
-                className="h-3.5 w-3.5 opacity-90"
+                className="h-4 w-4 opacity-60"
                 draggable={false}
               />
             ))}
@@ -59,8 +70,9 @@ export function PlayerBar({
       </div>
       <span
         className={[
-          'shrink-0 rounded-md px-3 py-1 text-lg font-bold tabular-nums transition-colors',
-          isActive ? 'bg-[#171716] text-[#f0ede6]' : 'bg-[#3a3937] text-[#a9a49c]',
+          'flex h-[40px] w-[90px] shrink-0 items-center justify-center rounded-[4px]',
+          'font-mono text-2xl font-semibold tabular-nums transition-colors',
+          isActive ? 'bg-[#ebe9e5] text-[#262421]' : 'bg-[#403d39] text-[#7e766f]',
         ].join(' ')}
         data-testid={`player-bar-time-${tone}`}
       >

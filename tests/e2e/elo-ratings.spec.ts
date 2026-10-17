@@ -1,5 +1,8 @@
-import { test, expect, type APIRequestContext } from '@playwright/test'
-import { applyRatedGame, type PlayerRating } from '@/lib/chess/elo'
+import { test, expect, type APIRequestContext } from "@playwright/test";
+import { requireDataApi } from "./data-api-guard"
+import { applyRatedGame, type PlayerRating } from "@/lib/chess/elo";
+
+test.beforeAll(requireDataApi);
 
 /**
  * End-to-end cover for Elo ratings against the real API and database.
@@ -12,36 +15,44 @@ import { applyRatedGame, type PlayerRating } from '@/lib/chess/elo'
  * Every room and guest row created here is removed afterwards.
  */
 
-const CREATED_ROOMS = new Set<string>()
-const CREATED_GUESTS: string[] = []
+const CREATED_ROOMS = new Set<string>();
+const CREATED_GUESTS: string[] = [];
 
-const post = async (request: APIRequestContext, path: string, data: unknown) => {
-  const response = await request.post(path, { data })
-  return { status: response.status(), body: await response.json() }
-}
+const post = async (
+  request: APIRequestContext,
+  path: string,
+  data: unknown,
+) => {
+  const response = await request.post(path, { data });
+  return { status: response.status(), body: await response.json() };
+};
 
-const seed = async (request: APIRequestContext, clientId: string, rating: number) => {
-  CREATED_GUESTS.push(clientId)
-  return post(request, '/api/profile/rating', { clientId, rating })
-}
+const seed = async (
+  request: APIRequestContext,
+  clientId: string,
+  rating: number,
+) => {
+  CREATED_GUESTS.push(clientId);
+  return post(request, "/api/profile/rating", { clientId, rating });
+};
 
 const quickMatch = async (
   request: APIRequestContext,
   name: string,
   clientId: string,
-  minutes: number
+  minutes: number,
 ) => {
-  const result = await post(request, '/api/chess/rooms', {
+  const result = await post(request, "/api/chess/rooms", {
     name,
     timeControlMinutes: minutes,
     incrementSeconds: 3,
     quickMatch: true,
     clientId,
-  })
-  const roomId = result.body?.snapshot?.roomId
-  if (roomId) CREATED_ROOMS.add(roomId)
-  return result
-}
+  });
+  const roomId = result.body?.snapshot?.roomId;
+  if (roomId) CREATED_ROOMS.add(roomId);
+  return result;
+};
 
 /**
  * Puts two players into one room and returns its id.
@@ -55,62 +66,70 @@ const pairUp = async (
   request: APIRequestContext,
   white: { name: string; clientId: string },
   black: { name: string; clientId: string },
-  minutes: number
+  minutes: number,
 ): Promise<{ roomId: string; blackToken: string; whiteToken: string }> => {
-  const first = await quickMatch(request, white.name, white.clientId, minutes)
-  const second = await quickMatch(request, black.name, black.clientId, minutes)
-  const roomId = first.body?.snapshot?.roomId
-  expect(roomId, `${white.name} did not get a room`).toBeTruthy()
+  const first = await quickMatch(request, white.name, white.clientId, minutes);
+  const second = await quickMatch(request, black.name, black.clientId, minutes);
+  const roomId = first.body?.snapshot?.roomId;
+  expect(roomId, `${white.name} did not get a room`).toBeTruthy();
   expect(
     second.body?.snapshot?.roomId,
-    `${white.name} and ${black.name} were not paired: ${roomId} vs ${second.body?.snapshot?.roomId}`
-  ).toBe(roomId)
-  expect(first.body.session.color).toBe('white')
-  expect(second.body.session.color).toBe('black')
+    `${white.name} and ${black.name} were not paired: ${roomId} vs ${second.body?.snapshot?.roomId}`,
+  ).toBe(roomId);
+  expect(first.body.session.color).toBe("white");
+  expect(second.body.session.color).toBe("black");
   return {
     roomId: roomId as string,
     blackToken: second.body.session.token,
     whiteToken: first.body.session.token,
-  }
-}
+  };
+};
 
 const readRatings = async (request: APIRequestContext, roomId: string) =>
-  (
-    await request.get(`/api/chess/rooms/${roomId}/ratings`)
-  ).json() as Promise<{
-    white: { rating: number; gamesPlayed: number } | null
-    black: { rating: number; gamesPlayed: number } | null
-  }>
+  (await request.get(`/api/chess/rooms/${roomId}/ratings`)).json() as Promise<{
+    white: { rating: number; gamesPlayed: number } | null;
+    black: { rating: number; gamesPlayed: number } | null;
+  }>;
 
 const cleanupGuestRatings = async () => {
-  const url = supabaseEnv('SUPABASE_URL')
-  const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
-  if (!url || !key || CREATED_GUESTS.length === 0) return
-  const headers = { apikey: key, Authorization: `Bearer ${key}` }
-  const filter = `client_id=in.(${CREATED_GUESTS.join(',')})`
-  await fetch(`${url}/rest/v1/guest_ratings?${filter}`, { method: 'DELETE', headers })
-}
+  const url = supabaseEnv("SUPABASE_URL");
+  const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key || CREATED_GUESTS.length === 0) return;
+  const headers = { apikey: key, Authorization: `Bearer ${key}` };
+  const filter = `client_id=in.(${CREATED_GUESTS.join(",")})`;
+  await fetch(`${url}/rest/v1/guest_ratings?${filter}`, {
+    method: "DELETE",
+    headers,
+  });
+};
 
 // Each test gets a private time control so rooms left by other players on the
 // shared database cannot be claimed and blur the result.
-let minuteCursor = 70
-const nextTimeControl = () => minuteCursor++
+let minuteCursor = 70;
+const nextTimeControl = () => minuteCursor++;
 
 const supabaseEnv = (key: string): string => {
-  const fromProcess = process.env[key]?.trim()
-  if (fromProcess) return fromProcess
+  const fromProcess = process.env[key]?.trim();
+  if (fromProcess) return fromProcess;
   try {
-    const { readFileSync } = require('node:fs') as typeof import('node:fs')
-    const { resolve } = require('node:path') as typeof import('node:path')
-    for (const line of readFileSync(resolve(process.cwd(), '.env.local'), 'utf8').split('\n')) {
-      const [name, ...rest] = line.trim().split('=')
-      if (name?.trim() === key) return rest.join('=').trim().replace(/^["']|["']$/g, '')
+    const { readFileSync } = require("node:fs") as typeof import("node:fs");
+    const { resolve } = require("node:path") as typeof import("node:path");
+    for (const line of readFileSync(
+      resolve(process.cwd(), ".env.local"),
+      "utf8",
+    ).split("\n")) {
+      const [name, ...rest] = line.trim().split("=");
+      if (name?.trim() === key)
+        return rest
+          .join("=")
+          .trim()
+          .replace(/^["']|["']$/g, "");
     }
   } catch {
     // no .env.local
   }
-  return ''
-}
+  return "";
+};
 
 /**
  * Every room these tests create is removed straight after the test, not just at
@@ -119,1003 +138,1214 @@ const supabaseEnv = (key: string): string => {
  * never happened.
  */
 const cleanupRooms = async () => {
-  const url = supabaseEnv('SUPABASE_URL')
-  const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
-  if (!url || !key || CREATED_ROOMS.size === 0) return
-  const headers = { apikey: key, Authorization: `Bearer ${key}` }
-  const filter = `room_id=in.(${[...CREATED_ROOMS].join(',')})`
-  for (const table of ['game_moves', 'game_chat', 'game_sessions', 'games']) {
-    await fetch(`${url}/rest/v1/${table}?${filter}`, { method: 'DELETE', headers })
+  const url = supabaseEnv("SUPABASE_URL");
+  const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key || CREATED_ROOMS.size === 0) return;
+  const headers = { apikey: key, Authorization: `Bearer ${key}` };
+  const filter = `room_id=in.(${[...CREATED_ROOMS].join(",")})`;
+  for (const table of ["game_moves", "game_chat", "game_sessions", "games"]) {
+    await fetch(`${url}/rest/v1/${table}?${filter}`, {
+      method: "DELETE",
+      headers,
+    });
   }
-  CREATED_ROOMS.clear()
-}
+  CREATED_ROOMS.clear();
+};
 
 test.afterEach(async () => {
-  await cleanupRooms()
-})
+  await cleanupRooms();
+});
 
 test.afterAll(async () => {
-  await cleanupRooms()
-  await cleanupGuestRatings()
-})
+  await cleanupRooms();
+  await cleanupGuestRatings();
+});
 
-test.describe('elo ratings end to end', () => {
-  test('a finished online game moves both ratings by the expected amount', async ({
+test.describe("elo ratings end to end", () => {
+  test("a finished online game moves both ratings by the expected amount", async ({
     request,
   }) => {
-    const stamp = `${Date.now()}`
-    const whiteGuest = `elo-white-${stamp}`
-    const blackGuest = `elo-black-${stamp}`
-    const minutes = nextTimeControl()
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `elo-white-${stamp}`;
+    const blackGuest = `elo-black-${stamp}`;
+    const minutes = nextTimeControl();
 
     // Provisional players (0 games) use K=40.
-    await seed(request, whiteGuest, 2000)
-    await seed(request, blackGuest, 1800)
+    await seed(request, whiteGuest, 2000);
+    await seed(request, blackGuest, 1800);
 
     const { roomId, blackToken, whiteToken } = await pairUp(
       request,
-      { name: 'White-Elo', clientId: `g:${whiteGuest}` },
-      { name: 'Black-Elo', clientId: `g:${blackGuest}` },
-      minutes
-    )
-    const before = await readRatings(request, roomId)
-    expect(before.white?.rating).toBe(2000)
-    expect(before.black?.rating).toBe(1800)
-    expect(before.white?.gamesPlayed).toBe(0)
+      { name: "White-Elo", clientId: `g:${whiteGuest}` },
+      { name: "Black-Elo", clientId: `g:${blackGuest}` },
+      minutes,
+    );
+    const before = await readRatings(request, roomId);
+    expect(before.white?.rating).toBe(2000);
+    expect(before.black?.rating).toBe(1800);
+    expect(before.white?.gamesPlayed).toBe(0);
 
     // Resigning before anybody moves is an unrated abandonment, not a loss, so this
     // game has to actually start before the resignation means anything. Opening:
     // e4 e5.
     for (const [token, from, to] of [
-      [whiteToken, 'e2', 'e4'],
-      [blackToken, 'e7', 'e5'],
+      [whiteToken, "e2", "e4"],
+      [blackToken, "e7", "e5"],
     ] as const) {
-      const played = await post(request, `/api/chess/rooms/${roomId}/move`, { token, from, to })
-      expect(played.status, `${from}${to} should be legal`).toBe(200)
+      const played = await post(request, `/api/chess/rooms/${roomId}/move`, {
+        token,
+        from,
+        to,
+      });
+      expect(played.status, `${from}${to} should be legal`).toBe(200);
     }
 
     const resignation = await post(
       request,
       `/api/chess/rooms/${roomId}/resign`,
-      { token: blackToken }
-    )
-    expect(resignation.body.snapshot.status).toBe('checkmate')
-    expect(resignation.body.snapshot.winner).toBe('white')
+      { token: blackToken },
+    );
+    expect(resignation.body.snapshot.status).toBe("checkmate");
+    expect(resignation.body.snapshot.winner).toBe("white");
 
     // The rating write is best effort and runs after the result is committed.
     await expect
       .poll(async () => (await readRatings(request, roomId)).white?.rating, {
         timeout: 10_000,
       })
-      .toBe(2010)
+      .toBe(2010);
 
-    const after = await readRatings(request, roomId)
+    const after = await readRatings(request, roomId);
     const expected = applyRatedGame({
       white: { rating: 2000, gamesPlayed: 0 } satisfies PlayerRating,
       black: { rating: 1800, gamesPlayed: 0 } satisfies PlayerRating,
-      result: 'white',
-    })
-    expect(after.white?.rating).toBe(expected.white.rating)
-    expect(after.black?.rating).toBe(expected.black.rating)
-    expect(after.white?.gamesPlayed).toBe(1)
-    expect(after.black?.gamesPlayed).toBe(1)
-  })
+      result: "white",
+    });
+    expect(after.white?.rating).toBe(expected.white.rating);
+    expect(after.black?.rating).toBe(expected.black.rating);
+    expect(after.white?.gamesPlayed).toBe(1);
+    expect(after.black?.gamesPlayed).toBe(1);
+  });
 
-  test('a game that ends on the board is rated, not just the ones a player closes', async ({
+  test("a game that ends on the board is rated, not just the ones a player closes", async ({
     request,
   }) => {
-    const stamp = `${Date.now()}`
-    const whiteGuest = `elo-mate-w-${stamp}`
-    const blackGuest = `elo-mate-b-${stamp}`
-    const minutes = nextTimeControl()
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `elo-mate-w-${stamp}`;
+    const blackGuest = `elo-mate-b-${stamp}`;
+    const minutes = nextTimeControl();
 
-    await seed(request, whiteGuest, 1600)
-    await seed(request, blackGuest, 1600)
+    await seed(request, whiteGuest, 1600);
+    await seed(request, blackGuest, 1600);
 
     const { roomId, whiteToken, blackToken } = await pairUp(
       request,
-      { name: 'Mate-White', clientId: `g:${whiteGuest}` },
-      { name: 'Mate-Black', clientId: `g:${blackGuest}` },
-      minutes
-    )
-    expect((await readRatings(request, roomId)).white?.rating).toBe(1600)
+      { name: "Mate-White", clientId: `g:${whiteGuest}` },
+      { name: "Mate-Black", clientId: `g:${blackGuest}` },
+      minutes,
+    );
+    expect((await readRatings(request, roomId)).white?.rating).toBe(1600);
 
     // Fool's mate. Nothing here resigns, agrees a draw or runs the clock down: the
     // game is decided by a move on the board, which is how most games actually end.
     for (const [token, from, to] of [
-      [whiteToken, 'f2', 'f3'],
-      [blackToken, 'e7', 'e5'],
-      [whiteToken, 'g2', 'g4'],
+      [whiteToken, "f2", "f3"],
+      [blackToken, "e7", "e5"],
+      [whiteToken, "g2", "g4"],
     ] as const) {
-      const played = await post(request, `/api/chess/rooms/${roomId}/move`, { token, from, to })
-      expect(played.status, `${from}${to} should be legal`).toBe(200)
+      const played = await post(request, `/api/chess/rooms/${roomId}/move`, {
+        token,
+        from,
+        to,
+      });
+      expect(played.status, `${from}${to} should be legal`).toBe(200);
     }
 
     const mating = await post(request, `/api/chess/rooms/${roomId}/move`, {
       token: blackToken,
-      from: 'd8',
-      to: 'h4',
-    })
-    expect(mating.body.snapshot.status).toBe('checkmate')
-    expect(mating.body.snapshot.winner).toBe('black')
+      from: "d8",
+      to: "h4",
+    });
+    expect(mating.body.snapshot.status).toBe("checkmate");
+    expect(mating.body.snapshot.winner).toBe("black");
 
     // Equal provisional ratings: the winner gains K*(1-0.5) = 20 and the loser
     // loses the same 20. A game that ends this way used to rate nothing at all.
     await expect
-      .poll(async () => (await readRatings(request, roomId)).black?.rating, { timeout: 10_000 })
-      .toBe(1620)
+      .poll(async () => (await readRatings(request, roomId)).black?.rating, {
+        timeout: 10_000,
+      })
+      .toBe(1620);
 
-    const after = await readRatings(request, roomId)
-    expect(after.white?.rating).toBe(1580)
-    expect(after.black?.rating).toBe(1620)
-    expect(after.white?.gamesPlayed).toBe(1)
-    expect(after.black?.gamesPlayed).toBe(1)
-  })
+    const after = await readRatings(request, roomId);
+    expect(after.white?.rating).toBe(1580);
+    expect(after.black?.rating).toBe(1620);
+    expect(after.white?.gamesPlayed).toBe(1);
+    expect(after.black?.gamesPlayed).toBe(1);
+  });
 
-  test('a draw reached on the board is rated as a draw', async ({ request }) => {
-    const stamp = `${Date.now()}`
-    const whiteGuest = `elo-stale-w-${stamp}`
-    const blackGuest = `elo-stale-b-${stamp}`
-    const minutes = nextTimeControl()
+  test("a draw reached on the board is rated as a draw", async ({
+    request,
+  }) => {
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `elo-stale-w-${stamp}`;
+    const blackGuest = `elo-stale-b-${stamp}`;
+    const minutes = nextTimeControl();
 
-    await seed(request, whiteGuest, 1800)
-    await seed(request, blackGuest, 1600)
+    await seed(request, whiteGuest, 1800);
+    await seed(request, blackGuest, 1600);
 
     const { roomId, whiteToken } = await pairUp(
       request,
-      { name: 'Stale-White', clientId: `g:${whiteGuest}` },
-      { name: 'Stale-Black', clientId: `g:${blackGuest}` },
-      minutes
-    )
+      { name: "Stale-White", clientId: `g:${whiteGuest}` },
+      { name: "Stale-Black", clientId: `g:${blackGuest}` },
+      minutes,
+    );
 
     // Stalemate needs a position no opening reaches in a handful of moves, so the
     // stored FEN is set to one where a single queen move ends the game: Qe6-f7 leaves
     // the black king on h8 with no legal square and no check. The clock and the
     // opening timer are cleared so only the stalemate decides the game.
-    const url = supabaseEnv('SUPABASE_URL')
-    const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
-    expect(url && key, 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required').toBeTruthy()
-    const headers = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }
+    const url = supabaseEnv("SUPABASE_URL");
+    const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
+    expect(
+      url && key,
+      "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required",
+    ).toBeTruthy();
+    const headers = {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+    };
     const placed = await fetch(`${url}/rest/v1/games?room_id=eq.${roomId}`, {
-      method: 'PATCH',
+      method: "PATCH",
       headers,
       body: JSON.stringify({
-        fen: '7k/8/4Q1K1/8/8/8/8/8 w - - 0 1',
-        turn: 'white',
+        fen: "7k/8/4Q1K1/8/8/8/8/8 w - - 0 1",
+        turn: "white",
         white_time_ms: 1_800_000,
         black_time_ms: 1_800_000,
         active_since: new Date().toISOString(),
       }),
-    })
-    expect(placed.ok, 'the stalemate position should be storable').toBe(true)
-    await fetch(`${url}/rest/v1/game_first_move?room_id=eq.${roomId}`, { method: 'DELETE', headers })
+    });
+    expect(placed.ok, "the stalemate position should be storable").toBe(true);
+    await fetch(`${url}/rest/v1/game_first_move?room_id=eq.${roomId}`, {
+      method: "DELETE",
+      headers,
+    });
 
     const played = await post(request, `/api/chess/rooms/${roomId}/move`, {
       token: whiteToken,
-      from: 'e6',
-      to: 'f7',
-    })
-    expect(played.status).toBe(200)
-    expect(played.body.snapshot.status).toBe('draw')
-    expect(played.body.snapshot.drawReason).toBe('Stalemate')
+      from: "e6",
+      to: "f7",
+    });
+    expect(played.status).toBe(200);
+    expect(played.body.snapshot.status).toBe("draw");
+    expect(played.body.snapshot.drawReason).toBe("Stalemate");
 
     // A draw halves the 200-point gap: each side gives up 10 of it.
     await expect
-      .poll(async () => (await readRatings(request, roomId)).white?.rating, { timeout: 10_000 })
-      .toBe(1790)
+      .poll(async () => (await readRatings(request, roomId)).white?.rating, {
+        timeout: 10_000,
+      })
+      .toBe(1790);
 
-    const after = await readRatings(request, roomId)
-    expect(after.black?.rating).toBe(1610)
-    expect(after.white?.gamesPlayed).toBe(1)
-    expect(after.black?.gamesPlayed).toBe(1)
-  })
+    const after = await readRatings(request, roomId);
+    expect(after.black?.rating).toBe(1610);
+    expect(after.white?.gamesPlayed).toBe(1);
+    expect(after.black?.gamesPlayed).toBe(1);
+  });
 
-  test('a failed reconnect on refresh does not cost the player their seat', async ({
+  test("a failed reconnect on refresh does not cost the player their seat", async ({
     browser,
     request,
   }) => {
-    const stamp = `${Date.now()}`
-    const whiteGuest = `elo-refresh-w-${stamp}`
-    const blackGuest = `elo-refresh-b-${stamp}`
-    const minutes = nextTimeControl()
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `elo-refresh-w-${stamp}`;
+    const blackGuest = `elo-refresh-b-${stamp}`;
+    const minutes = nextTimeControl();
 
-    const first = await quickMatch(request, 'Refresh-White', `g:${whiteGuest}`, minutes)
-    const second = await quickMatch(request, 'Refresh-Black', `g:${blackGuest}`, minutes)
-    const roomId = first.body?.snapshot?.roomId
-    expect(roomId).toBeTruthy()
-    expect(second.body?.snapshot?.roomId).toBe(roomId)
+    const first = await quickMatch(
+      request,
+      "Refresh-White",
+      `g:${whiteGuest}`,
+      minutes,
+    );
+    const second = await quickMatch(
+      request,
+      "Refresh-Black",
+      `g:${blackGuest}`,
+      minutes,
+    );
+    const roomId = first.body?.snapshot?.roomId;
+    expect(roomId).toBeTruthy();
+    expect(second.body?.snapshot?.roomId).toBe(roomId);
 
     await post(request, `/api/chess/rooms/${roomId}/move`, {
-      token: first.body.session.token, from: 'e2', to: 'e4',
-    })
+      token: first.body.session.token,
+      from: "e2",
+      to: "e4",
+    });
 
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
-    const page = await context.newPage()
-    await page.goto('/')
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+    const page = await context.newPage();
+    await page.goto("/");
     await page.evaluate(
       ([room, session]) => {
-        localStorage.clear()
-        localStorage.setItem('realtime-chess-session', JSON.stringify({ roomId: room, session }))
+        localStorage.clear();
+        localStorage.setItem(
+          "realtime-chess-session",
+          JSON.stringify({ roomId: room, session }),
+        );
       },
-      [roomId, first.body.session] as [string, unknown]
-    )
-    await page.goto(`/online?room=${roomId}`)
-    const moveList = page.getByTestId('move-list')
-    await expect(moveList).toContainText('e4', { timeout: 30_000 })
-    const before = (await moveList.innerText()).replace(/\s+/g, ' ').trim()
+      [roomId, first.body.session] as [string, unknown],
+    );
+    await page.goto(`/online?room=${roomId}`);
+    const moveList = page.getByTestId("move-list");
+    await expect(moveList).toContainText("e4", { timeout: 30_000 });
+    const before = (await moveList.innerText()).replace(/\s+/g, " ").trim();
 
     // One dropped room read on reload, which is what a flaky connection or a
     // recompiling dev server produces. The token is the only proof this browser
     // holds a seat and it cannot be reissued, so the failure must not discard it.
-    await page.route('**/api/chess/rooms/*', (route) =>
-      route.request().method() === 'GET' && !route.request().url().includes('/ratings')
-        ? route.abort('failed')
-        : route.continue()
-    )
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('button', { name: /تلاش مجدد/ })).toBeVisible({
+    await page.route("**/api/chess/rooms/*", (route) =>
+      route.request().method() === "GET" &&
+      !route.request().url().includes("/ratings")
+        ? route.abort("failed")
+        : route.continue(),
+    );
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("button", { name: /تلاش مجدد/ })).toBeVisible({
       timeout: 20_000,
-    })
-    const kept = await page.evaluate(() => localStorage.getItem('realtime-chess-session'))
-    expect(kept, 'the seat token must survive a failed reconnect').toBeTruthy()
+    });
+    const kept = await page.evaluate(() =>
+      localStorage.getItem("realtime-chess-session"),
+    );
+    expect(kept, "the seat token must survive a failed reconnect").toBeTruthy();
 
     // And the retry the page offers has to bring this same game back.
-    await page.unroute('**/api/chess/rooms/*')
-    await page.getByRole('button', { name: /تلاش مجدد/ }).click()
-    await expect(moveList).toContainText('e4', { timeout: 30_000 })
-    expect((await moveList.innerText()).replace(/\s+/g, ' ').trim()).toBe(before)
-    expect(page.url()).toContain(String(roomId))
+    await page.unroute("**/api/chess/rooms/*");
+    await page.getByRole("button", { name: /تلاش مجدد/ }).click();
+    await expect(moveList).toContainText("e4", { timeout: 30_000 });
+    expect((await moveList.innerText()).replace(/\s+/g, " ").trim()).toBe(
+      before,
+    );
+    expect(page.url()).toContain(String(roomId));
 
-    await context.close()
-  })
+    await context.close();
+  });
 
-  test('the player bars read name, rating and change on one line with no popup', async ({
+  test("the player bars read name, rating and change on one line with no popup", async ({
     browser,
     request,
   }) => {
-    const stamp = `${Date.now()}`
-    const whiteGuest = `elo-bar-w-${stamp}`
-    const blackGuest = `elo-bar-b-${stamp}`
-    const minutes = nextTimeControl()
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `elo-bar-w-${stamp}`;
+    const blackGuest = `elo-bar-b-${stamp}`;
+    const minutes = nextTimeControl();
 
-    await seed(request, whiteGuest, 1000)
-    await seed(request, blackGuest, 1000)
+    await seed(request, whiteGuest, 1000);
+    await seed(request, blackGuest, 1000);
 
-    const first = await quickMatch(request, 'Bar-White', `g:${whiteGuest}`, minutes)
-    const second = await quickMatch(request, 'Bar-Black', `g:${blackGuest}`, minutes)
-    const roomId = first.body?.snapshot?.roomId
-    expect(roomId).toBeTruthy()
-    expect(second.body?.snapshot?.roomId).toBe(roomId)
+    const first = await quickMatch(
+      request,
+      "Bar-White",
+      `g:${whiteGuest}`,
+      minutes,
+    );
+    const second = await quickMatch(
+      request,
+      "Bar-Black",
+      `g:${blackGuest}`,
+      minutes,
+    );
+    const roomId = first.body?.snapshot?.roomId;
+    expect(roomId).toBeTruthy();
+    expect(second.body?.snapshot?.roomId).toBe(roomId);
 
     // A finished game, because the change is only rendered once it is over.
     await post(request, `/api/chess/rooms/${roomId}/move`, {
-      token: first.body.session.token, from: 'e2', to: 'e4',
-    })
+      token: first.body.session.token,
+      from: "e2",
+      to: "e4",
+    });
     await post(request, `/api/chess/rooms/${roomId}/move`, {
-      token: second.body.session.token, from: 'e7', to: 'e5',
-    })
-    await post(request, `/api/chess/rooms/${roomId}/resign`, { token: first.body.session.token })
+      token: second.body.session.token,
+      from: "e7",
+      to: "e5",
+    });
+    await post(request, `/api/chess/rooms/${roomId}/resign`, {
+      token: first.body.session.token,
+    });
 
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
-    const page = await context.newPage()
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+    const page = await context.newPage();
     // The room page only knows which bar is "own" once it holds the seat token, so
     // the session the API handed out is planted before the room renders.
-    await page.goto('/')
+    await page.goto("/");
     await page.evaluate(
       ([room, session]) => {
-        localStorage.clear()
-        localStorage.setItem('realtime-chess-session', JSON.stringify({ roomId: room, session }))
+        localStorage.clear();
+        localStorage.setItem(
+          "realtime-chess-session",
+          JSON.stringify({ roomId: room, session }),
+        );
       },
-      [roomId, first.body.session] as [string, unknown]
-    )
-    await page.goto(`/online?room=${roomId}`)
+      [roomId, first.body.session] as [string, unknown],
+    );
+    await page.goto(`/online?room=${roomId}`);
 
     for (const [who, nameId, ratingId, deltaId] of [
-      ['own', 'own-name', 'own-rating', 'own-result-delta'],
-      ['opponent', 'opponent-name', 'opponent-rating', 'opponent-result-delta'],
+      ["own", "own-name", "own-rating", "own-result-delta"],
+      ["opponent", "opponent-name", "opponent-rating", "opponent-result-delta"],
     ] as const) {
-      const name = page.getByTestId(nameId)
-      const rating = page.getByTestId(ratingId)
-      const delta = page.getByTestId(deltaId)
-      await expect(delta, `${who}: a finished game should show a change`).toBeVisible({
+      const name = page.getByTestId(nameId);
+      const rating = page.getByTestId(ratingId);
+      const delta = page.getByTestId(deltaId);
+      await expect(
+        delta,
+        `${who}: a finished game should show a change`,
+      ).toBeVisible({
         timeout: 30_000,
-      })
+      });
       // Comparing boxes rather than markup is the point: the three labels have to end
       // up on one line, with the change to the right of the number it belongs to.
-      const nameBox = (await name.boundingBox())!
-      const ratingBox = (await rating.boundingBox())!
-      const deltaBox = (await delta.boundingBox())!
+      const nameBox = (await name.boundingBox())!;
+      const ratingBox = (await rating.boundingBox())!;
+      const deltaBox = (await delta.boundingBox())!;
       expect(
         Math.abs(nameBox.y - ratingBox.y),
-        `${who}: the rating should sit on the name's line`
-      ).toBeLessThan(12)
+        `${who}: the rating should sit on the name's line`,
+      ).toBeLessThan(12);
       expect(
         Math.abs(ratingBox.y - deltaBox.y),
-        `${who}: the change should sit on the rating's line`
-      ).toBeLessThan(12)
-      expect(deltaBox.x, `${who}: the change should sit right of the rating`).toBeGreaterThan(
-        ratingBox.x
-      )
+        `${who}: the change should sit on the rating's line`,
+      ).toBeLessThan(12);
+      expect(
+        deltaBox.x,
+        `${who}: the change should sit right of the rating`,
+      ).toBeGreaterThan(ratingBox.x);
     }
 
     // The rating change is reported on the bar, so the popup that used to repeat it
     // is gone; a finished game must not raise one at all.
-    await expect(page.getByTestId('game-result-delta'), 'no result popup').toHaveCount(0)
+    await expect(
+      page.getByTestId("game-result-delta"),
+      "no result popup",
+    ).toHaveCount(0);
 
-    await context.close()
-  })
+    await context.close();
+  });
 
-  test('reporting the same result twice cannot double count', async ({ request }) => {
-    const stamp = `${Date.now()}`
-    const whiteGuest = `elo-idem-w-${stamp}`
-    const blackGuest = `elo-idem-b-${stamp}`
-    const minutes = nextTimeControl()
+  test("reporting the same result twice cannot double count", async ({
+    request,
+  }) => {
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `elo-idem-w-${stamp}`;
+    const blackGuest = `elo-idem-b-${stamp}`;
+    const minutes = nextTimeControl();
 
-    await seed(request, whiteGuest, 2000)
-    await seed(request, blackGuest, 1800)
+    await seed(request, whiteGuest, 2000);
+    await seed(request, blackGuest, 1800);
 
     const { roomId, blackToken, whiteToken } = await pairUp(
       request,
-      { name: 'Idem-White', clientId: `g:${whiteGuest}` },
-      { name: 'Idem-Black', clientId: `g:${blackGuest}` },
-      minutes
-    )
+      { name: "Idem-White", clientId: `g:${whiteGuest}` },
+      { name: "Idem-Black", clientId: `g:${blackGuest}` },
+      minutes,
+    );
 
     // The game must be under way for the resignation to be rated at all; an
     // unfinished opening is abandoned instead, which is covered by its own test.
     for (const [token, from, to] of [
-      [whiteToken, 'e2', 'e4'],
-      [blackToken, 'e7', 'e5'],
+      [whiteToken, "e2", "e4"],
+      [blackToken, "e7", "e5"],
     ] as const) {
-      await post(request, `/api/chess/rooms/${roomId}/move`, { token, from, to })
+      await post(request, `/api/chess/rooms/${roomId}/move`, {
+        token,
+        from,
+        to,
+      });
     }
 
-    await post(request, `/api/chess/rooms/${roomId}/resign`, { token: blackToken })
+    await post(request, `/api/chess/rooms/${roomId}/resign`, {
+      token: blackToken,
+    });
     await expect
-      .poll(async () => (await readRatings(request, roomId)).white?.gamesPlayed, {
-        timeout: 10_000,
-      })
-      .toBe(1)
+      .poll(
+        async () => (await readRatings(request, roomId)).white?.gamesPlayed,
+        {
+          timeout: 10_000,
+        },
+      )
+      .toBe(1);
 
     // Asking the endpoint again must not look like another result.
     await expect
-      .poll(async () => (await readRatings(request, roomId)).white?.gamesPlayed, {
-        timeout: 5_000,
-      })
-      .toBe(1)
-    expect((await readRatings(request, roomId)).white?.rating).toBe(2010)
-  })
+      .poll(
+        async () => (await readRatings(request, roomId)).white?.gamesPlayed,
+        {
+          timeout: 5_000,
+        },
+      )
+      .toBe(1);
+    expect((await readRatings(request, roomId)).white?.rating).toBe(2010);
+  });
 
-  test('the queue prefers an opponent of similar rating over an older one', async ({
+  test("the queue prefers an opponent of similar rating over an older one", async ({
     request,
   }) => {
     // Staged directly in the database on purpose: through the API the second
     // player would immediately match the first, so two waiting rooms in one queue
     // cannot be set up that way. created_at is staggered so that a first-come
     // queue would pick the wrong room.
-    const url = supabaseEnv('SUPABASE_URL')
-    const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
-    expect(url && key, 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required').toBeTruthy()
-    const headers = { apikey: key as string, Authorization: `Bearer ${key as string}` }
-    const tag = `near${Date.now()}`
-    const minute = 90 + (Date.now() % 30)
+    const url = supabaseEnv("SUPABASE_URL");
+    const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
+    expect(
+      url && key,
+      "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required",
+    ).toBeTruthy();
+    const headers = {
+      apikey: key as string,
+      Authorization: `Bearer ${key as string}`,
+    };
+    const tag = `near${Date.now()}`;
+    const minute = 90 + (Date.now() % 30);
 
     const ratingOf = async (roomId: string) =>
-      (await (await request.get(`/api/chess/rooms/${roomId}/ratings`)).json()).white?.rating
+      (await (await request.get(`/api/chess/rooms/${roomId}/ratings`)).json())
+        .white?.rating;
 
     // Older room belongs to a much stronger player, newer room to an exact match.
     // Distinct suffixes: truncating a shared prefix would collide on the key.
-    const older = `${tag}-older`
-    const newer = `${tag}-newer`
-    const strongerGuest = `${tag}Strong`
-    const exactGuest = `${tag}Exact`
-    const seekerGuest = `${tag}Seeker`
-    CREATED_GUESTS.push(strongerGuest, exactGuest, seekerGuest)
-    await seed(request, strongerGuest, 2600)
-    await seed(request, exactGuest, 1900)
-    await seed(request, seekerGuest, 1900)
+    const older = `${tag}-older`;
+    const newer = `${tag}-newer`;
+    const strongerGuest = `${tag}Strong`;
+    const exactGuest = `${tag}Exact`;
+    const seekerGuest = `${tag}Seeker`;
+    CREATED_GUESTS.push(strongerGuest, exactGuest, seekerGuest);
+    await seed(request, strongerGuest, 2600);
+    await seed(request, exactGuest, 1900);
+    await seed(request, seekerGuest, 1900);
 
-    const insertRoom = async (roomId: string, clientId: string, createdOffsetSeconds: number) => {
+    const insertRoom = async (
+      roomId: string,
+      clientId: string,
+      createdOffsetSeconds: number,
+    ) => {
       const body = {
         room_id: roomId,
-        status: 'waiting',
-        fen: '',
+        status: "waiting",
+        fen: "",
         time_control_ms: minute * 60_000,
         increment_ms: 3000, // must match incrementSeconds in the quickMatch helper
         white_time_ms: minute * 60_000,
         black_time_ms: minute * 60_000,
-        white_player: { id: 'w', name: 'W' },
-        white_player_id: 'w',
+        white_player: { id: "w", name: "W" },
+        white_player_id: "w",
         matchmaking_open: true,
-      }
+      };
       const created = await fetch(
         `${url}/rest/v1/games?created_at=eq.${new Date(Date.now() + createdOffsetSeconds * 1000).toISOString()}`,
         {
-          method: 'POST',
-          headers: { ...headers, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          method: "POST",
+          headers: {
+            ...headers,
+            "Content-Type": "application/json",
+            Prefer: "return=minimal",
+          },
           body: JSON.stringify(body),
-        }
-      )
-      expect(created.status, `could not stage room ${roomId}`).toBeLessThan(300)
+        },
+      );
+      expect(created.status, `could not stage room ${roomId}`).toBeLessThan(
+        300,
+      );
       const session = await fetch(`${url}/rest/v1/game_sessions`, {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        method: "POST",
+        headers: {
+          ...headers,
+          "Content-Type": "application/json",
+          Prefer: "return=minimal",
+        },
         body: JSON.stringify({
           token_hash: `${roomId}-session`,
           room_id: roomId,
-          player_id: 'w',
-          player_name: 'W',
-          color: 'white',
+          player_id: "w",
+          player_name: "W",
+          color: "white",
           client_id: `g:${clientId}`,
         }),
-      })
-      expect(session.status, `could not seat ${roomId}`).toBeLessThan(300)
-      CREATED_ROOMS.add(roomId)
-    }
+      });
+      expect(session.status, `could not seat ${roomId}`).toBeLessThan(300);
+      CREATED_ROOMS.add(roomId);
+    };
 
     // -60s is the older room, so first-come ordering would choose it.
-    await insertRoom(older, strongerGuest, -60)
-    await new Promise((resolve) => setTimeout(resolve, 1100))
-    await insertRoom(newer, exactGuest, 0)
+    await insertRoom(older, strongerGuest, -60);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await insertRoom(newer, exactGuest, 0);
 
-    expect(await ratingOf(older)).toBe(2600)
-    expect(await ratingOf(newer)).toBe(1900)
+    expect(await ratingOf(older)).toBe(2600);
+    expect(await ratingOf(newer)).toBe(1900);
 
-    const seeker = await quickMatch(request, 'Near-Seeker', `g:${seekerGuest}`, minute)
+    const seeker = await quickMatch(
+      request,
+      "Near-Seeker",
+      `g:${seekerGuest}`,
+      minute,
+    );
 
     // 1900 seeker must be given the other 1900 rather than the older 2600.
-    expect(seeker.body.snapshot.roomId).toBe(newer)
-    expect(seeker.body.session.color).toBe('black')
-    expect(seeker.body.snapshot.players.white.name).toBe('W')
-  })
+    expect(seeker.body.snapshot.roomId).toBe(newer);
+    expect(seeker.body.session.color).toBe("black");
+    expect(seeker.body.snapshot.players.white.name).toBe("W");
+  });
 
-  test('matchmaking searches before offering retry and share', async ({ page }) => {
-    await page.goto('/')
-    await page.evaluate(() => localStorage.clear())
-    await page.reload()
+  test("matchmaking searches before offering retry and share", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
     // 30|0 is not used by any other test, so this guest lands in a queue of its
     // own and stays unmatched. With the default control it would be paired with
     // another suite's leftover room and never see the searching state at all.
-    await page.getByTestId('online-time-option-30-0').click()
-    await page.getByTestId('online-play-btn').click()
-    await page.getByTestId('guest-level-improver').click()
-    await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
-    CREATED_ROOMS.add(new URL(page.url()).searchParams.get('room') ?? '')
+    await page.getByTestId("online-time-option-30-0").click();
+    await page.getByTestId("online-play-btn").click();
+    await page.getByTestId("guest-level-improver").click();
+    await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
+    CREATED_ROOMS.add(new URL(page.url()).searchParams.get("room") ?? "");
 
-    const panel = page.getByTestId('waiting-actions-panel')
-    await expect(panel).toBeVisible()
+    const panel = page.getByTestId("waiting-actions-panel");
+    await expect(panel).toBeVisible();
 
     // While it is still looking, only the searching state is offered.
-    await expect(page.getByTestId('waiting-searching-text')).toBeVisible()
-    await expect(page.getByTestId('waiting-retry-btn')).toHaveCount(0)
-    await expect(page.getByTestId('waiting-share-btn')).toHaveCount(0)
-    await expect(page.getByTestId('waiting-search-countdown')).toContainText('ثانیه دیگر')
+    await expect(page.getByTestId("waiting-searching-text")).toBeVisible();
+    await expect(page.getByTestId("waiting-retry-btn")).toHaveCount(0);
+    await expect(page.getByTestId("waiting-share-btn")).toHaveCount(0);
+    await expect(page.getByTestId("waiting-search-progress")).toBeVisible();
 
     // Once the search window closes, the two options appear.
-    await expect(page.getByTestId('waiting-searching-text')).toHaveCount(0, { timeout: 20_000 })
-    await expect(page.getByTestId('waiting-retry-btn')).toBeVisible()
-    await expect(page.getByTestId('waiting-share-btn')).toBeVisible()
-    await expect(page.getByTestId('waiting-actions-text')).toContainText('هنوز حریفی پیدا نشد')
+    await expect(page.getByTestId("waiting-searching-text")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("waiting-retry-btn")).toBeVisible();
+    await expect(page.getByTestId("waiting-share-btn")).toBeVisible();
+    await expect(page.getByTestId("waiting-title-not-found")).toContainText(
+      "هنوز حریفی پیدا نشد",
+    );
+    await expect(page.getByTestId("waiting-ad-slot")).toBeVisible();
 
     // Retrying moves the player into a new room, and that new room gets the whole
     // search window again rather than reporting "nobody found" straight away.
-    const exhaustedRoom = new URL(page.url()).searchParams.get('room') ?? ''
-    await page.getByTestId('waiting-retry-btn').click()
+    const exhaustedRoom = new URL(page.url()).searchParams.get("room") ?? "";
+    await page.getByTestId("waiting-retry-btn").click();
     await expect
-      .poll(() => new URL(page.url()).searchParams.get('room') ?? '', { timeout: 20_000 })
-      .not.toBe(exhaustedRoom)
-    CREATED_ROOMS.add(new URL(page.url()).searchParams.get('room') ?? '')
+      .poll(() => new URL(page.url()).searchParams.get("room") ?? "", {
+        timeout: 20_000,
+      })
+      .not.toBe(exhaustedRoom);
+    CREATED_ROOMS.add(new URL(page.url()).searchParams.get("room") ?? "");
 
-    await expect(page.getByTestId('waiting-searching-text')).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByTestId('waiting-retry-btn')).toHaveCount(0)
-    await expect(page.getByTestId('waiting-search-countdown')).toContainText('ثانیه دیگر')
-  })
+    await expect(page.getByTestId("waiting-searching-text")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("waiting-retry-btn")).toHaveCount(0);
+    await expect(page.getByTestId("waiting-search-progress")).toBeVisible();
+  });
 
-  test('the ratings endpoint reflects a change instead of a cached response', async ({
+  test("the ratings endpoint reflects a change instead of a cached response", async ({
     request,
   }) => {
     // Guards the bug where this GET route was statically cached, so the result
     // screen kept showing the pre-game number after the game had been scored.
-    const stamp = `${Date.now()}`
-    const guest = `elo-cache-${stamp}`
-    const minutes = nextTimeControl()
-    await seed(request, guest, 1500)
+    const stamp = `${Date.now()}`;
+    const guest = `elo-cache-${stamp}`;
+    const minutes = nextTimeControl();
+    await seed(request, guest, 1500);
 
-    const solo = await quickMatch(request, 'Cache-Solo', `g:${guest}`, minutes)
-    const roomId = solo.body.snapshot.roomId as string
-    expect((await readRatings(request, roomId)).white?.rating).toBe(1500)
+    const solo = await quickMatch(request, "Cache-Solo", `g:${guest}`, minutes);
+    const roomId = solo.body.snapshot.roomId as string;
+    expect((await readRatings(request, roomId)).white?.rating).toBe(1500);
 
     // A second read must hit the database rather than a cached response.
-    expect((await readRatings(request, roomId)).white?.rating).toBe(1500)
-    const response = await request.get(`/api/chess/rooms/${roomId}/ratings`)
-    expect(response.headers()['cache-control'] ?? '').not.toContain('s-maxage')
-  })
+    expect((await readRatings(request, roomId)).white?.rating).toBe(1500);
+    const response = await request.get(`/api/chess/rooms/${roomId}/ratings`);
+    expect(response.headers()["cache-control"] ?? "").not.toContain("s-maxage");
+  });
 
-  test('the second player to sit down still sees a baseline', async ({
+  test("the second player to sit down still sees a baseline", async ({
     browser,
     request,
   }) => {
-    const stamp = `${Date.now()}`
-    const early = `elo-base-early-${stamp}`
-    const late = `elo-base-late-${stamp}`
+    const stamp = `${Date.now()}`;
+    const early = `elo-base-early-${stamp}`;
+    const late = `elo-base-late-${stamp}`;
 
-    await seed(request, early, 1450)
-    await seed(request, late, 1350)
+    await seed(request, early, 1450);
+    await seed(request, late, 1350);
 
     const joinAs = async (guestId: string) => {
-      const context = await browser.newContext()
-      const guestPage = await context.newPage()
-      await guestPage.goto('/')
+      const context = await browser.newContext();
+      const guestPage = await context.newPage();
+      await guestPage.goto("/");
       await guestPage.evaluate((id) => {
-        localStorage.clear()
-        localStorage.setItem('realtime-chess-client-id', id)
-      }, guestId)
-      await guestPage.reload()
-      await guestPage.getByTestId('online-time-option-30-0').click()
-      await guestPage.getByTestId('online-play-btn').click()
-      await guestPage.getByTestId('guest-level-improver').click()
-      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
-      CREATED_ROOMS.add(new URL(guestPage.url()).searchParams.get('room') ?? '')
-      return guestPage
-    }
+        localStorage.clear();
+        localStorage.setItem("realtime-chess-client-id", id);
+      }, guestId);
+      await guestPage.reload();
+      await guestPage.getByTestId("online-time-option-30-0").click();
+      await guestPage.getByTestId("online-play-btn").click();
+      await guestPage.getByTestId("guest-level-improver").click();
+      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
+      CREATED_ROOMS.add(
+        new URL(guestPage.url()).searchParams.get("room") ?? "",
+      );
+      return guestPage;
+    };
 
-    const whitePage = await joinAs(early)
-    await expect(whitePage.getByTestId('own-rating')).toHaveText('1450')
-    await expect(whitePage.getByTestId('opponent-rating')).toHaveCount(0)
+    const whitePage = await joinAs(early);
+    await expect(whitePage.getByTestId("own-rating")).toHaveText("1450");
+    await expect(whitePage.getByTestId("opponent-rating")).toHaveCount(0);
 
-    const blackPage = await joinAs(late)
-    await expect(blackPage.getByTestId('own-rating')).toHaveText('1350')
-    await expect(blackPage.getByTestId('opponent-rating')).toHaveText('1450')
+    const blackPage = await joinAs(late);
+    await expect(blackPage.getByTestId("own-rating")).toHaveText("1350");
+    await expect(blackPage.getByTestId("opponent-rating")).toHaveText("1450");
 
-    await whitePage.context().close()
-    await blackPage.context().close()
-  })
+    await whitePage.context().close();
+    await blackPage.context().close();
+  });
 
-  test('the opening countdown follows the time control and clears on the first move', async ({
+  test("the opening countdown follows the time control and clears on the first move", async ({
     browser,
     request,
   }) => {
     // Rapid gets the long window, so this also proves the budget is read from the
     // room rather than hardcoded.
-    const stamp = `${Date.now()}`
-    const first = `fm-a-${stamp}`
-    const second = `fm-b-${stamp}`
-    await seed(request, first, 1500)
-    await seed(request, second, 1500)
+    const stamp = `${Date.now()}`;
+    const first = `fm-a-${stamp}`;
+    const second = `fm-b-${stamp}`;
+    await seed(request, first, 1500);
+    await seed(request, second, 1500);
 
     const joinAs = async (guestId: string) => {
-      const context = await browser.newContext()
-      const guestPage = await context.newPage()
-      await guestPage.goto('/')
+      const context = await browser.newContext();
+      const guestPage = await context.newPage();
+      await guestPage.goto("/");
       await guestPage.evaluate((id) => {
-        localStorage.clear()
-        localStorage.setItem('realtime-chess-client-id', id)
-      }, guestId)
-      await guestPage.reload()
-      await guestPage.getByTestId('online-time-option-30-0').click()
-      await guestPage.getByTestId('online-play-btn').click()
-      await guestPage.getByTestId('guest-level-improver').click()
-      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
-      CREATED_ROOMS.add(new URL(guestPage.url()).searchParams.get('room') ?? '')
-      return guestPage
-    }
+        localStorage.clear();
+        localStorage.setItem("realtime-chess-client-id", id);
+      }, guestId);
+      await guestPage.reload();
+      await guestPage.getByTestId("online-time-option-30-0").click();
+      await guestPage.getByTestId("online-play-btn").click();
+      await guestPage.getByTestId("guest-level-improver").click();
+      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
+      CREATED_ROOMS.add(
+        new URL(guestPage.url()).searchParams.get("room") ?? "",
+      );
+      return guestPage;
+    };
 
-    const whitePage = await joinAs(first)
-    const blackPage = await joinAs(second)
-    await expect(blackPage.getByTestId('first-move-timer')).toBeVisible()
+    const whitePage = await joinAs(first);
+    const blackPage = await joinAs(second);
+    await expect(blackPage.getByTestId("first-move-timer")).toBeVisible();
 
     // Rapid gets the long 60 second budget, so the banner counts down from near a
     // minute rather than from fifteen. formatTimer renders under a minute as
     // "SS.CC", which is why this reads seconds directly instead of M:SS.
-    const secondsLeft = async (target: import('@playwright/test').Page) => {
-      const raw = ((await target.getByTestId('first-move-countdown').textContent()) ?? '').trim()
-      const parts = raw.split(':')
-      if (parts.length === 1) return Number(parts[0])
-      return Number(parts[0]) * 60 + Number(parts[1])
-    }
-    await expect.poll(() => secondsLeft(whitePage)).toBeGreaterThan(50)
+    const secondsLeft = async (target: import("@playwright/test").Page) => {
+      const raw = (
+        (await target.getByTestId("first-move-countdown").textContent()) ?? ""
+      ).trim();
+      const parts = raw.split(":");
+      if (parts.length === 1) return Number(parts[0]);
+      return Number(parts[0]) * 60 + Number(parts[1]);
+    };
+    await expect.poll(() => secondsLeft(whitePage)).toBeGreaterThan(50);
 
     // Either side can clear it, and once cleared it stays gone.
-    await whitePage.getByTestId('chess-square-e2').click()
-    await whitePage.getByTestId('chess-square-e4').click()
-    await expect(whitePage.getByTestId('first-move-timer')).toHaveCount(0, { timeout: 15_000 })
-    await expect(blackPage.getByTestId('first-move-timer')).toHaveCount(0, { timeout: 15_000 })
+    await whitePage.getByTestId("chess-square-e2").click();
+    await whitePage.getByTestId("chess-square-e4").click();
+    await expect(whitePage.getByTestId("first-move-timer")).toHaveCount(0, {
+      timeout: 15_000,
+    });
+    await expect(blackPage.getByTestId("first-move-timer")).toHaveCount(0, {
+      timeout: 15_000,
+    });
 
-    await whitePage.context().close()
-    await blackPage.context().close()
-  })
+    await whitePage.context().close();
+    await blackPage.context().close();
+  });
 
-  test('running out the opening countdown aborts the game and changes no rating', async ({
+  test("running out the opening countdown aborts the game and changes no rating", async ({
     browser,
     request,
   }) => {
-    const stamp = `${Date.now()}`
-    const whiteGuest = `fm-abort-w-${stamp}`
-    const blackGuest = `fm-abort-b-${stamp}`
-    const minutes = nextTimeControl()
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `fm-abort-w-${stamp}`;
+    const blackGuest = `fm-abort-b-${stamp}`;
+    const minutes = nextTimeControl();
     // One of the two players stays on the page, because that is what actually
     // discovers an expired opening window: the poll the client already makes. A
     // room both people closed would otherwise sit active until something else
     // looked at it.
     const openRoom = async (guestId: string) => {
-      const context = await browser.newContext()
-      const guestPage = await context.newPage()
-      await guestPage.goto('/')
+      const context = await browser.newContext();
+      const guestPage = await context.newPage();
+      await guestPage.goto("/");
       await guestPage.evaluate((id) => {
-        localStorage.clear()
-        localStorage.setItem('realtime-chess-client-id', id)
-      }, guestId)
-      await guestPage.reload()
-      await guestPage.getByTestId('online-time-option-30-0').click()
-      await guestPage.getByTestId('online-play-btn').click()
-      await guestPage.getByTestId('guest-level-improver').click()
-      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
-      return guestPage
-    }
+        localStorage.clear();
+        localStorage.setItem("realtime-chess-client-id", id);
+      }, guestId);
+      await guestPage.reload();
+      await guestPage.getByTestId("online-time-option-30-0").click();
+      await guestPage.getByTestId("online-play-btn").click();
+      await guestPage.getByTestId("guest-level-improver").click();
+      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
+      return guestPage;
+    };
 
-    await seed(request, whiteGuest, 1600)
-    await seed(request, blackGuest, 1600)
+    await seed(request, whiteGuest, 1600);
+    await seed(request, blackGuest, 1600);
 
-    const whitePage = await openRoom(whiteGuest)
-    const blackPage = await openRoom(blackGuest)
+    const whitePage = await openRoom(whiteGuest);
+    const blackPage = await openRoom(blackGuest);
     for (const guestPage of [whitePage, blackPage]) {
-      CREATED_ROOMS.add(new URL(guestPage.url()).searchParams.get('room') ?? '')
+      CREATED_ROOMS.add(
+        new URL(guestPage.url()).searchParams.get("room") ?? "",
+      );
     }
-    const roomId = new URL(whitePage.url()).searchParams.get('room') ?? ''
-    expect(new URL(blackPage.url()).searchParams.get('room')).toBe(roomId)
+    const roomId = new URL(whitePage.url()).searchParams.get("room") ?? "";
+    expect(new URL(blackPage.url()).searchParams.get("room")).toBe(roomId);
 
     // The window only exists once the game is live, so the player who waited alone
     // sees it appear at the moment they are paired.
-    await expect(whitePage.getByTestId('first-move-timer')).toBeVisible()
-    await expect(blackPage.getByTestId('first-move-timer')).toBeVisible()
+    await expect(whitePage.getByTestId("first-move-timer")).toBeVisible();
+    await expect(blackPage.getByTestId("first-move-timer")).toBeVisible();
 
-    const before = await readRatings(request, roomId)
-    expect(before.white?.rating).toBe(1600)
-    expect(before.black?.rating).toBe(1600)
+    const before = await readRatings(request, roomId);
+    expect(before.white?.rating).toBe(1600);
+    expect(before.black?.rating).toBe(1600);
 
     // Pull the deadline forward instead of sitting through the real window.
-    const supabaseUrl = supabaseEnv('SUPABASE_URL')
-    const serviceKey = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
-    const headers = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }
+    const supabaseUrl = supabaseEnv("SUPABASE_URL");
+    const serviceKey = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
+    const headers = {
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+    };
     const shifted = await globalThis.fetch(
       `${supabaseUrl}/rest/v1/rpc/expire_first_move_timer`,
       {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify({ p_room_id: roomId }),
-      }
-    )
-    expect(shifted.ok, 'expire_first_move_timer should have found a pending timer').toBe(true)
+      },
+    );
+    expect(
+      shifted.ok,
+      "expire_first_move_timer should have found a pending timer",
+    ).toBe(true);
 
     // Both pages are polling. The next poll closes the room, and the banner goes
     // away for good.
-    await expect.poll(async () => {
-      const read = await globalThis.fetch(
-        `${supabaseUrl}/rest/v1/games?room_id=eq.${roomId}&select=status`,
-        { headers }
+    await expect
+      .poll(
+        async () => {
+          const read = await globalThis.fetch(
+            `${supabaseUrl}/rest/v1/games?room_id=eq.${roomId}&select=status`,
+            { headers },
+          );
+          const rows = (await read.json()) as Array<{ status: string }>;
+          return rows[0]?.status;
+        },
+        { timeout: 20_000 },
       )
-      const rows = (await read.json()) as Array<{ status: string }>
-      return rows[0]?.status
-    }, { timeout: 20_000 }).toBe('draw')
+      .toBe("draw");
 
-    await expect(whitePage.getByTestId('first-move-timer')).toHaveCount(0, { timeout: 15_000 })
+    await expect(whitePage.getByTestId("first-move-timer")).toHaveCount(0, {
+      timeout: 15_000,
+    });
 
-    const after = await readRatings(request, roomId)
-    expect(after.white?.rating).toBe(1600)
-    expect(after.black?.rating).toBe(1600)
-    expect(after.white?.gamesPlayed ?? 0).toBe(0)
-    expect(after.black?.gamesPlayed ?? 0).toBe(0)
+    const after = await readRatings(request, roomId);
+    expect(after.white?.rating).toBe(1600);
+    expect(after.black?.rating).toBe(1600);
+    expect(after.white?.gamesPlayed ?? 0).toBe(0);
+    expect(after.black?.gamesPlayed ?? 0).toBe(0);
 
-    await whitePage.context().close()
-    await blackPage.context().close()
-  })
+    await whitePage.context().close();
+    await blackPage.context().close();
+  });
 
-  test('resigning before the first move is an abandonment, not a loss', async ({
+  test("resigning before the first move is an abandonment, not a loss", async ({
     browser,
     request,
   }) => {
-    const stamp = `${Date.now()}`
-    const whiteGuest = `resign-w-${stamp}`
-    const blackGuest = `resign-b-${stamp}`
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `resign-w-${stamp}`;
+    const blackGuest = `resign-b-${stamp}`;
 
     const openRoom = async (guestId: string) => {
-      const context = await browser.newContext()
-      const guestPage = await context.newPage()
-      await guestPage.goto('/')
+      const context = await browser.newContext();
+      const guestPage = await context.newPage();
+      await guestPage.goto("/");
       await guestPage.evaluate((id) => {
-        localStorage.clear()
-        localStorage.setItem('realtime-chess-client-id', id)
-      }, guestId)
-      await guestPage.reload()
-      await guestPage.getByTestId('online-time-option-30-0').click()
-      await guestPage.getByTestId('online-play-btn').click()
-      await guestPage.getByTestId('guest-level-improver').click()
-      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
-      return guestPage
-    }
+        localStorage.clear();
+        localStorage.setItem("realtime-chess-client-id", id);
+      }, guestId);
+      await guestPage.reload();
+      await guestPage.getByTestId("online-time-option-30-0").click();
+      await guestPage.getByTestId("online-play-btn").click();
+      await guestPage.getByTestId("guest-level-improver").click();
+      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
+      return guestPage;
+    };
 
-    await seed(request, whiteGuest, 1600)
-    await seed(request, blackGuest, 1600)
+    await seed(request, whiteGuest, 1600);
+    await seed(request, blackGuest, 1600);
 
-    const whitePage = await openRoom(whiteGuest)
-    const blackPage = await openRoom(blackGuest)
+    const whitePage = await openRoom(whiteGuest);
+    const blackPage = await openRoom(blackGuest);
     for (const guestPage of [whitePage, blackPage]) {
-      CREATED_ROOMS.add(new URL(guestPage.url()).searchParams.get('room') ?? '')
+      CREATED_ROOMS.add(
+        new URL(guestPage.url()).searchParams.get("room") ?? "",
+      );
     }
-    const roomId = new URL(whitePage.url()).searchParams.get('room') ?? ''
-    expect(new URL(blackPage.url()).searchParams.get('room')).toBe(roomId)
+    const roomId = new URL(whitePage.url()).searchParams.get("room") ?? "";
+    expect(new URL(blackPage.url()).searchParams.get("room")).toBe(roomId);
 
-    const before = await readRatings(request, roomId)
-    expect(before.white?.rating).toBe(1600)
-    expect(before.black?.rating).toBe(1600)
+    const before = await readRatings(request, roomId);
+    expect(before.white?.rating).toBe(1600);
+    expect(before.black?.rating).toBe(1600);
 
     // Resigning with nothing on the board yet must read as walking away from an
     // unfinished opening rather than losing a game that never started.
-    await whitePage.getByTestId('chat-resign-btn').click({ timeout: 20_000 })
+    await whitePage.getByTestId("chat-resign-btn").click({ timeout: 20_000 });
 
-    await expect(whitePage.getByTestId('game-abort-reason')).toContainText(
-      'ریتینگ تغییری نکرد',
-      { timeout: 20_000 }
-    )
+    await expect(whitePage.getByTestId("game-abort-reason")).toContainText(
+      "ریتینگ تغییری نکرد",
+      { timeout: 20_000 },
+    );
     // A resignation that was rated would show the opponent as the winner.
-    await expect(whitePage.getByTestId('game-abort-reason')).not.toContainText('برنده')
+    await expect(whitePage.getByTestId("game-abort-reason")).not.toContainText(
+      "برنده",
+    );
 
-    const after = await readRatings(request, roomId)
-    expect(after.white?.rating).toBe(1600)
-    expect(after.black?.rating).toBe(1600)
-    expect(after.white?.gamesPlayed ?? 0).toBe(0)
-    expect(after.black?.gamesPlayed ?? 0).toBe(0)
+    const after = await readRatings(request, roomId);
+    expect(after.white?.rating).toBe(1600);
+    expect(after.black?.rating).toBe(1600);
+    expect(after.white?.gamesPlayed ?? 0).toBe(0);
+    expect(after.black?.gamesPlayed ?? 0).toBe(0);
 
-    await whitePage.context().close()
-    await blackPage.context().close()
-  })
+    await whitePage.context().close();
+    await blackPage.context().close();
+  });
 
-  test('abandoning the opening before a single move aborts and moves no rating', async ({
+  test("abandoning the opening before a single move aborts and moves no rating", async ({
     browser,
     request,
   }) => {
-    const stamp = `${Date.now()}`
-    const whiteGuest = `zero-w-${stamp}`
-    const blackGuest = `zero-b-${stamp}`
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `zero-w-${stamp}`;
+    const blackGuest = `zero-b-${stamp}`;
 
     const openRoom = async (guestId: string) => {
-      const context = await browser.newContext()
-      const guestPage = await context.newPage()
-      await guestPage.goto('/')
+      const context = await browser.newContext();
+      const guestPage = await context.newPage();
+      await guestPage.goto("/");
       await guestPage.evaluate((id) => {
-        localStorage.clear()
-        localStorage.setItem('realtime-chess-client-id', id)
-      }, guestId)
-      await guestPage.reload()
-      await guestPage.getByTestId('online-time-option-30-0').click()
-      await guestPage.getByTestId('online-play-btn').click()
-      await guestPage.getByTestId('guest-level-improver').click()
-      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
-      return guestPage
-    }
+        localStorage.clear();
+        localStorage.setItem("realtime-chess-client-id", id);
+      }, guestId);
+      await guestPage.reload();
+      await guestPage.getByTestId("online-time-option-30-0").click();
+      await guestPage.getByTestId("online-play-btn").click();
+      await guestPage.getByTestId("guest-level-improver").click();
+      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
+      return guestPage;
+    };
 
-    await seed(request, whiteGuest, 1600)
-    await seed(request, blackGuest, 1600)
+    await seed(request, whiteGuest, 1600);
+    await seed(request, blackGuest, 1600);
 
-    const whitePage = await openRoom(whiteGuest)
-    const blackPage = await openRoom(blackGuest)
+    const whitePage = await openRoom(whiteGuest);
+    const blackPage = await openRoom(blackGuest);
     for (const guestPage of [whitePage, blackPage]) {
-      CREATED_ROOMS.add(new URL(guestPage.url()).searchParams.get('room') ?? '')
+      CREATED_ROOMS.add(
+        new URL(guestPage.url()).searchParams.get("room") ?? "",
+      );
     }
-    const roomId = new URL(whitePage.url()).searchParams.get('room') ?? ''
-    expect(new URL(blackPage.url()).searchParams.get('room')).toBe(roomId)
+    const roomId = new URL(whitePage.url()).searchParams.get("room") ?? "";
+    expect(new URL(blackPage.url()).searchParams.get("room")).toBe(roomId);
 
-    const before = await readRatings(request, roomId)
-    expect(before.white?.rating).toBe(1600)
-    expect(before.black?.rating).toBe(1600)
+    const before = await readRatings(request, roomId);
+    expect(before.white?.rating).toBe(1600);
+    expect(before.black?.rating).toBe(1600);
 
     // Nobody has moved, so neither side has anything on the board yet.
-    await expect(whitePage.getByTestId('move-list')).toContainText('هنوز حرکتی انجام نشده')
+    await expect(whitePage.getByTestId("move-list")).toContainText(
+      "هنوز حرکتی انجام نشده",
+    );
 
     // White gives up without playing a move.
-    await whitePage.getByTestId('abort-first-move-btn').click({ timeout: 20_000 })
+    await whitePage
+      .getByTestId("abort-first-move-btn")
+      .click({ timeout: 20_000 });
 
     // It reads as an abandonment, not as a loss, and says no rating moved.
-    await expect(whitePage.getByTestId('game-abort-reason')).toContainText(
-      'ریتینگ تغییری نکرد',
-      { timeout: 20_000 }
-    )
-    await expect(blackPage.getByTestId('game-abort-reason')).toBeVisible({ timeout: 20_000 })
+    await expect(whitePage.getByTestId("game-abort-reason")).toContainText(
+      "ریتینگ تغییری نکرد",
+      { timeout: 20_000 },
+    );
+    await expect(blackPage.getByTestId("game-abort-reason")).toBeVisible({
+      timeout: 20_000,
+    });
 
     // The decisive part: an unstarted game is not a result, so neither rating moves
     // and neither side is credited with a game.
-    const after = await readRatings(request, roomId)
-    expect(after.white?.rating).toBe(1600)
-    expect(after.black?.rating).toBe(1600)
-    expect(after.white?.gamesPlayed ?? 0).toBe(0)
-    expect(after.black?.gamesPlayed ?? 0).toBe(0)
+    const after = await readRatings(request, roomId);
+    expect(after.white?.rating).toBe(1600);
+    expect(after.black?.rating).toBe(1600);
+    expect(after.white?.gamesPlayed ?? 0).toBe(0);
+    expect(after.black?.gamesPlayed ?? 0).toBe(0);
 
-    await whitePage.context().close()
-    await blackPage.context().close()
-  })
+    await whitePage.context().close();
+    await blackPage.context().close();
+  });
 
-  test('either player can abandon the opening before the countdown runs out', async ({
+  test("either player can abandon the opening before the countdown runs out", async ({
     browser,
     request,
   }) => {
-    const stamp = `${Date.now()}`
-    const whiteGuest = `fm-concede-w-${stamp}`
-    const blackGuest = `fm-concede-b-${stamp}`
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `fm-concede-w-${stamp}`;
+    const blackGuest = `fm-concede-b-${stamp}`;
 
     const openRoom = async (guestId: string) => {
-      const context = await browser.newContext()
-      const guestPage = await context.newPage()
-      await guestPage.goto('/')
+      const context = await browser.newContext();
+      const guestPage = await context.newPage();
+      await guestPage.goto("/");
       await guestPage.evaluate((id) => {
-        localStorage.clear()
-        localStorage.setItem('realtime-chess-client-id', id)
-      }, guestId)
-      await guestPage.reload()
-      await guestPage.getByTestId('online-time-option-30-0').click()
-      await guestPage.getByTestId('online-play-btn').click()
-      await guestPage.getByTestId('guest-level-improver').click()
-      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
-      return guestPage
-    }
+        localStorage.clear();
+        localStorage.setItem("realtime-chess-client-id", id);
+      }, guestId);
+      await guestPage.reload();
+      await guestPage.getByTestId("online-time-option-30-0").click();
+      await guestPage.getByTestId("online-play-btn").click();
+      await guestPage.getByTestId("guest-level-improver").click();
+      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
+      return guestPage;
+    };
 
-    await seed(request, whiteGuest, 1600)
-    await seed(request, blackGuest, 1600)
+    await seed(request, whiteGuest, 1600);
+    await seed(request, blackGuest, 1600);
 
-    const whitePage = await openRoom(whiteGuest)
-    const blackPage = await openRoom(blackGuest)
+    const whitePage = await openRoom(whiteGuest);
+    const blackPage = await openRoom(blackGuest);
     for (const guestPage of [whitePage, blackPage]) {
-      CREATED_ROOMS.add(new URL(guestPage.url()).searchParams.get('room') ?? '')
+      CREATED_ROOMS.add(
+        new URL(guestPage.url()).searchParams.get("room") ?? "",
+      );
     }
-    const roomId = new URL(whitePage.url()).searchParams.get('room') ?? ''
-    expect(new URL(blackPage.url()).searchParams.get('room')).toBe(roomId)
+    const roomId = new URL(whitePage.url()).searchParams.get("room") ?? "";
+    expect(new URL(blackPage.url()).searchParams.get("room")).toBe(roomId);
 
     // Both sides get the button, because either one may walk away from the opening.
-    await expect(whitePage.getByTestId('abort-first-move-btn')).toBeVisible()
-    await expect(blackPage.getByTestId('abort-first-move-btn')).toBeVisible()
+    await expect(whitePage.getByTestId("abort-first-move-btn")).toBeVisible();
+    await expect(blackPage.getByTestId("abort-first-move-btn")).toBeVisible();
 
-    const before = await readRatings(request, roomId)
-    expect(before.black?.rating).toBe(1600)
+    const before = await readRatings(request, roomId);
+    expect(before.black?.rating).toBe(1600);
 
     // White moves first, so it is black giving up on an opening white has already
     // answered. The countdown is still running when they do.
-    await whitePage.getByTestId('chess-square-e2').click()
-    await whitePage.getByTestId('chess-square-e4').click()
-    await expect(whitePage.getByTestId('first-move-timer')).toHaveCount(0, { timeout: 15_000 })
-    await blackPage.getByTestId('abort-first-move-btn').click({ timeout: 15_000 })
+    await whitePage.getByTestId("chess-square-e2").click();
+    await whitePage.getByTestId("chess-square-e4").click();
+    await expect(whitePage.getByTestId("first-move-timer")).toHaveCount(0, {
+      timeout: 15_000,
+    });
+    await blackPage
+      .getByTestId("abort-first-move-btn")
+      .click({ timeout: 15_000 });
 
     // The board reports it in Persian, and says plainly that no rating moved.
-    await expect(blackPage.getByTestId('game-abort-reason')).toHaveText(
-      'بازی لغو شد — یکی از بازیکنان انصراف داد. ریتینگ تغییری نکرد.',
-      { timeout: 20_000 }
-    )
+    await expect(blackPage.getByTestId("game-abort-reason")).toHaveText(
+      "بازی لغو شد — یکی از بازیکنان انصراف داد. ریتینگ تغییری نکرد.",
+      { timeout: 20_000 },
+    );
     // The opponent is told the same thing, without having asked for it.
-    await expect(whitePage.getByTestId('game-abort-reason')).toBeVisible({ timeout: 20_000 })
-    await expect(whitePage.getByTestId('abort-first-move-btn')).toHaveCount(0, { timeout: 15_000 })
+    await expect(whitePage.getByTestId("game-abort-reason")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(whitePage.getByTestId("abort-first-move-btn")).toHaveCount(0, {
+      timeout: 15_000,
+    });
 
-    const after = await readRatings(request, roomId)
-    expect(after.white?.rating).toBe(1600)
-    expect(after.black?.rating).toBe(1600)
-    expect(after.white?.gamesPlayed ?? 0).toBe(0)
-    expect(after.black?.gamesPlayed ?? 0).toBe(0)
+    const after = await readRatings(request, roomId);
+    expect(after.white?.rating).toBe(1600);
+    expect(after.black?.rating).toBe(1600);
+    expect(after.white?.gamesPlayed ?? 0).toBe(0);
+    expect(after.black?.gamesPlayed ?? 0).toBe(0);
 
-    await whitePage.context().close()
-    await blackPage.context().close()
-  })
+    await whitePage.context().close();
+    await blackPage.context().close();
+  });
 
-  test('each player bar shows the pieces that player captured and their total', async ({
+  test("each player bar shows the pieces that player captured, and the number is the margin", async ({
     browser,
     request,
   }) => {
-    const stamp = `${Date.now()}`
-    const whiteGuest = `cap-w-${stamp}`
-    const blackGuest = `cap-b-${stamp}`
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `cap-w-${stamp}`;
+    const blackGuest = `cap-b-${stamp}`;
 
-    await seed(request, whiteGuest, 1600)
-    await seed(request, blackGuest, 1600)
+    await seed(request, whiteGuest, 1600);
+    await seed(request, blackGuest, 1600);
 
     const openRoom = async (guestId: string) => {
-      const context = await browser.newContext()
-      const page = await context.newPage()
-      await page.goto('/')
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.goto("/");
       await page.evaluate((id) => {
-        localStorage.clear()
-        localStorage.setItem('realtime-chess-client-id', id)
-      }, guestId)
-      await page.reload()
-      await page.getByTestId('online-time-option-30-0').click()
-      await page.getByTestId('online-play-btn').click()
-      await page.getByTestId('guest-level-improver').click()
-      await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
-      return page
-    }
+        localStorage.clear();
+        localStorage.setItem("realtime-chess-client-id", id);
+      }, guestId);
+      await page.reload();
+      await page.getByTestId("online-time-option-30-0").click();
+      await page.getByTestId("online-play-btn").click();
+      await page.getByTestId("guest-level-improver").click();
+      await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
+      return page;
+    };
 
-    const whitePage = await openRoom(whiteGuest)
-    const blackPage = await openRoom(blackGuest)
+    const whitePage = await openRoom(whiteGuest);
+    const blackPage = await openRoom(blackGuest);
     for (const page of [whitePage, blackPage]) {
-      CREATED_ROOMS.add(new URL(page.url()).searchParams.get('room') ?? '')
+      CREATED_ROOMS.add(new URL(page.url()).searchParams.get("room") ?? "");
     }
-    const roomId = new URL(whitePage.url()).searchParams.get('room') ?? ''
-    expect(new URL(blackPage.url()).searchParams.get('room')).toBe(roomId)
+    const roomId = new URL(whitePage.url()).searchParams.get("room") ?? "";
+    expect(new URL(blackPage.url()).searchParams.get("room")).toBe(roomId);
 
     // The board is disabled until the room turns active, and neither side may move
     // out of turn, so wait for this seat's own squares to come alive before using
     // its token.
-    const tokenFor = async (page: import('@playwright/test').Page, square: string) => {
-      await expect(page.getByTestId(`chess-square-${square}`)).toBeEnabled({ timeout: 30_000 })
-      return (await page.evaluate(() => localStorage.getItem('realtime-chess-session'))) as string
-    }
+    const tokenFor = async (
+      page: import("@playwright/test").Page,
+      square: string,
+    ) => {
+      await expect(page.getByTestId(`chess-square-${square}`)).toBeEnabled({
+        timeout: 30_000,
+      });
+      return (await page.evaluate(() =>
+        localStorage.getItem("realtime-chess-session"),
+      )) as string;
+    };
     // The page persists { roomId, session }, and the token lives on the session.
-    const sessionOf = (raw: string) => JSON.parse(raw) as { session: { token: string } }
+    const sessionOf = (raw: string) =>
+      JSON.parse(raw) as { session: { token: string } };
 
     // The moves go through the API rather than by clicking. Clicking races the
     // realtime sync: the page can still be showing the previous move list when the
     // next click lands, which would say nothing about the bars. Using the tokens the
     // pages already hold keeps the pairing real and the timing deterministic.
     const move = async (token: string, from: string, to: string) => {
-      const result = await post(request, `/api/chess/rooms/${roomId}/move`, { token, from, to })
-      expect(result.status, `${from}${to} should be legal`).toBe(200)
-    }
+      const result = await post(request, `/api/chess/rooms/${roomId}/move`, {
+        token,
+        from,
+        to,
+      });
+      expect(result.status, `${from}${to} should be legal`).toBe(200);
+    };
 
-    const whiteToken = sessionOf(await tokenFor(whitePage, 'e2')).session.token
-    const blackToken = sessionOf(await tokenFor(blackPage, 'd7')).session.token
+    const whiteToken = sessionOf(await tokenFor(whitePage, "e2")).session.token;
+    const blackToken = sessionOf(await tokenFor(blackPage, "d7")).session.token;
 
     // 1.e4 d5 2.exd5 — white has taken exactly one black pawn, worth one point.
-    await move(whiteToken, 'e2', 'e4')
-    await move(blackToken, 'd7', 'd5')
-    await move(whiteToken, 'e4', 'd5')
+    await move(whiteToken, "e2", "e4");
+    await move(blackToken, "d7", "d5");
+    await move(whiteToken, "e4", "d5");
 
     // White's own bar credits the pawn white took. A pawn is worth one.
-    await expect(whitePage.getByTestId('own-captured')).toContainText('+1', { timeout: 20_000 })
-    await expect(whitePage.getByTestId('own-captured').locator('img')).toHaveCount(1)
-
-    // Black's bar shows what white has taken from black, which is that same pawn.
-    await expect(blackPage.getByTestId('opponent-captured')).toContainText('+1', {
+    await expect(whitePage.getByTestId("own-captured")).toContainText("+1", {
       timeout: 20_000,
-    })
-    await expect(blackPage.getByTestId('opponent-captured').locator('img')).toHaveCount(1)
+    });
+    await expect(
+      whitePage.getByTestId("own-captured").locator("img"),
+    ).toHaveCount(1);
+
+    // Black's bar shows the same pawn as a picture, because black is the side that lost
+    // it. What it does not carry is a number: the figure on a bar is the margin, and
+    // black is a point behind, so the only number on the board belongs to white. Two
+    // totals side by side would have asked the reader to subtract them to find that out.
+    await expect(blackPage.getByTestId("opponent-captured")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      blackPage.getByTestId("opponent-captured").locator("img"),
+    ).toHaveCount(1);
+    await expect(blackPage.getByTestId("opponent-captured-lead")).toHaveCount(0);
+    await expect(whitePage.getByTestId("own-captured-lead")).toContainText("+1");
 
     // Black has taken nothing, so that bar is absent rather than showing a "+0".
-    await expect(blackPage.getByTestId('own-captured')).toHaveCount(0)
-    await expect(whitePage.getByTestId('opponent-captured')).toHaveCount(0)
+    await expect(blackPage.getByTestId("own-captured")).toHaveCount(0);
+    await expect(whitePage.getByTestId("opponent-captured")).toHaveCount(0);
 
-    await whitePage.context().close()
-    await blackPage.context().close()
-  })
+    await whitePage.context().close();
+    await blackPage.context().close();
+  });
 
-  test('a guest rating cannot be re-seeded once they have played', async ({ request }) => {
-    const stamp = `${Date.now()}`
-    const guest = `elo-seed-${stamp}`
-    const opponent = `elo-seed-op-${stamp}`
-    const minutes = nextTimeControl()
+  test("a guest rating cannot be re-seeded once they have played", async ({
+    request,
+  }) => {
+    const stamp = `${Date.now()}`;
+    const guest = `elo-seed-${stamp}`;
+    const opponent = `elo-seed-op-${stamp}`;
+    const minutes = nextTimeControl();
 
-    await seed(request, guest, 1000)
-    await seed(request, opponent, 1000)
+    await seed(request, guest, 1000);
+    await seed(request, opponent, 1000);
     const { roomId, blackToken, whiteToken } = await pairUp(
       request,
-      { name: 'Seed-White', clientId: `g:${guest}` },
-      { name: 'Seed-Black', clientId: `g:${opponent}` },
-      minutes
-    )
+      { name: "Seed-White", clientId: `g:${guest}` },
+      { name: "Seed-Black", clientId: `g:${opponent}` },
+      minutes,
+    );
 
     // A resignation only counts once the opening is under way; before that it is an
     // unrated abandonment and no game is recorded for either side.
     for (const [token, from, to] of [
-      [whiteToken, 'e2', 'e4'],
-      [blackToken, 'e7', 'e5'],
+      [whiteToken, "e2", "e4"],
+      [blackToken, "e7", "e5"],
     ] as const) {
-      await post(request, `/api/chess/rooms/${roomId}/move`, { token, from, to })
+      await post(request, `/api/chess/rooms/${roomId}/move`, {
+        token,
+        from,
+        to,
+      });
     }
 
-    await post(request, `/api/chess/rooms/${roomId}/resign`, { token: blackToken })
+    await post(request, `/api/chess/rooms/${roomId}/resign`, {
+      token: blackToken,
+    });
     await expect
-      .poll(async () => (await readRatings(request, roomId)).white?.gamesPlayed, {
-        timeout: 10_000,
-      })
-      .toBe(1)
+      .poll(
+        async () => (await readRatings(request, roomId)).white?.gamesPlayed,
+        {
+          timeout: 10_000,
+        },
+      )
+      .toBe(1);
 
-    const ratingAfterGame = (await readRatings(request, roomId)).white?.rating
+    const ratingAfterGame = (await readRatings(request, roomId)).white?.rating;
     // Re-answering the strength question must not hand back a fresh start.
-    await seed(request, guest, 2600)
-    expect((await readRatings(request, roomId)).white?.rating).toBe(ratingAfterGame)
-  })
-})
+    await seed(request, guest, 2600);
+    expect((await readRatings(request, roomId)).white?.rating).toBe(
+      ratingAfterGame,
+    );
+  });
+});

@@ -157,6 +157,7 @@ function build(rows: Row[]): PlayerGame[] {
       moveRank: rank,
       cpLoss: row.centipawn_loss,
       isTopMove: row.move_stockfish_1 !== null ? tookTop : null,
+      bestMoveUci: row.move_stockfish_1,
       plyElo: plyElo(row.centipawn_loss)
     })
 

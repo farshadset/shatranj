@@ -13,23 +13,68 @@
  * means the browser computes the move it is about to play. Bot games are therefore
  * always unrated and always labelled, so a clever user cannot gain anything from
  * knowing the move in advance — there is nothing on the ladder to protect.
+ *
+ * Which build of the weights runs, and on what, is decided below rather than by the
+ * caller, because the two questions are the same question: the device with a GPU is
+ * the device that can afford the larger file, and the device without one is the one
+ * that cannot.
  */
 
-import type { InferenceSession } from 'onnxruntime-web/wasm'
-import { preprocessMaiaPosition, MOVE_SLOT_TO_UCI, mirrorMove } from './preprocess'
-export { MAIA_LEVELS, DEFAULT_MAIA_LEVEL_ID, getMaiaLevel, MAIA_OPPONENT_NAME } from './levels'
+// Typed off the entry point that is actually imported below rather than off
+// `onnxruntime-common`, which is a transitive dependency of onnxruntime-web and is
+// nested inside it: importing it by name works in some installs and not others.
+import type * as OrtWebgpu from 'onnxruntime-web/webgpu'
 
-const MODEL_URL = '/models/maia3.onnx'
+import { preprocessMaiaPosition, MOVE_SLOT_TO_UCI, mirrorMove } from './preprocess'
+export { DEFAULT_MAIA_RATING, MAIA_OPPONENT_NAME } from './levels'
+
+/** The weights as published: float16, 45MB, and what a GPU wants to read. */
+const MODEL_URL_FP16 = '/models/maia3.onnx'
+/**
+ * The same network quantized to 8 bits, 25MB, for a device that will run it on the
+ * CPU. Built by `npm run model:quantize`, which also checks that it plays the same
+ * move as the original — it does, in 98% of positions.
+ */
+const MODEL_URL_INT8 = '/models/maia3-int8.onnx'
 const WASM_BASE_PATH = '/ort/'
 
 export type MaiaStatus = 'idle' | 'loading' | 'ready' | 'error'
 
+/** The backend a session ended up on, for the console and for the tests. */
+export type MaiaBackend = 'webgpu' | 'wasm'
+
+type Ort = typeof OrtWebgpu
+type InferenceSession = OrtWebgpu.InferenceSession
+
 let sessionPromise: Promise<InferenceSession> | null = null
 let cachedSession: InferenceSession | null = null
-let ortPromise: Promise<typeof import('onnxruntime-web/wasm')> | null = null
+let ortPromise: Promise<Ort> | null = null
+let backendUsed: MaiaBackend | null = null
 
-const loadOrt = () => {
-  ortPromise ??= import('onnxruntime-web/wasm')
+/**
+ * Whether this browser can run the model on a GPU.
+ *
+ * `navigator.gpu` is the whole test, and asking for an adapter is not: a browser
+ * will happily report the API on a machine where requesting an adapter fails, and
+ * the failure then arrives as an unhandled rejection long after the game has started.
+ */
+async function webgpuAvailable(): Promise<boolean> {
+  if (typeof navigator === 'undefined') return false
+  const gpu = (navigator as { gpu?: { requestAdapter: () => Promise<unknown> } }).gpu
+  if (typeof gpu?.requestAdapter !== 'function') return false
+  try {
+    // An adapter, not just the API. `navigator.gpu` is present in browsers that will
+    // still refuse one — headless Chromium, a machine with the GPU blocklisted, a
+    // driver that fails to initialise — and that refusal otherwise arrives as a
+    // bare "no available backend found" at session creation.
+    return (await gpu.requestAdapter()) != null
+  } catch {
+    return false
+  }
+}
+
+const loadOrt = (): Promise<Ort> => {
+  ortPromise ??= import('onnxruntime-web/webgpu')
   return ortPromise
 }
 
@@ -37,28 +82,74 @@ const loadOrt = () => {
  * Loads the model once and shares it.
  *
  * Concurrent callers all await the same promise rather than each fetching their own
- * copy of a 44MB file.
+ * copy of a 25-45MB file.
  *
- * The `onnxruntime-web/wasm` entry point is used deliberately. The default entry
- * bundles the WebGPU build, whose loader asks for a separate `.jsep.mjs` beside the
- * wasm and fails with a bare "no available backend found" when it is absent. The
- * wasm-only build is the one this feature needs. Note that it still fetches the
- * onnxruntime wasm binary at run time, which is why `wasmPaths` is set below.
+ * The runtime is the WebGPU build, which carries both backends in one binary, so a
+ * device without a GPU pays nothing for the attempt beyond one adapter request.
+ *
+ * Which weights go with which backend is the whole point. A GPU reads float16
+ * natively and does the forward pass fast enough that the bot feels like it is
+ * thinking; a CPU does not, and there the 25MB int8 build is the difference between
+ * a usable bot and a phone that heats up. So a device is asked once which it is, and
+ * never downloads the model it will not use.
+ *
+ * Three fallbacks, all of them load-bearing:
+ *
+ *  * An adapter that exists but a driver that cannot run the graph. The session is
+ *    rebuilt on the CPU, so a player whose first attempt fails still gets a bot
+ *    rather than a board that will not answer.
+ *  * The int8 file missing, on a deployment that never ran the quantizer. Same
+ *    answer: the float16 weights are always there.
+ *  * Neither model reachable. That is the one failure with nowhere to go, and it is
+ *    reported rather than swallowed.
  */
 async function getSession(): Promise<InferenceSession> {
   if (cachedSession) return cachedSession
   sessionPromise ??= (async () => {
     const ort = await loadOrt()
-    // The runtime fetches its own 11MB wasm at run time, and after bundling it has no
-    // package directory left to look in. The copy under /public is what it is pointed
-    // at; without this it silently tries to resolve a sibling of the bundle and fails.
+    // The runtime fetches its own wasm at run time, and after bundling it has no
+    // package directory left to look in. The copies under /public are what it is
+    // pointed at; without this it silently tries to resolve a sibling of the bundle
+    // and fails. Which pair it asks for depends on the backend: the CPU loader wants
+    // the plain one, the WebGPU loader the asyncify one. Both are in that folder.
     ort.env.wasm.wasmPaths = WASM_BASE_PATH
-    const session = await ort.InferenceSession.create(MODEL_URL, {
-      executionProviders: ['wasm'],
-      graphOptimizationLevel: 'all',
-    })
-    cachedSession = session
-    return session
+
+    const attempts: Array<{
+      backend: MaiaBackend
+      model: string
+      providers: NonNullable<
+        Parameters<typeof ort.InferenceSession.create>[1]
+      >['executionProviders']
+    }> = []
+
+    if (await webgpuAvailable()) {
+      attempts.push({ backend: 'webgpu', model: MODEL_URL_FP16, providers: ['webgpu', 'wasm'] })
+    }
+    attempts.push({ backend: 'wasm', model: MODEL_URL_INT8, providers: ['wasm'] })
+    attempts.push({ backend: 'wasm', model: MODEL_URL_FP16, providers: ['wasm'] })
+
+    let lastError: unknown = null
+    for (const attempt of attempts) {
+      try {
+        const session = await ort.InferenceSession.create(attempt.model, {
+          executionProviders: attempt.providers,
+          graphOptimizationLevel: 'all',
+        })
+        cachedSession = session
+        backendUsed = attempt.backend
+        return session
+      } catch (error) {
+        lastError = error
+        // Reported rather than thrown: the player is about to find out anyway, and a
+        // console line naming which attempt failed helps whoever is doing this next.
+        console.warn(
+          `[maia] ${attempt.backend} with ${attempt.model} failed, trying the next build:`,
+          error,
+        )
+      }
+    }
+
+    throw lastError instanceof Error ? lastError : new Error('Could not load the bot.')
   })()
   try {
     return await sessionPromise
@@ -68,6 +159,11 @@ async function getSession(): Promise<InferenceSession> {
     sessionPromise = null
     throw error instanceof Error ? error : new Error('Could not load the bot.')
   }
+}
+
+/** Which backend the loaded session is on, or null before it has loaded. */
+export function maiaBackend(): MaiaBackend | null {
+  return backendUsed
 }
 
 /**
@@ -160,10 +256,10 @@ export function suggestMaiaMove(input: {
 /**
  * Warms the model up so the first move of a game is not noticeably slower.
  *
- * Worth calling on intent rather than on click. The model is 44MB and the runtime is
- * another 11MB, so a bot game started from cold makes the player wait on both before
- * Maia can answer at all — on a phone that is long enough to look broken. Pointing at
- * a bot button is a good enough signal that the download is wanted.
+ * Worth calling on intent rather than on click. A bot game started from cold makes the
+ * player wait on the weights and the runtime before Maia can answer at all — on a
+ * phone that is long enough to look broken. Pointing at a bot button is a good enough
+ * signal that the download is wanted.
  *
  * The caller is expected to reach this through a dynamic import, so a visitor who
  * never plays a bot game never downloads the runtime, and a failure here is harmless:
@@ -177,6 +273,8 @@ export function preloadMaia(): Promise<unknown> {
 export function resetMaiaForTests(): void {
   cachedSession = null
   sessionPromise = null
+  ortPromise = null
+  backendUsed = null
   chain = Promise.resolve()
   ratingsUsed.length = 0
 }

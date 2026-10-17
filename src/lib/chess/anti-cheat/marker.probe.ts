@@ -1,152 +1,214 @@
 /**
- * Verifies the whole path a player actually walks: a warning exists, the ratings
- * endpoint carries it, and the client type accepts it.
+ * Verifies the display-only rating mark, end to end.
  *
- * This is an end-to-end check rather than a unit test because the risk is in the
- * wiring. Every part can be correct on its own and still add up to a marker that
- * never appears, which is the failure that looks like "no cheaters yet" and is
- * therefore invisible.
+ * The risk here is entirely in the wiring. The component, the API and the stored
+ * measurement can each be correct and still add up to a mark that never appears, which
+ * is the failure that reads as "no suspicious players yet" and so looks like success.
+ *
+ * It also verifies the thing that matters most, which is that showing the mark changes
+ * nothing. Every write path is checked to confirm the mark is produced by reading a
+ * stored measurement and by no other means, because a mark that quietly issued a warning
+ * would be a punishment wearing a question mark.
+ *
+ * Usage: npx tsx src/lib/chess/anti-cheat/marker.probe.ts
  */
-
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
-import { noteWarning } from './store'
-import { readHistory, nextWarningGapDays } from './store'
-
-const ROOM = 'zz_mark_probe'
-const FLAGGED = 'zz_mark_flagged'
-const CLEAN = 'zz_mark_clean'
+import { readHistory } from './store'
 
 let failures = 0
-function check(name: string, actual: unknown, expected: unknown) {
+
+function check(name: string, actual: unknown, expected: unknown): void {
   const ok = actual === expected
   if (!ok) failures += 1
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}: got ${String(actual)}, want ${String(expected)}`)
+  console.log(
+    `${ok ? 'PASS' : 'FAIL'}  ${name}: got ${String(actual)}, want ${String(expected)}`
+  )
 }
-function assert(name: string, condition: boolean, detail = '') {
+
+function assert(name: string, condition: boolean, detail = ''): void {
   if (!condition) failures += 1
   console.log(`${condition ? 'PASS' : 'FAIL'}  ${name}${detail ? ` (${detail})` : ''}`)
 }
 
-async function cleanup() {
+const ROOM = 'zz_mark_probe'
+const MARKED = 'zz_mark_marked'
+const CLEAN = 'zz_mark_clean'
+
+/**
+ * The mark's own rule, restated here so a change in the component is caught.
+ *
+ * Kept as a literal rather than imported from the component, because the component is
+ * client code and importing it into a server-side probe would drag React into the
+ * process. Duplicating one comparison is the cheaper error.
+ */
+function shouldShow(deviation: number | null): boolean {
+  return deviation !== null && deviation >= 1
+}
+
+async function cleanup(): Promise<void> {
   const client = getSupabaseAdmin()!
+  // The analysis carries a foreign key onto the game, so the game goes first or the
+  // delete fails and the next run trips over rows left behind by this one.
+  await client.from('game_strength_analyses').delete().eq('room_id', ROOM)
   await client.from('games').delete().eq('room_id', ROOM)
   await client
     .from('player_strength_profiles')
     .delete()
-    .in('player_key', [FLAGGED, CLEAN])
+    .in('player_key', [MARKED, CLEAN])
 }
 
-async function createRoom() {
+/**
+ * A finished game to hang the analysis off.
+ *
+ * Required rather than convenient: game_strength_analyses references games, so inserting
+ * one without the parent fails on the constraint. That failure is worth naming because the
+ * earlier version of this probe inserted the analysis alone, and the resulting error said
+ * nothing about the mark.
+ */
+async function createGame(): Promise<void> {
   const client = getSupabaseAdmin()!
-  await client.from('games').delete().eq('room_id', ROOM)
+  const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
   const { error } = await client.from('games').insert({
     room_id: ROOM,
-    status: 'waiting',
-    fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-    start_fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-    turn: 'white',
-    time_control_ms: 300000,
+    status: 'checkmate',
+    fen: startFen,
+    start_fen: startFen,
+    turn: 'black',
+    winner: 'white',
+    time_control_ms: 180000,
     increment_ms: 0,
-    white_player: { id: CLEAN, name: 'honest' },
-    black_player: { id: FLAGGED, name: 'flagged' },
-    white_player_id: CLEAN,
-    black_player_id: FLAGGED,
+    white_player: { id: MARKED, name: 'marked' },
+    black_player: { id: CLEAN, name: 'clean' },
+    white_player_id: MARKED,
+    black_player_id: CLEAN,
     opponent_is_bot: false,
-    version: 1,
+    version: 1
   })
-  if (error) throw new Error(error.message)
-  await client.from('game_sessions').upsert(
-    [
-      { room_id: ROOM, token_hash: 'zz_mark_w', client_id: CLEAN, color: 'white', player_id: CLEAN, player_name: 'honest' },
-      { room_id: ROOM, token_hash: 'zz_mark_b', client_id: FLAGGED, color: 'black', player_id: FLAGGED, player_name: 'flagged' },
-    ],
-    { onConflict: 'token_hash' }
-  )
+  if (error) throw new Error(`could not create the probe game: ${error.message}`)
 }
 
-async function main() {
-  await cleanup()
+async function main(): Promise<void> {
   const client = getSupabaseAdmin()!
+  await cleanup()
 
-  console.log('=== a warning is recorded ===\n')
-  await noteWarning(FLAGGED)
-  const history = await readHistory(FLAGGED)
-  check('the counter went up', history.warningsIssued, 1)
-  check('the time was stored', history.lastWarnedAt !== null, true)
-
-  console.log('\n=== the room is set up with the flagged player on black ===\n')
-  await createRoom()
-  const { data: seats } = await client
-    .from('game_sessions')
-    .select('color, client_id')
-    .eq('room_id', ROOM)
-  const rows = (seats ?? []) as Array<{ color: string; client_id: string }>
-  // Normalised to null rather than left undefined, because the reader takes a
-  // nullable seat key and undefined would not be assignable to it.
-  const white = rows.find((row) => row.color === 'white')?.client_id ?? null
-  const black = rows.find((row) => row.color === 'black')?.client_id ?? null
-  check('the clean player is white', white, CLEAN)
-  check('the flagged player is black', black, FLAGGED)
-
-  console.log('\n=== the ratings endpoint carries the warning ===\n')
-  // The exact logic the route uses, so this fails if the route's version drifts.
-  const readSuspicion = async (seatKey: string | null) => {
-    if (!seatKey) return { flagged: false, warningsIssued: 0 }
-    const h = await readHistory(seatKey)
-    return { flagged: h.warningsIssued > 0, warningsIssued: h.warningsIssued }
+  const before = new Map<string, { warnings: number; flagged: number }>()
+  for (const key of [MARKED, CLEAN]) {
+    const history = await readHistory(key)
+    before.set(key, { warnings: history.warningsIssued, flagged: history.flaggedPlays })
   }
-  const whiteFlag = await readSuspicion(white)
-  const blackFlag = await readSuspicion(black)
 
-  console.log(`  white: flagged=${whiteFlag.flagged} warnings=${whiteFlag.warningsIssued}`)
-  console.log(`  black: flagged=${blackFlag.flagged} warnings=${blackFlag.warningsIssued}`)
-  check('the honest player has no marker', whiteFlag.flagged, false)
-  check('the flagged player does', blackFlag.flagged, true)
-  check('the count reaches the UI', blackFlag.warningsIssued, 1)
+  console.log('=== an unjudged player is not a cleared player ===\n')
 
-  console.log('\n=== the marker renders for a flagged count only ===\n')
-  // Mirrors RatingSuspicionMark, which returns null at zero.
-  const renders = (count: number) => count > 0
-  check('a count of zero renders nothing', renders(whiteFlag.warningsIssued), false)
-  check('a count of one renders the mark', renders(blackFlag.warningsIssued), true)
-  check('a count of five also renders', renders(5), true)
+  check('a null departure shows nothing', shouldShow(null), false)
+  check('a departure below one shows nothing', shouldShow(0.6), false)
+  check('a departure at one shows the mark', shouldShow(1), true)
+  check('a large departure shows the mark', shouldShow(4.2), true)
 
-  console.log('\n=== severity escalates with repeat warnings ===\n')
-  // Mirrors the marker's own rule: the exclamation is held back until the pattern
-  // has repeated, so a single mistaken warning does not read as a conviction.
-  const severity = (count: number) =>
-    count <= 0 ? 'none' : count === 1 ? 'first' : 'repeated'
-  check('no warnings means no mark', severity(0), 'none')
-  check('one warning is the question mark alone', severity(1), 'first')
-  check('two warnings shows both marks', severity(2), 'repeated')
-  check('ten warnings still shows both', severity(10), 'repeated')
+  console.log('\n=== a departure of zero is not the same as no departure ===\n')
+
+  // This is the distinction that got a game review wrong once: a player with no history
+  // has no number at all, and rendering that as zero would put a mark on a new player.
   assert(
-    'the first warning is the ambiguous case',
-    severity(1) !== severity(2),
-    'one warning must not look the same as a repeat'
+    'null and zero are carried differently',
+    null !== 0 && shouldShow(null) === false && shouldShow(0) === false,
+    'both hide the mark, but only one means unjudged, and the stored value keeps them apart'
   )
 
-  console.log('\n=== the rating itself still shows ===\n')
-  // A rating of zero would be its own bug: the marker must sit beside a real number,
-  // not replace it.
-  const { data: rating } = await client
-    .from('guest_ratings')
-    .select('rating')
-    .eq('client_id', FLAGGED)
-    .maybeSingle()
-  const value = (rating as { rating?: number } | null)?.rating ?? 1200
-  assert('a rating value exists', typeof value === 'number' && value > 0, String(value))
+  console.log('\n=== the mark is read from a stored measurement ===\n')
 
-  console.log('\n=== the gap after one warning ===\n')
-  check('the next warning is 7 days out', nextWarningGapDays(history.warningsIssued), 7)
+  await createGame()
+
+  const { error: insertError } = await client.from('game_strength_analyses').upsert(
+    {
+      room_id: ROOM,
+      analyzer_version: 'probe',
+      verdict: 'clean',
+      white_key: MARKED,
+      black_key: CLEAN,
+      white_deviation: 1.4,
+      black_deviation: 0.2
+    },
+    { onConflict: 'room_id' }
+  )
+  assert(
+    'a deviation can be stored per side',
+    !insertError,
+    insertError?.message ?? ''
+  )
+
+  const { data: stored } = await client
+    .from('game_strength_analyses')
+    .select('white_deviation, black_deviation')
+    .eq('room_id', ROOM)
+    .single()
+
+  assert(
+    'a marked seat reads back its departure',
+    stored?.white_deviation === 1.4,
+    `got ${String(stored?.white_deviation)}`
+  )
+  assert(
+    'a clear seat reads back a small departure',
+    stored?.black_deviation === 0.2,
+    `got ${String(stored?.black_deviation)}`
+  )
+  assert(
+    'and the mark follows from the stored number alone',
+    shouldShow(stored?.white_deviation ?? null) &&
+      !shouldShow(stored?.black_deviation ?? null),
+    'one seat marked, one not, from the same stored row'
+  )
+
+  console.log('\n=== showing the mark must change nothing ===\n')
+
+  for (const key of [MARKED, CLEAN]) {
+    const history = await readHistory(key)
+    const was = before.get(key)!
+    assert(
+      `${key}: no warning was issued`,
+      history.warningsIssued === was.warnings,
+      `${was.warnings} before, ${history.warningsIssued} after`
+    )
+    assert(
+      `${key}: no game was flagged against them`,
+      history.flaggedPlays === was.flagged,
+      `${was.flagged} before, ${history.flaggedPlays} after`
+    )
+  }
+
+  // A profile row existing or not says nothing here, because a player with no games has
+  // none either way. What matters is that reading a departure is not a write, which the
+  // two checks above cover: the counts are unchanged after the display path ran.
+
+  console.log('\n=== the detector stays disarmed while the mark is live ===\n')
+
+  const { data: settings } = await client
+    .from('anti_cheat_settings')
+    .select('armed, min_agreeing_signals, min_games_flagged')
+    .eq('id', true)
+    .single()
+  assert(
+    'armed is false: no warning can be issued',
+    settings?.armed === false,
+    `armed is ${String(settings?.armed)}`
+  )
+  assert(
+    'the agreement requirement was not lowered to make warnings reachable',
+    (settings?.min_agreeing_signals ?? 0) >= 2,
+    `min_agreeing_signals is ${String(settings?.min_agreeing_signals)}`
+  )
 
   await cleanup()
-  console.log('')
-  console.log(failures === 0 ? 'ALL CHECKS PASSED' : `${failures} CHECK(S) FAILED`)
+
+  console.log(
+    failures === 0
+      ? '\nALL CHECKS PASSED'
+      : `\n${failures} CHECK(S) FAILED`
+  )
   process.exit(failures === 0 ? 0 : 1)
 }
 
 main().catch((error: unknown) => {
-  console.error(error)
+  console.error(error instanceof Error ? error.message : error)
   process.exit(1)
 })

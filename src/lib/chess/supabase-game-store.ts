@@ -2,6 +2,7 @@ import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import type { Tables } from '@/lib/profile/database.types'
 import type { Json } from '@/lib/profile/database.types'
 import type { RoomSnapshot, PlayerColor, RoomStatus } from '@/lib/chess/types'
+import { notifyRoomChanged } from '@/lib/chess/realtime-notify'
 
 type GamesTable = Tables<'games'>
 
@@ -38,6 +39,25 @@ export class RoomFullError extends Error {
   constructor() {
     super('Room already has two players.')
     this.name = 'RoomFullError'
+  }
+}
+
+/**
+ * A lobby request whose window has passed.
+ *
+ * Its own error rather than ROOM_FULL because the two need opposite things said about
+ * them. A full room is somebody else's game that arrived first, and the answer is to
+ * pick another row. A lapsed request is one that has been withdrawn and should never
+ * have been offerable, and the answer is to pick another row too — but telling somebody
+ * their own advertisement is "full" would send them looking for an opponent who was
+ * never in it.
+ */
+export class LobbyRequestExpiredError extends Error {
+  readonly code = 'LOBBY_REQUEST_EXPIRED'
+  readonly status = 409
+  constructor() {
+    super('This lobby request has expired.')
+    this.name = 'LobbyRequestExpiredError'
   }
 }
 
@@ -79,6 +99,19 @@ export async function createGame(input: {
    * have no flag for that, so a private room sat in the public queue.
    */
   matchmakingOpen?: boolean
+  /**
+   * When the matchmaking ticket on this room lapses.
+   *
+   * Only meaningful alongside `matchmakingOpen`: it is the seat's expiry in the
+   * public queue, enforced by claim_waiting_room rather than by the room page. A
+   * player who stops watching the waiting panel must stop being matchable, and a
+   * browser timer cannot decide that — the tab can be closed, backgrounded or
+   * offline while the row keeps answering the queue.
+   *
+   * Omitted means no deadline. That is the right answer for an invite room and
+   * for a rematch, neither of which is looking for a stranger.
+   */
+  matchmakingExpiresAt?: string | null
   /** Marks the second seat as the Maia bot, which keeps the game unrated. */
   opponentIsBot?: boolean
   /**
@@ -90,6 +123,27 @@ export async function createGame(input: {
    * inference, which made every level play the same while looking different.
    */
   botRating?: number | null
+  /**
+   * Whether this waiting game is listed in the public lobby, where any visitor may
+   * take the second seat.
+   *
+   * Separate from `matchmakingOpen` because the two answer different questions. The
+   * quick-match queue is a one-shot ticket that expires on its own, because a seeker
+   * who has walked away must stop being matchable; a lobby game has no deadline,
+   * because its creator opened it to be joined whenever somebody turns up. Folding
+   * the two together would give lobby games the queue's expiry, and lobby games the
+   * queue's automatic matching, which is not what the lobby tab does.
+   */
+  lobbyOpen?: boolean
+  /**
+   * Whether this game is played over days rather than minutes.
+   *
+   * Stored rather than derived from `timeControlMs` because the flag is what puts the
+   * game in the correspondence lobby and gives it a window measured in days, and a
+   * range test on the clock would also catch any long control that arrived from
+   * somewhere else — which is a fast lobby row with an unusable number on it.
+   */
+  correspondence?: boolean
 }): Promise<GameRow> {
   const admin = requireAdmin()
   const { data, error } = await admin.rpc('create_game', {
@@ -99,11 +153,75 @@ export async function createGame(input: {
     p_increment_ms: input.incrementMs,
     p_status: input.status ?? 'waiting',
     p_matchmaking_open: input.matchmakingOpen ?? false,
+    p_matchmaking_expires_at: input.matchmakingExpiresAt ?? null,
     p_opponent_is_bot: input.opponentIsBot ?? false,
     p_bot_rating: input.botRating ?? null,
+    p_lobby_open: input.lobbyOpen ?? false,
+    p_correspondence: input.correspondence ?? false,
   })
   if (error) throw new GamePersistenceError(error.message)
   return data as GameRow
+}
+
+/** One row of the public lobby: a waiting game anybody may take the second seat in. */
+export interface LobbyGameRow {
+  roomId: string
+  /** The creator's display name, empty when the row predates the lobby list. */
+  playerName: string
+  timeControlMs: number
+  incrementMs: number
+  createdAt: string
+  /**
+   * Whether the caller opened this game, resolved from its own seat.
+   *
+   * Decided server-side for the same reason the quick-match queue resolves ownership
+   * server-side: a flag the browser supplied would be a flag the browser could lie
+   * about, and the thing it gates is sitting on both sides of the same board.
+   */
+  isOwn: boolean
+}
+
+/**
+ * The waiting games open to anybody, newest first.
+ *
+ * `correspondence` chooses the list rather than widening it. The two lobbies are read
+ * separately because they answer different questions — one is a game somebody could sit
+ * down in this afternoon, the other is a game that has been on offer for days — and a
+ * single merged list would put a `10080+0` row beside a `10+2` one and leave the reader
+ * to work out which is which.
+ *
+ * The list is advisory rather than a promise of a free seat: between this read and the
+ * join, somebody else may take it, and the seat attempt is what settles that. So the
+ * rows are read through a partial index and capped, rather than by loading every waiting
+ * game the site has ever had.
+ */
+export async function listLobbyGames(
+  limit: number,
+  clientId: string | null,
+  correspondence = false,
+): Promise<LobbyGameRow[]> {
+  const admin = requireAdmin()
+  const { data, error } = await admin.rpc('list_lobby_games', {
+    p_limit: limit,
+    p_client_id: clientId,
+    p_correspondence: correspondence,
+  })
+  if (error) throw new GamePersistenceError(error.message)
+  return ((data ?? []) as Array<{
+    out_room_id: string
+    out_player_name: string
+    out_time_control_ms: number
+    out_increment_ms: number
+    out_created_at: string
+    out_is_own: boolean
+  }>).map((row) => ({
+    roomId: row.out_room_id,
+    playerName: row.out_player_name ?? '',
+    timeControlMs: row.out_time_control_ms,
+    incrementMs: row.out_increment_ms,
+    createdAt: row.out_created_at,
+    isOwn: Boolean(row.out_is_own),
+  }))
 }
 
 export async function readGame(roomId: string): Promise<GameRow | null> {
@@ -125,6 +243,80 @@ export async function readGame(roomId: string): Promise<GameRow | null> {
  * altogether when it is non-empty, which is what stops a player from being
  * seated opposite their own earlier attempt.
  */
+/**
+ * A browser's unfinished games against the bot, newest first.
+ *
+ * A bot game has no clock, so it is still worth coming back to after any amount of
+ * time — which makes it the one kind of game on the site that can be resumed rather
+ * than restarted. This is how the ladder finds it again.
+ */
+export type OpenBotGame = {
+  roomId: string
+  botRating: number | null
+  opponentName: string | null
+  ply: number
+  updatedAt: string
+}
+
+export async function listOpenBotGames(
+  clientId: string,
+  limit = 5
+): Promise<OpenBotGame[]> {
+  const admin = requireAdmin()
+  const { data, error } = await admin.rpc('list_open_bot_games', {
+    p_client_id: clientId,
+    p_limit: limit,
+  })
+  if (error) {
+    throw new GamePersistenceError(error.message)
+  }
+  const rows = (data ?? []) as Array<{
+    room_id: string
+    bot_rating: number | null
+    opponent_name: string | null
+    ply: number
+    updated_at: string
+  }>
+  return rows.map((row) => ({
+    roomId: row.room_id,
+    botRating: row.bot_rating,
+    opponentName: row.opponent_name,
+    ply: row.ply,
+    updatedAt: row.updated_at,
+  }))
+}
+
+/**
+ * Closes the bot games this browser already has open, keeping one.
+ *
+ * A player who picks a second opponent while a game is still on means the new one, and
+ * the old game becomes history rather than a second open table the ladder cannot tell
+ * them apart from. `exceptRoomId` is the room just created, so calling this after the
+ * new room exists cannot close the game being sent to.
+ *
+ * Best effort by design: failing to close the previous game must not stop the new one
+ * from being played, and the 24-hour sweep closes whatever this misses.
+ */
+export async function closePreviousBotGames(
+  clientId: string,
+  exceptRoomId?: string | null
+): Promise<number> {
+  const admin = requireAdmin()
+  const { data, error } = await admin.rpc('close_previous_bot_games', {
+    p_client_id: clientId,
+    p_except_room_id: exceptRoomId ?? null,
+  })
+  if (error) {
+    // Not thrown: failing to tidy up an old game must not stop the new one being
+    // played, and the sweep closes whatever this misses. But not silent either —
+    // swallowed, this looked exactly like the call never happening, which is what it
+    // did for a while.
+    console.error('[games] could not close previous bot games', error.message)
+    return 0
+  }
+  return (data as number | null) ?? 0
+}
+
 export async function findClientWaitingRoomIds(clientId: string): Promise<string[]> {
   const admin = requireAdmin()
   const { data, error } = await admin
@@ -143,6 +335,61 @@ export async function findClientWaitingRoomIds(clientId: string): Promise<string
 }
 
 /**
+ * The waiting games this client has published to the lobby.
+ *
+ * Narrower than `findClientWaitingRoomIds` on purpose. A client can also be sitting in
+ * a quick-match ticket room, and that one is not something the player published and
+ * can withdraw: it is a claim the queue is working on, and releasing it would take
+ * them out of the matchmaking they are actually in. Only `lobby_open` rows are an
+ * advertisement a person put up, so only those are withdrawn.
+ *
+ * `correspondence` keeps the two lobbies from withdrawing each other. A player asking
+ * again on the correspondence tab replaces the row they had there, not the fast game
+ * they put up an hour ago and have not found an opponent for yet — those are two
+ * advertisements they made on purpose, and withdrawing one because they touched the
+ * other would be the server deciding something nobody asked it to decide.
+ */
+export async function findClientLobbyRoomIds(
+  clientId: string,
+  correspondence = false,
+): Promise<string[]> {
+  const admin = requireAdmin()
+  const { data, error } = await admin
+    .from('game_sessions')
+    .select('room_id, games!inner(status, lobby_open, correspondence)')
+    .eq('client_id', clientId)
+    .eq('color', 'white')
+    .eq('games.status', 'waiting')
+    .eq('games.lobby_open', true)
+    .eq('games.correspondence', correspondence)
+  if (error) {
+    throw new GamePersistenceError(error.message)
+  }
+  const rows = (data ?? []) as Array<{ room_id: string }>
+  return [...new Set(rows.map((row) => row.room_id))]
+}
+
+/**
+ * Whether this client already holds a seat in this room.
+ *
+ * `seatPlayer` keys a seat on the player id it is handed, and that id is minted fresh
+ * on every join call, so nothing downstream can tell a creator from a second tab of
+ * the same browser. This is the check that can, and it is read before the seat is
+ * claimed rather than after, because by then the seat is taken.
+ */
+export async function clientHoldsSeat(roomId: string, clientId: string): Promise<boolean> {
+  const admin = requireAdmin()
+  const { data, error } = await admin
+    .from('game_sessions')
+    .select('room_id')
+    .eq('room_id', roomId)
+    .eq('client_id', clientId)
+    .maybeSingle()
+  if (error) throw new GamePersistenceError(error.message)
+  return Boolean(data)
+}
+
+/**
  * Releases a waiting room this client created and is giving up, deleting the room
  * outright because a `waiting` game has no moves, no clock running and no second
  * player: nothing about it is worth preserving.
@@ -150,6 +397,19 @@ export async function findClientWaitingRoomIds(clientId: string): Promise<string
  * Refuses unless the caller actually holds the white seat, so a client cannot use
  * this to delete somebody else's room, and refuses once the game has started so a
  * live game can never be removed by a retrying player.
+ *
+ * The return value is the answer to "was this room released", not "did the caller
+ * own it". Those are different questions and conflating them is what let a retry
+ * through on a game that had already started: the ownership check passed, the
+ * scoped delete then matched no rows because the room was no longer waiting, and
+ * the function still answered yes. A caller that trusts the answer goes on to open
+ * a fresh room while the player it thought it had replaced is mid-game.
+ *
+ * The session delete is conditional for the same reason, and it has to be. Sessions
+ * cascade from the game row, so the delete below is redundant while the foreign key
+ * stands — but running it unconditionally meant that a retry against a live game
+ * removed the player's own seat from it. The game survived with both seats filled
+ * and one session, which the other player can see and neither can finish.
  */
 export async function abandonWaitingRoom(roomId: string, clientId: string): Promise<boolean> {
   const admin = requireAdmin()
@@ -164,15 +424,26 @@ export async function abandonWaitingRoom(roomId: string, clientId: string): Prom
   if (ownedError) throw new GamePersistenceError(ownedError.message)
   if (!owned) return false
 
-  const { error: deleteGameError } = await admin
+  // Asked which rows it removed, because "the room was still waiting" is the whole
+  // condition this function is guarding on and the response is the only place it
+  // can be learned.
+  const { data: released, error: deleteGameError } = await admin
     .from('games')
     .delete()
     .eq('room_id', roomId)
     .eq('status', 'waiting')
+    .select('room_id')
   if (deleteGameError) throw new GamePersistenceError(deleteGameError.message)
+  if ((released ?? []).length === 0) {
+    // Still there and no longer waiting: an opponent was seated between the caller
+    // reading its snapshot and acting on it. The room is left exactly as it is,
+    // session included.
+    return false
+  }
 
   // Sessions cascade with the game row, but remove ours explicitly so the delete
-  // is correct even if the foreign key is ever relaxed.
+  // is correct even if the foreign key is ever relaxed. Reached only for a room
+  // that really was released.
   const { error: deleteSessionError } = await admin
     .from('game_sessions')
     .delete()
@@ -194,6 +465,21 @@ export async function readGameMoves(roomId: string): Promise<GameMoveRow[]> {
   return (data as GameMoveRow[]) ?? []
 }
 
+/**
+ * How many messages of a room's chat are read back.
+ *
+ * The same hundred `add_game_chat` keeps, so a room can never exceed it. Restated here
+ * so that a room written before the cap existed still reads as a bounded room rather
+ * than as whatever it accumulated: the read is what goes into every snapshot, and a
+ * snapshot that grows with the length of a conversation is the thing the cap exists to
+ * prevent.
+ *
+ * Ascending with a limit therefore returns the *oldest* hundred, which is not what a
+ * reader wants — but it is only reachable for a room that predates the cap, and for
+ * those the oldest hundred is a defensible answer to a question nobody can ask.
+ */
+export const CHAT_MESSAGE_LIMIT = 100
+
 export async function readGameChat(roomId: string): Promise<GameChatRow[]> {
   const admin = requireAdmin()
   const { data, error } = await admin
@@ -201,6 +487,7 @@ export async function readGameChat(roomId: string): Promise<GameChatRow[]> {
     .select('*')
     .eq('room_id', roomId)
     .order('created_at', { ascending: true })
+    .limit(CHAT_MESSAGE_LIMIT)
   if (error) throw new GamePersistenceError(error.message)
   return (data as GameChatRow[]) ?? []
 }
@@ -219,6 +506,10 @@ export async function joinGame(input: {
     p_expected_version: input.expectedVersion,
   })
   if (error) throw translateRpcError(error.message, error.code)
+  // Seating the second player is what starts both clocks, so this write is the
+  // moment a waiting player becomes someone on the clock. Rung here because this
+  // function is the only path into `join_game`.
+  notifyRoomChanged(input.roomId)
   return data as GameRow
 }
 
@@ -272,6 +563,24 @@ export async function applyGameMove(input: MoveInput): Promise<GameRow> {
     p_status: input.status ?? 'active',
   })
   if (error) throw translateRpcError(error.message, error.code)
+  // Every path that changes what a client would see goes through this write, so
+  // this is the one place the room needs to be told: the move itself, a timeout
+  // settled on a read path, and a resignation all land here.
+  notifyRoomChanged(input.roomId)
+
+  // Queue analysis here rather than in finishGame.
+  //
+  // finishGame was the only place that queued, and it is reached by timeout,
+  // resignation and agreed draw. A game ending in checkmate does not go through it:
+  // checkmate arrives as a normal move whose write carries the finished status, so
+  // every ordinary game was being missed and only the three unusual endings were
+  // ever analysed. Placed here because this write is the one place every ending
+  // passes through.
+  if (input.status && input.status !== 'active') {
+    const { queueAnalysis } = await import('@/lib/chess/anti-cheat/worker')
+    await queueAnalysis(input.roomId)
+  }
+
   return data as GameRow
 }
 
@@ -299,6 +608,9 @@ export async function finishGame(input: {
   // that has already been won must not be turned into an error because the
   // anti-cheat queue was unavailable.
   if (finished) {
+    // The opponent is waiting to be told they won, and the clock they were on has
+    // just stopped. Nothing else will move until they notice.
+    notifyRoomChanged(input.roomId)
     const { queueAnalysis } = await import('@/lib/chess/anti-cheat/worker')
     await queueAnalysis(input.roomId)
   }
@@ -320,6 +632,7 @@ export async function setGameOffer(input: {
     p_expected_version: input.expectedVersion ?? null,
   })
   if (error) throw translateRpcError(error.message, error.code)
+  notifyRoomChanged(input.roomId)
   return data as GameRow
 }
 
@@ -365,6 +678,9 @@ export async function bumpGameVersion(roomId: string, expectedVersion: number): 
     // changed the room, so the chat is still delivered on the next poll.
     return
   }
+  // A draw or rematch prompt, or a chat message, is something the opponent is
+  // meant to see the moment it happens rather than on their next poll.
+  notifyRoomChanged(roomId)
 }
 
 /**
@@ -480,6 +796,7 @@ export async function abortFirstMoveByPlayer(roomId: string, playerId: string): 
     p_player_id: playerId,
   })
   if (error) throw new GamePersistenceError(error.message)
+  if (data === true) notifyRoomChanged(roomId)
   return typeof data === 'boolean' ? data : Boolean(data)
 }
 
@@ -499,6 +816,7 @@ function toIso(value: number | null | undefined): string | null {
 
 function translateRpcError(message: string, code?: string): Error {
   if (message.includes('STALE_VERSION')) return new StaleGameVersionError()
+  if (message.includes('LOBBY_REQUEST_EXPIRED')) return new LobbyRequestExpiredError()
   if (message.includes('ROOM_FULL')) return new RoomFullError()
   return new GamePersistenceError(message || 'Game RPC failed.')
 }

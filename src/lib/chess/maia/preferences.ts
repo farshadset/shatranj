@@ -12,25 +12,35 @@
  * to choose again.
  */
 
-import { DEFAULT_MAIA_LEVEL_ID, MAIA_LEVELS } from './levels'
+import { BOT_TIERS, DEFAULT_BOT_TIER_ID, getBotTier } from '../bot-ladder'
 
 const BOT_LEVEL_STORAGE_KEY = 'realtime-chess-bot-level'
 
-/** Falls back to the default for a missing, unreadable or unknown stored value. */
+/**
+ * Falls back to the default for a missing, unreadable or unknown stored value.
+ *
+ * Validated against the whole ladder rather than against Maia's share of it,
+ * because a remembered strength can now be any rung: the bottom of the ladder is
+ * played by the scripted bot, and a player who chose 600 must still be given 600.
+ */
 export function readPreferredMaiaLevel(): string {
   try {
     const stored = window.localStorage.getItem(BOT_LEVEL_STORAGE_KEY)?.trim()
-    if (stored && MAIA_LEVELS.some((level) => level.id === stored)) return stored
+    if (stored && BOT_TIERS.some((tier) => tier.id === stored)) return stored
   } catch {
     // Storage can be unavailable, e.g. in private browsing or when cookies are
     // blocked. A bot game is still perfectly playable without a remembered level.
   }
-  return DEFAULT_MAIA_LEVEL_ID
+  return DEFAULT_BOT_TIER_ID
 }
 
 export function rememberMaiaLevel(levelId: string): void {
   try {
-    window.localStorage.setItem(BOT_LEVEL_STORAGE_KEY, levelId)
+    // Only rungs that can actually be played are written. A room can be seated from
+    // a stored id that the ladder no longer offers, and recording it again would
+    // make the player re-pick something the picker will not let them start.
+    const tier = getBotTier(levelId)
+    window.localStorage.setItem(BOT_LEVEL_STORAGE_KEY, tier.id)
   } catch {
     // Nothing depends on the write succeeding; the default level is a fine answer.
   }

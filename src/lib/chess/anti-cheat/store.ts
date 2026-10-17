@@ -228,6 +228,24 @@ export const EMPTY_QUALITY: QualityFold = { mean: null, m2: null, samples: 0 }
  * analyser could not read is missing information, and recording it as perfect play
  * would drag the mean down and make every future game look better than it is.
  */
+/**
+ * The running move-quality figures a game should leave behind.
+ *
+ * Extracted from the write path so the exclusion of flagged games can be tested directly.
+ * It was previously written inline, under a comment describing an exclusion the code
+ * beneath it did not perform: the comment claimed assisted games were kept out of the
+ * player's own reference while the call took them in unconditionally. An untested rule
+ * written only in prose is not a rule, and the discrepancy was invisible because every
+ * test passed.
+ */
+export function nextQuality(
+  previous: QualityFold,
+  meanCpLoss: number | null,
+  signals: { playedAboveLevel: boolean }
+): QualityFold {
+  return signals.playedAboveLevel ? previous : foldQuality(previous, meanCpLoss)
+}
+
 export function foldQuality(previous: QualityFold, meanCpLoss: number | null): QualityFold {
   if (meanCpLoss === null || !Number.isFinite(meanCpLoss)) return previous
 
@@ -357,6 +375,23 @@ function sideColumns(side: SideMeasurement, key: string) {
   }
 }
 
+/**
+ * The departure columns, written separately because they are not a property of the game.
+ *
+ * A game measures cleanly on its own; how far out of line it is only means anything
+ * against the player who played it, so the value belongs to the seat rather than to the
+ * measurement and cannot be derived from the stored analysis afterwards. Recomputing it
+ * later would compare this game against a baseline that has since moved.
+ */
+function deviationColumns(
+  deviations: { white: number | null; black: number | null }
+): Record<string, number | null> {
+  return {
+    white_deviation: deviations.white,
+    black_deviation: deviations.black
+  }
+}
+
 /** Stores one game's measurements, replacing any earlier analysis of it. */
 export async function writeAnalysis(input: {
   roomId: string
@@ -365,10 +400,11 @@ export async function writeAnalysis(input: {
   analysis: GameAnalysis
   whiteSignals: Record<string, boolean>
   blackSignals: Record<string, boolean>
+  /** Measured departure from each seat's own history, for the rating mark. */
+  deviations: { white: number | null; black: number | null }
   whiteScore: number
   blackScore: number
   verdict: 'clean' | 'watch' | 'flagged'
-  tailGaps: { white: number | null; black: number | null }
 }): Promise<void> {
   const client = admin()
   const row = {
@@ -377,8 +413,10 @@ export async function writeAnalysis(input: {
     black_key: input.blackKey,
     ...sideColumns(input.analysis.white, 'white'),
     ...sideColumns(input.analysis.black, 'black'),
-    white_tail_gap: input.tailGaps.white,
-    black_tail_gap: input.tailGaps.black,
+    ...deviationColumns(input.deviations),
+    // The old tail_gap columns held the same number as *_deviation, before the
+    // deviation had a column of its own. Left unwritten so the single departure figure
+    // has one home rather than two that could disagree.
     white_score: input.whiteScore,
     black_score: input.blackScore,
     verdict: input.verdict,
@@ -436,7 +474,7 @@ export async function updatePlayerProfile(input: {
   // is deliberate: assistance drags a player's average down, so folding the assisted
   // games in would let a cheater raise their own baseline until nothing looked out of
   // line. It is the same reason a rating is not read from the player's profile.
-  const quality = foldQuality(history.quality, input.side.meanCpLoss)
+  const quality = nextQuality(history.quality, input.side.meanCpLoss, input.signals)
 
   // Every column is written explicitly rather than partially updated, because an
   // upsert on an existing row must not silently drop a counter it was not given.

@@ -533,9 +533,10 @@ export function AdminLogin({
                   </label>
                   <input
                     type="password"
+                      dir="ltr"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full px-3 py-2 border border-border rounded-lg bg-background text-foreground focus:outline-none focus:outline-none focus:ring-2 focus:ring-primary"
+                    className="w-full px-3 py-2 border border-border rounded-lg bg-background text-foreground focus:outline-none focus:outline-none placeholder:text-right focus:ring-2 focus:ring-primary"
                     required
                   />
                 </div>

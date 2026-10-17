@@ -1,0 +1,2441 @@
+-- Generated from the live Supabase project by supabase CLI's access token,
+-- so the local test stack is the same schema the site runs on. Do not edit by hand;
+-- change the database and regenerate.
+--
+-- Regenerate with:
+--   scripts/dump-remote-schema.py
+
+set client_min_messages = warning;
+set check_function_bodies = false;
+
+-- ===== extensions (4) =====
+create extension if not exists pg_stat_statements schema extensions;
+create extension if not exists pgcrypto schema extensions;
+create extension if not exists supabase_vault schema vault;
+create extension if not exists "uuid-ossp" schema extensions;
+
+-- ===== sequences (3) =====
+create sequence if not exists public.cheat_reports_id_seq;
+create sequence if not exists public.game_moves_id_seq;
+create sequence if not exists public.puzzle_attempts_id_seq;
+
+-- ===== enums (1) =====
+create type review_label as enum ('no_assistance', 'assistance_found', 'insufficient', 'not_reviewed');
+
+-- ===== tables (24) =====
+create table if not exists public.account_links (id uuid not null default gen_random_uuid(), provider text not null, owner_username text not null, owner_kind text not null default 'account'::text, external_id text, external_username text not null, display_name text, avatar_url text, country text, title text, joined_at timestamp with time zone, verified boolean not null default false, verification_method text not null default 'username_only'::text, ratings jsonb not null default '{}'::jsonb, stats jsonb not null default '{}'::jsonb, token_ciphertext text, token_created_at timestamp with time zone, last_synced_at timestamp with time zone, last_imported_at timestamp with time zone, last_sync_error text, imported_game_count integer not null default 0, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now());
+create table if not exists public.anti_cheat_settings (id boolean not null default true, armed boolean not null default false, min_agreeing_signals integer not null default 3, min_games_flagged integer not null default 5, min_baseline_samples integer not null default 5, warning_cooldown_days integer not null default 30, min_plies integer not null default 16, skip_opening_plies integer not null default 8, engine_depth integer not null default 8, updated_at timestamp with time zone not null default now());
+create table if not exists public.cheat_reports (id bigint generated always as identity not null, room_id text not null, reporter_key text not null, reported_key text not null, reason text, created_at timestamp with time zone not null default now());
+create table if not exists public.cheating_warnings (id text not null, player_key text not null, room_id text not null, acknowledged boolean not null default false, created_at timestamp with time zone not null default now());
+create table if not exists public.friendships (requester_id uuid not null, addressee_id uuid not null, status text not null default 'pending'::text, created_at timestamp with time zone not null default now(), responded_at timestamp with time zone);
+create table if not exists public.game_analysis_queue (room_id text not null, enqueued_at timestamp with time zone not null default now(), attempts integer not null default 0, last_error text);
+create table if not exists public.game_chat (id text not null, room_id text not null, sender_color text not null, sender_name text not null default ''::text, type text not null default 'text'::text, value text not null, created_at timestamp with time zone not null default now());
+create table if not exists public.game_first_move (room_id text not null, started_at timestamp with time zone not null, seconds integer not null, cleared_at timestamp with time zone, aborted_at timestamp with time zone);
+create table if not exists public.game_invites (id text not null default gen_random_uuid(), from_id uuid not null, to_id uuid not null, room_id text not null, time_control_minutes integer not null, increment_seconds integer not null, status text not null default 'pending'::text, created_at timestamp with time zone not null default now());
+create table if not exists public.game_moves (id bigint generated always as identity not null, room_id text not null, ply integer not null, from_square text not null, to_square text not null, san text not null, piece text, white_time_ms integer not null default 0, black_time_ms integer not null default 0, created_at timestamp with time zone not null default now());
+create table if not exists public.game_sessions (token_hash text not null, room_id text not null, player_id text not null, player_name text not null, color text, client_id text not null default ''::text, created_at timestamp with time zone not null default now(), last_seen_at timestamp with time zone not null default now());
+create table if not exists public.game_strength_analyses (room_id text not null, white_key text, black_key text, white_p25_elo integer, white_p50_elo integer, black_p25_elo integer, black_p50_elo integer, white_tail_gap integer, black_tail_gap integer, white_think_cv real, black_think_cv real, white_forced_move_ms real, black_forced_move_ms real, white_branching_move_ms real, black_branching_move_ms real, white_top_move_rate real, black_top_move_rate real, white_mean_cp_loss real, black_mean_cp_loss real, white_score real, black_score real, verdict text not null default 'clean'::text, detail jsonb not null default '{}'::jsonb, analyzer_version text not null, analyzed_at timestamp with time zone not null default now(), review_label review_label default 'not_reviewed'::review_label, white_deviation double precision, black_deviation double precision);
+create table if not exists public.games (room_id text not null, status text not null default 'waiting'::text, fen text not null, pgn text not null default ''::text, turn text not null default 'white'::text, winner text, draw_reason text, last_move jsonb, time_control_ms integer not null default 0, increment_ms integer not null default 0, white_time_ms integer not null default 0, black_time_ms integer not null default 0, active_since timestamp with time zone, white_player jsonb, black_player jsonb, white_player_id text, black_player_id text, spectator_count integer not null default 0, rematch_offer jsonb, draw_offer jsonb, version integer not null default 1, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now(), matchmaking_open boolean not null default false, rated_applied boolean not null default false, opponent_is_bot boolean not null default false, start_fen text not null default 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'::text, rating_voided boolean not null default false, rating_void_reason text, rating_voided_at timestamp with time zone, rating_white_delta integer, rating_black_delta integer, bot_rating integer, matchmaking_expires_at timestamp with time zone, lobby_open boolean not null default false, ended_at timestamp with time zone, move_count integer not null default 0, correspondence boolean not null default false);
+create table if not exists public.guest_ratings (client_id text not null, rating integer not null default 1200, games_played integer not null default 0, updated_at timestamp with time zone not null default now());
+create table if not exists public.imported_games (id uuid not null default gen_random_uuid(), link_id uuid not null, provider text not null, external_game_id text not null, played_at timestamp with time zone, rated boolean, time_class text, time_control text, rules text, result text not null default 'unknown'::text, owner_color text, opponent_username text, opponent_rating integer, owner_rating integer, opening text, eco text, accuracy numeric, move_count integer, url text, imported_at timestamp with time zone not null default now());
+create table if not exists public.player_strength_profiles (player_key text not null, baseline_elo integer, baseline_samples integer not null default 0, baseline_mad real not null default 0, baseline_updated_at timestamp with time zone, clean_plays integer not null default 0, flagged_plays integer not null default 0, reports_received integer not null default 0, last_warned_at timestamp with time zone, warnings_issued integer not null default 0, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now(), quality_mean double precision, quality_m2 double precision, quality_samples integer not null default 0);
+create table if not exists public.profile_notifications (id text not null default gen_random_uuid(), user_id uuid not null, type text not null, actor_username text not null, read boolean not null default false, created_at timestamp with time zone not null default now());
+create table if not exists public.profiles (id uuid not null default gen_random_uuid(), username text not null, normalized_username text not null, password_hash text, created_at timestamp with time zone not null default now(), last_active_at timestamp with time zone, auth_user_id uuid, rating integer not null default 1200, games_played integer not null default 0, rating_key text default (gen_random_uuid())::text);
+create table if not exists public.puzzle_attempts (id bigint generated always as identity not null, profile_id uuid not null, puzzle_id text not null, solved boolean not null, attempts smallint not null default 1, hint_used boolean not null default false, elapsed_ms integer, puzzle_rating integer, rating_before integer, rating_after integer, rating_delta integer, created_at timestamp with time zone not null default now());
+create table if not exists public.puzzle_player_stats (profile_id uuid not null, rating integer not null default 1200, deviation integer not null default 200, solved_count integer not null default 0, attempt_count integer not null default 0, streak integer not null default 0, best_streak integer not null default 0, last_played_at timestamp with time zone, updated_at timestamp with time zone not null default now());
+create table if not exists public.puzzle_progress (profile_id uuid not null, puzzle_id text not null, solved boolean not null default false, attempts smallint not null default 0, hint_used boolean not null default false, elapsed_ms integer, rating_at_time integer, solved_at timestamp with time zone, updated_at timestamp with time zone not null default now());
+create table if not exists public.puzzle_ratings (player_key text not null, rating integer not null default 1500, deviation double precision not null default 150, volatility double precision not null default 0.06, solved_count integer not null default 0, attempt_count integer not null default 0, streak integer not null default 0, best_streak integer not null default 0, last_played_at timestamp with time zone, updated_at timestamp with time zone not null default now());
+create table if not exists public.puzzle_seen (player_key text not null, puzzle_id text not null, solved boolean not null default false, attempts smallint not null default 1, hint_used boolean not null default false, puzzle_rating integer, rating_at_time integer, rating_delta integer, solved_at timestamp with time zone, first_seen_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now());
+create table if not exists public.puzzles (id text not null, fen text not null, solution text[] not null, last_move text, initial_ply integer, rating integer not null, rating_deviation integer not null, popularity integer not null, nb_plays bigint not null default 0, themes text[] not null default '{}'::text[], opening_tags text[] not null default '{}'::text[], game_url text, side_to_move character(1) not null, difficulty smallint not null, move_count smallint not null, created_at timestamp with time zone not null default now());
+
+-- ===== views (1) =====
+create or replace view public.confirmed_clean_games as
+ SELECT room_id,
+    white_key,
+    black_key,
+    white_score,
+    black_score
+   FROM game_strength_analyses
+  WHERE review_label = 'no_assistance'::review_label;;
+
+-- ===== constraints (73) =====
+alter table public.account_links add constraint account_links_pkey PRIMARY KEY (id);
+alter table public.anti_cheat_settings add constraint anti_cheat_settings_pkey PRIMARY KEY (id);
+alter table public.cheat_reports add constraint cheat_reports_pkey PRIMARY KEY (id);
+alter table public.cheating_warnings add constraint cheating_warnings_pkey PRIMARY KEY (id);
+alter table public.friendships add constraint friendships_pkey PRIMARY KEY (requester_id, addressee_id);
+alter table public.game_analysis_queue add constraint game_analysis_queue_pkey PRIMARY KEY (room_id);
+alter table public.game_chat add constraint game_chat_pkey PRIMARY KEY (id);
+alter table public.game_first_move add constraint game_first_move_pkey PRIMARY KEY (room_id);
+alter table public.game_invites add constraint game_invites_pkey PRIMARY KEY (id);
+alter table public.game_moves add constraint game_moves_pkey PRIMARY KEY (id);
+alter table public.game_sessions add constraint game_sessions_pkey PRIMARY KEY (token_hash);
+alter table public.game_strength_analyses add constraint game_strength_analyses_pkey PRIMARY KEY (room_id);
+alter table public.games add constraint games_pkey PRIMARY KEY (room_id);
+alter table public.guest_ratings add constraint guest_ratings_pkey PRIMARY KEY (client_id);
+alter table public.imported_games add constraint imported_games_pkey PRIMARY KEY (id);
+alter table public.player_strength_profiles add constraint player_strength_profiles_pkey PRIMARY KEY (player_key);
+alter table public.profile_notifications add constraint profile_notifications_pkey PRIMARY KEY (id);
+alter table public.profiles add constraint profiles_pkey PRIMARY KEY (id);
+alter table public.puzzle_attempts add constraint puzzle_attempts_pkey PRIMARY KEY (id);
+alter table public.puzzle_player_stats add constraint puzzle_player_stats_pkey PRIMARY KEY (profile_id);
+alter table public.puzzle_progress add constraint puzzle_progress_pkey PRIMARY KEY (profile_id, puzzle_id);
+alter table public.puzzle_ratings add constraint puzzle_ratings_pkey PRIMARY KEY (player_key);
+alter table public.puzzle_seen add constraint puzzle_seen_pkey PRIMARY KEY (player_key, puzzle_id);
+alter table public.puzzles add constraint puzzles_pkey PRIMARY KEY (id);
+alter table public.account_links add constraint account_links_provider_owner_username_key UNIQUE (provider, owner_username);
+alter table public.cheat_reports add constraint cheat_reports_room_id_reporter_key_key UNIQUE (room_id, reporter_key);
+alter table public.game_moves add constraint game_moves_room_id_ply_key UNIQUE (room_id, ply);
+alter table public.imported_games add constraint imported_games_link_id_external_game_id_key UNIQUE (link_id, external_game_id);
+alter table public.profiles add constraint profiles_auth_user_id_key UNIQUE (auth_user_id);
+alter table public.profiles add constraint profiles_normalized_username_key UNIQUE (normalized_username);
+alter table public.account_links add constraint account_links_owner_kind_check CHECK ((owner_kind = ANY (ARRAY['account'::text, 'guest'::text])));
+alter table public.account_links add constraint account_links_provider_check CHECK ((provider = ANY (ARRAY['lichess'::text, 'chesscom'::text])));
+alter table public.account_links add constraint account_links_verification_method_check CHECK ((verification_method = ANY (ARRAY['oauth'::text, 'username_only'::text])));
+alter table public.anti_cheat_settings add constraint anti_cheat_settings_id_check CHECK (id);
+alter table public.friendships add constraint friendships_check CHECK ((requester_id <> addressee_id));
+alter table public.friendships add constraint friendships_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text])));
+alter table public.game_chat add constraint game_chat_sender_color_check CHECK ((sender_color = ANY (ARRAY['white'::text, 'black'::text, 'spectator'::text])));
+alter table public.game_chat add constraint game_chat_type_check CHECK ((type = ANY (ARRAY['text'::text, 'sticker'::text])));
+alter table public.game_sessions add constraint game_sessions_color_check CHECK ((color = ANY (ARRAY['white'::text, 'black'::text])));
+alter table public.game_strength_analyses add constraint game_strength_analyses_verdict_check CHECK ((verdict = ANY (ARRAY['clean'::text, 'watch'::text, 'flagged'::text])));
+alter table public.games add constraint games_black_time_ms_check CHECK ((black_time_ms >= 0));
+alter table public.games add constraint games_bot_rating_range CHECK (((bot_rating IS NULL) OR ((bot_rating >= 300) AND (bot_rating <= 3800))));
+alter table public.games add constraint games_increment_ms_check CHECK ((increment_ms >= 0));
+alter table public.games add constraint games_spectator_count_check CHECK ((spectator_count >= 0));
+alter table public.games add constraint games_status_check CHECK ((status = ANY (ARRAY['waiting'::text, 'active'::text, 'checkmate'::text, 'draw'::text, 'timeout'::text])));
+alter table public.games add constraint games_time_control_ms_check CHECK ((time_control_ms >= 0));
+alter table public.games add constraint games_turn_check CHECK ((turn = ANY (ARRAY['white'::text, 'black'::text])));
+alter table public.games add constraint games_version_check CHECK ((version > 0));
+alter table public.games add constraint games_white_time_ms_check CHECK ((white_time_ms >= 0));
+alter table public.games add constraint games_winner_check CHECK ((winner = ANY (ARRAY['white'::text, 'black'::text])));
+alter table public.imported_games add constraint imported_games_owner_color_check CHECK ((owner_color = ANY (ARRAY['white'::text, 'black'::text])));
+alter table public.imported_games add constraint imported_games_provider_check CHECK ((provider = ANY (ARRAY['lichess'::text, 'chesscom'::text])));
+alter table public.imported_games add constraint imported_games_result_check CHECK ((result = ANY (ARRAY['win'::text, 'loss'::text, 'draw'::text, 'unknown'::text])));
+alter table public.cheat_reports add constraint cheat_reports_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
+alter table public.cheating_warnings add constraint cheating_warnings_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
+alter table public.friendships add constraint friendships_addressee_id_fkey FOREIGN KEY (addressee_id) REFERENCES profiles(id) ON DELETE CASCADE;
+alter table public.friendships add constraint friendships_requester_id_fkey FOREIGN KEY (requester_id) REFERENCES profiles(id) ON DELETE CASCADE;
+alter table public.game_analysis_queue add constraint game_analysis_queue_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
+alter table public.game_chat add constraint game_chat_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
+alter table public.game_first_move add constraint game_first_move_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
+alter table public.game_invites add constraint game_invites_from_id_fkey FOREIGN KEY (from_id) REFERENCES profiles(id) ON DELETE CASCADE;
+alter table public.game_invites add constraint game_invites_to_id_fkey FOREIGN KEY (to_id) REFERENCES profiles(id) ON DELETE CASCADE;
+alter table public.game_moves add constraint game_moves_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
+alter table public.game_sessions add constraint game_sessions_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
+alter table public.game_strength_analyses add constraint game_strength_analyses_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
+alter table public.imported_games add constraint imported_games_link_id_fkey FOREIGN KEY (link_id) REFERENCES account_links(id) ON DELETE CASCADE;
+alter table public.profile_notifications add constraint profile_notifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE;
+alter table public.profiles add constraint profiles_auth_user_id_fkey FOREIGN KEY (auth_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+alter table public.puzzle_attempts add constraint puzzle_attempts_profile_id_fkey FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE;
+alter table public.puzzle_attempts add constraint puzzle_attempts_puzzle_id_fkey FOREIGN KEY (puzzle_id) REFERENCES puzzles(id) ON DELETE CASCADE;
+alter table public.puzzle_player_stats add constraint puzzle_player_stats_profile_id_fkey FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE;
+alter table public.puzzle_progress add constraint puzzle_progress_profile_id_fkey FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE;
+alter table public.puzzle_progress add constraint puzzle_progress_puzzle_id_fkey FOREIGN KEY (puzzle_id) REFERENCES puzzles(id) ON DELETE CASCADE;
+
+-- ===== indexes (39) =====
+CREATE INDEX cheat_reports_reported_idx ON public.cheat_reports USING btree (reported_key, created_at DESC);
+CREATE INDEX cheating_warnings_player_room_idx ON public.cheating_warnings USING btree (player_key, room_id);
+CREATE UNIQUE INDEX cheating_warnings_player_room_unique ON public.cheating_warnings USING btree (player_key, room_id);
+CREATE INDEX cheating_warnings_unacknowledged_idx ON public.cheating_warnings USING btree (player_key, room_id) WHERE (acknowledged = false);
+CREATE INDEX friendships_addressee_idx ON public.friendships USING btree (addressee_id, status);
+CREATE INDEX game_analysis_queue_pending_idx ON public.game_analysis_queue USING btree (enqueued_at) WHERE (attempts < 5);
+CREATE INDEX game_chat_room_idx ON public.game_chat USING btree (room_id, created_at);
+CREATE INDEX game_first_move_pending_idx ON public.game_first_move USING btree (started_at) WHERE ((cleared_at IS NULL) AND (aborted_at IS NULL));
+CREATE INDEX game_invites_to_idx ON public.game_invites USING btree (to_id, status);
+CREATE INDEX game_moves_room_idx ON public.game_moves USING btree (room_id, ply);
+CREATE INDEX game_sessions_client_id_idx ON public.game_sessions USING btree (client_id, room_id);
+CREATE INDEX game_sessions_last_seen_idx ON public.game_sessions USING btree (last_seen_at);
+CREATE INDEX game_sessions_player_id_idx ON public.game_sessions USING btree (player_id);
+CREATE INDEX game_sessions_room_id_idx ON public.game_sessions USING btree (room_id);
+CREATE INDEX game_strength_analyses_review_label_idx ON public.game_strength_analyses USING btree (review_label);
+CREATE INDEX game_strength_analyses_verdict_idx ON public.game_strength_analyses USING btree (verdict) WHERE (verdict <> 'clean'::text);
+CREATE INDEX games_correspondence_lobby_idx ON public.games USING btree (created_at) WHERE ((status = 'waiting'::text) AND lobby_open AND correspondence);
+CREATE INDEX games_fast_lobby_idx ON public.games USING btree (created_at) WHERE ((status = 'waiting'::text) AND lobby_open AND (NOT correspondence));
+CREATE INDEX games_lobby_expiry_idx ON public.games USING btree (matchmaking_expires_at) WHERE ((status = 'waiting'::text) AND lobby_open);
+CREATE INDEX games_lobby_idx ON public.games USING btree (created_at DESC) WHERE (lobby_open AND (status = 'waiting'::text) AND (NOT opponent_is_bot) AND (NOT correspondence));
+CREATE INDEX games_matchmaking_queue_idx ON public.games USING btree (created_at) WHERE ((status = 'waiting'::text) AND matchmaking_open);
+CREATE INDEX games_open_staleness_idx ON public.games USING btree (status, updated_at) WHERE (status = ANY (ARRAY['waiting'::text, 'active'::text]));
+CREATE INDEX games_status_idx ON public.games USING btree (status);
+CREATE INDEX games_updated_at_idx ON public.games USING btree (updated_at);
+CREATE INDEX games_waiting_expiry_idx ON public.games USING btree (matchmaking_expires_at) WHERE (status = 'waiting'::text);
+CREATE INDEX imported_games_link_eco_idx ON public.imported_games USING btree (link_id, eco);
+CREATE INDEX imported_games_link_played_at_idx ON public.imported_games USING btree (link_id, played_at DESC NULLS LAST);
+CREATE INDEX imported_games_link_result_idx ON public.imported_games USING btree (link_id, result);
+CREATE INDEX player_strength_profiles_flagged_idx ON public.player_strength_profiles USING btree (flagged_plays) WHERE (flagged_plays > 0);
+CREATE INDEX profile_notifications_user_idx ON public.profile_notifications USING btree (user_id, read);
+CREATE INDEX profiles_auth_user_id_idx ON public.profiles USING btree (auth_user_id) WHERE (auth_user_id IS NOT NULL);
+CREATE UNIQUE INDEX profiles_rating_key_idx ON public.profiles USING btree (rating_key) WHERE (rating_key IS NOT NULL);
+CREATE UNIQUE INDEX profiles_username_key ON public.profiles USING btree (lower(username));
+CREATE INDEX puzzle_attempts_profile_idx ON public.puzzle_attempts USING btree (profile_id, created_at DESC);
+CREATE INDEX puzzle_progress_recent_idx ON public.puzzle_progress USING btree (profile_id, updated_at DESC);
+CREATE INDEX puzzle_seen_player_idx ON public.puzzle_seen USING btree (player_key);
+CREATE INDEX puzzles_difficulty_rating_idx ON public.puzzles USING btree (difficulty, rating);
+CREATE INDEX puzzles_opening_tags_idx ON public.puzzles USING gin (opening_tags);
+CREATE INDEX puzzles_themes_idx ON public.puzzles USING gin (themes);
+
+-- ===== functions (47) =====
+CREATE OR REPLACE FUNCTION public.abort_expired_first_moves()
+ RETURNS TABLE(room_id text)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_room_id text;
+begin
+  for v_room_id in
+    update public.game_first_move f
+       set aborted_at = now()
+     where f.aborted_at is null
+       and f.cleared_at is null
+       and now() >= f.started_at + make_interval(secs => f.seconds)
+       and exists (
+         select 1
+           from public.games g
+          where g.room_id = f.room_id
+            and g.status = 'active'
+            and g.rated_applied = false
+       )
+    returning f.room_id
+  loop
+    update public.games g
+       set status      = 'draw',
+           winner      = null,
+           draw_reason = 'aborted: nobody made the first move',
+           active_since = null,
+           version      = g.version + 1,
+           updated_at   = now()
+     where g.room_id = v_room_id
+       and g.status = 'active';
+
+    room_id := v_room_id;
+    return next;
+  end loop;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.abort_first_move_by_player(p_room_id text, p_player_id text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_row public.games;
+begin
+  select g.* into v_row
+    from public.games g
+   where g.room_id = p_room_id
+     and g.status = 'active'
+     and g.rated_applied = false
+     and (g.white_player_id = p_player_id or g.black_player_id = p_player_id);
+
+  if not found then
+    return false;
+  end if;
+
+  if exists (
+    select 1 from public.game_moves m
+     where m.room_id = p_room_id
+       and m.ply >= 2
+  ) then
+    return false;
+  end if;
+
+  -- Best effort: the pending row is usually already cleared by the first move,
+  -- and the abort below is what actually ends the game.
+  update public.game_first_move f
+     set aborted_at = now()
+   where f.room_id = p_room_id
+     and f.aborted_at is null
+     and f.cleared_at is null;
+
+  update public.games g
+     set status       = 'draw',
+         winner       = null,
+         draw_reason  = 'aborted: opening conceded',
+         active_since = null,
+         version      = g.version + 1,
+         updated_at   = now()
+   where g.room_id = p_room_id
+     and g.status = 'active';
+
+  return true;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.accept_rematch(p_old_room_id text, p_new_room_id text, p_white_player_id text, p_white_player_name text, p_black_player_id text, p_black_player_name text, p_time_control_ms integer, p_increment_ms integer, p_start_fen text)
+ RETURNS games
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_game public.games;
+begin
+  insert into public.games (
+    room_id, fen, time_control_ms, increment_ms,
+    white_time_ms, black_time_ms, status,
+    white_player, white_player_id,
+    black_player, black_player_id,
+    active_since
+  )
+  values (
+    p_new_room_id, p_start_fen, p_time_control_ms, p_increment_ms,
+    p_time_control_ms, p_time_control_ms, 'active',
+    jsonb_build_object('id', p_white_player_id, 'name', p_white_player_name, 'color', 'white'),
+    p_white_player_id,
+    jsonb_build_object('id', p_black_player_id, 'name', p_black_player_name, 'color', 'black'),
+    p_black_player_id,
+    now()
+  )
+  on conflict (room_id) do update
+    set status       = 'active',
+        active_since = now(),
+        updated_at   = now()
+  returning * into v_game;
+
+  if v_game.room_id is null then
+    raise exception 'REMATCH_FAILED' using errcode = 'P0001';
+  end if;
+
+  -- Both tokens move to the new room, so no client has to re-authenticate and no
+  -- token is ever transmitted between players.
+  update public.game_sessions
+     set room_id = p_new_room_id,
+         color   = case when player_id = p_white_player_id then 'white' else 'black' end,
+         last_seen_at = now()
+   where room_id = p_old_room_id
+     and player_id in (p_white_player_id, p_black_player_id);
+
+  if not found then
+    raise exception 'REMATCH_SESSIONS_MISSING' using errcode = 'P0001';
+  end if;
+
+  return v_game;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.add_game_chat(p_room_id text, p_id text, p_sender_color text, p_sender_name text, p_type text, p_value text)
+ RETURNS game_chat
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_row public.game_chat;
+begin
+  insert into public.game_chat (room_id, id, sender_color, sender_name, type, value)
+  values (p_room_id, p_id, p_sender_color, coalesce(p_sender_name, ''), coalesce(p_type, 'text'), p_value)
+  on conflict (id) do update set value = excluded.value
+  returning * into v_row;
+
+  delete from public.game_chat c
+   where c.room_id = p_room_id
+     and c.id not in (
+       select keep.id
+         from public.game_chat keep
+        where keep.room_id = p_room_id
+        order by keep.created_at desc, keep.id desc
+        limit 100
+     );
+
+  return v_row;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text DEFAULT NULL::text, p_draw_reason text DEFAULT NULL::text, p_last_move jsonb DEFAULT NULL::jsonb, p_active_since timestamp with time zone DEFAULT NULL::timestamp with time zone, p_status text DEFAULT 'active'::text, p_clear_draw_offer boolean DEFAULT false)
+ RETURNS games
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_game public.games;
+  v_ply integer;
+begin
+  perform pg_advisory_xact_lock(hashtextextended(p_room_id, 0));
+
+  update public.games
+     set fen            = p_fen,
+         pgn            = p_pgn,
+         turn           = p_turn,
+         winner         = p_winner,
+         draw_reason    = p_draw_reason,
+         last_move      = coalesce(p_last_move, last_move),
+         draw_offer     = case when p_clear_draw_offer then null else draw_offer end,
+         white_time_ms  = p_white_time_ms,
+         black_time_ms  = p_black_time_ms,
+         increment_ms   = p_increment_ms,
+         active_since   = case
+                            when p_status in ('checkmate', 'draw', 'timeout') then null
+                            else coalesce(p_active_since, clock_timestamp())
+                          end,
+         status         = p_status,
+         version        = version + 1,
+         updated_at     = clock_timestamp()
+   where room_id = p_room_id
+     and version = p_expected_version
+  returning * into v_game;
+
+  if v_game.room_id is null then
+    raise exception 'STALE_VERSION' using errcode = '40001';
+  end if;
+
+  if p_from <> '' or p_to <> '' then
+    select coalesce(max(ply), 0) + 1 into v_ply from public.game_moves where room_id = p_room_id;
+
+    insert into public.game_moves (
+      room_id, ply, from_square, to_square, san, piece,
+      white_time_ms, black_time_ms
+    )
+    values (
+      p_room_id, v_ply, p_from, p_to, p_san, p_piece,
+      p_white_time_ms, p_black_time_ms
+    )
+    on conflict (room_id, ply) do nothing;
+
+    -- Somebody played. The opening window has served its purpose.
+    update public.game_first_move
+       set cleared_at = clock_timestamp()
+     where room_id = p_room_id
+       and cleared_at is null
+       and aborted_at is null;
+  end if;
+
+  return v_game;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean DEFAULT false)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_key        text;
+  v_stats      public.puzzle_ratings%rowtype;
+  v_seen       public.puzzle_seen%rowtype;
+  v_update     record;
+  v_score      double precision;
+  v_idle       double precision;
+  v_rating_before integer;
+  v_delta      integer;
+  v_streak     integer;
+  v_best_streak integer;
+begin
+  v_key := public.puzzle_player_key(p_player_key);
+  if v_key is null or length(v_key) < 4 then
+    raise exception 'INVALID_PLAYER_KEY';
+  end if;
+
+  insert into public.puzzle_ratings (player_key)
+  values (v_key)
+  on conflict (player_key) do nothing;
+
+  select * into v_stats
+  from public.puzzle_ratings
+  where player_key = v_key
+  for update;
+
+  select * into v_seen
+  from public.puzzle_seen
+  where player_key = v_key and puzzle_id = p_puzzle_id;
+
+  -- Already rated: record the attempt, change nothing else.
+  if found then
+    update public.puzzle_seen
+       set attempts = least(attempts + 1, 32767),
+           hint_used = hint_used or p_hint_used,
+           solved = solved or p_solved,
+           solved_at = case
+             when p_solved and solved_at is null then now()
+             else solved_at
+           end,
+           updated_at = now()
+     where player_key = v_key and puzzle_id = p_puzzle_id;
+
+    return jsonb_build_object(
+      'applied', false,
+      'reason', 'ALREADY_PLAYED',
+      'rating', v_stats.rating,
+      'deviation', v_stats.deviation,
+      'delta', 0,
+      'streak', v_stats.streak,
+      'bestStreak', v_stats.best_streak,
+      'solvedCount', v_stats.solved_count,
+      'attemptCount', v_stats.attempt_count
+    );
+  end if;
+
+  v_rating_before := v_stats.rating;
+  v_score := case when p_solved and not p_hint_used then 1 else 0 end;
+
+  -- Idle time as rating periods, so a solver returning after months is treated
+  -- as less certain of their rating than one who just played.
+  v_idle := case
+    when v_stats.last_played_at is null then 0
+    else least(30,
+      greatest(0, extract(epoch from (now() - v_stats.last_played_at)) / 86400) * 0.21436)
+  end;
+
+  select * into v_update
+  from public.puzzle_glicko_update(
+    v_stats.rating, v_stats.deviation, v_stats.volatility,
+    p_puzzle_rating, p_puzzle_deviation, v_score, v_idle
+  );
+
+  v_delta := (v_update.rating - v_rating_before)::integer;
+  v_streak := case when v_score = 1 then v_stats.streak + 1 else 0 end;
+  v_best_streak := greatest(v_stats.best_streak, v_streak);
+
+  insert into public.puzzle_seen (
+    player_key, puzzle_id, solved, attempts, hint_used,
+    puzzle_rating, rating_at_time, rating_delta, solved_at
+  )
+  values (
+    v_key, p_puzzle_id, p_solved, 1, p_hint_used,
+    round(p_puzzle_rating)::integer, v_rating_before, v_delta,
+    case when p_solved then now() else null end
+  )
+  on conflict (player_key, puzzle_id) do nothing;
+
+  update public.puzzle_ratings
+     set rating = v_update.rating,
+         deviation = v_update.deviation,
+         volatility = v_update.volatility,
+         solved_count = solved_count + case when p_solved then 1 else 0 end,
+         attempt_count = attempt_count + 1,
+         streak = v_streak,
+         best_streak = v_best_streak,
+         last_played_at = now(),
+         updated_at = now()
+   where player_key = v_key;
+
+  return jsonb_build_object(
+    'applied', true,
+    'rating', v_update.rating,
+    'deviation', v_update.deviation,
+    'volatility', v_update.volatility,
+    'delta', v_delta,
+    'expected', round(v_update.expected::numeric, 6),
+    'score', v_score,
+    'ratingBefore', v_rating_before,
+    'streak', v_streak,
+    'bestStreak', v_best_streak,
+    'solvedCount', v_stats.solved_count + case when p_solved then 1 else 0 end,
+    'attemptCount', v_stats.attempt_count + 1,
+    'provisional', v_update.deviation > 80
+  );
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.apply_rated_result(p_room_id text, p_result text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_game         public.games%rowtype;
+  v_white_raw    text;
+  v_black_raw    text;
+  v_white_key    text;
+  v_black_key    text;
+  v_white_rating integer;
+  v_white_games  integer;
+  v_black_rating integer;
+  v_black_games  integer;
+  v_white_score  numeric;
+  v_black_score  numeric;
+  v_white_e      numeric;
+  v_black_e      numeric;
+  v_white_k      integer;
+  v_black_k      integer;
+  v_white_delta  integer;
+  v_black_delta  integer;
+begin
+  select * into v_game from public.games where room_id = p_room_id for update;
+
+  if not found then
+    raise exception 'room % not found', p_room_id;
+  end if;
+
+  if v_game.rated_applied then
+    return;
+  end if;
+
+  -- A voided game never becomes rated again. Checked here as well as at the end so
+  -- that a retry after a void cannot resurrect it.
+  if v_game.rating_voided then
+    update public.games set rated_applied = true where room_id = p_room_id;
+    return;
+  end if;
+
+  if p_result = 'white' then
+    v_white_score := 1; v_black_score := 0;
+  elsif p_result = 'black' then
+    v_white_score := 0; v_black_score := 1;
+  elsif p_result = 'draw' then
+    v_white_score := 0.5; v_black_score := 0.5;
+  else
+    raise exception 'result must be white, black or draw';
+  end if;
+
+  select
+    max(case when color = 'white' then client_id end),
+    max(case when color = 'black' then client_id end)
+  into v_white_raw, v_black_raw
+  from public.game_sessions
+  where room_id = p_room_id;
+
+  v_white_key := case
+    when v_white_raw is null then null
+    when v_white_raw like 'u:%' or v_white_raw like 'g:%' then v_white_raw
+    else 'g:' || v_white_raw
+  end;
+  v_black_key := case
+    when v_black_raw is null then null
+    when v_black_raw like 'u:%' or v_black_raw like 'g:%' then v_black_raw
+    else 'g:' || v_black_raw
+  end;
+
+  if v_white_key is null or v_black_key is null then
+    update public.games set rated_applied = true where room_id = p_room_id;
+    return;
+  end if;
+
+  if v_white_key like 'u:%' then
+    select rating, games_played into v_white_rating, v_white_games
+      from public.profiles where rating_key = substr(v_white_key, 3);
+  else
+    select rating, games_played into v_white_rating, v_white_games
+      from public.guest_ratings where client_id = substr(v_white_key, 3);
+  end if;
+
+  if v_black_key like 'u:%' then
+    select rating, games_played into v_black_rating, v_black_games
+      from public.profiles where rating_key = substr(v_black_key, 3);
+  else
+    select rating, games_played into v_black_rating, v_black_games
+      from public.guest_ratings where client_id = substr(v_black_key, 3);
+  end if;
+
+  v_white_rating := coalesce(v_white_rating, 1200);
+  v_white_games  := coalesce(v_white_games, 0);
+  v_black_rating := coalesce(v_black_rating, 1200);
+  v_black_games  := coalesce(v_black_games, 0);
+
+  v_white_e := 1 / (1 + power(10, ((v_black_rating - v_white_rating)::numeric / 400)));
+  v_black_e := 1 - v_white_e;
+
+  v_white_k := case when v_white_games < 30 then 40
+                    when v_white_rating >= 2400 then 10
+                    else 20 end;
+  v_black_k := case when v_black_games < 30 then 40
+                    when v_black_rating >= 2400 then 10
+                    else 20 end;
+
+  v_white_delta := (case when (v_white_k * (v_white_score - v_white_e)) >= 0
+                          then floor(v_white_k * (v_white_score - v_white_e) + 0.5)
+                          else -floor(-(v_white_k * (v_white_score - v_white_e)) + 0.5) end)::int;
+  v_black_delta := (case when (v_black_k * (v_black_score - v_black_e)) >= 0
+                          then floor(v_black_k * (v_black_score - v_black_e) + 0.5)
+                          else -floor(-(v_black_k * (v_black_score - v_black_e)) + 0.5) end)::int;
+
+  if v_white_key like 'u:%' then
+    update public.profiles
+       set rating = greatest(1, rating + v_white_delta),
+           games_played = games_played + 1
+     where rating_key = substr(v_white_key, 3);
+  else
+    update public.guest_ratings
+       set rating = greatest(1, rating + v_white_delta),
+           games_played = games_played + 1
+     where client_id = substr(v_white_key, 3);
+  end if;
+
+  if v_black_key like 'u:%' then
+    update public.profiles
+       set rating = greatest(1, rating + v_black_delta),
+           games_played = games_played + 1
+     where rating_key = substr(v_black_key, 3);
+  else
+    update public.guest_ratings
+       set rating = greatest(1, rating + v_black_delta),
+           games_played = games_played + 1
+     where client_id = substr(v_black_key, 3);
+  end if;
+
+  -- The deltas are stored so void_game_rating can subtract exactly what was added,
+  -- rather than recomputing from ratings that have since moved.
+  update public.games
+     set rated_applied = true,
+         rating_white_delta = v_white_delta,
+         rating_black_delta = v_black_delta
+   where room_id = p_room_id;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.claim_waiting_room(p_player_id text, p_player_name text, p_time_control_ms integer, p_increment_ms integer, p_match_any_time_control boolean DEFAULT false, p_exclude_room_id text DEFAULT NULL::text, p_client_id text DEFAULT NULL::text, p_player_rating integer DEFAULT NULL::integer)
+ RETURNS TABLE(out_room_id text, out_version integer, out_color text, out_status text)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_candidate public.games;
+  v_player jsonb;
+begin
+  v_player := jsonb_build_object('id', p_player_id, 'name', p_player_name);
+
+  select * into v_candidate
+    from public.games g
+   where g.status = 'waiting'
+     and g.black_player_id is null
+     and g.matchmaking_open
+     and (
+       g.matchmaking_expires_at is null
+       or g.matchmaking_expires_at > now()
+     )
+     and (p_exclude_room_id is null or g.room_id <> p_exclude_room_id)
+     and (
+       p_client_id is null
+       or not exists (
+         select 1
+           from public.game_sessions s
+          where s.room_id = g.room_id
+            and s.client_id = p_client_id
+       )
+     )
+     and (
+       p_match_any_time_control
+       or (g.time_control_ms = p_time_control_ms and g.increment_ms = p_increment_ms)
+     )
+   order by
+     case
+       when p_player_rating is null then 0
+       else abs(public.seat_rating(g.room_id, 'white') - p_player_rating)
+     end,
+     g.created_at
+   for update skip locked
+   limit 1;
+
+  if v_candidate.room_id is null then
+    return;
+  end if;
+
+  if v_candidate.white_player_id is null then
+    update public.games
+       set white_player    = v_player,
+           white_player_id = p_player_id,
+           version          = version + 1,
+           updated_at       = now()
+     where room_id = v_candidate.room_id
+       and version = v_candidate.version
+    returning * into v_candidate;
+  else
+    update public.games
+       set black_player    = v_player,
+           black_player_id = p_player_id,
+           status           = 'active',
+           active_since     = now(),
+           matchmaking_expires_at = null,
+           version          = version + 1,
+           updated_at       = now()
+     where room_id = v_candidate.room_id
+       and version = v_candidate.version
+    returning * into v_candidate;
+  end if;
+
+  if v_candidate.room_id is null then
+    return;
+  end if;
+
+  -- Same event, same door: a room that just became active opens its opening
+  -- window here too, exactly as join_game does. on conflict do nothing because
+  -- the row is keyed by room and a room only becomes active once.
+  if v_candidate.status = 'active' then
+    insert into public.game_first_move (room_id, started_at, seconds)
+    values (
+      v_candidate.room_id,
+      now(),
+      public.first_move_seconds(v_candidate.time_control_ms)
+    )
+    on conflict (room_id) do nothing;
+  end if;
+
+  return query
+    select v_candidate.room_id,
+           v_candidate.version,
+           case when v_candidate.white_player_id = p_player_id then 'white' else 'black' end,
+           v_candidate.status;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.close_previous_bot_games(p_client_id text, p_except_room_id text DEFAULT NULL::text)
+ RETURNS integer
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  with closed as (
+    update public.games g
+       set status = 'timeout',
+           draw_reason = coalesce(g.draw_reason, 'replaced by a new bot game'),
+           updated_at = now()
+      from public.game_sessions s
+     where s.room_id = g.room_id
+       and s.client_id = p_client_id
+       and coalesce(g.opponent_is_bot, false)
+       and g.status = 'active'
+       and g.room_id is distinct from p_except_room_id
+    returning g.room_id
+  )
+  select count(*)::integer from closed;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.close_stale_games(p_abandoned_after interval DEFAULT '24:00:00'::interval, p_batch_limit integer DEFAULT 500)
+ RETURNS TABLE(closed_waiting integer, closed_flag_fall integer, closed_abandoned integer)
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  with candidates as (
+    select
+      g.room_id,
+      case
+        when g.status = 'waiting' then 'waiting'
+        when not coalesce(g.opponent_is_bot, false)
+          and g.turn is not null
+          and coalesce(
+                case when g.turn = 'white' then g.white_time_ms else g.black_time_ms end, 0
+              ) - (
+                extract(epoch from (now() - coalesce(g.active_since, g.updated_at))) * 1000
+              )::bigint <= 0
+          then 'flag'
+        else 'abandoned'
+      end as kind
+    from public.games g
+    where g.status in ('waiting', 'active')
+      and (
+        (
+          g.status = 'waiting'
+          and coalesce(
+                g.matchmaking_expires_at,
+                g.updated_at + interval '10 minutes'
+              ) < now()
+        )
+        or (
+          g.status = 'active'
+          and (
+            (
+              not coalesce(g.opponent_is_bot, false)
+              and g.turn is not null
+              and coalesce(
+                    case when g.turn = 'white' then g.white_time_ms else g.black_time_ms end, 0
+                  ) - (
+                    extract(epoch from (now() - coalesce(g.active_since, g.updated_at))) * 1000
+                  )::bigint <= 0
+            )
+            or g.updated_at < now() - p_abandoned_after
+          )
+        )
+      )
+    order by g.updated_at
+    limit greatest(coalesce(p_batch_limit, 500), 1)
+  ),
+  closed as (
+    update public.games g
+       set status = 'timeout',
+           winner = case
+                      when c.kind = 'flag' and g.turn = 'white' then 'black'
+                      when c.kind = 'flag' and g.turn = 'black' then 'white'
+                      else null
+                    end,
+           draw_reason = coalesce(
+             g.draw_reason,
+             case c.kind
+               when 'waiting' then 'aborted: no opponent joined'
+               when 'flag' then 'flag fell'
+               else 'abandoned'
+             end
+           ),
+           updated_at = now()
+      from candidates c
+     where g.room_id = c.room_id
+    returning c.kind
+  )
+  select
+    count(*) filter (where kind = 'waiting')::integer,
+    count(*) filter (where kind = 'flag')::integer,
+    count(*) filter (where kind = 'abandoned')::integer
+  from closed;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.create_game(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text DEFAULT 'waiting'::text, p_matchmaking_open boolean DEFAULT false, p_matchmaking_expires_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_opponent_is_bot boolean DEFAULT false, p_bot_rating integer DEFAULT NULL::integer, p_white_player jsonb DEFAULT NULL::jsonb, p_black_player jsonb DEFAULT NULL::jsonb, p_white_player_id text DEFAULT NULL::text, p_black_player_id text DEFAULT NULL::text, p_lobby_open boolean DEFAULT false, p_correspondence boolean DEFAULT false)
+ RETURNS games
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_game public.games;
+begin
+  perform pg_advisory_xact_lock(hashtextextended(p_room_id, 0));
+
+  insert into public.games (
+    room_id, status, fen, time_control_ms, increment_ms,
+    white_time_ms, black_time_ms,
+    white_player, black_player, white_player_id, black_player_id,
+    active_since, matchmaking_open, matchmaking_expires_at,
+    opponent_is_bot, bot_rating, lobby_open, correspondence
+  )
+  values (
+    p_room_id, p_status, p_fen, p_time_control_ms, p_increment_ms,
+    p_time_control_ms, p_time_control_ms,
+    p_white_player, p_black_player, p_white_player_id, p_black_player_id,
+    case when p_status = 'active' then now() else null end,
+    coalesce(p_matchmaking_open, false),
+    p_matchmaking_expires_at,
+    coalesce(p_opponent_is_bot, false),
+    p_bot_rating,
+    coalesce(p_lobby_open, false),
+    coalesce(p_correspondence, false)
+  )
+  on conflict (room_id) do update
+    set updated_at = now(),
+        matchmaking_open = coalesce(excluded.matchmaking_open, false),
+        matchmaking_expires_at = excluded.matchmaking_expires_at,
+        opponent_is_bot = coalesce(excluded.opponent_is_bot, false),
+        bot_rating = excluded.bot_rating,
+        lobby_open = coalesce(excluded.lobby_open, false),
+        correspondence = coalesce(excluded.correspondence, false)
+  returning * into v_game;
+
+  return v_game;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.create_game_session(p_token text, p_room_id text, p_player_id text, p_player_name text, p_color text, p_client_id text DEFAULT ''::text)
+ RETURNS game_sessions
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_session public.game_sessions;
+begin
+  insert into public.game_sessions (
+    token_hash, room_id, player_id, player_name, color, client_id
+  )
+  values (
+    public.token_hash(p_token), p_room_id, p_player_id, p_player_name, p_color, coalesce(p_client_id, '')
+  )
+  on conflict (token_hash) do update
+    set room_id     = excluded.room_id,
+        player_id   = excluded.player_id,
+        player_name = excluded.player_name,
+        color       = excluded.color,
+        last_seen_at = now()
+  returning * into v_session;
+
+  return v_session;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.create_game_with_start_fen(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text DEFAULT 'waiting'::text, p_matchmaking_open boolean DEFAULT false, p_opponent_is_bot boolean DEFAULT false, p_white_player jsonb DEFAULT NULL::jsonb, p_black_player jsonb DEFAULT NULL::jsonb, p_white_player_id text DEFAULT NULL::text, p_black_player_id text DEFAULT NULL::text, p_start_fen text DEFAULT NULL::text)
+ RETURNS games
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+begin
+  return public.create_game(
+    p_room_id              => p_room_id,
+    p_fen                  => p_fen,
+    p_time_control_ms      => p_time_control_ms,
+    p_increment_ms         => p_increment_ms,
+    p_status               => p_status,
+    p_matchmaking_open     => p_matchmaking_open,
+    p_opponent_is_bot      => p_opponent_is_bot,
+    p_white_player         => p_white_player,
+    p_black_player         => p_black_player,
+    p_white_player_id      => p_white_player_id,
+    p_black_player_id      => p_black_player_id
+  );
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.expire_first_move_timer(p_room_id text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_found boolean := false;
+begin
+  update public.game_first_move
+     set started_at = now() - make_interval(secs => seconds)
+   where room_id = p_room_id
+     and cleared_at is null
+     and aborted_at is null;
+  v_found := found;
+  return v_found;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.finish_game(p_room_id text, p_winner text DEFAULT NULL::text, p_draw_reason text DEFAULT NULL::text, p_status text DEFAULT 'checkmate'::text)
+ RETURNS games
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_game public.games;
+begin
+  perform pg_advisory_xact_lock(hashtextextended(p_room_id, 0));
+
+  update public.games
+     set status      = coalesce(p_status, 'checkmate'),
+         winner      = p_winner,
+         draw_reason = p_draw_reason,
+         draw_offer  = null,
+         -- stopping the clock is the entire point of finishing
+         active_since = null,
+         version      = version + 1,
+         updated_at   = clock_timestamp()
+   where room_id = p_room_id
+  returning * into v_game;
+
+  return v_game;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.first_move_seconds(p_time_control_ms integer)
+ RETURNS integer
+ LANGUAGE sql
+ IMMUTABLE
+AS $function$
+  select case
+    when p_time_control_ms < 10 * 60000 then 15
+    else 60
+  end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.first_move_state(p_room_id text)
+ RETURNS TABLE(ms_left integer, seconds integer, aborted boolean)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select
+    case
+      when f.room_id is null then null
+      when f.cleared_at is not null or f.aborted_at is not null then null
+      else greatest(
+             0,
+             (extract(epoch from ((f.started_at + make_interval(secs => f.seconds)) - now())) * 1000)::integer
+           )
+    end,
+    f.seconds,
+    coalesce(f.aborted_at is not null, false)
+  from (select 1) as _seed
+  left join public.game_first_move f on f.room_id = p_room_id;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.games_count_moves()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+begin
+  if new.san is null or new.san = '' then
+    return null;
+  end if;
+  update public.games
+     set move_count = move_count + 1
+   where room_id = new.room_id;
+  return null;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.get_puzzle_rating(p_player_key text)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select jsonb_build_object(
+    'rating', coalesce(s.rating, 1500),
+    'deviation', coalesce(s.deviation, 200),
+    'volatility', coalesce(s.volatility, 0.06),
+    'solvedCount', coalesce(s.solved_count, 0),
+    'attemptCount', coalesce(s.attempt_count, 0),
+    'streak', coalesce(s.streak, 0),
+    'bestStreak', coalesce(s.best_streak, 0),
+    'lastPlayedAt', s.last_played_at,
+    -- True while the number is still moving enough to be worth not trusting.
+    'provisional', coalesce(s.deviation, 200) > 80
+  )
+  from (select 1) as _
+  left join public.puzzle_ratings s
+    on s.player_key = public.puzzle_player_key(p_player_key);
+$function$
+;
+CREATE OR REPLACE FUNCTION public.get_puzzle_stats(p_profile_id uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select jsonb_build_object(
+    'rating', coalesce(s.rating, 1200),
+    'deviation', coalesce(s.deviation, 200),
+    'solvedCount', coalesce(s.solved_count, 0),
+    'attemptCount', coalesce(s.attempt_count, 0),
+    'streak', coalesce(s.streak, 0),
+    'bestStreak', coalesce(s.best_streak, 0),
+    'lastPlayedAt', s.last_played_at,
+    'accuracy', case
+      when coalesce(s.attempt_count, 0) = 0 then 0
+      else round((s.solved_count::double precision / s.attempt_count) * 100)
+    end,
+    'difficultyBreakdown', coalesce((
+      select jsonb_agg(jsonb_build_object('difficulty', d.difficulty, 'solved', d.solved) order by d.difficulty)
+      from (
+        select pz.difficulty, count(*)::int as solved
+        from public.puzzle_progress pp
+        join public.puzzles pz on pz.id = pp.puzzle_id
+        where pp.profile_id = p_profile_id and pp.solved
+        group by pz.difficulty
+      ) d
+    ), '[]'::jsonb),
+    'themeBreakdown', coalesce((
+      select jsonb_agg(jsonb_build_object('theme', t.theme, 'solved', t.solved) order by t.solved desc, t.theme)
+      from (
+        select theme, count(*)::int as solved
+        from public.puzzle_progress pp
+        join public.puzzles pz on pz.id = pp.puzzle_id
+        cross join unnest(pz.themes) as theme
+        where pp.profile_id = p_profile_id and pp.solved
+        group by theme
+      ) t
+      limit 12
+    ), '[]'::jsonb),
+    'recentAttempts', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'puzzleId', a.puzzle_id,
+        'solved', a.solved,
+        'hintUsed', a.hint_used,
+        'elapsedMs', a.elapsed_ms,
+        'puzzleRating', a.puzzle_rating,
+        'ratingDelta', a.rating_delta,
+        'createdAt', a.created_at
+      ) order by a.created_at desc)
+      from (
+        select * from public.puzzle_attempts
+        where profile_id = p_profile_id
+        order by created_at desc
+        limit 20
+      ) a
+    ), '[]'::jsonb)
+  )
+  from (select 1) as _
+  left join public.puzzle_player_stats s on s.profile_id = p_profile_id;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.get_rating(p_player_key text)
+ RETURNS TABLE(rating integer, games_played integer)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  with normalized as (
+    select case
+      when p_player_key like 'u:%' or p_player_key like 'g:%' then substr(p_player_key, 3)
+      else p_player_key
+    end as bare_key
+  ), key as (
+    select
+      case when bare_key like 'u:%' then substr(bare_key, 3) else bare_key end as id
+    from normalized
+  )
+  select rating, games_played
+  from (
+    select p.rating, p.games_played
+      from key k
+      join public.profiles p on p.rating_key = k.id
+    union all
+    select g.rating, g.games_played
+      from key k
+      join public.guest_ratings g on g.client_id = k.id
+  ) t
+  limit 1;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.increment_reports_received(p_player_key text)
+ RETURNS void
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  insert into public.player_strength_profiles (player_key, reports_received)
+  values (p_player_key, 1)
+  on conflict (player_key) do update
+    set reports_received = public.player_strength_profiles.reports_received + 1,
+        updated_at = now();
+$function$
+;
+CREATE OR REPLACE FUNCTION public.issue_warning(p_player_key text)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_count integer;
+begin
+  insert into public.player_strength_profiles (
+    player_key, warnings_issued, last_warned_at, updated_at
+  )
+  values (p_player_key, 1, now(), now())
+  on conflict (player_key) do update
+    set warnings_issued = public.player_strength_profiles.warnings_issued + 1,
+        last_warned_at = now(),
+        updated_at = now()
+  returning warnings_issued into v_count;
+
+  return v_count;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.join_game(p_room_id text, p_player jsonb, p_player_id text, p_expected_version integer)
+ RETURNS games
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_game public.games;
+  v_white_id text;
+  v_black_id text;
+  v_white jsonb;
+  v_black jsonb;
+  v_seated boolean := false;
+  v_now_active boolean;
+begin
+  perform pg_advisory_xact_lock(hashtextextended(p_room_id, 0));
+
+  select * into v_game
+    from public.games g
+   where g.room_id = p_room_id
+     and g.version = p_expected_version
+   for update;
+
+  if v_game.room_id is null then
+    raise exception 'STALE_VERSION' using errcode = '40001';
+  end if;
+
+  if v_game.lobby_open
+     and v_game.status = 'waiting'
+     and v_game.matchmaking_expires_at is not null
+     and v_game.matchmaking_expires_at <= now() then
+    raise exception 'LOBBY_REQUEST_EXPIRED' using errcode = 'P0001';
+  end if;
+
+  v_white_id := v_game.white_player_id;
+  v_black_id := v_game.black_player_id;
+  v_white    := v_game.white_player;
+  v_black    := v_game.black_player;
+
+  if v_white_id = p_player_id then
+    v_white := p_player;
+    v_seated := true;
+  elsif v_black_id = p_player_id then
+    v_black := p_player;
+    v_seated := true;
+  elsif v_white_id is null then
+    v_white_id := p_player_id;
+    v_white    := p_player;
+    v_seated   := true;
+  elsif v_black_id is null then
+    v_black_id := p_player_id;
+    v_black    := p_player;
+    v_seated   := true;
+  end if;
+
+  if not v_seated then
+    raise exception 'ROOM_FULL' using errcode = 'P0001';
+  end if;
+
+  v_now_active := v_white_id is not null and v_black_id is not null;
+
+  update public.games
+     set white_player    = v_white,
+         black_player    = v_black,
+         white_player_id = v_white_id,
+         black_player_id = v_black_id,
+         status = case when v_now_active then 'active' else 'waiting' end,
+         active_since = case
+                          when v_now_active and active_since is null then now()
+                          when v_white_id is null or v_black_id is null then null
+                          else active_since
+                        end,
+         matchmaking_expires_at = case when v_now_active then null else matchmaking_expires_at end,
+         version    = version + 1,
+         updated_at = now()
+   where room_id = p_room_id
+  returning * into v_game;
+
+  if v_now_active and v_game.status = 'active' and not v_game.correspondence then
+    insert into public.game_first_move (room_id, started_at, seconds)
+    values (p_room_id, now(), public.first_move_seconds(v_game.time_control_ms))
+    on conflict (room_id) do nothing;
+  end if;
+
+  return v_game;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.list_lobby_games(p_limit integer DEFAULT 50, p_client_id text DEFAULT NULL::text, p_correspondence boolean DEFAULT false)
+ RETURNS TABLE(out_room_id text, out_player_name text, out_time_control_ms integer, out_increment_ms integer, out_created_at timestamp with time zone, out_is_own boolean)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  delete from public.games g
+   where g.lobby_open
+     and g.status = 'waiting'
+     and g.matchmaking_expires_at is not null
+     and g.matchmaking_expires_at <= now();
+
+  return query
+  select
+    g.room_id,
+    coalesce(g.white_player ->> 'name', ''),
+    g.time_control_ms,
+    g.increment_ms,
+    g.created_at,
+    exists (
+      select 1
+      from public.game_sessions s
+      where s.room_id = g.room_id
+        and s.color = 'white'
+        and (
+          p_client_id is not null
+          and s.client_id is not null
+          and s.client_id = p_client_id
+        )
+    )
+  from public.games g
+  where g.lobby_open
+    and g.status = 'waiting'
+    and not g.opponent_is_bot
+    and g.black_player_id is null
+    and g.correspondence is not distinct from coalesce(p_correspondence, false)
+  order by g.created_at desc
+  limit greatest(1, least(p_limit, 200));
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.list_open_bot_games(p_client_id text, p_limit integer DEFAULT 5)
+ RETURNS TABLE(room_id text, bot_rating integer, opponent_name text, ply integer, updated_at timestamp with time zone)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  select
+    g.room_id,
+    g.bot_rating,
+    g.black_player ->> 'name',
+    (select count(*)::integer from public.game_moves m where m.room_id = g.room_id),
+    g.updated_at
+  from public.games g
+  join public.game_sessions s
+    on s.room_id = g.room_id
+   and s.client_id = p_client_id
+ where coalesce(g.opponent_is_bot, false)
+   and g.status = 'active'
+   and s.color = 'white'
+ group by g.room_id, g.bot_rating, g.black_player, g.updated_at
+ order by g.updated_at desc
+ limit greatest(coalesce(p_limit, 5), 1);
+$function$
+;
+CREATE OR REPLACE FUNCTION public.mark_game_ended()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+begin
+  -- Guarded on the transition rather than on the new status alone, so a chat message or a
+  -- rematch offer arriving on an already-finished game does not keep pushing the date
+  -- forward.
+  if new.status in ('checkmate', 'draw', 'timeout')
+     and (tg_op = 'INSERT' or old.status is distinct from new.status)
+     and new.ended_at is null then
+    new.ended_at := coalesce(new.updated_at, now());
+  end if;
+  return new;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.pick_lichess_puzzle(p_difficulty integer DEFAULT NULL::integer, p_themes text[] DEFAULT '{}'::text[], p_exclude_ids text[] DEFAULT '{}'::text[], p_profile_id uuid DEFAULT NULL::uuid, p_limit integer DEFAULT 1)
+ RETURNS SETOF puzzles
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  with settings as (
+    select
+      greatest(1, least(5, coalesce(p_difficulty, 3))) as level,
+      case greatest(1, least(5, coalesce(p_difficulty, 3)))
+        when 1 then 900
+        when 2 then 1350
+        when 3 then 1700
+        when 4 then 2050
+        else 2400
+      end as target,
+      case greatest(1, least(5, coalesce(p_difficulty, 3)))
+        when 1 then 260
+        when 2 then 220
+        when 3 then 220
+        when 4 then 220
+        else 240
+      end as spread
+  ),
+  pool as (
+    select p.id, p.rating, p.nb_plays
+    from public.puzzles p, settings s
+    where p.difficulty = s.level
+      and (
+        coalesce(array_length(p_themes, 1), 0) = 0
+        or p.themes && coalesce(p_themes, '{}'::text[])
+      )
+      and not (p.id = any (coalesce(p_exclude_ids, '{}'::text[])))
+      and (
+        p_profile_id is null
+        or not exists (
+          select 1
+          from public.puzzle_progress pr
+          where pr.profile_id = p_profile_id
+            and pr.puzzle_id = p.id
+            and pr.solved
+        )
+      )
+  )
+  select p.*
+  from public.puzzles p, settings s
+  where p.id in (
+    select pool.id
+    from pool, settings s2
+    order by abs(pool.rating - s2.target) + random() * s2.spread
+    limit greatest(1, least(20, coalesce(p_limit, 1)))
+  )
+  order by abs(p.rating - s.target) + random() * s.spread;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.profile_id_from_lookup(p_lookup jsonb, p_key text)
+ RETURNS uuid
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  select nullif(p_lookup ->> p_key, '')::uuid;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.prune_abandoned_rooms(p_interval interval DEFAULT '24:00:00'::interval)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_removed integer;
+begin
+  -- Only rooms nobody finished. A finished game is the history this site keeps, and no
+  -- interval is long enough to make deleting one of those the right answer.
+  delete from public.games g
+   where g.status in ('waiting', 'active')
+     and g.updated_at < now() - p_interval;
+
+  get diagnostics v_removed = row_count;
+  return v_removed;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.prune_stale_games(p_interval interval DEFAULT '06:00:00'::interval)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_removed integer;
+begin
+  delete from public.games g
+   where (g.status in ('waiting', 'checkmate', 'draw', 'timeout')
+          and g.updated_at < now() - p_interval
+          and not (g.status = 'waiting' and g.correspondence))
+      or (g.lobby_open
+          and g.status = 'waiting'
+          and g.matchmaking_expires_at is not null
+          and g.matchmaking_expires_at <= now());
+
+  get diagnostics v_removed = row_count;
+  return v_removed;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.puzzle_glicko_f(p_x double precision, p_delta double precision, p_phi double precision, p_a double precision, p_v double precision)
+ RETURNS double precision
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'public'
+AS $function$
+  select
+    (exp(p_x) * (p_delta * p_delta - p_phi * p_phi - p_v - exp(p_x)))
+      / (2 * power(p_phi * p_phi + p_v + exp(p_x), 2))
+    - (p_x - p_a) / (0.75 * 0.75);
+$function$
+;
+CREATE OR REPLACE FUNCTION public.puzzle_glicko_update(p_rating double precision, p_deviation double precision, p_volatility double precision, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_score double precision, p_idle_periods double precision DEFAULT 0)
+ RETURNS TABLE(rating integer, deviation double precision, volatility double precision, expected double precision)
+ LANGUAGE plpgsql
+ IMMUTABLE
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_scale      constant double precision := 173.7178;
+  v_tau        constant double precision := 0.75;
+  v_mu         double precision := (p_rating - 1500) / v_scale;
+  v_phi        double precision := greatest(p_deviation, 1) / v_scale;
+  v_mu_j       double precision := (p_puzzle_rating - 1500) / v_scale;
+  v_phi_j      double precision := greatest(p_puzzle_deviation, 1) / v_scale;
+  v_g          double precision;
+  v_e          double precision;
+  v_v          double precision;
+  v_delta      double precision;
+  v_sigma      double precision;
+  v_phi_star   double precision;
+  v_phi_new    double precision;
+  v_mu_new     double precision;
+  -- Volatility solve
+  v_a          double precision := ln(p_volatility * p_volatility);
+  v_big_a      double precision := v_a;
+  v_big_b      double precision;
+  v_f_a        double precision;
+  v_f_b        double precision;
+  v_c          double precision;
+  v_f_c        double precision;
+  v_k          integer;
+begin
+  -- g collapses to 1 as the puzzle becomes well determined, which is what makes
+  -- E the plain logistic curve for a mature puzzle.
+  v_g := 1 / sqrt(1 + 3 * v_phi_j * v_phi_j / (pi() * pi()));
+  v_e := 1 / (1 + exp(-v_g * (v_mu - v_mu_j)));
+  -- Clamped away from 0 and 1 for the same reason as in the TypeScript: a huge
+  -- rating gap underflows the logistic curve to exactly 1 in double precision,
+  -- and v below would divide by zero.
+  v_e := least(1 - 1e-9, greatest(1e-9, v_e));
+
+  -- v is the information this one result carried. It peaks at an expected score
+  -- of 0.5 and vanishes for a result nobody was surprised by, which is exactly
+  -- when a rating should not move.
+  v_v := 1 / (v_g * v_g * v_e * (1 - v_e));
+  v_delta := v_v * v_g * (p_score - v_e);
+
+  -- Glickman's step 5: the volatility itself, solved by the bisection-then-
+  -- secant iteration. The starting bracket differs by which side of the
+  -- discriminant the answer lands on.
+  if v_delta * v_delta > v_phi * v_phi + v_v then
+    v_big_b := ln(v_delta * v_delta - v_phi * v_phi - v_v);
+  else
+    v_k := 1;
+    v_big_b := v_a - v_k * abs(v_tau);
+    while (
+      select public.puzzle_glicko_f(v_big_b, v_delta, v_phi, v_a, v_v)
+    ) < 0 loop
+      v_k := v_k + 1;
+      v_big_b := v_a - v_k * abs(v_tau);
+    end loop;
+  end if;
+
+  v_f_a := public.puzzle_glicko_f(v_big_a, v_delta, v_phi, v_a, v_v);
+  v_f_b := public.puzzle_glicko_f(v_big_b, v_delta, v_phi, v_a, v_v);
+  while abs(v_big_a - v_big_b) > 1e-6 loop
+    v_c := v_big_a + ((v_big_a - v_big_b) * v_f_a) / (v_f_b - v_f_a);
+    v_f_c := public.puzzle_glicko_f(v_c, v_delta, v_phi, v_a, v_v);
+    if v_f_c * v_f_b < 0 then
+      v_big_a := v_big_b;
+      v_f_a := v_f_b;
+    else
+      v_f_a := v_f_a / 2;
+    end if;
+    v_big_b := v_c;
+    v_f_b := v_f_c;
+  end loop;
+  v_sigma := least(0.1, greatest(0.01, exp(v_big_a / 2)));
+
+  -- Steps 6 to 8: the deviation grows with idle time and shrinks by the
+  -- information the attempt carried.
+  v_phi_star := sqrt(v_phi * v_phi + v_sigma * v_sigma * (1 + greatest(p_idle_periods, 0)));
+  v_phi_new := 1 / sqrt(1 / (v_phi_star * v_phi_star) + 1 / v_v);
+  v_mu_new := v_mu + v_phi_new * v_phi_new * v_g * (p_score - v_e);
+
+  return query
+  select
+    greatest(600, least(3000, round(1500 + v_scale * v_mu_new)::integer))::integer,
+    least(350, greatest(50, round(v_scale * v_phi_new)::integer))::double precision,
+    v_sigma,
+    v_e;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.puzzle_player_key(p_player_key text)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'public'
+AS $function$
+  select case
+    when p_player_key is null then null
+    when p_player_key like 'u:%' or p_player_key like 'g:%' then p_player_key
+    else 'g:' || p_player_key
+  end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.puzzle_seen_ids(p_player_key text)
+ RETURNS text[]
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select coalesce(array_agg(puzzle_id), '{}'::text[])
+  from public.puzzle_seen
+  where player_key = public.puzzle_player_key(p_player_key);
+$function$
+;
+CREATE OR REPLACE FUNCTION public.record_puzzle_attempt(p_profile_id uuid, p_puzzle_id text, p_solved boolean DEFAULT false, p_elapsed_ms integer DEFAULT NULL::integer, p_hint_used boolean DEFAULT false)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_puzzle public.puzzles%rowtype;
+  v_stats public.puzzle_player_stats%rowtype;
+  v_rating_before integer;
+  v_expected double precision;
+  v_score double precision;
+  v_k double precision;
+  v_rating_after integer;
+  v_delta integer;
+  v_solved_count integer;
+begin
+  if p_profile_id is null then
+    raise exception 'PROFILE_REQUIRED';
+  end if;
+
+  select * into v_puzzle from public.puzzles where id = p_puzzle_id;
+  if not found then
+    raise exception 'PUZZLE_NOT_FOUND';
+  end if;
+
+  insert into public.puzzle_player_stats (profile_id)
+  values (p_profile_id)
+  on conflict (profile_id) do nothing;
+
+  select * into v_stats from public.puzzle_player_stats where profile_id = p_profile_id for update;
+
+  v_rating_before := v_stats.rating;
+  v_expected := 1.0 / (1.0 + power(10.0, (v_puzzle.rating::double precision - v_rating_before::double precision) / 400.0));
+  v_score := case when p_solved then 1.0 else 0.0 end;
+  if p_hint_used and p_solved then
+    v_score := 0.6;
+  end if;
+  v_k := case when v_stats.attempt_count < 12 then 48.0 else 24.0 end;
+
+  v_rating_after := greatest(400, least(3200, round(v_rating_before + v_k * (v_score - v_expected))::integer));
+  v_delta := v_rating_after - v_rating_before;
+
+  insert into public.puzzle_progress (profile_id, puzzle_id, solved, attempts, hint_used, elapsed_ms, rating_at_time, solved_at, updated_at)
+  values (
+    p_profile_id,
+    p_puzzle_id,
+    p_solved,
+    1,
+    p_hint_used,
+    p_elapsed_ms,
+    v_puzzle.rating,
+    case when p_solved then now() else null end,
+    now()
+  )
+  on conflict (profile_id, puzzle_id) do update
+    set solved = public.puzzle_progress.solved or excluded.solved,
+        attempts = public.puzzle_progress.attempts + 1,
+        hint_used = public.puzzle_progress.hint_used or excluded.hint_used,
+        elapsed_ms = excluded.elapsed_ms,
+        rating_at_time = excluded.rating_at_time,
+        solved_at = case
+          when excluded.solved and public.puzzle_progress.solved_at is null then now()
+          else public.puzzle_progress.solved_at
+        end,
+        updated_at = now();
+
+  insert into public.puzzle_attempts (
+    profile_id, puzzle_id, solved, attempts, hint_used, elapsed_ms,
+    puzzle_rating, rating_before, rating_after, rating_delta
+  )
+  values (
+    p_profile_id, p_puzzle_id, p_solved, 1, p_hint_used, p_elapsed_ms,
+    v_puzzle.rating, v_rating_before, v_rating_after, v_delta
+  );
+
+  v_solved_count := v_stats.solved_count + case when p_solved then 1 else 0 end;
+
+  update public.puzzle_player_stats
+    set rating = v_rating_after,
+        deviation = greatest(40, least(350, round(deviation * 0.94 + (v_puzzle.rating_deviation - deviation) * 0.06)::integer)),
+        solved_count = v_solved_count,
+        attempt_count = attempt_count + 1,
+        streak = case when p_solved then streak + 1 else 0 end,
+        best_streak = greatest(best_streak, case when p_solved then streak + 1 else 0 end),
+        last_played_at = now(),
+        updated_at = now()
+    where profile_id = p_profile_id;
+
+  return jsonb_build_object(
+    'puzzleRating', v_puzzle.rating,
+    'ratingBefore', v_rating_before,
+    'ratingAfter', v_rating_after,
+    'ratingDelta', v_delta,
+    'expectedScore', round(v_expected::numeric, 4),
+    'streak', case when p_solved then v_stats.streak + 1 else 0 end,
+    'bestStreak', greatest(v_stats.best_streak, case when p_solved then v_stats.streak + 1 else 0 end),
+    'solvedCount', v_solved_count,
+    'attemptCount', v_stats.attempt_count + 1
+  );
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.replace_profile_graph(p_users jsonb)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_user jsonb;
+  v_id text;
+  v_auth uuid;
+begin
+  -- Serialize writers so two concurrent requests cannot clobber each other.
+  perform pg_advisory_xact_lock(hashtext('replace_profile_graph'));
+
+  -- Upsert every profile. auth_user_id is only ever set from a server-side
+  -- call, so an existing non-null value is preserved rather than overwritten.
+  for v_user in select * from jsonb_array_elements(coalesce(p_users, '[]'::jsonb))
+  loop
+    v_id := v_user ->> 'id';
+    v_auth := nullif(v_user ->> 'authUserId', '')::uuid;
+
+    if v_id is null or v_id = '' then
+      continue;
+    end if;
+
+    insert into public.profiles (
+      id, username, password_hash, auth_user_id, created_at, updated_at
+    )
+    values (
+      v_id,
+      v_user ->> 'username',
+      v_user ->> 'password_hash',
+      v_auth,
+      coalesce(nullif(v_user ->> 'created_at', '')::timestamptz, now()),
+      now()
+    )
+    on conflict (id) do update
+      set username    = excluded.username,
+          password_hash = excluded.password_hash,
+          auth_user_id = coalesce(public.profiles.auth_user_id, excluded.auth_user_id),
+          updated_at  = now();
+  end loop;
+
+  -- Drop profiles that disappeared from the snapshot.
+  delete from public.profiles p
+  where not exists (
+    select 1
+    from jsonb_array_elements(coalesce(p_users, '[]'::jsonb)) v
+    where (v ->> 'id') = p.id
+  );
+
+  -- Rebuild the child rows for the surviving profiles.
+  delete from public.friendships where true;
+  delete from public.game_invites where true;
+  delete from public.profile_notifications where true;
+
+  for v_user in select * from jsonb_array_elements(coalesce(p_users, '[]'::jsonb))
+  loop
+    v_id := v_user ->> 'id';
+
+    insert into public.friendships (profile_id, friend_username, status, created_at)
+    select v_id, f ->> 'username', coalesce(f ->> 'status', 'accepted'), now()
+    from jsonb_array_elements(coalesce(v_user -> 'friends', '[]'::jsonb)) f
+    where exists (select 1 from public.profiles p where p.id = v_id);
+
+    insert into public.game_invites (id, from_username, to_username, room_id, status, payload, created_at)
+    select
+      i ->> 'id',
+      i ->> 'fromUsername',
+      i ->> 'toUsername',
+      i ->> 'roomId',
+      coalesce(i ->> 'status', 'pending'),
+      coalesce(i -> 'payload', '{}'::jsonb),
+      now()
+    from jsonb_array_elements(coalesce(v_user -> 'gameInvites', '[]'::jsonb)) i
+    where exists (select 1 from public.profiles p where p.id = v_id);
+
+    insert into public.profile_notifications (id, profile_id, kind, message, read, created_at)
+    select
+      n ->> 'id',
+      v_id,
+      n ->> 'kind',
+      n ->> 'message',
+      coalesce((n ->> 'read')::boolean, false),
+      coalesce(nullif(n ->> 'created_at', '')::timestamptz, now())
+    from jsonb_array_elements(coalesce(v_user -> 'notifications', '[]'::jsonb)) n
+    where exists (select 1 from public.profiles p where p.id = v_id);
+  end loop;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.resolve_game_session(p_room_id text, p_token text)
+ RETURNS game_sessions
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_session public.game_sessions;
+begin
+  if p_token is null or p_token = '' then
+    raise exception 'UNAUTHORIZED' using errcode = '28000';
+  end if;
+
+  select * into v_session
+    from public.game_sessions
+   where token_hash = public.token_hash(p_token)
+     and room_id = p_room_id;
+
+  if v_session.token_hash is null then
+    raise exception 'UNAUTHORIZED' using errcode = '28000';
+  end if;
+
+  update public.game_sessions set last_seen_at = now() where token_hash = v_session.token_hash;
+
+  return v_session;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.rls_auto_enable()
+ RETURNS event_trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
+AS $function$
+DECLARE
+  cmd record;
+BEGIN
+  FOR cmd IN
+    SELECT *
+    FROM pg_event_trigger_ddl_commands()
+    WHERE command_tag IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
+      AND object_type IN ('table','partitioned table')
+  LOOP
+     IF cmd.schema_name IS NOT NULL AND cmd.schema_name IN ('public') AND cmd.schema_name NOT IN ('pg_catalog','information_schema') AND cmd.schema_name NOT LIKE 'pg_toast%' AND cmd.schema_name NOT LIKE 'pg_temp%' THEN
+      BEGIN
+        EXECUTE format('alter table if exists %s enable row level security', cmd.object_identity);
+        RAISE LOG 'rls_auto_enable: enabled RLS on %', cmd.object_identity;
+      EXCEPTION
+        WHEN OTHERS THEN
+          RAISE LOG 'rls_auto_enable: failed to enable RLS on %', cmd.object_identity;
+      END;
+     ELSE
+        RAISE LOG 'rls_auto_enable: skip % (either system schema or not in enforced list: %.)', cmd.object_identity, cmd.schema_name;
+     END IF;
+  END LOOP;
+END;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.seat_rating(p_room_id text, p_color text)
+ RETURNS integer
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public'
+AS $function$
+  with seat as (
+    select client_id
+      from public.game_sessions
+     where room_id = p_room_id and color = p_color
+     order by created_at
+     limit 1
+  ), key as (
+    select case
+      when client_id like 'u:%' or client_id like 'g:%' then substr(client_id, 3)
+      else client_id
+    end as id
+    from seat
+  ), found as (
+    select p.rating from key k join public.profiles p on p.rating_key = k.id
+    union all
+    select g.rating from key k join public.guest_ratings g on g.client_id = k.id
+  )
+  select coalesce((select rating from found limit 1), 1200);
+$function$
+;
+CREATE OR REPLACE FUNCTION public.set_game_offer(p_room_id text, p_kind text, p_offer jsonb DEFAULT NULL::jsonb, p_expected_version integer DEFAULT NULL::integer)
+ RETURNS games
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_game public.games;
+begin
+  perform pg_advisory_xact_lock(hashtextextended(p_room_id, 0));
+
+  update public.games
+     set draw_offer    = case when p_kind = 'draw' then p_offer else draw_offer end,
+         rematch_offer = case when p_kind = 'rematch' then p_offer else rematch_offer end,
+         version        = version + 1,
+         updated_at     = clock_timestamp()
+   where room_id = p_room_id
+     and (p_expected_version is null or version = p_expected_version)
+  returning * into v_game;
+
+  if v_game.room_id is null then
+    raise exception 'STALE_VERSION' using errcode = '40001';
+  end if;
+
+  return v_game;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.set_game_start_fen(p_room_id text, p_start_fen text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+begin
+  perform pg_advisory_xact_lock(hashtextextended(p_room_id, 0));
+
+  update public.games
+     set start_fen = coalesce(p_start_fen, start_fen),
+         updated_at = now()
+   where room_id = p_room_id;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.set_guest_starting_rating(p_client_id text, p_rating integer)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  if p_client_id is null or length(p_client_id) < 3 then
+    return;
+  end if;
+
+  insert into public.guest_ratings (client_id, rating, games_played, updated_at)
+  values (p_client_id, greatest(100, least(3000, p_rating)), 0, now())
+  on conflict (client_id) do nothing;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.start_first_move_timer(p_room_id text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_control integer;
+begin
+  select time_control_ms into v_control
+    from public.games
+   where room_id = p_room_id and status = 'active';
+
+  if v_control is null then
+    return;
+  end if;
+
+  insert into public.game_first_move (room_id, started_at, seconds)
+  values (p_room_id, now(), public.first_move_seconds(v_control))
+  on conflict (room_id) do nothing;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.submit_cheat_report(p_room_id text, p_reporter_key text, p_reported_key text, p_reason text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  -- ROW_COUNT is an integer, not a boolean. A boolean variable here fails at
+  -- runtime with "operator does not exist: boolean = integer" the first time an
+  -- insert actually reaches this line.
+  v_row_count integer;
+begin
+  insert into public.cheat_reports (room_id, reporter_key, reported_key, reason)
+  values (p_room_id, p_reporter_key, p_reported_key, nullif(p_reason, ''))
+  on conflict (room_id, reporter_key) do nothing;
+
+  get diagnostics v_row_count = row_count;
+  if v_row_count = 0 then
+    return false;
+  end if;
+
+  insert into public.player_strength_profiles (player_key, reports_received)
+  values (p_reported_key, 1)
+  on conflict (player_key) do update
+    set reports_received = public.player_strength_profiles.reports_received + 1,
+        updated_at = now();
+
+  return true;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.token_hash(p_token text)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  select encode(sha256(convert_to(p_token, 'UTF8')), 'hex');
+$function$
+;
+CREATE OR REPLACE FUNCTION public.void_game_rating(p_room_id text, p_reason text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_game public.games%rowtype;
+  v_white_raw text;
+  v_black_raw text;
+  v_white_key text;
+  v_black_key text;
+begin
+  select * into v_game from public.games where room_id = p_room_id for update;
+  if not found then
+    return false;
+  end if;
+
+  -- Already handled either way. Voiding an unrated game is a no-op rather than an
+  -- error: a bot game or a game that never reached the rating stage has nothing
+  -- to protect.
+  if v_game.rating_voided or not v_game.rated_applied then
+    return false;
+  end if;
+
+  select
+    max(case when color = 'white' then client_id end),
+    max(case when color = 'black' then client_id end)
+  into v_white_raw, v_black_raw
+  from public.game_sessions
+  where room_id = p_room_id;
+
+  v_white_key := case
+    when v_white_raw is null then null
+    when v_white_raw like 'u:%' or v_white_raw like 'g:%' then v_white_raw
+    else 'g:' || v_white_raw
+  end;
+  v_black_key := case
+    when v_black_raw is null then null
+    when v_black_raw like 'u:%' or v_black_raw like 'g:%' then v_black_raw
+    else 'g:' || v_black_raw
+  end;
+
+  if v_white_key is not null and v_black_key is not null then
+    -- Each player's stored delta is subtracted rather than recomputed, so the
+    -- reversal is exact. Recomputing from the current ratings would produce a
+    -- different number, because both players' ratings have changed since.
+    if v_white_key like 'u:%' then
+      update public.profiles
+         set rating = rating - coalesce(v_game.rating_white_delta, 0),
+             games_played = greatest(0, games_played - 1)
+       where rating_key = substr(v_white_key, 3);
+    else
+      update public.guest_ratings
+         set rating = rating - coalesce(v_game.rating_white_delta, 0),
+             games_played = greatest(0, games_played - 1)
+       where client_id = substr(v_white_key, 3);
+    end if;
+
+    if v_black_key like 'u:%' then
+      update public.profiles
+         set rating = rating - coalesce(v_game.rating_black_delta, 0),
+             games_played = greatest(0, games_played - 1)
+       where rating_key = substr(v_black_key, 3);
+    else
+      update public.guest_ratings
+         set rating = rating - coalesce(v_game.rating_black_delta, 0),
+             games_played = greatest(0, games_played - 1)
+       where client_id = substr(v_black_key, 3);
+    end if;
+  end if;
+
+  update public.games
+     set rating_voided = true,
+         rating_void_reason = coalesce(p_reason, 'reported'),
+         rating_voided_at = now()
+   where room_id = p_room_id;
+
+  return true;
+end;
+$function$
+;
+
+-- ===== triggers (2) =====
+CREATE TRIGGER game_moves_count AFTER INSERT ON public.game_moves FOR EACH ROW EXECUTE FUNCTION games_count_moves();
+CREATE TRIGGER games_mark_ended BEFORE INSERT OR UPDATE OF status ON public.games FOR EACH ROW EXECUTE FUNCTION mark_game_ended();
+
+-- ===== rls (24) =====
+alter table account_links enable row level security;
+alter table anti_cheat_settings enable row level security;
+alter table cheat_reports enable row level security;
+alter table cheating_warnings enable row level security;
+alter table friendships enable row level security;
+alter table game_analysis_queue enable row level security;
+alter table game_chat enable row level security;
+alter table game_first_move enable row level security;
+alter table game_invites enable row level security;
+alter table game_moves enable row level security;
+alter table game_sessions enable row level security;
+alter table game_strength_analyses enable row level security;
+alter table games enable row level security;
+alter table guest_ratings enable row level security;
+alter table imported_games enable row level security;
+alter table player_strength_profiles enable row level security;
+alter table profile_notifications enable row level security;
+alter table profiles enable row level security;
+alter table puzzle_attempts enable row level security;
+alter table puzzle_player_stats enable row level security;
+alter table puzzle_progress enable row level security;
+alter table puzzle_ratings enable row level security;
+alter table puzzle_seen enable row level security;
+alter table puzzles enable row level security;
+
+-- ===== policies (0) =====
+
+
+-- ===== schema_grants (2) =====
+grant usage on schema public to postgres, anon, authenticated, service_role;
+create schema if not exists graphql_public;
+
+-- ===== table_grants (139) =====
+grant DELETE on table public.account_links to service_role;
+grant INSERT on table public.account_links to service_role;
+grant REFERENCES on table public.account_links to anon, authenticated, service_role;
+grant SELECT on table public.account_links to service_role;
+grant TRIGGER on table public.account_links to anon, authenticated, service_role;
+grant TRUNCATE on table public.account_links to anon, authenticated, service_role;
+grant UPDATE on table public.account_links to service_role;
+grant DELETE on table public.anti_cheat_settings to service_role;
+grant INSERT on table public.anti_cheat_settings to service_role;
+grant REFERENCES on table public.anti_cheat_settings to service_role;
+grant SELECT on table public.anti_cheat_settings to service_role;
+grant TRIGGER on table public.anti_cheat_settings to service_role;
+grant TRUNCATE on table public.anti_cheat_settings to service_role;
+grant UPDATE on table public.anti_cheat_settings to service_role;
+grant DELETE on table public.cheat_reports to service_role;
+grant INSERT on table public.cheat_reports to service_role;
+grant REFERENCES on table public.cheat_reports to service_role;
+grant SELECT on table public.cheat_reports to service_role;
+grant TRIGGER on table public.cheat_reports to service_role;
+grant TRUNCATE on table public.cheat_reports to service_role;
+grant UPDATE on table public.cheat_reports to service_role;
+grant DELETE on table public.cheating_warnings to service_role;
+grant INSERT on table public.cheating_warnings to service_role;
+grant REFERENCES on table public.cheating_warnings to service_role;
+grant SELECT on table public.cheating_warnings to service_role;
+grant TRIGGER on table public.cheating_warnings to service_role;
+grant TRUNCATE on table public.cheating_warnings to service_role;
+grant UPDATE on table public.cheating_warnings to service_role;
+grant REFERENCES on table public.confirmed_clean_games to anon, authenticated, service_role;
+grant TRIGGER on table public.confirmed_clean_games to anon, authenticated, service_role;
+grant TRUNCATE on table public.confirmed_clean_games to anon, authenticated, service_role;
+grant DELETE on table public.friendships to service_role;
+grant INSERT on table public.friendships to service_role;
+grant REFERENCES on table public.friendships to service_role;
+grant SELECT on table public.friendships to service_role;
+grant TRIGGER on table public.friendships to service_role;
+grant TRUNCATE on table public.friendships to service_role;
+grant UPDATE on table public.friendships to service_role;
+grant DELETE on table public.game_analysis_queue to service_role;
+grant INSERT on table public.game_analysis_queue to service_role;
+grant REFERENCES on table public.game_analysis_queue to service_role;
+grant SELECT on table public.game_analysis_queue to service_role;
+grant TRIGGER on table public.game_analysis_queue to service_role;
+grant TRUNCATE on table public.game_analysis_queue to service_role;
+grant UPDATE on table public.game_analysis_queue to service_role;
+grant DELETE on table public.game_chat to service_role;
+grant INSERT on table public.game_chat to service_role;
+grant REFERENCES on table public.game_chat to service_role;
+grant SELECT on table public.game_chat to service_role;
+grant TRIGGER on table public.game_chat to service_role;
+grant TRUNCATE on table public.game_chat to service_role;
+grant UPDATE on table public.game_chat to service_role;
+grant REFERENCES on table public.game_first_move to service_role;
+grant TRIGGER on table public.game_first_move to service_role;
+grant TRUNCATE on table public.game_first_move to service_role;
+grant DELETE on table public.game_invites to service_role;
+grant INSERT on table public.game_invites to service_role;
+grant REFERENCES on table public.game_invites to service_role;
+grant SELECT on table public.game_invites to service_role;
+grant TRIGGER on table public.game_invites to service_role;
+grant TRUNCATE on table public.game_invites to service_role;
+grant UPDATE on table public.game_invites to service_role;
+grant DELETE on table public.game_moves to service_role;
+grant INSERT on table public.game_moves to service_role;
+grant REFERENCES on table public.game_moves to service_role;
+grant SELECT on table public.game_moves to service_role;
+grant TRIGGER on table public.game_moves to service_role;
+grant TRUNCATE on table public.game_moves to service_role;
+grant UPDATE on table public.game_moves to service_role;
+grant DELETE on table public.game_sessions to service_role;
+grant INSERT on table public.game_sessions to service_role;
+grant REFERENCES on table public.game_sessions to service_role;
+grant SELECT on table public.game_sessions to service_role;
+grant TRIGGER on table public.game_sessions to service_role;
+grant TRUNCATE on table public.game_sessions to service_role;
+grant UPDATE on table public.game_sessions to service_role;
+grant DELETE on table public.game_strength_analyses to service_role;
+grant INSERT on table public.game_strength_analyses to service_role;
+grant REFERENCES on table public.game_strength_analyses to service_role;
+grant SELECT on table public.game_strength_analyses to service_role;
+grant TRIGGER on table public.game_strength_analyses to service_role;
+grant TRUNCATE on table public.game_strength_analyses to service_role;
+grant UPDATE on table public.game_strength_analyses to service_role;
+grant DELETE on table public.games to service_role;
+grant INSERT on table public.games to service_role;
+grant REFERENCES on table public.games to service_role;
+grant SELECT on table public.games to service_role;
+grant TRIGGER on table public.games to service_role;
+grant TRUNCATE on table public.games to service_role;
+grant UPDATE on table public.games to service_role;
+grant REFERENCES on table public.guest_ratings to service_role;
+grant TRIGGER on table public.guest_ratings to service_role;
+grant TRUNCATE on table public.guest_ratings to service_role;
+grant DELETE on table public.imported_games to service_role;
+grant INSERT on table public.imported_games to service_role;
+grant REFERENCES on table public.imported_games to anon, authenticated, service_role;
+grant SELECT on table public.imported_games to service_role;
+grant TRIGGER on table public.imported_games to anon, authenticated, service_role;
+grant TRUNCATE on table public.imported_games to anon, authenticated, service_role;
+grant UPDATE on table public.imported_games to service_role;
+grant DELETE on table public.player_strength_profiles to service_role;
+grant INSERT on table public.player_strength_profiles to service_role;
+grant REFERENCES on table public.player_strength_profiles to service_role;
+grant SELECT on table public.player_strength_profiles to service_role;
+grant TRIGGER on table public.player_strength_profiles to service_role;
+grant TRUNCATE on table public.player_strength_profiles to service_role;
+grant UPDATE on table public.player_strength_profiles to service_role;
+grant DELETE on table public.profile_notifications to service_role;
+grant INSERT on table public.profile_notifications to service_role;
+grant REFERENCES on table public.profile_notifications to service_role;
+grant SELECT on table public.profile_notifications to service_role;
+grant TRIGGER on table public.profile_notifications to service_role;
+grant TRUNCATE on table public.profile_notifications to service_role;
+grant UPDATE on table public.profile_notifications to service_role;
+grant DELETE on table public.profiles to service_role;
+grant INSERT on table public.profiles to service_role;
+grant REFERENCES on table public.profiles to service_role;
+grant SELECT on table public.profiles to service_role;
+grant TRIGGER on table public.profiles to service_role;
+grant TRUNCATE on table public.profiles to service_role;
+grant UPDATE on table public.profiles to service_role;
+grant REFERENCES on table public.puzzle_attempts to anon, authenticated, service_role;
+grant TRIGGER on table public.puzzle_attempts to anon, authenticated, service_role;
+grant TRUNCATE on table public.puzzle_attempts to anon, authenticated, service_role;
+grant REFERENCES on table public.puzzle_player_stats to anon, authenticated, service_role;
+grant TRIGGER on table public.puzzle_player_stats to anon, authenticated, service_role;
+grant TRUNCATE on table public.puzzle_player_stats to anon, authenticated, service_role;
+grant REFERENCES on table public.puzzle_progress to anon, authenticated, service_role;
+grant TRIGGER on table public.puzzle_progress to anon, authenticated, service_role;
+grant TRUNCATE on table public.puzzle_progress to anon, authenticated, service_role;
+grant REFERENCES on table public.puzzle_ratings to service_role;
+grant TRIGGER on table public.puzzle_ratings to service_role;
+grant TRUNCATE on table public.puzzle_ratings to service_role;
+grant REFERENCES on table public.puzzle_seen to service_role;
+grant TRIGGER on table public.puzzle_seen to service_role;
+grant TRUNCATE on table public.puzzle_seen to service_role;
+grant REFERENCES on table public.puzzles to anon, authenticated, service_role;
+grant TRIGGER on table public.puzzles to anon, authenticated, service_role;
+grant TRUNCATE on table public.puzzles to anon, authenticated, service_role;
+
+-- ===== routine_grants (47) =====
+revoke all on function public.abort_expired_first_moves() from public;
+grant execute on function public.abort_expired_first_moves() to service_role;
+grant execute on function public.abort_expired_first_moves() to anon;
+grant execute on function public.abort_expired_first_moves() to authenticated;
+revoke all on function public.abort_first_move_by_player(p_room_id text, p_player_id text) from public;
+grant execute on function public.abort_first_move_by_player(p_room_id text, p_player_id text) to service_role;
+grant execute on function public.abort_first_move_by_player(p_room_id text, p_player_id text) to anon;
+grant execute on function public.abort_first_move_by_player(p_room_id text, p_player_id text) to authenticated;
+revoke all on function public.accept_rematch(p_old_room_id text, p_new_room_id text, p_white_player_id text, p_white_player_name text, p_black_player_id text, p_black_player_name text, p_time_control_ms integer, p_increment_ms integer, p_start_fen text) from public;
+grant execute on function public.accept_rematch(p_old_room_id text, p_new_room_id text, p_white_player_id text, p_white_player_name text, p_black_player_id text, p_black_player_name text, p_time_control_ms integer, p_increment_ms integer, p_start_fen text) to service_role;
+revoke all on function public.add_game_chat(p_room_id text, p_id text, p_sender_color text, p_sender_name text, p_type text, p_value text) from public;
+grant execute on function public.add_game_chat(p_room_id text, p_id text, p_sender_color text, p_sender_name text, p_type text, p_value text) to service_role;
+revoke all on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean) from public;
+grant execute on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean) to service_role;
+revoke all on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) from public;
+grant execute on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) to service_role;
+grant execute on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) to anon;
+grant execute on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) to authenticated;
+revoke all on function public.apply_rated_result(p_room_id text, p_result text) from public;
+grant execute on function public.apply_rated_result(p_room_id text, p_result text) to service_role;
+grant execute on function public.apply_rated_result(p_room_id text, p_result text) to anon;
+grant execute on function public.apply_rated_result(p_room_id text, p_result text) to authenticated;
+revoke all on function public.claim_waiting_room(p_player_id text, p_player_name text, p_time_control_ms integer, p_increment_ms integer, p_match_any_time_control boolean, p_exclude_room_id text, p_client_id text, p_player_rating integer) from public;
+grant execute on function public.claim_waiting_room(p_player_id text, p_player_name text, p_time_control_ms integer, p_increment_ms integer, p_match_any_time_control boolean, p_exclude_room_id text, p_client_id text, p_player_rating integer) to service_role;
+grant execute on function public.claim_waiting_room(p_player_id text, p_player_name text, p_time_control_ms integer, p_increment_ms integer, p_match_any_time_control boolean, p_exclude_room_id text, p_client_id text, p_player_rating integer) to anon;
+grant execute on function public.claim_waiting_room(p_player_id text, p_player_name text, p_time_control_ms integer, p_increment_ms integer, p_match_any_time_control boolean, p_exclude_room_id text, p_client_id text, p_player_rating integer) to authenticated;
+revoke all on function public.close_previous_bot_games(p_client_id text, p_except_room_id text) from public;
+grant execute on function public.close_previous_bot_games(p_client_id text, p_except_room_id text) to service_role;
+revoke all on function public.close_stale_games(p_abandoned_after interval, p_batch_limit integer) from public;
+grant execute on function public.close_stale_games(p_abandoned_after interval, p_batch_limit integer) to service_role;
+revoke all on function public.create_game(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text, p_matchmaking_open boolean, p_matchmaking_expires_at timestamp with time zone, p_opponent_is_bot boolean, p_bot_rating integer, p_white_player jsonb, p_black_player jsonb, p_white_player_id text, p_black_player_id text, p_lobby_open boolean, p_correspondence boolean) from public;
+grant execute on function public.create_game(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text, p_matchmaking_open boolean, p_matchmaking_expires_at timestamp with time zone, p_opponent_is_bot boolean, p_bot_rating integer, p_white_player jsonb, p_black_player jsonb, p_white_player_id text, p_black_player_id text, p_lobby_open boolean, p_correspondence boolean) to service_role;
+grant execute on function public.create_game(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text, p_matchmaking_open boolean, p_matchmaking_expires_at timestamp with time zone, p_opponent_is_bot boolean, p_bot_rating integer, p_white_player jsonb, p_black_player jsonb, p_white_player_id text, p_black_player_id text, p_lobby_open boolean, p_correspondence boolean) to anon;
+grant execute on function public.create_game(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text, p_matchmaking_open boolean, p_matchmaking_expires_at timestamp with time zone, p_opponent_is_bot boolean, p_bot_rating integer, p_white_player jsonb, p_black_player jsonb, p_white_player_id text, p_black_player_id text, p_lobby_open boolean, p_correspondence boolean) to authenticated;
+revoke all on function public.create_game_session(p_token text, p_room_id text, p_player_id text, p_player_name text, p_color text, p_client_id text) from public;
+grant execute on function public.create_game_session(p_token text, p_room_id text, p_player_id text, p_player_name text, p_color text, p_client_id text) to service_role;
+revoke all on function public.create_game_with_start_fen(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text, p_matchmaking_open boolean, p_opponent_is_bot boolean, p_white_player jsonb, p_black_player jsonb, p_white_player_id text, p_black_player_id text, p_start_fen text) from public;
+grant execute on function public.create_game_with_start_fen(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text, p_matchmaking_open boolean, p_opponent_is_bot boolean, p_white_player jsonb, p_black_player jsonb, p_white_player_id text, p_black_player_id text, p_start_fen text) to service_role;
+grant execute on function public.create_game_with_start_fen(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text, p_matchmaking_open boolean, p_opponent_is_bot boolean, p_white_player jsonb, p_black_player jsonb, p_white_player_id text, p_black_player_id text, p_start_fen text) to anon;
+grant execute on function public.create_game_with_start_fen(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text, p_matchmaking_open boolean, p_opponent_is_bot boolean, p_white_player jsonb, p_black_player jsonb, p_white_player_id text, p_black_player_id text, p_start_fen text) to authenticated;
+revoke all on function public.expire_first_move_timer(p_room_id text) from public;
+grant execute on function public.expire_first_move_timer(p_room_id text) to service_role;
+grant execute on function public.expire_first_move_timer(p_room_id text) to anon;
+grant execute on function public.expire_first_move_timer(p_room_id text) to authenticated;
+revoke all on function public.finish_game(p_room_id text, p_winner text, p_draw_reason text, p_status text) from public;
+grant execute on function public.finish_game(p_room_id text, p_winner text, p_draw_reason text, p_status text) to service_role;
+revoke all on function public.first_move_seconds(p_time_control_ms integer) from public;
+grant execute on function public.first_move_seconds(p_time_control_ms integer) to service_role;
+grant execute on function public.first_move_seconds(p_time_control_ms integer) to anon;
+grant execute on function public.first_move_seconds(p_time_control_ms integer) to authenticated;
+revoke all on function public.first_move_state(p_room_id text) from public;
+grant execute on function public.first_move_state(p_room_id text) to service_role;
+grant execute on function public.first_move_state(p_room_id text) to anon;
+grant execute on function public.first_move_state(p_room_id text) to authenticated;
+revoke all on function public.games_count_moves() from public;
+grant execute on function public.games_count_moves() to service_role;
+grant execute on function public.games_count_moves() to anon;
+grant execute on function public.games_count_moves() to authenticated;
+revoke all on function public.get_puzzle_rating(p_player_key text) from public;
+grant execute on function public.get_puzzle_rating(p_player_key text) to service_role;
+grant execute on function public.get_puzzle_rating(p_player_key text) to anon;
+grant execute on function public.get_puzzle_rating(p_player_key text) to authenticated;
+revoke all on function public.get_puzzle_stats(p_profile_id uuid) from public;
+grant execute on function public.get_puzzle_stats(p_profile_id uuid) to service_role;
+grant execute on function public.get_puzzle_stats(p_profile_id uuid) to anon;
+grant execute on function public.get_puzzle_stats(p_profile_id uuid) to authenticated;
+revoke all on function public.get_rating(p_player_key text) from public;
+grant execute on function public.get_rating(p_player_key text) to service_role;
+grant execute on function public.get_rating(p_player_key text) to anon;
+grant execute on function public.get_rating(p_player_key text) to authenticated;
+revoke all on function public.increment_reports_received(p_player_key text) from public;
+grant execute on function public.increment_reports_received(p_player_key text) to service_role;
+grant execute on function public.increment_reports_received(p_player_key text) to anon;
+grant execute on function public.increment_reports_received(p_player_key text) to authenticated;
+revoke all on function public.issue_warning(p_player_key text) from public;
+grant execute on function public.issue_warning(p_player_key text) to service_role;
+grant execute on function public.issue_warning(p_player_key text) to anon;
+grant execute on function public.issue_warning(p_player_key text) to authenticated;
+revoke all on function public.join_game(p_room_id text, p_player jsonb, p_player_id text, p_expected_version integer) from public;
+grant execute on function public.join_game(p_room_id text, p_player jsonb, p_player_id text, p_expected_version integer) to service_role;
+revoke all on function public.list_lobby_games(p_limit integer, p_client_id text, p_correspondence boolean) from public;
+grant execute on function public.list_lobby_games(p_limit integer, p_client_id text, p_correspondence boolean) to service_role;
+grant execute on function public.list_lobby_games(p_limit integer, p_client_id text, p_correspondence boolean) to anon;
+grant execute on function public.list_lobby_games(p_limit integer, p_client_id text, p_correspondence boolean) to authenticated;
+revoke all on function public.list_open_bot_games(p_client_id text, p_limit integer) from public;
+grant execute on function public.list_open_bot_games(p_client_id text, p_limit integer) to service_role;
+revoke all on function public.mark_game_ended() from public;
+grant execute on function public.mark_game_ended() to service_role;
+grant execute on function public.mark_game_ended() to anon;
+grant execute on function public.mark_game_ended() to authenticated;
+revoke all on function public.pick_lichess_puzzle(p_difficulty integer, p_themes text[], p_exclude_ids text[], p_profile_id uuid, p_limit integer) from public;
+grant execute on function public.pick_lichess_puzzle(p_difficulty integer, p_themes text[], p_exclude_ids text[], p_profile_id uuid, p_limit integer) to service_role;
+grant execute on function public.pick_lichess_puzzle(p_difficulty integer, p_themes text[], p_exclude_ids text[], p_profile_id uuid, p_limit integer) to anon;
+grant execute on function public.pick_lichess_puzzle(p_difficulty integer, p_themes text[], p_exclude_ids text[], p_profile_id uuid, p_limit integer) to authenticated;
+revoke all on function public.profile_id_from_lookup(p_lookup jsonb, p_key text) from public;
+grant execute on function public.profile_id_from_lookup(p_lookup jsonb, p_key text) to service_role;
+revoke all on function public.prune_abandoned_rooms(p_interval interval) from public;
+grant execute on function public.prune_abandoned_rooms(p_interval interval) to service_role;
+revoke all on function public.prune_stale_games(p_interval interval) from public;
+grant execute on function public.prune_stale_games(p_interval interval) to service_role;
+revoke all on function public.puzzle_glicko_f(p_x double precision, p_delta double precision, p_phi double precision, p_a double precision, p_v double precision) from public;
+grant execute on function public.puzzle_glicko_f(p_x double precision, p_delta double precision, p_phi double precision, p_a double precision, p_v double precision) to service_role;
+grant execute on function public.puzzle_glicko_f(p_x double precision, p_delta double precision, p_phi double precision, p_a double precision, p_v double precision) to anon;
+grant execute on function public.puzzle_glicko_f(p_x double precision, p_delta double precision, p_phi double precision, p_a double precision, p_v double precision) to authenticated;
+revoke all on function public.puzzle_glicko_update(p_rating double precision, p_deviation double precision, p_volatility double precision, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_score double precision, p_idle_periods double precision) from public;
+grant execute on function public.puzzle_glicko_update(p_rating double precision, p_deviation double precision, p_volatility double precision, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_score double precision, p_idle_periods double precision) to service_role;
+grant execute on function public.puzzle_glicko_update(p_rating double precision, p_deviation double precision, p_volatility double precision, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_score double precision, p_idle_periods double precision) to anon;
+grant execute on function public.puzzle_glicko_update(p_rating double precision, p_deviation double precision, p_volatility double precision, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_score double precision, p_idle_periods double precision) to authenticated;
+revoke all on function public.puzzle_player_key(p_player_key text) from public;
+grant execute on function public.puzzle_player_key(p_player_key text) to service_role;
+grant execute on function public.puzzle_player_key(p_player_key text) to anon;
+grant execute on function public.puzzle_player_key(p_player_key text) to authenticated;
+revoke all on function public.puzzle_seen_ids(p_player_key text) from public;
+grant execute on function public.puzzle_seen_ids(p_player_key text) to service_role;
+grant execute on function public.puzzle_seen_ids(p_player_key text) to anon;
+grant execute on function public.puzzle_seen_ids(p_player_key text) to authenticated;
+revoke all on function public.record_puzzle_attempt(p_profile_id uuid, p_puzzle_id text, p_solved boolean, p_elapsed_ms integer, p_hint_used boolean) from public;
+grant execute on function public.record_puzzle_attempt(p_profile_id uuid, p_puzzle_id text, p_solved boolean, p_elapsed_ms integer, p_hint_used boolean) to service_role;
+grant execute on function public.record_puzzle_attempt(p_profile_id uuid, p_puzzle_id text, p_solved boolean, p_elapsed_ms integer, p_hint_used boolean) to anon;
+grant execute on function public.record_puzzle_attempt(p_profile_id uuid, p_puzzle_id text, p_solved boolean, p_elapsed_ms integer, p_hint_used boolean) to authenticated;
+revoke all on function public.replace_profile_graph(p_users jsonb) from public;
+grant execute on function public.replace_profile_graph(p_users jsonb) to service_role;
+revoke all on function public.resolve_game_session(p_room_id text, p_token text) from public;
+grant execute on function public.resolve_game_session(p_room_id text, p_token text) to service_role;
+revoke all on function public.rls_auto_enable() from public;
+grant execute on function public.rls_auto_enable() to service_role;
+revoke all on function public.seat_rating(p_room_id text, p_color text) from public;
+grant execute on function public.seat_rating(p_room_id text, p_color text) to service_role;
+grant execute on function public.seat_rating(p_room_id text, p_color text) to anon;
+grant execute on function public.seat_rating(p_room_id text, p_color text) to authenticated;
+revoke all on function public.set_game_offer(p_room_id text, p_kind text, p_offer jsonb, p_expected_version integer) from public;
+grant execute on function public.set_game_offer(p_room_id text, p_kind text, p_offer jsonb, p_expected_version integer) to service_role;
+revoke all on function public.set_game_start_fen(p_room_id text, p_start_fen text) from public;
+grant execute on function public.set_game_start_fen(p_room_id text, p_start_fen text) to service_role;
+grant execute on function public.set_game_start_fen(p_room_id text, p_start_fen text) to anon;
+grant execute on function public.set_game_start_fen(p_room_id text, p_start_fen text) to authenticated;
+revoke all on function public.set_guest_starting_rating(p_client_id text, p_rating integer) from public;
+grant execute on function public.set_guest_starting_rating(p_client_id text, p_rating integer) to service_role;
+grant execute on function public.set_guest_starting_rating(p_client_id text, p_rating integer) to anon;
+grant execute on function public.set_guest_starting_rating(p_client_id text, p_rating integer) to authenticated;
+revoke all on function public.start_first_move_timer(p_room_id text) from public;
+grant execute on function public.start_first_move_timer(p_room_id text) to service_role;
+grant execute on function public.start_first_move_timer(p_room_id text) to anon;
+grant execute on function public.start_first_move_timer(p_room_id text) to authenticated;
+revoke all on function public.submit_cheat_report(p_room_id text, p_reporter_key text, p_reported_key text, p_reason text) from public;
+grant execute on function public.submit_cheat_report(p_room_id text, p_reporter_key text, p_reported_key text, p_reason text) to service_role;
+grant execute on function public.submit_cheat_report(p_room_id text, p_reporter_key text, p_reported_key text, p_reason text) to anon;
+grant execute on function public.submit_cheat_report(p_room_id text, p_reporter_key text, p_reported_key text, p_reason text) to authenticated;
+revoke all on function public.token_hash(p_token text) from public;
+grant execute on function public.token_hash(p_token text) to service_role;
+revoke all on function public.void_game_rating(p_room_id text, p_reason text) from public;
+grant execute on function public.void_game_rating(p_room_id text, p_reason text) to service_role;
+grant execute on function public.void_game_rating(p_room_id text, p_reason text) to anon;
+grant execute on function public.void_game_rating(p_room_id text, p_reason text) to authenticated;

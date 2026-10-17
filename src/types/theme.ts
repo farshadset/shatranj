@@ -118,13 +118,13 @@ export const defaultTheme: ThemeConfig = {
     mutedForeground: '0 0% 40%', // Darker Muted Gray
   },
   typography: {
-    fontFamily: 'Vazirmatn, Tahoma, Arial, sans-serif',
-    headlineFontFamily: 'Vazirmatn, Tahoma, Arial, sans-serif',
+    fontFamily: 'Estedad, Tahoma, Arial, sans-serif',
+    headlineFontFamily: 'Estedad, Tahoma, Arial, sans-serif',
     headerTitleFontFamily: 'Montserrat, Arial, sans-serif',
-    headerSubtitleFontFamily: 'Vazirmatn, Tahoma, Arial, sans-serif',
-    navbarFontFamily: 'Vazirmatn, Tahoma, Arial, sans-serif',
-    itemTitleFontFamily: 'Vazirmatn, Tahoma, Arial, sans-serif',
-    descriptionFontFamily: 'Vazirmatn, Tahoma, Arial, sans-serif',
+    headerSubtitleFontFamily: 'Estedad, Tahoma, Arial, sans-serif',
+    navbarFontFamily: 'Estedad, Tahoma, Arial, sans-serif',
+    itemTitleFontFamily: 'Estedad, Tahoma, Arial, sans-serif',
+    descriptionFontFamily: 'Estedad, Tahoma, Arial, sans-serif',
     fontSize: {
       sm: '0.875rem',
       base: '1rem',

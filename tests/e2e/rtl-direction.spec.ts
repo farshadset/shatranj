@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import puzzlesDatabase from '@/data/puzzles.json'
+import { adminPassword, signInAsAdmin } from './helpers/admin'
 
 /**
  * The interface is Persian, so the document is RTL. That is not a cosmetic
@@ -45,14 +46,53 @@ test.describe('rtl direction', () => {
 
   test('the puzzle board follows the solver colour despite RTL', async ({ page }) => {
     await page.goto('/')
-    await page.getByTestId('footer-tab-puzzle').click()
+    // Two routes to the puzzle tab exist and which is on screen depends on the
+    // viewport: the sidebar at desktop width, the footer row below it. Polled
+    // rather than picked once, because the layout hook renders the footer first
+    // and switches a paint later.
+    const sidebar = page.getByTestId('sidebar-item-puzzle')
+    const footer = page.getByTestId('footer-tab-puzzle')
+    await expect
+      .poll(
+        async () =>
+          (await sidebar.isVisible().catch(() => false)) ||
+          (await footer.isVisible().catch(() => false)),
+        { timeout: 15_000 }
+      )
+      .toBe(true)
+    await (await sidebar.isVisible() ? sidebar : footer).click()
     await expect(page.getByTestId('puzzle-content')).toBeVisible()
 
-    const first = puzzlesDatabase.puzzles[0]
+    // Read the id off the board rather than assuming puzzlesDatabase[0]: the tab
+    // now serves puzzles at the player's rating and never repeats, so which
+    // catalogue entry is on screen is decided at runtime.
+    const id = (await page.getByTestId('puzzle-id').textContent())!.trim()
+    const shown = (puzzlesDatabase.puzzles as { id: string; solverColor: 'w' | 'b' }[]).find(
+      (puzzle) => puzzle.id === id
+    )
+    expect(shown, `the catalogue must contain the served puzzle ${id}`).toBeTruthy()
+
     // The board is oriented for whoever has to solve the puzzle, so it flips to
     // black's view when the solver is black - in both directions.
-    const expectedTopLeft = first.solverColor === 'w' ? 'a8' : 'h1'
+    const expectedTopLeft = shown!.solverColor === 'w' ? 'a8' : 'h1'
     expect(await boardTopLeftSquare(page)).toBe(expectedTopLeft)
+  })
+
+  test('every page outside the home one carries the rail', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+
+    // The news page is the administrator's, so it is signed into before it is visited.
+    // Without this the page under test is /admin — which carries no rail — and the
+    // assertion below would pass or fail for a reason that has nothing to do with the
+    // rail.
+    await signInAsAdmin(page)
+
+    // The news page went without it, so a reader who came to it from the rail lost
+    // the one control every other page offers: a way back that costs nothing.
+    for (const path of ['/news', '/bot', '/learn']) {
+      await page.goto(path)
+      await expect(page.getByTestId('home-sidebar')).toBeVisible()
+    }
   })
 
   test('algebraic notation is not reordered by bidi resolution', async ({ page }) => {

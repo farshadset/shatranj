@@ -31,7 +31,10 @@ export function CheatingWarningBanner({
     <div
       role="alert"
       data-testid="cheating-warning-banner"
-      className="flex items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100"
+      // Sits between the opponent's tag and the board, so it is drawn on the panel
+      // colour with an amber rule down its start edge rather than as a floating
+      // card: a warning about this specific game belongs to this position on the page.
+      className="flex items-start gap-3 rounded-[4px] bg-[#262421] p-3 text-sm text-amber-100"
     >
       <ShieldAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
       <p className="flex-1 leading-relaxed">{message}</p>
@@ -42,7 +45,7 @@ export function CheatingWarningBanner({
           onDismiss();
         }}
         aria-label="بستن هشدار"
-        className="shrink-0 rounded p-1 text-amber-300/70 transition hover:bg-amber-500/20 hover:text-amber-100"
+        className="shrink-0 rounded-[4px] p-1 text-amber-300/70 transition hover:bg-[#403d39] hover:text-amber-100"
       >
         <X aria-hidden className="h-4 w-4" />
       </button>

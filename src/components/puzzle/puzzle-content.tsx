@@ -1,19 +1,50 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { pieceImagePath, pieceFileName } from '@/lib/chess/piece-skins'
+import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Chess, Square } from 'chess.js'
 import { ChessBoard } from '../chess/chess-board'
+import { PlayerIdentityBar } from '../chess/player-strip'
 import { PlayerColor } from '@/lib/chess/types'
+import { DEFAULT_PUZZLE_RATING } from '@/lib/chess/puzzle-glicko'
+import {
+  ALL_DIFFICULTIES_LABEL,
+  ratingWindow,
+  selectPuzzle,
+  type PuzzleDifficultyId,
+} from '@/lib/chess/puzzle-selection'
+import {
+  buildPlayerIdentity,
+  fetchPuzzleState,
+  submitPuzzleAttempt,
+} from '@/lib/chess/client'
 
 interface Puzzle {
   id: string
   fen: string
   moves: string[]
   rating: number
+  /**
+   * How well determined this puzzle's own rating is. Carried through so the
+   * player's rating is measured against the puzzle's uncertainty, not against a
+   * flat assumption that every puzzle is equally well known.
+   */
+  ratingDeviation?: number
   solverColor: 'w' | 'b'
   themes: string[]
   gameUrl: string
 }
+
+/** One row of the move list: enough to draw it the way the room draws its own. */
+interface PuzzleMoveEntry {
+  san: string
+  color: 'w' | 'b'
+  uci: string
+  /** chess.js's piece code, e.g. "wq", used to pick the figurine. */
+  piece: string
+}
+
 
 interface PuzzleDatabase {
   generatedAt: string
@@ -27,28 +58,61 @@ interface PuzzleDatabase {
 
 type PromotionPiece = 'q' | 'r' | 'b' | 'n'
 
+/** Whether the game's own moves have been asked for, and what came back. */
+type GameHistoryStatus = 'idle' | 'loading' | 'loaded' | 'missing'
+
+/** The line of a puzzle whose game has not been found: the puzzle's own moves only. */
+const NO_MOVES: readonly string[] = []
+
 interface PendingPromotion {
   from: Square
   to: Square
   options: PromotionPiece[]
 }
 
-type PuzzleStatus = 'loading' | 'error' | 'playing' | 'won' | 'revealed'
+/**
+ * 'ready' means the catalogue has loaded and a puzzle is on the board, but the
+ * player-facing board is still gated on their rating and history arriving. It is a
+ * distinct state from 'playing' so the loading branch does not depend on the
+ * player's data having loaded.
+ */
+type PuzzleStatus = 'loading' | 'ready' | 'error' | 'playing' | 'won' | 'revealed'
 
 interface Difficulty {
-  id: string
+  id: PuzzleDifficultyId
   label: string
   min: number
   max: number
 }
 
 const DIFFICULTIES: Difficulty[] = [
-  { id: 'all', label: 'همه سطوح', min: 0, max: Infinity },
   { id: 'easy', label: 'آسان', min: 0, max: 1199 },
   { id: 'medium', label: 'متوسط', min: 1200, max: 1799 },
   { id: 'hard', label: 'سخت', min: 1800, max: 2399 },
   { id: 'expert', label: 'خیلی سخت', min: 2400, max: Infinity },
 ]
+
+/**
+ * Where a solver's rating starts when nothing has been persisted, and the
+ * deviation that puzzle difficulty is measured against until it is not. Both are
+ * shared with the database through src/lib/chess/puzzle-glicko.ts; keeping a
+ * second copy here would let the tab show a starting number the server disagrees
+ * with.
+ */
+const FALLBACK_PLAYER_RATING = DEFAULT_PUZZLE_RATING
+
+/** Used when a puzzle somehow arrives without its own deviation. */
+const FALLBACK_PUZZLE_DEVIATION = 80
+
+/**
+ * Label for a difficulty, for the empty-state message. "all" has no fixed band:
+ * its window follows the player's own rating, which is why it needs its own name
+ * here rather than being read off a Difficulty row.
+ */
+function difficultyLabel(id: PuzzleDifficultyId): string {
+  if (id === 'all') return ALL_DIFFICULTIES_LABEL
+  return DIFFICULTIES.find((entry) => entry.id === id)?.label ?? ALL_DIFFICULTIES_LABEL
+}
 
 const PROMOTION_LABELS: Record<PromotionPiece, string> = {
   q: 'وزیر',
@@ -133,22 +197,271 @@ function themeLabel(theme: string): string {
   return spaced
 }
 
-const INCORRECT_MOVE_MESSAGE =
-  'این حرکت اشتباه بود؛ مهره سر جای خودش برگشت. دوباره فکر کنید و تلاش کنید.'
+/**
+ * What each of the three buttons does to a rating.
+ *
+ * Written here rather than in a message under the board because the numbers are
+ * the point and a one-line banner cannot carry them: how far a rating moves
+ * depends on how far the puzzle was from it, which is exactly the thing a
+ * sentence like «امتیاز کم شد» leaves out and leaves the reader guessing about.
+ *
+ * Say what happens, to what, and by how much — "more for a puzzle harder than your
+ * rating" rather than "your rating changes" — because a reader told only that
+ * something moved will assume it moved by the same amount every time.
+ */
+function PuzzleRulesDialog({ onClose }: { onClose: () => void }) {
+  // Escape, because a box that is over the page is a box the keyboard has to be
+  // able to leave. The board is under it and still clickable, so this is a panel
+  // over the page rather than a claim on it — which is why there is no scroll lock
+  // and no focus trap: nothing behind is unreachable, and locking either would
+  // change the puzzle the reader came back to.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
+      data-testid="puzzle-rules-backdrop"
+      onClick={onClose}
+    >
+    <div
+      id="puzzle-rules"
+      role="dialog"
+      aria-modal="true"
+      aria-label="قوانین امتیاز پازل"
+      data-testid="puzzle-rules"
+      onClick={(event) => event.stopPropagation()}
+      className="max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-4 text-[13px] leading-6 text-slate-300 shadow-xl"
+    >
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-bold text-slate-100">ریتینگ و امتیاز پازل</h2>
+        <button
+          type="button"
+          onClick={onClose}
+          title="بستن"
+          data-testid="puzzle-rules-close"
+          className="rounded-[4px] px-2 py-1 text-xs text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+        >
+          بستن
+        </button>
+      </div>
+      <dl className="space-y-2">
+        <div>
+          <dt className="font-bold text-cyan-300">حل کردن پازل</dt>
+          <dd>
+            ریتینگ شما بالا می‌رود؛ هرچه آن پازل از شما سخت‌تر بوده باشد، بیشتر بالا می‌رود. حل یک
+            پازل خیلی آسان، تغییر کمی دارد.
+          </dd>
+        </div>
+        <div>
+          <dt className="font-bold text-cyan-300">نمایش حل</dt>
+          <dd>
+            ریتینگ شما پایین می‌آید؛ هرچه آن پازل برایتان آسان‌تر بوده، بیشتر پایین می‌آید. روی یک
+            پازل خیلی سخت تقریباً هیچ هزینه‌ای ندارد.
+          </dd>
+        </div>
+        <div>
+          <dt className="font-bold text-cyan-300">راهنما</dt>
+          <dd>
+            مهره‌ای را که باید حرکت کند نشان می‌دهد، ولی ریتینگ را مثل رد کردن حساب می‌کند — حتی اگر
+            بعد از راهنما پازل را حل کنید.
+          </dd>
+        </div>
+        <div>
+          <dt className="font-bold text-cyan-300">رد کردن</dt>
+          <dd>ریتینگ شما را تغییر نمی‌دهد. فقط شمارندهٔ «رد شده» یکی زیاد می‌شود.</dd>
+        </div>
+        <div>
+          <dt className="font-bold text-cyan-300">حرکت اشتباه</dt>
+          <dd>
+            ریتینگ را تغییر نمی‌دهد و پازل هم مصرف نمی‌شود؛ مهره برمی‌گردد و می‌توانید دوباره تلاش
+            کنید. فقط شمارندهٔ «خطا» یکی زیاد می‌شود.
+          </dd>
+        </div>
+        <div>
+          <dt className="font-bold text-cyan-300">پازل بعدی</dt>
+          <dd>
+            از پازل‌های نزدیک ریتینگ شما انتخاب می‌شود، بدون تکرار. وقتی پازل‌های یک بازه تمام
+            شوند، بازه بزرگ‌تر می‌شود.
+          </dd>
+        </div>
+        <div>
+          <dt className="font-bold text-cyan-300">انتخاب سطح</dt>
+          <dd>
+            اگر خودتان سطحی را انتخاب کنید، فقط پازل‌های همان سطح می‌آیدند و ریتینگ دیگر پله را
+            تنظیم نمی‌کند.
+          </dd>
+        </div>
+        <div>
+          <dt className="font-bold text-cyan-300">پیاپی</dt>
+          <dd>شمار حل‌های پشت‌سرهم بدون خطا؛ با هر خطا یا راهنما صفر می‌شود.</dd>
+        </div>
+      </dl>
+    </div>
+    </div>
+  )
+}
+
+/**
+ * One move in the list: its figurine, its notation, and the fact that it is a place
+ * the board can be sent to.
+ *
+ * The cell is a button and not a row of one because the list is two columns wide:
+ * a row is now a round, and what a reader wants to click is the move, not the pair
+ * it happens to sit beside.
+ *
+ * Empty when the round has no move on that side — a list read one move at a time
+ * ends on a half-round, and the empty half is left blank rather than filled with a
+ * dash, which would read as something that was played.
+ */
+function MoveCell({
+  row,
+  activePly,
+  onGoTo,
+}: {
+  row?: { ply: number; entry: PuzzleMoveEntry }
+  /** The ply the board is on, which is the one row shown as where it is. */
+  activePly: number
+  onGoTo: (ply: number) => void
+}) {
+  // The set the board is drawn in. Read here so the move list cannot quote a puzzle in a
+  // different set of pieces from the board it is describing.
+  const { skinId: pieceSkinId } = usePieceSkin()
+
+  const [hovered, setHovered] = useState(false)
+  if (!row) return <span aria-hidden="true" />
+
+  const { entry } = row
+  // chess.js names the piece and the side apart — piece "q", color "w" — and the
+  // images are filed by both at once: wQ.svg. Joined here rather than in the entry,
+  // so the list keeps chess.js's own shape and this is the one place that has to
+  // know how a figurine is filed.
+  const code = `${entry.color}${entry.piece}`
+  const current = row.ply === activePly
+
+  return (
+    <div
+      dir="ltr"
+      role="button"
+      tabIndex={0}
+      aria-current={current ? 'true' : undefined}
+      onClick={() => onGoTo(row.ply)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          onGoTo(row.ply)
+        }
+      }}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setHovered(true)}
+      onBlur={() => setHovered(false)}
+      data-testid={`puzzle-move-row-${row.ply}`}
+      className={[
+        'flex cursor-pointer items-center gap-1.5 rounded-[3px] px-2 py-[3px] text-sm leading-6 transition-colors',
+        current || hovered
+          ? 'bg-[#403d39] text-[#f0f0f0]'
+          : 'text-[#b9b5ae] hover:bg-[#403d39] hover:text-[#f0f0f0]',
+      ].join(' ')}
+    >
+      <img
+        src={pieceImagePath(pieceSkinId, pieceFileName(code))}
+        alt=""
+        aria-hidden="true"
+        className="h-[18px] w-[18px] shrink-0"
+        style={
+          code.startsWith('b')
+            ? {
+                // The dark set is black ink on a dark square, so on a dark panel it
+                // needs the same thin light outline chess.com gives it.
+                filter:
+                  'drop-shadow(-0.5px -0.5px 0 white) drop-shadow(0.5px -0.5px 0 white) drop-shadow(-0.5px 0.5px 0 white) drop-shadow(0.5px 0.5px 0 white)',
+              }
+            : undefined
+        }
+      />
+      <span className="font-semibold">{entry.san}</span>
+    </div>
+  )
+}
+
+/**
+ * The width the board column is held to.
+ *
+ * Below `lg` it is as wide as the window allows and no wider, with the window
+ * height as the limit rather than a fixed pixel width, because the board is square
+ * and on a phone held sideways the height is what bounds it. The 140px allowance is
+ * the same one the game room uses, for the same reason: the chrome around the board
+ * has to stay on screen. `dvh` rather than `vh` so a phone's collapsing browser
+ * bars are not counted twice.
+ *
+ * From `lg` up the cap is a size rather than a share of the window, and that is the
+ * whole trick: a viewport unit is measured in the window, so a board held to one
+ * keeps its size on screen while the browser's zoom scales everything else around
+ * it — the board was the one thing on the page that Ctrl-plus did not touch. A
+ * `rem` cap scales with the zoom like the rest of the page, and the column's own
+ * width (`100%`) still narrows the board when the window narrows, so closing the
+ * window shrinks it as well. What is given up is the height guard: on a desktop
+ * window too short for it, the page scrolls rather than the board shrinking, which
+ * is the same thing every fixed-size board on the web does.
+ *
+ * On the board column rather than on the tab, because from `lg` up the tab is two
+ * columns: capping the whole of it would squeeze the move list's column to whatever
+ * was left over instead of giving it its own width.
+ */
+const BOARD_COLUMN_CLASS = 'max-w-[min(100%,calc(100dvh-140px))] lg:max-w-[min(100%,52rem)]'
+
+
 
 function toUci(from: string, to: string, promotion?: string): string {
   return `${from}${to}${promotion ?? ''}`
 }
 
-export function PuzzleContent() {
+interface PuzzleContentProps {
+  /**
+   * The signed-in player's permanent rating key, or null for a guest. This is the
+   * same identity the online Elo uses, so one account has one puzzle history
+   * across devices. A guest falls back to their browser's own id.
+   */
+  ratingKey?: string | null
+  /**
+   * The name to put on the player row at the foot of the page: the account's own
+   * name, or the guest name this browser was given. Held here rather than read
+   * from storage so the row is the same string the rest of the site shows.
+   */
+  playerName?: string
+}
+
+export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: PuzzleContentProps) {
+  const { skinId: pieceSkinId } = usePieceSkin()
   const [database, setDatabase] = useState<PuzzleDatabase | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [difficultyId, setDifficultyId] = useState('all')
+  const [difficultyId, setDifficultyId] = useState<PuzzleDifficultyId>('all')
 
-  const [puzzleIndex, setPuzzleIndex] = useState(0)
+  const [puzzleId, setPuzzleId] = useState<string | null>(null)
   const [appliedCount, setAppliedCount] = useState(1)
+  /**
+   * How far this puzzle has been walked, and the moves of the game it was cut from.
+   *
+   * Both are keyed by the puzzle they belong to, and read back only when the
+   * puzzle on the board is that one. The tab is handed its next puzzle in a render
+   * that happens before any effect has run, and a puzzle's line replayed from the
+   * opening array is not the next puzzle's line replayed from its own position:
+   * reading these as belonging to whichever puzzle is on the board is what keeps
+   * that one render from trying to play one game's moves on another's position.
+   */
+  const [furthest, setFurthest] = useState<{ puzzleId: string | null; ply: number }>({
+    puzzleId: null,
+    ply: 1,
+  })
   const [status, setStatus] = useState<PuzzleStatus>('loading')
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [helpOpen, setHelpOpen] = useState(false)
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null)
   const [moveTargets, setMoveTargets] = useState<Square[]>([])
   const [hintSquares, setHintSquares] = useState<Square[]>([])
@@ -156,11 +469,67 @@ export function PuzzleContent() {
   const [revealed, setRevealed] = useState<string[]>([])
   // Squares of a rejected attempt, shown in red until the flash expires.
   const [incorrectMove, setIncorrectMove] = useState<{ from: Square; to: Square } | null>(null)
-  const [mistakes, setMistakes] = useState(0)
-  const [stats, setStats] = useState({ solved: 0, failed: 0, streak: 0, bestStreak: 0 })
+  /**
+   * Session counters shown in the header. Mistakes and skips are lifetime totals
+   * for the tab, not per-puzzle: a rejected move or a puzzle passed over stays on
+   * the board long after the next one is served, so the number only ever grows.
+   */
+  const [stats, setStats] = useState({
+    solved: 0,
+    failed: 0,
+    skipped: 0,
+    mistakes: 0,
+    streak: 0,
+    bestStreak: 0,
+  })
+
+  /**
+   * This player's puzzle rating, kept apart from the online Elo. It decides which
+   * puzzles are served, so it is state the tab owns rather than a number derived
+   * from the puzzle being shown.
+   */
+  const [playerRating, setPlayerRating] = useState(FALLBACK_PLAYER_RATING)
+  const [ratingProvisional, setRatingProvisional] = useState(true)
+  /** Ids already served to this player. The reason a repeat is never offered. */
+  const [seenIds, setSeenIds] = useState<ReadonlySet<string>>(new Set())
+  /** The rating window the last selection searched, shown to the player. */
+  const [servedWindow, setServedWindow] = useState(() => ratingWindow(FALLBACK_PLAYER_RATING))
+  /** Whether a hint was taken on the puzzle currently on the board. */
+  const [hintUsed, setHintUsed] = useState(false)
+  /**
+   * False until the rating and history above have loaded or failed.
+   *
+   * The tab shows nothing until this is true. Serving early would be serving
+   * blind: at a fixed default rating rather than the player's own, and with an
+   * empty history rather than the puzzles they have already beaten.
+   */
+  const [playerStateSettled, setPlayerStateSettled] = useState(false)
+
+  /**
+   * The moves of the game this puzzle was cut from, from the opening array to the
+   * puzzle's own position, in UCI.
+   *
+   * Empty until somebody asks for the start of the game, because it is not part of
+   * the catalogue and most solvers never go looking for it. Once it is here the
+   * whole thing is one line: the game's moves, then the puzzle's, and the board can
+   * be walked back to the opening position and forward again through either half.
+   */
+  const [gameHistory, setGameHistory] = useState<{ puzzleId: string | null; moves: string[] }>({
+    puzzleId: null,
+    moves: [],
+  })
+  /**
+   * How the search for those moves went, which the tab has to say out loud: a game
+   * from years of public play is often gone, and a puzzle with no rewindable past
+   * should say so once rather than fail quietly every time the button is pressed.
+   */
+  const [gameHistoryStatus, setGameHistoryStatus] = useState<GameHistoryStatus>('idle')
 
   const replyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** Steps the move list on its own, while the ▶ control is playing. */
+  const autoplayTimer = useRef<ReturnType<typeof setInterval> | null>(null)
+  const [isAutoplaying, setIsAutoplaying] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -168,7 +537,10 @@ export function PuzzleContent() {
       .then((module) => {
         if (cancelled) return
         setDatabase(module.default as PuzzleDatabase)
-        setStatus('playing')
+        // Not 'playing' yet: the rating and history decide which puzzle is right,
+        // and both are still in flight. The board stays on the loading state until
+        // playerStateSettled says otherwise.
+        setStatus('ready')
       })
       .catch(() => {
         if (cancelled) return
@@ -202,6 +574,36 @@ export function PuzzleContent() {
     return clear
   }, [clearReplyTimer, clearFlashTimer])
 
+  useEffect(() => {
+    if (autoplayTimer.current) clearInterval(autoplayTimer.current)
+  }, [])
+
+  // The high-water mark only ever rises, and only because the board got there.
+  // Written for whichever puzzle is on the board, so a walk back cannot lower it.
+  useEffect(() => {
+    if (!puzzleId) return
+    setFurthest((previous) =>
+      previous.puzzleId === puzzleId && previous.ply >= appliedCount
+        ? previous
+        : { puzzleId, ply: Math.max(previous.puzzleId === puzzleId ? previous.ply : 0, appliedCount) }
+    )
+  }, [appliedCount, puzzleId])
+
+  /**
+   * Stop the move list walking itself forward.
+   *
+   * Separate from clearing the reply timer because the two are independent: a
+   * review being stepped through has no opponent move pending, and a reply
+   * landing has no reason to stop a review.
+   */
+  const stopAutoplay = useCallback(() => {
+    if (autoplayTimer.current) {
+      clearInterval(autoplayTimer.current)
+      autoplayTimer.current = null
+    }
+    setIsAutoplaying(false)
+  }, [])
+
   /** Flash the rejected squares red, then hand the board back to the player. */
   const flagIncorrectMove = useCallback(
     (from: Square, to: Square) => {
@@ -215,36 +617,205 @@ export function PuzzleContent() {
     [clearFlashTimer]
   )
 
-  const pool = useMemo(() => {
-    if (!database) return []
-    const difficulty = DIFFICULTIES.find((entry) => entry.id === difficultyId) ?? DIFFICULTIES[0]
-    return database.puzzles.filter(
-      (puzzle) => puzzle.rating >= difficulty.min && puzzle.rating <= difficulty.max
-    )
-  }, [database, difficultyId])
-
-  const puzzle = pool.length > 0 ? pool[puzzleIndex % pool.length] : null
-
-  const chess = useMemo(() => {
-    if (!puzzle) return null
-    const instance = new Chess(puzzle.fen)
-    for (let i = 0; i < appliedCount; i += 1) {
-      instance.move(puzzle.moves[i])
+  /**
+   * Load the player's puzzle rating and their played history.
+   *
+   * Nothing is served until this settles, and that wait is the whole point. A
+   * puzzle chosen before the history arrives is chosen blind: a returning player
+   * would be handed puzzles they had already played, and the rating used to pick
+   * it would be the default rather than theirs. So the tab holds on the loading
+   * state for this request as well as for the catalogue.
+   *
+   * A failure still settles. Without a database the tab falls back to the Lichess
+   * starting rating and an empty history, which means puzzles are served at a
+   * fixed level and the no-repeat rule does not survive a reload. That is a
+   * degraded mode, not a broken one, so it must not leave the player staring at a
+   * spinner.
+   */
+  useEffect(() => {
+    let cancelled = false
+    const playerKey = buildPlayerIdentity(ratingKey)
+    void (async () => {
+      try {
+        const payload = await fetchPuzzleState(playerKey)
+        if (cancelled) return
+        setPlayerRating(payload.rating.rating)
+        setRatingProvisional(payload.rating.provisional)
+        // Merged, not replaced, in case anything was served while this was in
+        // flight. Assigning the server's list outright would discard that.
+        setSeenIds((previous) => {
+          if (previous.size === 0) return new Set(payload.seenIds)
+          const merged = new Set(payload.seenIds)
+          for (const id of previous) merged.add(id)
+          return merged
+        })
+      } catch {
+        // Ratings are optional; the defaults above already say what to do.
+      } finally {
+        if (!cancelled) setPlayerStateSettled(true)
+      }
+    })()
+    return () => {
+      cancelled = true
     }
-    return instance
-  }, [puzzle, appliedCount])
+  }, [ratingKey])
 
-  const history = useMemo(() => {
-    if (!puzzle) return []
-    const instance = new Chess(puzzle.fen)
-    const entries: Array<{ san: string; color: 'w' | 'b'; uci: string }> = []
-    for (let i = 0; i < appliedCount && i < puzzle.moves.length; i += 1) {
-      const move = instance.move(puzzle.moves[i])
-      if (!move) break
-      entries.push({ san: move.san, color: move.color, uci: puzzle.moves[i] })
+  /**
+   * The catalogue reduced to what selection needs. Held as a Set of ids as well so
+   * the seen-check is O(1) rather than a scan of 3000 entries per puzzle.
+   */
+  const catalogue = useMemo(
+    () =>
+      (database?.puzzles ?? []).map((puzzle) => ({
+        id: puzzle.id,
+        rating: puzzle.rating,
+      })),
+    [database]
+  )
+
+  /**
+   * Choose the puzzle to show, from the ones this player has not seen, inside the
+   * window their rating puts them in.
+   *
+   * Recomputed whenever the rating, the difficulty or the history changes rather
+   * than stored as an index, because all three decide what "next" means: a solve
+   * moves the rating, so the very next puzzle should come from the new level.
+   *
+   * Deliberately not told which puzzle is on the board. Selection has to be a
+   * function of the player and not of the frame, or every puzzle served would
+   * immediately disqualify itself and the tab could never settle on one.
+   */
+  const selection = useMemo(
+    () =>
+      selectPuzzle({
+        catalogue,
+        playedIds: seenIds,
+        difficulty: difficultyId,
+        rating: playerRating,
+      }),
+    [catalogue, seenIds, difficultyId, playerRating]
+  )
+
+  const puzzle = useMemo(() => {
+    if (!database || !puzzleId) return null
+    return database.puzzles.find((entry) => entry.id === puzzleId) ?? null
+  }, [database, puzzleId])
+
+  /**
+   * The game's moves, read only for the puzzle they belong to.
+   *
+   * The tab is given its next puzzle in a render that happens before any effect
+   * has had a chance to clear the last one's state, and the moves of one game
+   * replayed from the opening array are not the next puzzle's line replayed from
+   * its own position. Reading these as belonging to whichever puzzle is on the
+   * board is what keeps that one render from playing the wrong game.
+   */
+  const gameMoves = gameHistory.puzzleId === puzzle?.id ? gameHistory.moves : NO_MOVES
+
+  /**
+   * How far the line has been walked, for the same reason: the next puzzle starts
+   * at one move in, not wherever the last one was left.
+   */
+  const furthestPly = furthest.puzzleId === puzzle?.id ? furthest.ply : 1
+
+  /**
+   * Put the selected puzzle on the board.
+   *
+   * Only while the tab is 'ready'. A solve moves the rating, which changes what
+   * selection picks, and without this gate the board would swap the instant a
+   * puzzle was finished, taking the solved position and its result away before
+   * the player had looked at it. Holding the finished board until they ask for
+   * the next one is the whole reason 'ready' exists.
+   */
+  useEffect(() => {
+    if (status !== 'ready') return
+    const settled = selection.puzzle
+    if (!settled) return
+    if (settled.id === puzzleId) {
+      // Two different situations end here, and only one of them needs doing
+      // anything. Normally the board already shows the right puzzle and this is
+      // just the effect noticing; and when the player has played everything within
+      // reach, the repeat it rolled is allowed to be the one still on the board.
+      // In that last case the player asked to move on, so the repeat is re-rolled
+      // with the current puzzle ruled out: a repeat is a fallback, not a way to be
+      // stuck on the one puzzle in reach.
+      if (!selection.exhausted) return
+      const rerolled = selectPuzzle({
+        catalogue,
+        playedIds: seenIds,
+        difficulty: difficultyId,
+        rating: playerRating,
+        avoidIds: new Set([puzzleId]),
+      })
+      if (!rerolled.puzzle || rerolled.puzzle.id === puzzleId) return
+      setPuzzleId(rerolled.puzzle.id)
+      setServedWindow(rerolled.window)
+      return
     }
-    return entries
-  }, [puzzle, appliedCount])
+    setPuzzleId(settled.id)
+    setServedWindow(selection.window)
+  }, [selection, puzzleId, status, catalogue, seenIds, difficultyId, playerRating])
+
+  /**
+   * The game's own moves, then the puzzle's: one line the board can be walked
+   * along, with the puzzle's own position sitting at the seam between the two.
+   */
+  const fullLine = useMemo(
+    () => (gameMoves.length === 0 && puzzle ? puzzle.moves : [...gameMoves, ...(puzzle?.moves ?? [])]),
+    [gameMoves, puzzle]
+  )
+
+  /**
+   * Where the puzzle begins within that line, which is also where the solver's
+   * turns start counting from. Zero until the game's moves have been fetched, in
+   * which case the line is the puzzle's alone and the position it starts from is
+   * the opening ply of the board.
+   */
+  const puzzleOffset = gameMoves.length
+
+  /**
+   * The position after `count` half-moves, played out from the start of whatever
+   * the line begins with: the opening array when the game's moves are here, the
+   * puzzle's own position when they are not.
+   */
+  const positionAt = useCallback(
+    (count: number): Chess | null => {
+      if (!puzzle) return null
+      const instance = gameMoves.length === 0 ? new Chess(puzzle.fen) : new Chess()
+      for (let i = 0; i < count && i < fullLine.length; i += 1) {
+        instance.move(fullLine[i])
+      }
+      return instance
+    },
+    [puzzle, fullLine, gameMoves.length]
+  )
+
+  const chess = useMemo(() => positionAt(appliedCount), [positionAt, appliedCount])
+
+  /** The first `count` moves of the line, in the shape the move list draws. */
+  const movesUpTo = useCallback(
+    (count: number): Array<PuzzleMoveEntry> => {
+      if (!puzzle) return []
+      const instance = gameMoves.length === 0 ? new Chess(puzzle.fen) : new Chess()
+      const entries: Array<PuzzleMoveEntry> = []
+      for (let i = 0; i < count && i < fullLine.length; i += 1) {
+        const move = instance.move(fullLine[i])
+        if (!move) break
+        entries.push({ san: move.san, color: move.color, uci: fullLine[i], piece: move.piece })
+      }
+      return entries
+    },
+    [puzzle, fullLine, gameMoves.length]
+  )
+
+  /**
+   * The whole solution, played out. Shown instead of what has been played once the
+   * answer has been revealed, since by then the board is walking through all of it.
+   */
+  const solutionHistory = useMemo(
+    () => movesUpTo(puzzleOffset + (puzzle?.moves.length ?? 0)),
+    [movesUpTo, puzzleOffset, puzzle]
+  )
 
   const lastMove = useMemo(() => {
     if (!chess || appliedCount === 0) return null
@@ -261,31 +832,55 @@ export function PuzzleContent() {
     setPendingPromotion(null)
   }, [])
 
-  const goToPuzzle = useCallback(
-    (index: number) => {
-      clearReplyTimer()
-      clearFlashTimer()
-      resetBoardState()
-      setPuzzleIndex(index)
-      setAppliedCount(1)
-      setStatus('playing')
-      setFeedback(null)
-      setRevealed([])
-      setIncorrectMove(null)
-      setMistakes(0)
-    },
-    [clearReplyTimer, clearFlashTimer, resetBoardState]
-  )
+  /**
+   * Clear the board for whatever puzzle is next.
+   *
+   * Takes no index: the puzzle itself is chosen by the selection effect above,
+   * which knows the player's rating and what they have already played. Changing
+   * difficulty or finishing a puzzle both change what "next" means, so both end
+   * up here.
+   */
+  const goToNextPuzzle = useCallback(() => {
+    clearReplyTimer()
+    clearFlashTimer()
+    stopAutoplay()
+    resetBoardState()
+    setAppliedCount(1)
+    setFurthest({ puzzleId: null, ply: 1 })
+    // 'ready', not 'playing': the board becomes playable once the player's own
+    // rating and history are in. The effect below makes that transition, so a
+    // difficulty change cannot skip the wait.
+    setStatus('ready')
+    setFeedback(null)
+    setRevealed([])
+    setIncorrectMove(null)
+    setHintUsed(false)
+  }, [clearReplyTimer, clearFlashTimer, stopAutoplay, resetBoardState])
 
-  // Reset to the first puzzle of the newly selected difficulty pool.
+  // The gate opening. Derived rather than set by whoever loads the data, so it
+  // cannot be bypassed by a path that happens to set 'playing' directly.
+  //
+  // Requires the board to be showing the puzzle selection actually chose, not just
+  // any puzzle. Moving on sets 'ready' and lets the old board stand, disabled,
+  // until the new puzzle arrives; without this the previous puzzle would be live
+  // for the frame in between and its clicks would be accepted.
   useEffect(() => {
-    goToPuzzle(0)
-  }, [difficultyId, goToPuzzle])
+    if (status !== 'ready' || !playerStateSettled) return
+    if (!selection.puzzle || puzzle?.id !== selection.puzzle.id) return
+    setStatus('playing')
+  }, [status, playerStateSettled, puzzle, selection])
+
+  // A difficulty change resets the board: the puzzle on it may not even be in the
+  // new band any more. The next puzzle arrives from the selection effect.
+  useEffect(() => {
+    goToNextPuzzle()
+  }, [difficultyId, goToNextPuzzle])
 
   const registerResult = useCallback((solved: boolean) => {
     setStats((previous) => {
       const streak = solved ? previous.streak + 1 : 0
       return {
+        ...previous,
         solved: previous.solved + (solved ? 1 : 0),
         failed: previous.failed + (solved ? 0 : 1),
         streak,
@@ -294,11 +889,73 @@ export function PuzzleContent() {
     })
   }, [])
 
+  /**
+   * Mark a puzzle as played and send the result to the server.
+   *
+   * Two things happen here and they are independent on purpose:
+   *
+   *  - the id goes into `seenIds` straight away, so selection cannot offer the
+   *    same puzzle again even before the server has answered. This is the
+   *    no-repeat guarantee, and it must not depend on a network round trip.
+   *  - the server recomputes the rating authoritatively and answers with the new
+   *    number. Only then is the displayed rating changed, because a local guess
+   *    that disagreed with the server would leave the player looking at a rating
+   *    nobody else sees.
+   *
+   * A failed request is not retried and not surfaced: the puzzle is still marked
+   * as seen, so the tab keeps its promise not to repeat, and the rating simply
+   * stays where it was.
+   */
+  const recordOutcome = useCallback(
+    (solved: boolean) => {
+      const current = puzzle
+      if (!current) return
+      setSeenIds((previous) => {
+        const next = new Set(previous)
+        next.add(current.id)
+        return next
+      })
+
+      void (async () => {
+        try {
+          const payload = await submitPuzzleAttempt({
+            playerKey: buildPlayerIdentity(ratingKey),
+            puzzleId: current.id,
+            puzzleRating: current.rating,
+            puzzleDeviation: current.ratingDeviation ?? FALLBACK_PUZZLE_DEVIATION,
+            solved,
+            // Chess.com's rule: a hint means the solver did not find the move, so
+            // the attempt is scored as a miss even when the puzzle is then solved.
+            hintUsed,
+          })
+          const result = payload.result
+          if (!result) return
+          setPlayerRating(result.rating)
+          if (typeof result.provisional === 'boolean') setRatingProvisional(result.provisional)
+        } catch {
+          // Ratings are optional; the tab keeps playing.
+        }
+      })()
+    },
+    [puzzle, ratingKey, hintUsed]
+  )
+
   const solverColor = puzzle ? puzzle.solverColor : 'w'
   const perspective: PlayerColor = solverColor === 'w' ? 'white' : 'black'
-  const isSolverTurn = appliedCount % 2 === 1
+  /** How far the board is into the puzzle itself, past the game's own moves. */
+  const puzzlePly = appliedCount - puzzleOffset
+  /**
+   * Whose turn it is on the board.
+   *
+   * Counted from the puzzle, not from the line: the game's moves are somebody
+   * else's game, and the solver's first turn is the puzzle's own second half-move.
+   * Before the puzzle even begins it is not the solver's turn at all, which is what
+   * makes the opening position and everything before it a place the board can be
+   * sent but not played from.
+   */
+  const isSolverTurn = puzzlePly > 0 && puzzlePly % 2 === 1
   const expectedUci =
-    puzzle && isSolverTurn && appliedCount < puzzle.moves.length ? puzzle.moves[appliedCount] : null
+    puzzle && isSolverTurn && puzzlePly < puzzle.moves.length ? puzzle.moves[puzzlePly] : null
 
   const playOpponentReply = useCallback(
     (countAfterSolverMove: number) => {
@@ -313,10 +970,11 @@ export function PuzzleContent() {
 
   const completePuzzle = useCallback(() => {
     registerResult(true)
+    recordOutcome(true)
     setStatus('won')
     setFeedback('آفرین! این پازل را حل کردید.')
     resetBoardState()
-  }, [registerResult, resetBoardState])
+  }, [registerResult, recordOutcome, resetBoardState])
 
   const handleSquareClick = (square: Square) => {
     if (!chess || !puzzle) return
@@ -370,6 +1028,9 @@ export function PuzzleContent() {
 
   const attemptMove = ({ from, to, promotion }: { from: Square; to: Square; promotion?: PromotionPiece }) => {
     if (!chess || !puzzle || !expectedUci) return
+    // A move of their own ends the walk-through: from here the board belongs to
+    // the solver, not to the timer.
+    stopAutoplay()
 
     // Probe on a throwaway clone. `chess` is memoised on `appliedCount`, so
     // mutating it here would leak a post-mistake position into later clicks:
@@ -391,11 +1052,14 @@ export function PuzzleContent() {
 
     if (playedUci !== expectedUci) {
       // The board is never advanced, so it snaps back to the solving position on
-      // its own; only the red flash and the message change. The player keeps
-      // playing and the streak is untouched.
+      // its own; the red flash is the whole of the answer. There is nothing to say
+      // about a move that did not happen: the piece is back where it was and the
+      // solver has another go, and a sentence under the board would only be read
+      // once they have already understood both. The player keeps playing and the
+      // streak is untouched.
       flagIncorrectMove(played.from, played.to)
-      setMistakes((count) => count + 1)
-      setFeedback(INCORRECT_MOVE_MESSAGE)
+      setStats((previous) => ({ ...previous, mistakes: previous.mistakes + 1 }))
+      setFeedback(null)
       resetBoardState()
       return
     }
@@ -406,7 +1070,7 @@ export function PuzzleContent() {
     resetBoardState()
     setFeedback('درست!')
 
-    if (nextCount >= puzzle.moves.length) {
+    if (nextCount - puzzleOffset >= puzzle.moves.length) {
       setAppliedCount(nextCount)
       completePuzzle()
       return
@@ -421,9 +1085,10 @@ export function PuzzleContent() {
     attemptMove({ from: pendingPromotion.from, to: pendingPromotion.to, promotion })
   }
 
-const handleHint = () => {
+  const handleHint = () => {
     if (!expectedUci || status !== 'playing') return
     setHintSquares([expectedUci.slice(0, 2) as Square])
+    setHintUsed(true)
     setFeedback('مهره‌ای که باید حرکت کند مشخص شد.')
   }
 
@@ -433,15 +1098,21 @@ const handleHint = () => {
     clearFlashTimer()
     setIncorrectMove(null)
     registerResult(false)
+    recordOutcome(false)
     setStatus('revealed')
-    setFeedback('راه‌حل نمایش داده شد. این پازل از امتیاز شما کم شد.')
+    // Nothing is said here. "امتیاز شما کم شد" was the word that sent the question:
+    // it does not say how much, or that the amount depends on how strong the puzzle
+    // was, or that skipping and hinting are two other ways of losing rating. The
+    // rules are in the ? under the board, where they can be read rather than
+    // announced.
+    setFeedback(null)
     resetBoardState()
 
     // Reveal the remaining line one move at a time.
-    const remaining = puzzle.moves.slice(appliedCount)
+    const remaining = puzzle.moves.slice(puzzlePly)
     if (remaining.length === 0) {
       setRevealed(puzzle.moves)
-      setAppliedCount(puzzle.moves.length)
+      setAppliedCount(puzzleOffset + puzzle.moves.length)
       return
     }
     let step = 0
@@ -449,126 +1120,447 @@ const handleHint = () => {
       step += 1
       if (step >= remaining.length) {
         setRevealed(puzzle.moves)
-        setAppliedCount(puzzle.moves.length)
+        setAppliedCount(puzzleOffset + puzzle.moves.length)
         return
       }
-      setAppliedCount(appliedCount + step)
+      setAppliedCount(puzzleOffset + puzzlePly + step)
       replyTimer.current = setTimeout(advance, 420)
     }
     replyTimer.current = setTimeout(advance, 260)
   }
 
+  /**
+   * How far the move list can be walked.
+   *
+   * The low end is the start of the line: the opening array once the game's own
+   * moves have been fetched, and the puzzle's position before that. The high end is
+   * what has actually been played, so the board can never show a move the solver
+   * has not made. Once the answer has been revealed the whole solution is fair
+   * game, which is what makes the controls worth having at all.
+   */
+  const maxPly = revealed.length > 0 ? puzzleOffset + (puzzle?.moves.length ?? 0) : furthestPly
+
+  /**
+   * What the list shows: everything up to the furthest position reached, and the
+   * whole solution once it has been given away.
+   *
+   * Up to the furthest position rather than up to the board, because a list is a
+   * record of the game and not a view of the current move — walking the board back
+   * to the opening array must not empty the list of the game that got it there.
+   */
+  const moveList = revealed.length > 0 ? solutionHistory : movesUpTo(maxPly)
+
+  /**
+   * The list, in order: every move that has been played, plus the positions that
+   * are not moves of their own — where the line starts, and, once the game's moves
+   * have been fetched, where the puzzle starts within it.
+   *
+   * Ordered by an interleaving key rather than by ply, because the puzzle's start is
+   * the position the game's own last move arrives at, not a separate move: it goes
+   * after that move and before the first one of the puzzle. And the two players in
+   * the moves before it are the two players of somebody else's game, which is why
+   * they are not labelled as this player's.
+   */
+  /**
+   * Where the puzzle's last move put its piece, once the puzzle is solved: the square
+   * the tick belongs on.
+   *
+   * Read off the solution rather than off the board, because the board may be sitting
+   * anywhere in the line — a reader who has stepped back through the moves must still
+   * see that the puzzle was solved, and the piece it was solved with has not moved.
+   */
+  const solvedSquare = useMemo<Square | null>(() => {
+    if (status !== 'won' || !puzzle?.moves.length) return null
+    return puzzle.moves[puzzle.moves.length - 1].slice(-2) as Square
+  }, [puzzle, status])
+
+  /**
+   * The list, in order: every move that has been played.
+   *
+   * Moves only, with no row standing in for the position before the first of them.
+   * A row that is not a move has to be numbered like one to sit in the same column,
+   * and "۰." reading as a move that was never played is worse than a list that
+   * begins with the first move. Where the line starts is said by the board instead:
+   * walking back with ◄ stops there, and ⏮ says "بازگشت به شروع بازی" on its title.
+   */
+  const listRows = useMemo(
+    () =>
+      moveList.map((entry, index) => {
+        const ply = index + 1
+        return { ply, entry, inPuzzle: ply > puzzleOffset }
+      }),
+    [moveList, puzzleOffset]
+  )
+
+  /**
+   * The same rows, gathered into rounds of one move from each side.
+   *
+   * A round is a pair of plies, and the pairing is by parity rather than by side
+   * because ply 1 is white's whatever game it came from: pairing every odd ply with
+   * the even one after it keeps the two sides in their own columns even when the
+   * puzzle was cut out of the middle of somebody else's game.
+   */
+  const listRounds = useMemo(
+    () =>
+      listRows.reduce<Array<{ number: number; mine?: (typeof listRows)[number]; theirs?: (typeof listRows)[number] }>>(
+        (rounds, row) => {
+          const number = Math.floor((row.ply - 1) / 2) + 1
+          const found = rounds[number - 1] ?? (rounds[number - 1] = { number })
+          if (row.entry.color === solverColor) found.mine = row
+          else found.theirs = row
+          return rounds
+        },
+        []
+      ),
+    [listRows, solverColor]
+  )
+
+  /** Put the board on the position after `ply` moves, from anywhere in the list. */
+  const goToPly = useCallback(
+    (ply: number) => {
+      stopAutoplay()
+      // The opponent's reply is still on its way to a position this jump has
+      // already left, so it must not land after the board has moved on.
+      clearReplyTimer()
+      setAppliedCount(Math.min(Math.max(ply, 0), Math.max(maxPly, 0)))
+    },
+    [stopAutoplay, clearReplyTimer, maxPly]
+  )
+
+  /**
+   * Step the list forward on its own, restarting from the top if it is already at
+   * the end — the same reading of ▶ the room's own control gives it.
+   */
+  const handleToggleAutoplay = () => {
+    if (isAutoplaying) {
+      stopAutoplay()
+      return
+    }
+    if (maxPly < 1) return
+    clearReplyTimer()
+    let ply = appliedCount >= maxPly ? 0 : appliedCount
+    if (ply !== appliedCount) setAppliedCount(ply)
+    setIsAutoplaying(true)
+    autoplayTimer.current = setInterval(() => {
+      ply += 1
+      if (ply >= maxPly) {
+        stopAutoplay()
+        setAppliedCount(maxPly)
+        return
+      }
+      setAppliedCount(ply)
+    }, 650)
+  }
+
+  /** Which puzzle is on the board, read by a request that may outlive it. */
+  const currentPuzzleRef = useRef<string | null>(puzzleId)
+  useEffect(() => {
+    currentPuzzleRef.current = puzzleId
+  }, [puzzleId])
+  /** The last puzzle asked about, so no puzzle is ever asked about twice. */
+  const requestedPuzzleRef = useRef<string | null>(null)
+
+  /**
+   * Fetch the moves of the game a puzzle was cut from.
+   *
+   * On its own rather than on a click, because the walk back is meant to be one
+   * move at a time and a first press that merely starts a request reads as a button
+   * that does nothing. Loaded while the solver is still reading the position, it is
+   * normally there before they reach for the arrow.
+   *
+   * The puzzle's own plies are renumbered by however many moves arrive, so the board
+   * does not move when they land: the same position, one numbering further out. A
+   * game that is no longer available is a fact to state once, not an error to raise,
+   * and the puzzle stays exactly as playable as it was.
+   */
+  const loadGameHistory = useCallback((target: Puzzle) => {
+    if (requestedPuzzleRef.current === target.id) return
+    requestedPuzzleRef.current = target.id
+
+    setGameHistoryStatus('loading')
+    void (async () => {
+      let moves: string[] | null = null
+      try {
+        const params = new URLSearchParams({ gameUrl: target.gameUrl, fen: target.fen })
+        const response = await fetch(`/api/puzzles/game-history?${params.toString()}`)
+        if (response.ok) {
+          const payload = (await response.json()) as { moves?: unknown }
+          if (Array.isArray(payload?.moves)) moves = payload.moves as string[]
+        }
+      } catch {
+        // The route is the one that can fail; a network error is a missing game.
+        moves = null
+      }
+      // The player may have moved on to another puzzle while this was in flight,
+      // and what came back belongs to the puzzle that was asked about.
+      if (currentPuzzleRef.current !== target.id) return
+      if (!moves) {
+        setGameHistoryStatus('missing')
+        return
+      }
+      const arrived = moves.length
+      setGameHistory({ puzzleId: target.id, moves })
+      setGameHistoryStatus('loaded')
+      setFurthest((previous) => ({
+        puzzleId: target.id,
+        ply: Math.max((previous.puzzleId === target.id ? previous.ply : 0) + arrived, arrived + 1),
+      }))
+      setAppliedCount((count) => count + arrived)
+    })()
+  }, [])
+
+  // Asked for the first time the player walks towards the past, which is the only
+  // time it is worth asking for: someone who solves their puzzle and moves on has
+  // no use for the game it was cut from, and a puzzle is served every few seconds.
+  // Asked for here rather than on a press of its own so that press still moves the
+  // board — it walks the puzzle's own moves while the request is in flight, and
+  // carries on into the game as soon as the answer lands.
+  const stepBack = useCallback(
+    (ply: number) => {
+      if (gameMoves.length === 0 && puzzle) loadGameHistory(puzzle)
+      goToPly(ply)
+    },
+    [gameMoves.length, puzzle, loadGameHistory, goToPly]
+  )
+
+  /** The shortcut to the opening array, for a player who does not want 40 presses. */
+  const handleGoToGameStart = () => stepBack(0)
+
+  /**
+   * The arrow keys walk the line, the way they walk a game on every video player.
+   *
+   * Left goes back and right goes forward because that is where the two buttons
+   * either side of ▶ are: the row is right-to-left, so its first control sits at
+   * the left of the screen and the one before it sits to that one's right, and the
+   * keys follow the controls rather than the reading direction. The browser's own
+   * back and forward chords are left alone — a modifier means that key is not
+   * ours — and so is anything typed into a form, where an arrow belongs to the
+   * field rather than to the board.
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey || event.metaKey || event.ctrlKey) return
+      const target = event.target as HTMLElement | null
+      if (target && /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName)) return
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        stepBack(appliedCount - 1)
+        return
+      }
+      if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        goToPly(appliedCount + 1)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [appliedCount, goToPly, stepBack])
+
+  /**
+   * Move on without playing this one.
+   *
+   * The puzzle is marked as seen but nothing is sent to the server: it was
+   * offered and declined, so it must not come back, but nothing was solved and
+   * nothing was failed, so the rating has nothing to learn from it.
+   */
   const handleSkip = () => {
-    if (pool.length === 0) return
-    goToPuzzle(puzzleIndex + 1)
+    const current = puzzle
+    if (!current) return
+    setSeenIds((previous) => {
+      const next = new Set(previous)
+      next.add(current.id)
+      return next
+    })
+    // Counted, but the streak is left alone: nothing was played, so nothing was
+    // got wrong and nothing was got right.
+    setStats((previous) => ({ ...previous, skipped: previous.skipped + 1 }))
+    goToNextPuzzle()
   }
 
   // A mistake keeps `status` at 'playing', so the tone cannot be derived from
   // status alone: an active red flash means the last attempt was rejected.
   const feedbackTone: 'won' | 'error' | 'info' =
-    status === 'won'
-      ? 'won'
-      : status === 'revealed' || incorrectMove
-        ? 'error'
-        : 'info'
+    status === 'won' ? 'won' : status === 'revealed' || incorrectMove ? 'error' : 'info'
 
   if (loadError) {
     return (
-      <section className="w-full max-w-md rounded-2xl border border-red-500/40 bg-red-500/10 p-6 text-center text-sm text-red-200">
+      <section className="mx-auto w-full max-w-md rounded-2xl border border-red-500/40 bg-red-500/10 p-6 text-center text-sm text-red-200">
         {loadError}
       </section>
     )
   }
 
-  if (status === 'loading' || !chess) {
+  // Both gates, deliberately. The catalogue decides whether there is a puzzle at
+  // all; playerStateSettled decides whether this is the right puzzle for this
+  // player. Showing a board before the second is true would hand a returning
+  // player something they have already solved.
+  if (status === 'loading' || !playerStateSettled || !chess) {
     return (
-      <section className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900/70 p-6 text-center">
-        <p className="text-sm text-slate-400">در حال بارگذاری پازل‌ها…</p>
+      <section
+        className="mx-auto w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900/70 p-6 text-center"
+        data-testid="puzzle-loading"
+      >
+        <p className="text-sm text-slate-400" data-testid="puzzle-loading-message">
+          در حال بارگذاری پازل‌ها…
+        </p>
       </section>
     )
   }
 
   if (!puzzle) {
-    const difficulty = DIFFICULTIES.find((entry) => entry.id === difficultyId)
     return (
       <section
-        className="w-full max-w-md space-y-3 rounded-2xl border border-slate-700 bg-slate-900/70 p-6 text-center"
+        className="mx-auto w-full max-w-md space-y-3 rounded-2xl border border-slate-700 bg-slate-900/70 p-6 text-center"
         data-testid="puzzle-empty"
       >
-        <p className="text-sm text-slate-300">برای سطح «{difficulty?.label}» پازلی موجود نیست.</p>
-        <button
-          type="button"
-          onClick={() => setDifficultyId('all')}
-          data-testid="puzzle-reset-difficulty"
-          className="rounded-xl bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-cyan-300"
-        >
-          نمایش همه سطوح
-        </button>
+        <p className="text-sm text-slate-300">
+          برای سطح «{difficultyLabel(difficultyId)}» در بازهٔ {servedWindow.min} تا{' '}
+          {servedWindow.max} پازلی موجود نیست.
+        </p>
+        {difficultyId !== 'all' ? (
+          <button
+            type="button"
+            onClick={() => setDifficultyId('all')}
+            data-testid="puzzle-reset-difficulty"
+            className="rounded-xl bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-cyan-300"
+          >
+            {ALL_DIFFICULTIES_LABEL}
+          </button>
+        ) : null}
       </section>
     )
   }
 
-  const solverMovesTotal = Math.ceil(puzzle.moves.length / 2)
-
   return (
-    <section className="w-full max-w-md space-y-3" data-testid="puzzle-content">
-      <header className="rounded-2xl border border-slate-700 bg-slate-900/70 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-100">پازل شطرنج</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              <span data-testid="puzzle-rating">امتیاز {puzzle.rating}</span>
-              {' · '}
-              نوبت {solverColor === 'w' ? 'سفید' : 'سیاه'}
-              {' · '}
-              <span data-testid="puzzle-id" className="font-mono">
-                {puzzle.id}
-              </span>
-            </p>
-          </div>
-          <div className="text-right text-xs text-slate-400">
-            <p>
-              حل‌شده: <span data-testid="puzzle-solved-count">{stats.solved}</span>
-            </p>
-            <p>
-              پیاپی: <span data-testid="puzzle-streak">{stats.streak}</span>
-            </p>
-            <p data-testid="puzzle-mistakes" className={mistakes > 0 ? 'text-amber-300' : undefined}>
-              خطا: {mistakes}
-            </p>
-          </div>
-        </div>
+    /* One column on a phone, two on a desktop, and the same split the game room
+       makes: the board keeps the flexible first column and the move list takes a
+       fixed one beside it. This layout is RTL, so the first column is the one on the
+       right — which puts the move list on the left, where a reader's other hand is.
+       Decided by the breakpoint rather than by a measured boolean, so the two-column
+       layout is in the first paint instead of arriving a paint later.
 
-        <div className="mt-3 flex flex-wrap gap-1.5">
+       A row of two columns rather than a grid of four, because the board's own stack
+       — the row above it, the board, the row below it — is one object that has to be
+       able to close its own gaps. A grid keeps a gap between every row of every
+       column, and no margin on an item cancels that, so the header and the board
+       stayed a grid-gap apart however hard they were pulled together. */
+    <section
+      className="w-full lg:flex lg:items-start lg:gap-4"
+      data-testid="puzzle-content"
+      // Where the fetch of the game's past has got to. On the section because the
+      // state is the tab's and nothing else on the page draws it: what is waiting,
+      // what arrived and what will never arrive are all silent, so this is what
+      // makes them sayable to a test and to anyone reading the page's markup.
+      data-game-history={gameHistoryStatus}
+    >
+      <div className={`w-full min-w-0 space-y-3 lg:flex-1 ${BOARD_COLUMN_CLASS}`}>
+      {/* The solver's own player row, in the same language as the one below the
+          board: a dark bar, the side to move as its portrait, the identity in the
+          bright white and everything else in the grey the row uses for it. Two bars
+          that look alike around one board read as one object, which is how the same
+          pair of tags reads around a game.
+
+          Glued to the board the way the solver's own row is glued to its foot: the
+          `-mb-3` cancels the stack's gap, and the corners are squared on the side
+          that touches it so the board's own rounded edge is the only boundary
+          between them. */}
+      <header className="-mb-3 flex h-[58px] items-center justify-center gap-3 rounded-t-[4px] bg-[#1E1E1E] px-3">
+        <span
+          className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#403d39]"
+          aria-hidden="true"
+        >
+          <img
+            src={pieceImagePath(pieceSkinId, solverColor === 'w' ? 'wK' : 'bK')}
+            alt=""
+            className="h-7 w-7"
+            style={
+              solverColor === 'b'
+                ? {
+                    // The dark set is black ink on a dark circle, so it needs the
+                    // same thin light outline the move list gives it.
+                    filter:
+                      'drop-shadow(-0.5px -0.5px 0 white) drop-shadow(0.5px -0.5px 0 white) drop-shadow(-0.5px 0.5px 0 white) drop-shadow(0.5px 0.5px 0 white)',
+                  }
+                : undefined
+            }
+          />
+        </span>
+
+        <span className="min-w-0 truncate text-[16px] font-semibold leading-tight text-[#f0f0f0]">
+          {/* Whose turn it is, on the screens with room for it. A phone gives this
+              row the four counters and nothing else, and the side to move is
+              already on the board: it is the colour of the pieces. Hidden rather
+              than dropped, so the desktop bar and the tests see the same text. */}
+          <span className="hidden lg:inline">نوبت {solverColor === 'w' ? 'سفید' : 'سیاه'}</span>
+          {/* Not shown to the player: the id is a catalogue key and the rating
+              says nothing mid-puzzle. Kept in the DOM for the tests that read
+              them off the board. */}
+          <span data-testid="puzzle-id" className="sr-only">
+            {puzzle.id}
+          </span>
+          <span data-testid="puzzle-rating" className="sr-only">
+            {puzzle.rating}
+          </span>
+        </span>
+
+        {/* The tally, in the row's own grey: these are what the session is, not what
+            the position is, and they read the same way the rating reads in the row
+            below. Wraps on a phone, where four counters and a control do not fit
+            across one line. */}
+        <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px] text-[#b9b5ae]">
+          <span className="shrink-0">
+            حل‌شده:{' '}
+            <span data-testid="puzzle-solved-count" className="font-semibold text-[#f0f0f0]">
+              {stats.solved}
+            </span>
+          </span>
+          <span className="shrink-0">
+            پیاپی:{' '}
+            <span data-testid="puzzle-streak" className="font-semibold text-[#f0f0f0]">
+              {stats.streak}
+            </span>
+          </span>
+          <span data-testid="puzzle-skipped-count" className="shrink-0">
+            رد شده:{' '}
+            <span data-testid="puzzle-skipped" className="font-semibold text-[#f0f0f0]">
+              {stats.skipped}
+            </span>
+          </span>
+          <span
+            data-testid="puzzle-mistakes"
+            className={['shrink-0', stats.mistakes > 0 ? 'text-amber-300' : ''].join(' ').trim()}
+          >
+            خطا:{' '}
+            <span data-testid="puzzle-mistake-count" className="font-semibold text-[#f0f0f0]">
+              {stats.mistakes}
+            </span>
+          </span>
+        </span>
+
+        {/* Not shown: a theme is a label lichess puts on the puzzle for finding
+            more like it, and mid-solve it says nothing the board has not already
+            said. Kept in the DOM, and readable by a screen reader, because it is
+            the only description of the position a puzzle has. */}
+        <span className="sr-only">
           {puzzle.themes.slice(0, 6).map((theme) => (
-            <span
-              key={theme}
-              className="rounded-full bg-slate-800 px-2 py-1 text-[11px] font-medium text-cyan-300"
-              data-testid={`puzzle-theme-${theme}`}
-            >
+            <span key={theme} data-testid={`puzzle-theme-${theme}`}>
               {themeLabel(theme)}
             </span>
           ))}
-        </div>
+        </span>
 
-        <label className="mt-3 block text-xs text-slate-400">
-          سطح
-          <select
-            value={difficultyId}
-            onChange={(event) => setDifficultyId(event.target.value)}
-            data-testid="puzzle-difficulty"
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 outline-none focus:border-cyan-400"
-          >
-            {DIFFICULTIES.map((difficulty) => (
-              <option key={difficulty.id} value={difficulty.id}>
-                {difficulty.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {/* Also not shown: which band the puzzles came from is a selection detail,
+            not feedback. Kept for the tests that assert the window. */}
+        <span data-testid="puzzle-serving-window" className="sr-only">
+          پازل‌ها از {servedWindow.min} تا {servedWindow.max}
+        </span>
       </header>
 
-      <div className="rounded-2xl border border-slate-700 bg-slate-900/70 p-3">
+      {/* No card around the board: the board is its own object and the solver's row
+          is its other half, and a frame around the two puts a border between what
+          is meant to read as one thing. The board's own edges and the row below it
+          are the whole boundary. */}
+      <div className={`lg:col-start-1 ${BOARD_COLUMN_CLASS}`}>
         {/* ChessBoard pins itself to LTR, so the board stays oriented correctly. */}
         <ChessBoard
           fen={chess.fen()}
@@ -577,8 +1569,59 @@ const handleHint = () => {
           selectedSquare={selectedSquare}
           highlightedMoves={hintSquares}
           incorrectMove={incorrectMove}
+          solvedSquare={solvedSquare}
           onSquareClick={handleSquareClick}
           disabled={status === 'won' || status === 'revealed'}
+        />
+
+        {/* The solver's row, glued to the foot of the board rather than parked at
+            the bottom of the page, and as wide as the board with nothing between
+            them — on chess.com this row is not a card, it is the end of the board. */}
+        {/* One panel under the board: the solver's row and the three buttons are
+            both about this puzzle rather than about the position above it, and on
+            the page they were two blocks with the page's own background showing
+            between them. The corner that used to be the strip's is now this
+            panel's, because the strip is no longer its edge. */}
+        <div className="rounded-b-[4px] bg-[#1E1E1E] pb-3">
+        <PlayerIdentityBar
+          name={playerName}
+          playerId={ratingKey ?? playerName}
+          rating={playerRating}
+          ratingTestId="puzzle-player-rating"
+          provisional={ratingProvisional}
+          provisionalTestId="puzzle-rating-provisional"
+          start={
+            /* The level, in the solver's own row rather than above the board: it
+               chooses what this player is doing, which is what that row is about,
+               and the row above the board is left saying only what the position
+               is. At its reading end, where a Persian reader starts. */
+            <label className="flex shrink-0 items-center gap-1.5">
+              <select
+                value={difficultyId}
+                onChange={(event) => setDifficultyId(event.target.value as PuzzleDifficultyId)}
+                data-testid="puzzle-difficulty"
+                /* The row is right-to-left, so the chosen level reads from the right
+                   and the browser's own arrow sits on the left: the padding is the
+                   other way round from what an English form wants. */
+                className="w-fit max-w-[9rem] rounded-[4px] border border-transparent bg-[#403d39] py-1 pr-2 pl-6 text-[13px] text-[#f0f0f0] outline-none focus:border-cyan-400"
+              >
+                {/* "all" is first and reads as the default: it is the rating-relative
+                    selection, not the whole 610-2796 catalogue. */}
+                <option value="all">{ALL_DIFFICULTIES_LABEL}</option>
+                {DIFFICULTIES.map((difficulty) => (
+                  <option key={difficulty.id} value={difficulty.id}>
+                    {difficulty.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          }
+          testId="puzzle-player-strip"
+          edge="bottom"
+          // The same grey as the row above the board: one board, two rows, one
+          // colour — and here the panel draws it rather than the row painting
+          // itself, so the buttons below can sit on the same surface.
+          surface="#1E1E1E"
         />
 
         {pendingPromotion ? (
@@ -605,15 +1648,14 @@ const handleHint = () => {
           </div>
         ) : null}
 
-        {feedback ? (
+        {/* Nothing is said on a win. The tick on the piece that solved it says it
+            once, on the board itself, and a banner repeating it in words is the
+            second telling. */}
+        {feedback && feedbackTone !== 'won' ? (
           <p
             className={[
               'mt-3 rounded-lg px-3 py-2 text-center text-sm font-semibold',
-              feedbackTone === 'won'
-                ? 'bg-emerald-500/15 text-emerald-200'
-                : feedbackTone === 'error'
-                  ? 'bg-red-500/15 text-red-200'
-                  : 'bg-cyan-500/10 text-cyan-200',
+              feedbackTone === 'error' ? 'bg-red-500/15 text-red-200' : 'bg-cyan-500/10 text-cyan-200',
             ].join(' ')}
             data-testid="puzzle-feedback"
             data-tone={feedbackTone}
@@ -621,46 +1663,14 @@ const handleHint = () => {
             {feedback}
           </p>
         ) : null}
-      </div>
 
-      {history.length > 0 ? (
-        <div className="rounded-2xl border border-slate-700 bg-slate-900/70 p-3" data-testid="puzzle-history">
-          <p className="mb-2 text-xs font-semibold text-slate-400">
-            حرکات ({solverMovesTotal} حرکت تا حل)
-          </p>
-          <ol className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-            {revealed.length > 0
-              ? puzzle.moves.map((uci, index) => {
-                  const entry = buildSan(puzzle.fen, puzzle.moves, index)
-                  return (
-                    <li key={`${uci}-${index}`} dir="ltr" className="font-mono text-amber-200">
-                      {entry}
-                    </li>
-                  )
-                })
-              : history.map((entry) => (
-                  <li
-                    key={entry.uci}
-                    dir="ltr"
-                    className={[
-                      'font-mono',
-                      entry.color === solverColor ? 'text-cyan-200' : 'text-slate-400',
-                    ].join(' ')}
-                  >
-                    {entry.san}
-                  </li>
-                ))}
-          </ol>
-        </div>
-      ) : null}
-
-      <div className="grid grid-cols-3 gap-2">
+      <div className="mt-3 grid grid-cols-[1fr_1fr_1fr_auto] gap-2 px-3">
         <button
           type="button"
           onClick={handleHint}
           disabled={status !== 'playing'}
           data-testid="puzzle-hint"
-          className="rounded-xl bg-slate-800 px-3 py-3 text-xs font-bold text-slate-200 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-xl bg-[#403d39] px-3 py-3 text-xs font-bold text-[#b9b5ae] transition-colors hover:bg-[#4a4744] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:bg-[#2c2a27] disabled:text-[#4a4744]"
         >
           راهنما
         </button>
@@ -669,35 +1679,218 @@ const handleHint = () => {
           onClick={handleShowSolution}
           disabled={status !== 'playing'}
           data-testid="puzzle-show-solution"
-          className="rounded-xl bg-slate-800 px-3 py-3 text-xs font-bold text-slate-200 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-xl bg-[#403d39] px-3 py-3 text-xs font-bold text-[#b9b5ae] transition-colors hover:bg-[#4a4744] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:bg-[#2c2a27] disabled:text-[#4a4744]"
         >
           نمایش حل
         </button>
+        {/* The one button a player comes here to press, so it sits a step brighter
+            than the other two — the same tile, held down a shade, rather than the
+            blue this row used to carry from somewhere else on the page. */}
         <button
           type="button"
           onClick={handleSkip}
           data-testid="puzzle-next"
-          className="rounded-xl bg-cyan-400 px-3 py-3 text-xs font-bold text-slate-950 transition hover:bg-cyan-300"
+          className="rounded-xl bg-[#4a4744] px-3 py-3 text-xs font-bold text-[#f0f0f0] transition-colors hover:bg-[#57544f]"
         >
           {status === 'won' ? 'پازل بعدی' : 'رد کردن'}
         </button>
+        {/* The rules, on demand. Every one of these buttons does something to a
+            rating the page does not otherwise account for, and a sentence under
+            the board after the fact is read too late and once; this is read
+            before, and as often as wanted. */}
+        <button
+          type="button"
+          onClick={() => setHelpOpen((open) => !open)}
+          aria-expanded={helpOpen}
+          aria-controls="puzzle-rules"
+          title="قوانین امتیاز"
+          data-testid="puzzle-help-toggle"
+          className={[
+            // Full height of the row rather than its own: a help button a little
+            // shorter than the three beside it reads as a different kind of control.
+            'flex w-10 self-stretch items-center justify-center rounded-xl text-sm font-bold transition-colors',
+            helpOpen ? 'bg-[#57544f] text-[#f0f0f0]' : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
+          ].join(' ')}
+        >
+          <span aria-hidden="true">؟</span>
+        </button>
+      </div>
+        </div>
+
+      {helpOpen ? <PuzzleRulesDialog onClose={() => setHelpOpen(false)} /> : null}
+      </div>
       </div>
 
-      <p className="text-center text-[11px] leading-5 text-slate-500">
-        پازل‌ها از پایگاه داده متن‌باز Lichess (CC0) انتخاب شده‌اند. هر پازل{' '}
-        <span data-testid="puzzle-game-url">{puzzle.gameUrl}</span>
-      </p>
+      {/* The room's move list, not a puzzle-specific one: the same panel, the same
+          figurine rows and the same ghost controls, so a move list means the same
+          thing wherever it appears on the site. Beside the board from lg up, and
+          below it on a phone, which is the order the reader wants on a screen too
+          narrow to give the list a column of its own. */}
+      {/* One panel: the controls sit on it and the list runs on under them, the
+          way the room's own sidebar is a single surface rather than two. */}
+      <div className="w-full shrink-0 lg:w-[300px]" data-testid="puzzle-history">
+        {/* Centred, like the row above the board: the controls belong to the list
+            they sit over, not to either edge of it. */}
+        <div
+          className="flex items-center justify-center gap-2 rounded-t-[4px] bg-[#1E1E1E] px-3 py-2"
+          data-testid="puzzle-move-controls"
+          /* The order of this row is a statement about the walk — start and back
+             on the left, play in the middle, forward and end on the right — and it
+             used to come out of the page's right-to-left direction, which silently
+             reversed it. Said out loud here, the page cannot reverse it. */
+          dir="ltr"
+        >          <PuzzleNavButton
+            onClick={handleGoToGameStart}
+            disabled={gameHistoryStatus === 'loading' || appliedCount <= 0}
+            title={gameMoves.length > 0 ? 'شروع بازی' : 'بازگشت به شروع بازی'}
+            icon={<PuzzleNavIcon name="first" />}
+          />          <PuzzleNavButton
+            onClick={() => stepBack(appliedCount - 1)}
+            disabled={appliedCount <= 0}
+            title="حرکت قبلی"
+            icon={<PuzzleNavIcon name="prev" />}
+          />          <PuzzleNavButton
+            onClick={handleToggleAutoplay}
+            disabled={!isAutoplaying && maxPly < 1}
+            title={isAutoplaying ? 'توقف پخش خودکار' : 'پخش خودکار تا آخر'}
+            icon={<PuzzleNavIcon name={isAutoplaying ? 'pause' : 'play'} />}
+            active={isAutoplaying}
+          />          <PuzzleNavButton
+            onClick={() => goToPly(appliedCount + 1)}
+            disabled={appliedCount >= maxPly}
+            title="حرکت بعدی"
+            icon={<PuzzleNavIcon name="next" />}
+          />          <PuzzleNavButton
+            onClick={() => goToPly(maxPly)}
+            disabled={appliedCount >= maxPly}
+            title="حرکت آخر"
+            icon={<PuzzleNavIcon name="last" />}
+          />        </div>
+
+        {puzzle.moves.length === 0 ? (
+          <div className="rounded-b-[4px] bg-[#1E1E1E] px-3 py-4 text-center text-sm text-[#7e766f]">
+            هنوز حرکتی انجام نشده.
+          </div>
+        ) : (
+          <div className="w-full overflow-hidden rounded-b-[4px] bg-[#1E1E1E]">
+            {/* Taller beside the board than under it: the column has the window's
+                height to itself there, where below the board it competes with it. */}
+            <div className="max-h-[38vh] overflow-y-auto lg:max-h-[58vh]">
+              {/* Two columns, one per side, because a move is not only a move:
+                  whose it was is half of what it says. The old list said it in a
+                  word at the end of every row, which is a word to read on each of
+                  them; a column says it once, at the top, and then only shows the
+                  moves. The side a move is put in is read off the piece that made
+                  it, not off which half of the puzzle it is from, so the game's own
+                  moves above the puzzle land in their side's column too. */}
+              {/* The side that moves first comes first in the row, which on a
+                  right-to-left page is the right-hand column: a list read in the
+                  reading direction is then read in the order the moves were
+                  played. */}
+              <div
+                className="grid grid-cols-[26px_1fr_1fr] gap-x-1 px-1 pb-1 pt-2 text-[11px] text-[#7e766f]"
+                data-testid="puzzle-move-columns"
+              >
+                <span />
+                {/* Over the left of each cell, where the figurine is: a heading
+                    anywhere else in the box labels nothing. The cells read left to
+                    right inside an RTL page, so "left" is where the notation
+                    starts. */}
+                <span className="px-2 text-left">حریف</span>
+                <span className="px-2 text-left">شما</span>
+              </div>
+              {listRounds.map((round) => (
+                <div
+                  key={round.number}
+                  className="grid grid-cols-[26px_1fr_1fr] items-center gap-x-1 px-1"
+                >
+                  <span className="pl-2 text-right text-[#7e766f]">{round.number}.</span>
+                  {[round.theirs, round.mine].map((row, side) => (
+                    <MoveCell key={side} row={row} activePly={appliedCount} onGoTo={stepBack} />
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
     </section>
   )
 }
 
-function buildSan(fen: string, moves: string[], upToIndex: number): string {
-  const instance = new Chess(fen)
-  let san = ''
-  for (let i = 0; i <= upToIndex && i < moves.length; i += 1) {
-    const move = instance.move(moves[i])
-    if (!move) break
-    san = move.san
-  }
-  return san
+/**
+ * One of the controls above the move list.
+ *
+ * chess.com's own control row: a filled square per step with a drawn glyph in it,
+ * not a character typed at the keyboard. `|<` and `<` are legible but they are
+ * typed, they sit at a different weight and size from everything around them, and
+ * they cannot be drawn at the size the rest of the row wants. A disabled control
+ * keeps its square and loses its colour, which is how a disabled one reads as
+ * "nothing to do here" rather than as a broken button.
+ */
+function PuzzleNavButton({
+  onClick,
+  disabled,
+  title,
+  icon,
+  active = false,
+}: {
+  onClick: () => void
+  disabled: boolean
+  title: string
+  icon: ReactNode
+  active?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={title}
+      className={[
+        'flex h-12 min-w-0 flex-1 items-center justify-center rounded-xl transition-colors',
+        disabled
+          ? 'cursor-not-allowed bg-[#2c2a27] text-[#4a4744]'
+          : active
+            ? 'bg-[#4a4744] text-[#f0f0f0]'
+            : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
+      ].join(' ')}
+    >
+      {icon}
+    </button>
+  )
+}
+
+/**
+ * The glyphs of that control row.
+ *
+ * chess.com's shapes, drawn rather than typed, and not mirrored: the page is
+ * right-to-left, but the row still reads "where the board goes next" the same way
+ * the room's own controls do, so a solver who learned `<` here learns the same
+ * thing there.
+ */
+function PuzzleNavIcon({ name }: { name: 'first' | 'prev' | 'play' | 'pause' | 'next' | 'last' }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-7 w-7 fill-current">
+      {name === 'first' ? (
+        <path d="m6.07 22h-.13c-1.6 0-1.93-.33-1.93-1.93v-16.13c0-1.6.33-1.93 1.93-1.93h.13c1.6 0 1.93.33 1.93 1.93v16.13c0 1.6-.33 1.93-1.93 1.93zm13.86-.87-.07.07c-1.13 1.13-1.6 1.13-2.73 0l-6.4-6.37c-1.73-1.77-1.73-3.9 0-5.67l6.4-6.37c1.13-1.13 1.6-1.13 2.73 0l.07.07c1.13 1.13 1.13 1.6 0 2.73l-6.37 6.4 6.37 6.4c1.13 1.13 1.13 1.6 0 2.73zm0 0" />
+      ) : null}
+      {name === 'prev' ? (
+        <path d="m16.27 21.13-.07.07c-1.13 1.13-1.6 1.13-2.73 0l-6.4-6.37c-1.73-1.77-1.73-3.9 0-5.67l6.4-6.37c1.13-1.13 1.6-1.13 2.73 0l.07.07c1.13 1.13 1.13 1.6 0 2.73l-6.37 6.4 6.37 6.4c1.13 1.13 1.13 1.6 0 2.73zm0 0" />
+      ) : null}
+      {name === 'play' ? (
+        <path d="m20.5 12.8-12.73 8.73c-1.27.9-1.77.63-1.77-.93v-17.27c0-1.53.5-1.8 1.77-.9l12.73 8.77c.83.57.83 1.03 0 1.6zm0 0" />
+      ) : null}
+      {name === 'pause' ? (
+        <path d="m8 5.5v13c0 1.1-.9 2-2 2s-2-.9-2-2v-13c0-1.1.9-2 2-2s2 .9 2 2zm12 0v13c0 1.1-.9 2-2 2s-2-.9-2-2v-13c0-1.1.9-2 2-2s2 .9 2 2z" />
+      ) : null}
+      {name === 'next' ? (
+        <path d="m7.73 2.87.07-.07c1.13-1.13 1.6-1.13 2.73 0l6.4 6.37c1.73 1.77 1.73 3.9 0 5.67l-6.4 6.37c-1.13 1.13-1.6 1.13-2.73 0l-.07-.07c-1.13-1.13-1.13-1.6 0-2.73l6.37-6.4-6.37-6.4c-1.13-1.13-1.13-1.6 0-2.73zm0 0" />
+      ) : null}
+      {name === 'last' ? (
+        <path d="m17.93 2h.13c1.6 0 1.93.33 1.93 1.93v16.13c0 1.6-.33 1.93-1.93 1.93h-.13c-1.6 0-1.93-.33-1.93-1.93v-16.13c0-1.6.33-1.93 1.93-1.93zm-13.86.87.07-.07c1.13-1.13 1.6-1.13 2.73 0l6.4 6.37c1.73 1.77 1.73 3.9 0 5.67l-6.4 6.37c-1.13 1.13-1.6 1.13-2.73 0l-.07-.07c-1.13-1.13-1.13-1.6 0-2.73l6.37-6.4-6.37-6.4c-1.13-1.13-1.13-1.6 0-2.73zm0 0" />
+      ) : null}
+    </svg>
+  )
 }

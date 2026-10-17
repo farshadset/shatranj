@@ -1,0 +1,137 @@
+import { ChessApiError } from '@/lib/chess/http'
+import { listImportedGames, listLinkedAccounts } from '@/lib/sync/link-store'
+import type { SyncOwner } from '@/lib/sync/owner'
+import type { ImportedGame } from '@/lib/sync/types'
+import { listSiteHistory, resolveSiteIdentity } from './site-games'
+import { isStale, mergeHistory, type HistoryEntry, type HistoryTotals } from './types'
+
+/**
+ * A player's whole chess life in one list: the boards they play here and the two they
+ * play elsewhere, interleaved by date.
+ *
+ * The merge is done here rather than in the interface because the two sources have
+ * different ways of paging and filtering, and a browser cannot merge a page of one with a
+ * page of the other into a list that is genuinely sorted. Merging per source and then
+ * combining is what makes "the twenty most recent games across everything" mean what it
+ * says.
+ */
+
+/** One provider's cached game, in the list's own shape. */
+function toEntry(game: ImportedGame): HistoryEntry {
+  return {
+    id: game.externalGameId,
+    source: game.provider,
+    playedAt: game.playedAt,
+    result: game.result,
+    playerColor: game.ownerColor,
+    opponentUsername: game.opponentUsername,
+    opponentRating: game.opponentRating,
+    playerRating: game.ownerRating,
+    timeClass: game.timeClass,
+    timeControl: game.timeControl,
+    rated: game.rated,
+    url: game.url,
+    opening: game.opening,
+    eco: game.eco,
+    accuracy: game.accuracy,
+    moveCount: game.moveCount,
+  }
+}
+
+export interface HistoryQuery {
+  owner: SyncOwner
+  limit: number
+  offset: number
+  /** Set to keep one board and drop the rest. */
+  source?: 'site' | SyncProviderFilter | null
+  result?: string | null
+}
+
+type SyncProviderFilter = 'lichess' | 'chesscom'
+
+export interface HistoryResult {
+  entries: HistoryEntry[]
+  totals: HistoryTotals
+  /**
+   * Which links could be brought further up to date, and when they were last read.
+   *
+   * Reported so the interface can offer a refresh and say why, rather than deciding to
+   * spend somebody else's bandwidth on a page load without telling anybody.
+   */
+  staleness: Array<{ provider: SyncProviderFilter; lastImportedAt: string | null; stale: boolean }>
+}
+
+/**
+ * A page of the merged history.
+ *
+ * Each source is read with the same limit and offset it would have been read with alone,
+ * then the three are merged and cut. Over-reading is deliberate: a source whose twenty
+ * newest games are all older than another source's does not need to be walked further
+ * than that, and asking each one for `limit + offset` is what lets the merged page be
+ * correct without reading anybody's whole history.
+ */
+export async function readHistory(query: HistoryQuery): Promise<HistoryResult> {
+  const wanted = Math.max(1, query.limit)
+  const perSource = query.offset + wanted
+
+  const links = await listLinkedAccounts(query.owner.username)
+  const siteIdentity = await resolveSiteIdentity(query.owner)
+
+  const sitePromise =
+    siteIdentity
+      ? listSiteHistory({ playerId: siteIdentity }, perSource, 0)
+      : Promise.resolve({ entries: [] as HistoryEntry[], total: 0 })
+
+  // Every linked platform is counted whatever `source` says. The tiles above the list say
+  // how much is on each board, and a tile that changed its number because it had just been
+  // clicked would be a tile reporting on the filter rather than on the history.
+  const providerReads = links.map(async (link) => ({
+    provider: link.provider,
+    lastImportedAt: link.lastImportedAt,
+    stale: isStale(link.lastImportedAt),
+    read: await listImportedGames(link.id, {
+      // One row rather than none: a limit of zero would ask PostgREST for an empty range,
+      // and the row thrown away here costs nothing next to the count that comes with it.
+      limit: query.source && query.source !== link.provider ? 1 : perSource,
+      offset: 0,
+    }),
+  }))
+
+  const [site, providers] = await Promise.all([sitePromise, Promise.all(providerReads)])
+
+  const visible = (source: HistoryEntry['source']) => !query.source || query.source === source
+
+  const merged = mergeHistory(
+    visible('site') ? site.entries : [],
+    providers.flatMap((provider) =>
+      provider.read.games.filter((game) => visible(provider.provider)).map(toEntry)
+    )
+  )
+
+  const filtered = query.result ? merged.filter((entry) => entry.result === query.result) : merged
+
+  return {
+    entries: filtered.slice(query.offset, query.offset + wanted),
+    totals: countTotals({
+      site: site.total,
+      ...Object.fromEntries(providers.map((p) => [p.provider, p.read.total])),
+    }),
+    staleness: providers.map((provider) => ({
+      provider: provider.provider,
+      lastImportedAt: provider.lastImportedAt,
+      stale: provider.stale,
+    })),
+  }
+}
+
+function countTotals(counts: Partial<Record<HistoryEntry['source'], number>>): HistoryTotals {
+  const bySource: HistoryTotals['bySource'] = {
+    site: counts.site ?? 0,
+    lichess: counts.lichess ?? 0,
+    chesscom: counts.chesscom ?? 0,
+  }
+  return {
+    all: bySource.site + bySource.lichess + bySource.chesscom,
+    bySource,
+  }
+}

@@ -1,4 +1,11 @@
 import { test, expect } from '@playwright/test'
+import { cleanupRooms, trackRoom } from './room-cleanup'
+import { requireDataApi } from './data-api-guard'
+
+test.beforeAll(requireDataApi)
+test.afterEach(cleanupRooms)
+test.afterAll(cleanupRooms)
+
 
 /**
  * The board is rendered from the room snapshot, so a move only appears once
@@ -9,11 +16,18 @@ import { test, expect } from '@playwright/test'
 
 const moveRoute = '**/api/chess/rooms/*/move'
 
+
 async function startBotGame(page: import('@playwright/test').Page) {
-  await page.goto('/')
-  await page.getByTestId('online-time-option-30-0').click()
-  await page.getByTestId('offline-play-btn').click()
-  await expect(page).toHaveURL(/\/online\?room=/)
+  // The ladder is on its own page now, and the button on the home screen goes there
+  // rather than straight into a game. There is no clock to pick and no start
+  // button: clicking a card is the whole of it.
+  await page.goto('/bot')
+  await page.getByTestId('bot-level-1500').click()
+  // Generous because creating a room is a real write against a shared database, not
+  // because the navigation is slow.
+  await expect(page).toHaveURL(/\/online\?room=/, { timeout: 60_000 })
+  trackRoom(page)
+  await expect(page.getByTestId('chess-square-e2')).toBeVisible({ timeout: 60_000 })
 }
 
 test('the board shows your move before the server has answered', async ({ page }) => {

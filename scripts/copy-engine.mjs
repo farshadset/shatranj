@@ -1,0 +1,86 @@
+/**
+ * Copies the chess engine out of node_modules and into the repository.
+ *
+ * The engine is required through a path inside node_modules, and the deployment platform
+ * does not follow the package's symlinks when tracing which files a serverless function
+ * needs. The result is that the engine is simply absent from production while the game
+ * itself works perfectly, and the only evidence is an analysis queue filling with module
+ * resolution failures. Nothing in the error mentions packaging, so this makes the files
+ * real ones instead.
+ *
+ * Run before the build. Cheap: a handful of megabytes, and it makes the deployment
+ * self-contained rather than dependent on how a tracer resolves links.
+ */
+import { cp, mkdir, rm, stat } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const projectRoot = resolve(here, '..')
+const source = resolve(projectRoot, 'node_modules', 'stockfish')
+const destination = resolve(projectRoot, 'engine')
+
+// Only what is actually loaded. The wrapper resolves a variant name to a file, and this
+// application only ever asks for `lite-single`, so the full, lite and single-threaded
+// builds come to roughly three hundred megabytes that would be traced, uploaded and
+// stored for nothing. The two files below are the whole engine as used.
+const needed = ['index.js']
+
+// Copied individually rather than as a directory, so a new variant cannot quietly add
+// itself to the deployment by being present in node_modules.
+//
+// `package.json` is deliberately not copied. The wrapper reads it to turn a variant name
+// into a filename, but file tracing does not carry a `package.json` that nothing imports,
+// so a copied one would arrive half-used and still fail. The caller names the file
+// directly instead and never asks.
+const binFiles = ['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm']
+
+async function exists(path) {
+  try {
+    await stat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function main() {
+  if (!(await exists(source))) {
+    console.error(
+      `[engine] node_modules/stockfish is missing. Run npm install before building.`
+    )
+    process.exit(1)
+  }
+
+  await rm(destination, { recursive: true, force: true })
+  await mkdir(destination, { recursive: true })
+
+  for (const entry of needed) {
+    const from = resolve(source, entry)
+    if (!(await exists(from))) continue
+    await cp(from, resolve(destination, entry), {
+      recursive: true,
+      // Links are dereferenced, which is the whole point: what lands in the repository is
+      // the file itself, so the traced output contains no link to follow.
+      dereference: true
+    })
+  }
+
+  const binDestination = resolve(destination, 'bin')
+  await mkdir(binDestination, { recursive: true })
+  for (const file of binFiles) {
+    const from = resolve(source, 'bin', file)
+    if (!(await exists(from))) {
+      console.error(`[engine] expected ${file} is missing from node_modules/stockfish/bin`)
+      process.exit(1)
+    }
+    await cp(from, resolve(binDestination, file), { dereference: true })
+  }
+
+  console.log('[engine] copied the engine into engine/')
+}
+
+main().catch((error) => {
+  console.error('[engine] copy failed:', error)
+  process.exit(1)
+})

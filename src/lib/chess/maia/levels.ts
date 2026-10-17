@@ -1,57 +1,43 @@
 /**
- * The bot's strength levels and identity.
+ * What Maia's own callers still need, derived from the bot ladder.
  *
- * Kept apart from the inference code on purpose. The server needs the level names
- * and the opponent's display name in order to seat a bot game, and it must not pull
- * in the ONNX runtime to get them: that would put a browser inference library into
- * the server bundle for the sake of two constants.
+ * Kept apart from the inference code on purpose. A route handler needs the default
+ * rating and the bot's name marker in order to seat a game, and it must not pull in
+ * the ONNX runtime to get them: that would put a browser inference library into the
+ * server bundle for the sake of two constants.
  *
- * Maia takes a rating as an input, so one model covers every level.
+ * The levels themselves are not here. They are the Maia half of `bot-ladder.ts`,
+ * which is also what the picker renders and what the room stores, so a second list
+ * here could only ever disagree with it.
  */
 
-export interface MaiaLevel {
-  id: string
-  label: string
-  rating: number
-}
-
-/**
- * The band is deliberately kept inside what the model was trained on, roughly 1100 to
- * 1900. Below that it has no idea what such a player looks like and starts playing
- * like a club player, which would be a worse experience than not offering the level.
- */
-export const MAIA_LEVELS: MaiaLevel[] = [
-  { id: 'novice', label: 'تازه‌کار', rating: 1100 },
-  { id: 'beginner', label: 'مبتدی', rating: 1300 },
-  { id: 'casual', label: 'آسان', rating: 1500 },
-  { id: 'club', label: 'متوسط', rating: 1700 },
-  { id: 'strong', label: 'قوی', rating: 1900 },
-]
-
-export const DEFAULT_MAIA_LEVEL_ID = 'casual'
+import {
+  BOT_OPPONENT_MARKER,
+  DEFAULT_BOT_TIER,
+  getBotTier,
+} from '../bot-ladder'
 
 /**
  * The rating used when a game carries no stored strength.
  *
  * Only reachable for a room created before strengths were persisted. It is the
- * default level's rating, and it is also what every one of those rooms was
- * actually played at, so falling back to it continues the game as it would have
- * been played rather than silently changing the opponent's strength.
+ * default rung's rating, and it is also what every one of those rooms was actually
+ * played at, so falling back to it continues the game as it would have been played
+ * rather than silently changing the opponent's strength.
  */
-export const getMaiaLevel = (levelId: string | null | undefined): MaiaLevel =>
-  MAIA_LEVELS.find((level) => level.id === levelId) ?? MAIA_LEVELS[2]
-
-/**
- * A function declaration rather than a const, because the default rating below
- * calls it while the module is still initialising: an arrow function assigned to
- * a const would not be defined yet at that point.
- */
-function getDefaultLevelRating(): number {
-  const level = MAIA_LEVELS.find((entry) => entry.id === DEFAULT_MAIA_LEVEL_ID)
-  return level?.rating ?? 1500
-}
-
-export const DEFAULT_MAIA_RATING = getDefaultLevelRating()
+export const DEFAULT_MAIA_RATING = DEFAULT_BOT_TIER.rating
 
 /** How the bot appears on the opponent's bar. It is labelled, never disguised. */
-export const MAIA_OPPONENT_NAME = 'ربات شطرنج'
+export const MAIA_OPPONENT_NAME = BOT_OPPONENT_MARKER
+
+/**
+ * The level for a stored id, for callers that still speak in Maia levels.
+ *
+ * Routed through the ladder, so a rung keeps its name and its rating in one place.
+ * A room written before the ladder existed carries an id the ladder no longer
+ * lists, and the ladder knows those.
+ */
+export const getMaiaLevel = (levelId: string | null | undefined) => {
+  const tier = getBotTier(levelId)
+  return { id: tier.id, label: tier.label, rating: tier.rating }
+}

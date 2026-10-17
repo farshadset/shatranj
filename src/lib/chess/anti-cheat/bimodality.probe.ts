@@ -28,6 +28,7 @@ function withPlies(eloValues: number[]): SideMeasurement {
       moveRank: 0,
       cpLoss: null,
       isTopMove: null,
+      bestMoveUci: null,
       plyElo: value,
     })),
     thinkCv: null,

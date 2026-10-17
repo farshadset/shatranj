@@ -1,21 +1,73 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Chess, Square } from "chess.js";
+import type { ReactNode } from "react";
+
+import { PageRail } from "@/components/home/page-rail";
+import {
+  clearStoredSession,
+  readStoredSession,
+  writeStoredSession,
+  type StoredSession,
+} from "@/lib/chess/session-storage";
+import {
+  BoardSkinPicker,
+  useDismissOnOutside,
+} from "@/components/chess/board-skin-picker";
+import { GameSettingsPanel } from "@/components/chess/game-settings-panel";
+import { WaitingPanel } from "@/components/chess/waiting-panel";
+import { useBoardSkin } from "@/lib/chess/board-skin-preference";
+import { usePieceSkin } from "@/lib/chess/piece-skin-preference";
+import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from "@/lib/chess/board-skins";
+import { usePremovePreference } from "@/lib/chess/premove-preference";
+import { useVoicePreference } from "@/lib/chess/voice-preference";
+import { useAnnouncePreference } from "@/lib/chess/announce-preference";
+import { describeMove, describeOutcome } from "@/lib/chess/move-announcer";
+import { speechTag, useSpeechLanguages } from "@/lib/chess/speech-language";
+import {
+  isSpeechSynthesisSupported,
+  speak,
+  stopSpeaking,
+} from "@/lib/chess/speech-synthesis";
+import { isSpeechRecognitionSupported } from "@/lib/chess/speech-recognition";
+import type { VoiceMoveIntent } from "@/lib/chess/voice-command";
+import { VoiceControl } from "@/components/chess/voice-control";
+import { toPersianDigits } from "@/lib/news/format";
+import { Chess, SQUARES, Square } from "chess.js";
 import { ChessBoard } from "./chess-board";
 import { MoveList } from "./move-list";
 import { PlayerStrip, PlayerStripResult } from "./player-strip";
+import { materialByColour } from "@/lib/chess/captured";
 import { suggestMaiaMove } from "@/lib/chess/maia/engine";
-import { DEFAULT_MAIA_LEVEL_ID, DEFAULT_MAIA_RATING, getMaiaLevel } from "@/lib/chess/maia/levels";
+import { DEFAULT_MAIA_RATING } from "@/lib/chess/maia/levels";
 import { readPreferredMaiaLevel } from "@/lib/chess/maia/preferences";
+import {
+  BOT_TIME_CONTROL_INCREMENT_SECONDS,
+  BOT_TIME_CONTROL_MINUTES,
+  DEFAULT_BOT_TIER,
+  DEFAULT_BOT_TIER_ID,
+  getBotTierByRating,
+  type BotTier,
+} from "@/lib/chess/bot-ladder";
+import {
+  chooseScriptedBotMove,
+  scriptedProfileFor,
+} from "@/lib/chess/scripted-bot";
+import {
+  bothKingSquares,
+  kingState,
+  winningKingSquare,
+} from "@/lib/chess/check-square";
 import type { RatingSummary } from "@/lib/chess/client";
 import {
+  cancelLobbyRoom,
   createRoom,
   fetchRoom,
   fetchRoomRatings,
   getGuestName,
   joinRoom,
   makeBotMove,
+  makeEngineBotMove,
   makeMove,
   offerDraw,
   offerRematch,
@@ -26,50 +78,189 @@ import {
   sendChatMessage,
   fetchMyWarning,
   acknowledgeMyWarning,
+  type RoomSubscription,
 } from "@/lib/chess/client";
 import {
-  ChatMessage,
   PlayerColor,
   RoomSession,
   RoomSnapshot,
   RoomStatus,
 } from "@/lib/chess/types";
 import { ChessApiError } from "@/lib/chess/api-error";
+import { formatClock } from "@/lib/chess/clock-format";
+import {
+  isCorrespondenceTimeControlMs,
+  MAX_TIME_CONTROL_MINUTES,
+} from "@/lib/chess/time-control";
 import { applyOptimisticMove } from "@/lib/chess/optimistic-move";
 import { PROFILE_USERNAME_STORAGE_KEY } from "@/lib/profile/constants";
 import { CheatingWarningBanner } from "./cheating-warning-banner";
 import { ReportOpponentControl } from "./report-opponent-control";
 
+/**
+ * True when a request was refused because the room it offered to give up was no
+ * longer a search.
+ *
+ * Both buttons on the exhausted-search panel name the room they are replacing, and
+ * both are reachable from a snapshot the browser is still polling on its own
+ * schedule. If an opponent was seated a moment before the player pressed one, that
+ * snapshot is stale and the room is already a game. The server refuses rather than
+ * quietly opening a second room, and this is how the page tells that refusal apart
+ * from a genuine failure: it is not an error to show, it is the page arriving late,
+ * and the answer is to re-read the room the player is already seated in.
+ */
+function isStaleWaitingRoom(cause: unknown): boolean {
+  return (
+    cause instanceof ChessApiError && cause.code === "ROOM_NO_LONGER_WAITING"
+  );
+}
+
 function formatTimer(ms: number): string {
-  const clampedMs = Math.max(0, Math.floor(ms));
-  const totalSeconds = Math.floor(clampedMs / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  const centiseconds = Math.floor((clampedMs % 1000) / 10);
-  if (minutes >= 60) {
-    const hours = Math.floor(minutes / 60);
-    const minutesRemainder = minutes % 60;
-    return `${String(hours).padStart(2, "0")}:${String(minutesRemainder).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  return formatClock(ms);
+}
+
+/**
+ * The clock a follow-up game is opened at: the finished game's own, in the units the
+ * create endpoint takes.
+ *
+ * Clamped at both ends rather than only at the bottom, because the endpoint refuses
+ * anything outside the range and a refusal here would leave the player on a game that
+ * has ended with a button that does nothing. The top clamp is what a clock written
+ * before the range was widened looks like, and the bottom is what a game with no clock
+ * — a bot game, which is stored with a nominal control — looks like.
+ */
+/**
+ * The squares a pre-move can be pointed at, from a position with this player's turn
+ * already restored.
+ *
+ * Ordinary legal moves, plus one case the rules hide and a pre-move needs: the
+ * square a friendly piece is standing on, which the opponent may be about to take.
+ * The bishop is lining up on my rook; the knight that will take the bishop afterwards
+ * has nowhere to aim, because in the position on the board that square holds my own
+ * rook and nothing may move onto it. So the same question is asked a second time on
+ * a board with my other pieces lifted — what this piece could reach if they were not
+ * in the way. A move that will not apply when the turn comes is dropped then, which
+ * is the same verdict, reached by the real position instead of this one.
+ *
+ * The king is never among the lifted pieces and never among the answers: moving onto
+ * one's own king is not a plan under any turn of the board.
+ */
+function premoveTargets(
+  chess: Chess,
+  square: Square,
+  ownColour: "w" | "b",
+): Square[] {
+  const targets = new Set<Square>(
+    chess.moves({ square, verbose: true }).map((move) => move.to as Square),
+  );
+
+  // A pawn's square directly ahead, occupied or not. It is the plan the whole
+  // pre-move is usually about — the piece in front is the one the opponent may take
+  // away, and the pawn pushes the moment it is gone — and `chess.js` will not offer
+  // it, because pushing onto an occupied square is not a move. The plan is still
+  // legal; it is just not legal *yet*. It is dropped without fuss if the opponent
+  // leaves the piece where it is.
+  const piece = chess.get(square);
+  if (piece && piece.type === "p" && ownColour === piece.color) {
+    const rank = Number(square[1]);
+    if (rank >= 2 && rank <= 7) {
+      targets.add(`${square[0]}${rank + 1}` as Square);
+    }
   }
-  if (minutes < 1) {
-    return `${String(seconds).padStart(2, "0")}.${String(centiseconds).padStart(2, "0")}`;
+
+  try {
+    const open = new Chess(chess.fen());
+    for (const candidate of SQUARES) {
+      if (candidate === square) continue;
+      const piece = open.get(candidate as Square);
+      if (!piece || piece.type === "k") continue;
+      open.remove(candidate as Square);
+    }
+    for (const move of open.moves({ square, verbose: true })) {
+      targets.add(move.to as Square);
+    }
+  } catch {
+    // A board this lopsided cannot answer; the ordinary legal moves still can, and
+    // they are the ones that were always available.
   }
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+
+  return Array.from(targets);
+}
+
+function rematchClock(snapshot: RoomSnapshot): {
+  timeControlMinutes: number;
+  incrementSeconds: number;
+} {
+  return {
+    timeControlMinutes: Math.min(
+      MAX_TIME_CONTROL_MINUTES,
+      Math.max(1, Math.round(snapshot.timeControlMs / 60_000)),
+    ),
+    incrementSeconds: Math.max(0, Math.round(snapshot.incrementMs / 1_000)),
+  };
+}
+
+/**
+ * Where a follow-up game is published.
+ *
+ * A quick match for everything short of a day, because that is the queue a player who
+ * just finished one presses this for. A correspondence game is not that: it is a game
+ * measured in days, so putting the follow-up in a queue that seats a stranger within
+ * fifteen seconds would be answering it with a game that started immediately — which is
+ * the opposite of what the player who played fourteen days asked for. Those go back out
+ * to the correspondence lobby instead, where somebody chooses to take them the way they
+ * did the first time.
+ */
+function rematchPlacement(snapshot: RoomSnapshot): {
+  quickMatch?: boolean;
+  lobbyOpen?: boolean;
+  correspondence?: boolean;
+} {
+  return isCorrespondenceTimeControlMs(snapshot.timeControlMs)
+    ? { lobbyOpen: true, correspondence: true }
+    : { quickMatch: true };
 }
 
 type PromotionPiece = "q" | "r" | "b" | "n";
 type ChatComposerTab = "text" | "sticker";
 type ChatStickerCategoryId = "general" | "reaction" | "chess";
 
-interface StoredSession {
-  roomId: string;
-  session: RoomSession;
-}
-
 interface PendingPromotion {
   from: Square;
   to: Square;
   options: PromotionPiece[];
+}
+
+/**
+ * A move the player has lined up for after the opponent's reply.
+ *
+ * `promotion` is carried rather than guessed, because the queen is only the default
+ * when the player has not been asked: a pre-move that promotes must promote to the
+ * piece the player picked while queuing, not to whichever one seems tidier later.
+ */
+interface Premove {
+  from: Square;
+  to: Square;
+  promotion?: PromotionPiece;
+}
+
+/**
+ * Whether a queued move is still a move the player could make in `chess`.
+ *
+ * This is the whole reason a pre-move cannot simply be stored and posted later: the
+ * position the player queued it against is not the position it will be played from.
+ * The opponent's reply can take the square, can block the path, can pin the piece, and
+ * anything else that removes the move. Checked against the real position at the moment
+ * the turn arrives, so a pre-move is judged on the board it is actually played on.
+ */
+function isPremoveLegal(chess: Chess, premove: Premove): boolean {
+  return chess
+    .moves({ square: premove.from, verbose: true })
+    .some(
+      (move) =>
+        move.to === premove.to &&
+        (move.promotion ?? undefined) === premove.promotion,
+    );
 }
 
 const PROMOTION_PIECE_IMAGE: Record<
@@ -90,10 +281,157 @@ const PROMOTION_PIECE_IMAGE: Record<
   },
 };
 
-const SESSION_STORAGE_KEY = "realtime-chess-session";
+/**
+ * One control in the move-navigation row under the chat.
+ *
+ * chess.com draws these as bare glyphs on the panel itself: no border, no fill
+ * until hover. A filled button per control turns the row into the loudest thing
+ * in the sidebar, which is the opposite of what a navigation row is for.
+ */
+/**
+ * One of the move-navigation controls.
+ *
+ * Drawn rather than typed: the glyphs these were written in — `|<`, `<`, `>` — sit
+ * in a monospace font and lean on the reader already knowing what a pipe means, and
+ * they sit at 32px because a row of five of them fits beside the other controls in
+ * the bar. They are icons at 48px on a rounded tile instead, so the row reads as the
+ * five steps of a walk rather than as punctuation, and a control that cannot be
+ * pressed is a tile in the panel's own colour rather than a character that fades
+ * out.
+ */
+function NavButton({
+  onClick,
+  disabled,
+  title,
+  icon,
+  active = false,
+}: {
+  onClick: () => void;
+  disabled: boolean;
+  title: string;
+  icon: ReactNode;
+  active?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={title}
+      className={[
+        "flex h-12 min-w-0 flex-1 items-center justify-center rounded-xl transition-colors",
+        disabled
+          ? "cursor-not-allowed bg-[#2c2a27] text-[#4a4744]"
+          : active
+            ? "bg-[#4a4744] text-[#f0f0f0]"
+            : "bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]",
+      ].join(" ")}
+    >
+      {icon}
+    </button>
+  );
+}
+
+/**
+ * The five steps of the walk, as one shape each.
+ *
+ * The same paths the puzzle tab uses, so the two lists of moves on this site are
+ * walked with the same controls in the same order, and the bar on the phone has
+ * room for them because they are no longer 32px characters.
+ */
+/** The game's own moves: a list, drawn in the same stroke as the cog beside it. */
+/** The half-circle arrow: "again" — a retry while waiting, a rematch after. */
+function RematchIcon() {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="h-5 w-5"
+    >
+      <polyline points="1 4 1 10 7 10" />
+      <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+    </svg>
+  );
+}
+
+function MoveHistoryIcon() {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="h-5 w-5"
+    >
+      <path d="M8 6h13M8 12h13M8 18h13" />
+      <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" />
+    </svg>
+  );
+}
+
+function MoveNavIcon({
+  name,
+}: {
+  name: "first" | "prev" | "play" | "pause" | "next" | "last";
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className="h-7 w-7 fill-current"
+    >
+      {name === "first" ? (
+        <path d="m6.07 22h-.13c-1.6 0-1.93-.33-1.93-1.93v-16.13c0-1.6.33-1.93 1.93-1.93h.13c1.6 0 1.93.33 1.93 1.93v16.13c0 1.6-.33 1.93-1.93 1.93zm13.86-.87-.07.07c-1.13 1.13-1.6 1.13-2.73 0l-6.4-6.37c-1.73-1.77-1.73-3.9 0-5.67l6.4-6.37c1.13 1.13 1.6 1.13 2.73 0l.07.07c1.13 1.13 1.13 1.6 0 2.73l-6.37 6.4 6.37 6.4c1.13 1.13 1.13 1.6 0 2.73zm0 0" />
+      ) : null}
+      {name === "prev" ? (
+        <path d="m16.27 21.13-.07.07c-1.13 1.13-1.6 1.13-2.73 0l-6.4-6.37c-1.73-1.77-1.73-3.9 0-5.67l6.4-6.37c1.13 1.13 1.6 1.13 2.73 0l.07.07c1.13 1.13 1.13 1.6 0 2.73l-6.37 6.4 6.37 6.4c1.13 1.13 1.13 1.6 0 2.73zm0 0" />
+      ) : null}
+      {name === "play" ? (
+        <path d="m20.5 12.8-12.73 8.73c-1.27.9-1.77.63-1.77-.93v-17.27c0-1.53.5-1.8 1.77-.9l12.73 8.77c.83.57.83 1.03 0 1.6zm0 0" />
+      ) : null}
+      {name === "pause" ? (
+        <path d="m8 5.5v13c0 1.1-.9 2-2 2s-2-.9-2-2v-13c0-1.1.9-2 2-2s2 .9 2 2zm12 0v13c0 1.1-.9 2-2 2s-2-.9-2-2v-13c0-1.1.9-2 2-2s2 .9 2 2z" />
+      ) : null}
+      {name === "next" ? (
+        <path d="m7.73 2.87.07-.07c1.13-1.13 1.6-1.13 2.73 0l6.4 6.37c1.73 1.77 1.73 3.9 0 5.67l-6.4 6.37c-1.13 1.13-1.6 1.13-2.73 0l-.07-.07c-1.13-1.13-1.13-1.6 0-2.73l6.37-6.4-6.37-6.4c-1.13-1.13-1.13-1.6 0-2.73zm0 0" />
+      ) : null}
+      {name === "last" ? (
+        <path d="m17.93 2h.13c1.6 0 1.93.33 1.93 1.93v16.13c0 1.6-.33 1.93-1.93 1.93h-.13c-1.6 0-1.93-.33-1.93-1.93v-16.13c0-1.6.33-1.93 1.93-1.93zm-13.86.87.07-.07c1.13-1.13 1.6-1.13 2.73 0l6.4 6.37c1.73 1.77 1.73 3.9 0 5.67l-6.4 6.37c-1.13 1.13-1.6 1.13-2.73 0l-.07-.07c-1.13-1.13-1.13-1.6 0-2.73l6.37-6.4-6.37-6.4c-1.13-1.13-1.13-1.6 0-2.73zm0 0" />
+      ) : null}
+    </svg>
+  );
+}
+
+/**
+ * How many pre-moves can be lined up for one turn of the opponent.
+ *
+ * chess.com's cap, and kept because it is the point at which the queue stops being a
+ * plan and starts being a wish list: the fifth move is five opponent replies away.
+ */
+const PREMOVE_QUEUE_LIMIT = 5;
 
 /** How long the bot appears to think before it moves. */
 const BOT_THINK_TIME_MS = 700;
+/**
+ * How long the bot waits before trying again after a request failed outright.
+ *
+ * The room polls about once a second, so this has to be more than a poll or a single
+ * dropped connection turns into a request per second. It is short enough that a player
+ * watching an unresponsive board sees it start answering again on their own, which is
+ * the whole point: reloading used to be the only way out.
+ */
+const BOT_RETRY_DELAY_MS = 5_000;
 const CHAT_QUICK_MESSAGES = [
   "ایول",
   "عجب حرکتی بود",
@@ -142,10 +480,10 @@ function statusLabel(status: RoomStatus): string {
   }
 }
 
-const FIRST_MOVE_ABORT_REASON = "aborted: nobody made the first move"
+const FIRST_MOVE_ABORT_REASON = "aborted: nobody made the first move";
 // Set when a player gave up while the opening countdown was still running, as
 // opposed to the window simply running out on its own.
-const FIRST_MOVE_CONCEDED_REASON = "aborted: opening conceded"
+const FIRST_MOVE_CONCEDED_REASON = "aborted: opening conceded";
 
 function gameResultText(snapshot: RoomSnapshot): string {
   if (snapshot.status === "draw") {
@@ -184,13 +522,128 @@ function normalizeRoomId(roomId: string): string {
  * as if it did, because the token is the only proof of it that exists and it cannot
  * be reissued.
  */
-function isSeatGone(cause: unknown): boolean {
-  if (!(cause instanceof ChessApiError)) return false;
-  return cause.status === 401 || cause.status === 403 || cause.status === 404;
+/**
+ * The one failure that is not a failure, and needs its own line and its own way out.
+ *
+ * A 401 here means the seat this browser held is gone — released, expired, or
+ * replaced by a newer room. Every call in this page will keep saying so, so a red
+ * banner with an English string on it is both wrong (nothing failed that the reader
+ * could act on) and unhelpful (it does not say what to do). This says it in the
+ * page's language and offers the way back.
+ */
+const SESSION_GONE_MESSAGE =
+  "نشست این بازی در این مرورگر معتبر نیست. لازم نیست از حساب خارج شوی — فقط دوباره وارد بازی شو.";
+
+/**
+ * Failures this page cannot get out of, and what to do about each.
+ *
+ * Most of them are worth a line on the page and a retry button: a dropped connection
+ * says nothing about whether the game is still there. A few are different — the room
+ * is gone, or the seat belongs to something this browser can no longer use, and there
+ * is no way forward from here that does not start somewhere else. Those send the
+ * reader to the home page instead, because a dead end with a retry button on it is a
+ * page they have to keep pressing.
+ */
+/**
+ * The pieces a move to `square` could promote to, for the chooser to offer.
+ *
+ * Normally the engine answers, because a pawn reaching the back rank on an empty
+ * square is a promotion it will name. It says nothing when the square was occupied
+ * when the reader asked — the pawn cannot reach it yet, and the plan is that the
+ * piece in front will be gone by the time it is. So a pawn heading for the back rank
+ * is asked for its four pieces itself, rather than sliding into the queue with none
+ * and being dropped when the turn comes.
+ */
+function promotionChoicesFor(
+  chess: Chess,
+  from: Square,
+  to: Square,
+  ownColour: "w" | "b",
+): PromotionPiece[] {
+  const named = chess
+    .moves({ square: from, verbose: true })
+    .filter((move) => move.to === to)
+    .map((move) => move.promotion as PromotionPiece | undefined)
+    .filter((promotion): promotion is PromotionPiece => Boolean(promotion));
+  const options = Array.from(new Set(named));
+  if (options.length > 0) return options;
+
+  const piece = chess.get(from);
+  const onBackRank = ownColour === "w" ? to[1] === "8" : to[1] === "1";
+  if (piece?.type === "p" && piece.color === ownColour && onBackRank) {
+    return ["q", "r", "b", "n"];
+  }
+  return [];
 }
 
-function formatChatMessageTime(createdAt: number): string {
+function isBeyondRecovery(cause: unknown): boolean {
+  if (!cause || typeof cause !== "object") return false;
+  const { code } = cause as { code?: unknown };
+  return (
+    code === "SELF_JOIN_FORBIDDEN" ||
+    code === "ROOM_NOT_FOUND" ||
+    code === "ROOM_CLOSED" ||
+    code === "INVALID_ROOM"
+  );
+}
+
+/**
+ * What the page says when a call fails.
+ *
+ * A dead seat is not a message: it is a seat this browser can take again, and the
+ * page takes it again before it says anything. Everything else keeps the message it
+ * came with, because a message the server wrote about something else is the best
+ * description this page has of that something else.
+ */
+function describeError(cause: unknown, fallback: string): string {
+  return cause instanceof Error ? cause.message : fallback;
+}
+
+function isSeatGone(cause: unknown): boolean {
+  if (!cause || typeof cause !== "object") return false;
+  const { status, code } = cause as { status?: unknown; code?: unknown };
+  if (typeof status === "number")
+    return status === 401 || status === 403 || status === 404;
+  return (
+    code === "UNAUTHORIZED" || code === "ROOM_NOT_FOUND" || code === "FORBIDDEN"
+  );
+}
+
+/**
+ * When a chat message was sent, in a form that is still true tomorrow.
+ *
+ * The clock alone answers "what time" and nothing else, which is enough for a game
+ * that lasts ten minutes and useless for one that lasts a fortnight: every message in
+ * a correspondence game would read `14:23`, and a reader turning back through the log
+ * would have no way to tell Tuesday from this afternoon. So the date is carried
+ * whenever it is not today's, and dropped when it is — a message sent a minute ago
+ * needs an hour, and putting a date on it would be noise.
+ *
+ * Same shape as the relative times in the news list: the day count stops being
+ * comparable a week out, so past that it is a date rather than a number that has
+ * quietly stopped meaning anything.
+ */
+const CHAT_SAME_DAY_MS = 24 * 60 * 60 * 1000;
+const CHAT_WEEK_MS = 7 * CHAT_SAME_DAY_MS;
+
+function formatChatMessageTime(
+  createdAt: number,
+  now: number = Date.now(),
+): string {
   try {
+    const age = now - createdAt;
+    if (age < 0 || age >= CHAT_WEEK_MS) {
+      const day = new Date(createdAt).getDate();
+      const month = new Intl.DateTimeFormat("fa-IR", { month: "long" }).format(
+        createdAt,
+      );
+      return `${toPersianDigits(String(day))} ${month}`;
+    }
+    if (age >= CHAT_SAME_DAY_MS) {
+      return toPersianDigits(
+        String(Math.floor(age / (24 * 60 * 60 * 1000))) + " روز پیش",
+      );
+    }
     return new Intl.DateTimeFormat("fa-IR", {
       hour: "2-digit",
       minute: "2-digit",
@@ -198,15 +651,6 @@ function formatChatMessageTime(createdAt: number): string {
   } catch {
     return "";
   }
-}
-
-function lastChatPreview(chatMessages: ChatMessage[]): string {
-  if (chatMessages.length === 0) {
-    return "پیام آماده یا استیکر بفرست.";
-  }
-  const lastMessage = chatMessages[chatMessages.length - 1];
-  const prefix = lastMessage.senderName ? `${lastMessage.senderName}: ` : "";
-  return `${prefix}${lastMessage.value}`;
 }
 
 export function ChessRoom() {
@@ -219,11 +663,114 @@ export function ChessRoom() {
   const [isMakingMove, setIsMakingMove] = useState(false);
   const [pendingPromotion, setPendingPromotion] =
     useState<PendingPromotion | null>(null);
+  const { skinId: boardSkinId, setSkinId: setBoardSkinId } = useBoardSkin()
+  // The piece set, chosen the same way and remembered the same way: the board skin is
+  // about how this browser draws a game, and the pieces are part of that.
+  const { skinId: pieceSkinId, setSkinId: setPieceSkinId } = usePieceSkin()
+  // The same scheme the board is being drawn with, resolved here so the piece previews
+  // can sit on its real squares. Falls back rather than throwing: an id nothing matches
+  // should still produce a panel, and the board below already has its own fallback.
+  const activeBoardSkin =
+    BOARD_SKINS.find((skin) => skin.id === boardSkinId) ??
+    BOARD_SKINS.find((skin) => skin.id === DEFAULT_BOARD_SKIN_ID) ??
+    BOARD_SKINS[0]!;
+  const { enabled: premoveEnabled, setEnabled: setPremoveEnabled } =
+    usePremovePreference();
+  const { enabled: voiceEnabled, setEnabled: setVoiceEnabled } =
+    useVoicePreference();
+  // Two languages rather than one, because they are two different things: what the
+  // microphone listens for and what the speaker says. Somebody who says "pawn to e4"
+  // and wants the moves read back in Persian is an ordinary person, not an edge case.
+  const {
+    input: voiceLanguage,
+    setInput: setVoiceLanguage,
+    output: announceLanguage,
+    setOutput: setAnnounceLanguage,
+  } = useSpeechLanguages();
+  const { enabled: announceEnabled, setEnabled: setAnnounceEnabled } =
+    useAnnouncePreference();
+  /**
+   * How many moves have already been read out loud.
+   *
+   * A count rather than the move itself, because the room polls about once a second
+   * and re-renders on every snapshot: anything keyed on the last move would say the
+   * same sentence about ten times. The count is what makes the announcement happen on
+   * the poll that first sees the move and never again.
+   *
+   * A ref and not state on purpose. It is bookkeeping for an effect, and putting it in
+   * state would re-render the whole room every time it changed — which is once per
+   * move, but a re-render for something nobody is looking at is a re-render for
+   * nothing.
+   */
+  const announcedMoveCountRef = useRef(0);
+  /** The status already read out, so the ending is said once and not once a poll. */
+  const announcedEndRef = useRef<RoomStatus | null>(null);
+  // Read once rather than on every render: this asks the browser what it has, and a
+  // component that asked on every render would be asking forty times a second about
+  // something that cannot change while the page is open.
+  const voiceSupported = useMemo(() => isSpeechRecognitionSupported(), []);
+  const announceSupported = useMemo(() => isSpeechSynthesisSupported(), []);
+  /**
+   * Moves lined up for after the opponent replies, in the order they will be tried.
+   *
+   * A queue rather than a single move because the question a player is really asking
+   * during a fast game is "and then what" — if only one can be held, the answer to that
+   * question is never available at the moment it is needed.
+   *
+   * Capped at five, which is chess.com's cap and the most moves that are actually
+   * useful: each entry is one opponent reply away from being played, and an opponent
+   * who answers five times has usually decided the opening themselves. A player who
+   * queues a sixth gets the oldest dropped rather than being refused, because refusing
+   * would leave the board with a piece selected and nothing to do with it — the same
+   * gesture has to keep meaning something.
+   *
+   * Cleared rather than kept when the setting is switched off, and when the game ends,
+   * so a queue cannot survive into the next game and fire a move the player never meant
+   * for the new position.
+   */
+  const [premoves, setPremoves] = useState<Premove[]>([]);
+  /**
+   * A queued pre-move that promotes and is waiting for the player to pick a piece.
+   *
+   * Kept beside `pendingPromotion` rather than folded into it, because the two ask the
+   * same question at different moments and want opposite answers: a live move becomes
+   * the move, a pre-move becomes an entry at the end of the queue. Merging them would
+   * mean a flag, and a flag that decides whether a move is played now or later is one
+   * branch too deep to follow in the click handler.
+   */
+  const [pendingPremove, setPendingPremove] = useState<PendingPromotion | null>(
+    null,
+  );
   const [isRetryingMatch, setIsRetryingMatch] = useState(false);
-  const [isStartingBotGame, setIsStartingBotGame] = useState(false);
-  const [botLevelId, setBotLevelId] = useState(DEFAULT_MAIA_LEVEL_ID);
-  
-  const [isChatPanelOpen, setIsChatPanelOpen] = useState(false);
+  const recoveringSeatRef = useRef(false);
+  const leftQueueRef = useRef<string | null>(null);
+  /**
+   * Whether the player has sent the waiting panel away.
+   *
+   * It covers the whole board, so someone who wants to look at the position, or who is
+   * waiting for a friend and has already sent them the link, cannot get the board back
+   * at all. Reset only when the room stops being `waiting`, so dismissing it quiets the
+   * panel for as long as it is waiting rather than only for a moment.
+   */
+  const [isWaitingPanelDismissed, setIsWaitingPanelDismissed] = useState(false);
+  const [botLevelId, setBotLevelId] = useState(DEFAULT_BOT_TIER_ID);
+
+  /**
+   * Which of the two things the panel shows: the conversation, or the game's moves.
+   *
+   * One tab rather than two open/closed booleans, because the panel is one space —
+   * two things open in it do not add up, and a reader who opened the chat over the
+   * move list used to find the list still sitting under it.
+   */
+  const [sidebarTab, setSidebarTab] = useState<"chat" | "history" | "settings">(
+    "history",
+  );
+  // The settings are a tab of the panel rather than a card over the board, so the
+  // only way out of them is the tab beside them. Clicking away or pressing Escape
+  // still goes back to the moves, which is where the panel opened.
+  const skinPickerRef = useDismissOnOutside(sidebarTab === "settings", () =>
+    setSidebarTab("history"),
+  );
   const [isSendingChat, setIsSendingChat] = useState(false);
   const [reviewMoveIndex, setReviewMoveIndex] = useState<number | null>(null);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
@@ -246,7 +793,7 @@ export function ChessRoom() {
     useState<ChatComposerTab>("text");
   const [activeStickerCategory, setActiveStickerCategory] =
     useState<ChatStickerCategoryId>("general");
-  const unsubscribeRef = useRef<(() => void) | null>(null);
+  const unsubscribeRef = useRef<RoomSubscription | null>(null);
   const snapshotRef = useRef<RoomSnapshot | null>(null);
   /**
    * The position the board held before a move that is still being sent, or null
@@ -266,9 +813,46 @@ export function ChessRoom() {
   const sessionRef = useRef<RoomSession | null>(null);
   /** Guards against playing the bot's move twice for one position. */
   const botTurnKeyRef = useRef<string | null>(null);
+  /**
+   * The move the bot has already chosen for the position it is currently on.
+   *
+   * Kept so a retry posts the same move instead of asking the model again. A bot that
+   * recomputes after a failure can produce a different move for the same position, and
+   * the second refusal would then look like the first one was fixed when it was only
+   * a different question being asked. Cleared when the position changes, and when the
+   * server refuses the move itself — a refusal is an answer, not a failure to ask.
+   */
+  const botChosenMoveRef = useRef<{
+    key: string;
+    from: string;
+    to: string;
+    promotion?: "q" | "r" | "b" | "n";
+  } | null>(null);
+  /**
+   * Whether a bot move is being chosen or posted right now.
+   *
+   * The room polls about once a second and choosing a move takes longer than that, so
+   * without this a poll arriving mid-attempt starts a second one. Two requests for one
+   * turn means the second is refused for being out of turn, which is then mistaken for
+   * the first having failed.
+   */
+  const botAttemptInFlightRef = useRef(false);
+  /**
+   * The pending retry, so a turn can only ever have one of them waiting.
+   *
+   * A timer rather than a poll counter, and the reason is what used to strand a game:
+   * a poll that finds nothing changed returns the same snapshot, so an effect keyed on
+   * the snapshot never runs again and a failed attempt had no way to be retried at all.
+   * The player was left looking at a live board and a bot that never answered, and
+   * reloading was the only thing that made it try again.
+   */
+  const botRetryTimerRef = useRef<number | null>(null);
+  /** Bumped when a retry timer fires, because the snapshot it needs is unchanged. */
+  const [botRetryTick, setBotRetryTick] = useState(0);
   /** Read at move time rather than captured, so a rating that arrives later is used. */
   const botRatingRef = useRef(1500);
   const playerRatingRef = useRef(1500);
+  const botTierRef = useRef<BotTier>(DEFAULT_BOT_TIER);
 
   const playerColor = session?.color ?? "white";
   const isPlayerTurn = Boolean(
@@ -283,6 +867,9 @@ export function ChessRoom() {
     return new Chess(snapshot.fen);
   }, [snapshot]);
 
+
+
+
   /**
    * The snapshot the room renders.
    *
@@ -291,7 +878,221 @@ export function ChessRoom() {
    * The clocks now tick inside <LiveClock>, so here the snapshot is simply the one the
    * server last sent.
    */
+
   const hydratedSnapshot = snapshot;
+
+  /**
+   * The pre-move being sent right now, held until the server's position has it.
+   */
+  const [premoveInFlight, setPremoveInFlight] = useState<Premove | null>(null);
+
+  /**
+   * The position the chain started from, held for as long as there is a chain.
+   *
+   * The board rebuilds itself from the snapshot every time the queue changes, but the
+   * snapshot only ever catches up one move at a time: between the first promise landing
+   * on the server and the second being sent, the snapshot says the knight is on f3 and
+   * the queue says it is going to e5. Rebuilt from that, the second promise is played
+   * from an empty f3 and the piece is nowhere for a frame.
+   *
+   * So the board is rebuilt from where the chain began instead — a position the whole
+   * chain still fits into. It is released the moment the queue empties, so the next game,
+   * or a position no longer related to this chain, is never drawn from a stale start.
+   */
+  const [chainOriginFen, setChainOriginFen] = useState<string | null>(null);
+
+  /**
+   * The last promise of the chain, kept so the origin can be released only once a move
+   * that is not ours has landed.
+   */
+  const chainLastRef = useRef<Premove | null>(null);
+
+  /**
+   * The queue as it stands, readable from a callback that is older than it.
+   *
+   * `queuePremove` is memoised on the snapshot, which does not change while the
+   * opponent is thinking — so a callback built before the first pre-move was queued
+   * kept reading the empty array it closed over, and the second move in a chain
+   * replaced the first instead of following it.
+   */
+  const premovesRef = useRef<Premove[]>(premoves);
+  premovesRef.current = premoves;
+
+  const enqueuePremove = useCallback((premove: Premove): Premove[] => {
+    const next = [...premovesRef.current, premove];
+    return next.length > PREMOVE_QUEUE_LIMIT
+      ? next.slice(next.length - PREMOVE_QUEUE_LIMIT)
+      : next;
+  }, []);
+
+  /**
+   * Adds a pre-move, stamping the chain's origin if this is the first one.
+   *
+   * Stamped here rather than watched for in an effect because an effect runs a render
+   * too late: the board would be rebuilt from the live snapshot for that first frame,
+   * which is exactly the frame the piece is supposed to stay put through.
+   */
+  const queuePremove = useCallback(
+    (move: Omit<Premove, "promotion"> & { promotion?: string }) => {
+      const next = enqueuePremove(move as Premove);
+      setChainOriginFen((current) => current ?? snapshot?.fen ?? null);
+      chainLastRef.current = next[next.length - 1] ?? null;
+      setPremoves(next);
+    },
+    [enqueuePremove, snapshot?.fen],
+  );
+
+  /**
+   * When the chain is really over.
+   *
+   * Not "the queue is empty": in the middle of a chain it is empty for a moment between
+   * one promise landing and the next being sent. Releasing the origin there would make the
+   * next promise be built on the live position, which is one move further on than the chain
+   * started, and the piece the player placed would jump back a square.
+   *
+   * So the origin survives an empty queue and is released only once the game has actually
+   * moved on — a snapshot whose last move is not one of ours — or the game has ended.
+   */
+  useEffect(() => {
+    if (premoves.length > 0 || premoveInFlight !== null) return;
+    const last = hydratedSnapshot?.lastMove ?? null;
+    const stillOurs =
+      chainLastRef.current !== null &&
+      last !== null &&
+      last.from === chainLastRef.current.from &&
+      last.to === chainLastRef.current.to;
+    if (stillOurs || chainLastRef.current === null) return;
+    setChainOriginFen(null);
+    chainLastRef.current = null;
+  }, [premoves.length, premoveInFlight, hydratedSnapshot?.lastMove, chainOriginFen]);
+
+  /**
+   * The chain as the board has to draw it.
+   *
+   * A chain is played one move at a time and each move re-enters the queue as the next
+   * one is sent, so the queue is briefly empty in the middle of a chain. Two things have
+   * to be true across that gap or the piece the player placed flickers:
+   *
+   *  - the move just sent is still drawn, until the server's position has it; and
+   *  - it is still drawn *before* the ones behind it, because the next promise starts
+   *    from the square this one lands on. A knight promised to f3 and then to e5 is on
+   *    e5 only because the f3 move is applied first. Take it out and e5 is played from
+   *    an empty square, which leaves the piece nowhere at all for a frame.
+   *
+   * The in-flight entry is dropped as soon as the snapshot's own last move is that move,
+   * because by then the real position already carries it and drawing it twice would be
+   * the same mistake in the other direction.
+   */
+  const drawnPremoves = useMemo<Premove[]>(() => {
+    const last = hydratedSnapshot?.lastMove ?? null;
+    const flight =
+      premoveInFlight !== null &&
+      !(last !== null &&
+        last.from === premoveInFlight.from &&
+        last.to === premoveInFlight.to)
+        ? [premoveInFlight]
+        : [];
+    return [...flight, ...premoves];
+  }, [premoves, premoveInFlight, hydratedSnapshot?.lastMove]);
+
+  /**
+   * Whether the queued pre-moves are drawn on the board.
+   *
+   * True for as long as there is anything to show, which is deliberately not the same as
+   * "it is the opponent's turn". A chain is played one move per pass, and between the
+   * first promise being sent and the second being played the turn has already come back.
+   * Whether a click may *add* to the queue is asked separately, in the click handler,
+   * which still refuses everything but the opponent's turn.
+   */
+  const isPremoveQueueActive = Boolean(
+    premoveEnabled &&
+    drawnPremoves.length > 0 &&
+    session?.color &&
+    snapshot?.status === "active" &&
+    reviewMoveIndex === null,
+  );
+
+  /**
+   * The board the player is actually looking at while the queue is being built.
+   *
+   * `chess.js` generates moves for the side to move and for no one else, so during the
+   * opponent's turn the knight on g1 offers nothing at all. Flipping the turn answers the
+   * question the player is really asking, and the queued moves are then played onto it so
+   * that a chain can be built at all.
+   */
+  const premoveChess = useMemo(() => {
+    if (!snapshot || !session?.color) return null;
+    const ownTurn = session.color === "white" ? "w" : "b";
+    // The chain's own starting position while there is a chain, the live one otherwise.
+    const baseFen = chainOriginFen ?? snapshot.fen;
+    const parts = baseFen.split(" ");
+    if (parts.length < 4) return new Chess(baseFen);
+
+    const asOwnTurn = (fen: string) => {
+      const fields = fen.split(" ");
+      fields[1] = ownTurn;
+      return fields.join(" ");
+    };
+
+    let board: Chess;
+    try {
+      board = new Chess(asOwnTurn(parts.join(" ")));
+    } catch {
+      return new Chess(baseFen);
+    }
+    if (!isPremoveQueueActive) return board;
+
+    for (const premove of drawnPremoves) {
+      // Taken from `board` and thrown away rather than applied to it, so a pre-move that
+      // will not apply leaves nothing behind: clearing the square a capture aims at is
+      // what the move needs, and doing that to the real board and then being refused left
+      // the target square empty.
+      const next = new Chess(board.fen());
+      const standing = next.get(premove.to);
+      if (standing && standing.type !== "k") next.remove(premove.to);
+      try {
+        next.move({
+          from: premove.from,
+          to: premove.to,
+          promotion: premove.promotion,
+        });
+      } catch {
+        // The path may still be blocked by the player's own pieces, which the opponent may
+        // yet move out of it. The board being drawn is the position being planned on, not
+        // a legal one, so the piece is put on the square directly.
+        const moving = next.get(premove.from);
+        if (!moving) break;
+        next.remove(premove.from);
+        next.put({ type: moving.type, color: moving.color }, premove.to);
+      }
+      try {
+        board = new Chess(asOwnTurn(next.fen()));
+      } catch {
+        break;
+      }
+    }
+    return board;
+}, [snapshot, session?.color, drawnPremoves, isPremoveQueueActive]);
+
+  /**
+   * Which move in the list the board is currently showing, counted from zero.
+   *
+   * Null while live meant nothing was highlighted at all, which is the one case where the
+   * board is definitely showing a move: the list sat there in the same grey as every other
+   * cell while the position on the board was the one that cell produced. A reader looking
+   * for which move they were on had to work it out from the clock.
+   *
+   * So while live it is the last move, and while reviewing it is the move the reader
+   * stepped back to. Negative when a game has no moves, or when they have walked all the
+   * way back to the starting position — both mean the board is showing no move at all, and
+   * both match nothing.
+   */
+  const boardMoveIndex = hydratedSnapshot
+    ? reviewMoveIndex === null
+      ? hydratedSnapshot.moves.length - 1
+      : reviewMoveIndex - 1
+    : null;
+
   const chatMessages = useMemo(
     () => hydratedSnapshot?.chatMessages ?? [],
     [hydratedSnapshot?.chatMessages],
@@ -312,6 +1113,115 @@ export function ChessRoom() {
     });
     return chess.fen();
   }, [hydratedSnapshot, reviewMoveIndex]);
+
+  /**
+   * Where the check is, on the live board.
+   *
+   * Null while a past move is being reviewed: the board is showing a position
+   * that is no longer being played, and a wash on it says nothing about the game
+   * the player is in. Read off `reviewBoardFen` rather than the snapshot for that
+   * reason — the two are the same position only when nothing is being reviewed.
+   */
+  const liveKingState = useMemo(
+    () =>
+      reviewMoveIndex === null && hydratedSnapshot
+        ? kingState(reviewBoardFen)
+        : null,
+    [reviewBoardFen, reviewMoveIndex, hydratedSnapshot],
+  );
+  const checkSquare = liveKingState?.square ?? null;
+  const checkmate = liveKingState?.checkmate ? liveKingState.square : null;
+  const winningKing = liveKingState?.checkmate
+    ? winningKingSquare(reviewBoardFen)
+    : null;
+  // Only when the game is recorded as drawn — a position that happens to be drawn by
+  // the fifty-move rule while the game is still being played is a position, not a result.
+  const drawnKings =
+    hydratedSnapshot?.status === "draw" ? bothKingSquares(reviewBoardFen) : null;
+
+  /**
+   * The position the board draws.
+   *
+   * The queued pre-moves are already played onto it, so the pieces stand where the
+   * player has promised to put them rather than where they still are. Everything else
+   * on the page — whose turn it is, the clocks, the move list, the last-move wash —
+   * keeps reading the real snapshot, because none of that has happened yet.
+   */
+  const displayedBoardFen = isPremoveQueueActive
+    ? (premoveChess?.fen() ?? reviewBoardFen)
+    : reviewBoardFen;
+
+  /**
+   * The pre-move most recently sent, kept until the opponent replies.
+   *
+   * A pre-move is drawn on the board before it is played: the knight promised to f3
+   * stands on f3, because f3 is where the reader has to see it to plan what follows.
+   * Nothing about the screen moves when it is played — measured frame by frame, the piece
+   * sits on f3 before the release and after it. What the player does see is both squares
+   * lit as the last move, which is how every other move on this board says "a piece went
+   * from here to here" — so a move that was already on screen gets played a second time,
+   * in wash rather than in piece.
+   *
+   * `lastMove` is the real position and belongs marked. Only the origin square is the
+   * problem, so the origin is dropped from what the board is told, and only for as long
+   * as this move is still the most recent one.
+   */
+  const playedPremoveRef = useRef<{ from: Square; to: Square } | null>(null);
+
+  /**
+   * The last move, with the origin of a just-played pre-move taken off it.
+   *
+   * Dropping the origin rather than the whole mark leaves the destination lit, so the
+   * board still says where the play ended. It is only dropped while the move is still the
+   * most recent one: the effect below forgets it as soon as the opponent answers, and
+   * every move after that is marked whole.
+   */
+  useEffect(() => {
+    const played = playedPremoveRef.current;
+    const last = hydratedSnapshot?.lastMove ?? null;
+    if (played && last && (last.from !== played.from || last.to !== played.to)) {
+      playedPremoveRef.current = null;
+    }
+  }, [hydratedSnapshot?.lastMove]);
+
+  const displayedLastMove = useMemo(() => {
+    const last = hydratedSnapshot?.lastMove ?? null;
+    const played = playedPremoveRef.current;
+    if (!last || !played) return last;
+    if (last.from !== played.from || last.to !== played.to) return last;
+    return { ...last, from: last.to };
+  }, [hydratedSnapshot?.lastMove]);
+
+  /**
+   * The squares the queue touches, and the subset of them that are destinations.
+   *
+   * Every destination, because each one is a square a piece has been promised to and
+   * is therefore drawn on. The last move's origin as well, because that is where the
+   * chain would carry on from and a square with nothing on it needs to say so. The
+   * earlier origins are left out: the chain has already been played out on the board,
+   * so they are empty squares the player has said nothing about.
+   *
+   * Empty while a past game is being reviewed, for the reason `checkSquare` is: the
+   * board is showing a position that is not being played, and a pre-move marked on it
+   * would claim the player has promised a move in a game they are only reading.
+   */
+  const premoveSquares = useMemo<Square[]>(() => {
+    if (reviewMoveIndex !== null || premoves.length === 0) return [];
+    const lastFrom = premoves[premoves.length - 1].from;
+    return Array.from(new Set([...premoves.map(({ to }) => to), lastFrom]));
+  }, [premoves, reviewMoveIndex]);
+  const premoveTargetSquares = useMemo<Square[]>(
+    () => (reviewMoveIndex === null ? premoves.map(({ to }) => to) : []),
+    [premoves, reviewMoveIndex],
+  );
+  /**
+   * Whichever promotion is being asked about, if either kind is open.
+   *
+   * The two are separate states because they end differently — one becomes a move,
+   * the other an entry in the queue — but the question is the same four pieces and
+   * the same board, so the chooser reads this rather than checking both.
+   */
+  const activePromotion = pendingPromotion ?? pendingPremove;
 
   const canGoFirst =
     moveReviewCount > 0 && (reviewMoveIndex === null || reviewMoveIndex > 0);
@@ -353,6 +1263,35 @@ export function ChessRoom() {
     stopAutoPlay();
     setReviewMoveIndex(null);
   }, [stopAutoPlay]);
+
+  /**
+   * The arrow keys walk the line, the way they walk a game on every video player.
+   *
+   * Left goes back and right goes forward because that is where the two buttons
+   * either side of ▶ are, and the keys follow the controls rather than the reading
+   * direction. The browser's own back and forward chords are left alone — a
+   * modifier means that key is not ours — and so is anything typed into a form,
+   * where an arrow belongs to the field rather than to the board. In a live game
+   * this is only a way of looking at what has been played: it never moves a piece.
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey || event.metaKey || event.ctrlKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName)) return;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        goToPreviousMove();
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        goToNextMove();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [goToNextMove, goToPreviousMove]);
 
   const canAutoPlay =
     moveReviewCount > 0 &&
@@ -447,7 +1386,7 @@ export function ChessRoom() {
         // Selection will be cleared by useEffect on FEN change
       } catch (cause) {
         console.error("[ChessRoom] move failed", cause);
-        setError(cause instanceof Error ? cause.message : "Move failed.");
+        reportError(cause, "Move failed.");
         // A move can be rejected and still end the game, when the clock had already
         // expired. Adopt the finished board instead of leaving a stale position up.
         if (cause instanceof ChessApiError && cause.snapshot) {
@@ -471,19 +1410,81 @@ export function ChessRoom() {
     [session, snapshot],
   );
 
+  /**
+   * Plays queued pre-moves as soon as the turn is the player's.
+   *
+   * One entry per pass rather than a loop, so the queue is judged against a position
+   * that is known to be real. A loop would have to keep a local board up to date by
+   * hand across moves the server has not confirmed yet, and a pre-move played against
+   * a board this component invented is exactly the move that gets refused for looking
+   * illegal. The optimistic update inside `submitMove` already hands the turn over, so
+   * the effect stands down until the opponent has actually replied.
+   *
+   * An entry that is no longer legal is dropped rather than blocking the ones behind
+   * it. A queue that stopped at the first dead entry would be a queue that silently
+   * gives up on everything the player planned after it, and the plan was to play the
+   * ones that still work.
+   */
+  const isPlayingPremovesRef = useRef(false);
+
+  useEffect(() => {
+    if (!premoveEnabled || !isPlayerTurn || isPlayingPremovesRef.current)
+      return;
+    const head = premoves[0];
+    if (!head || !reconstructedChess) return;
+    if (!isPremoveLegal(reconstructedChess, head)) {
+      console.info("[ChessRoom] dropping premove that is no longer legal", {
+        head,
+      });
+      setPremoves((current) => current.slice(1));
+      return;
+    }
+    console.info("[ChessRoom] playing premove", {
+      head,
+      remaining: premoves.length - 1,
+    });
+    isPlayingPremovesRef.current = true;
+    setPremoveInFlight(head);
+    playedPremoveRef.current = { from: head.from, to: head.to };
+    void submitMove(head)
+      .catch((cause) => {
+        console.error("[ChessRoom] premove failed", cause);
+      })
+      .finally(() => {
+        // Taken off the queue only once it has actually resolved. Removing it up
+        // front would lose the move if the write was refused, and the player would be
+        // left with a queue that quietly forgot something they asked for.
+        setPremoves((current) => current.slice(1));
+        isPlayingPremovesRef.current = false;
+        setPremoveInFlight(null);
+      });
+  }, [premoveEnabled, isPlayerTurn, premoves, reconstructedChess, submitMove]);
+
+  /**
+   * The queue belongs to the setting and to the game it was built for.
+   *
+   * Dropped when pre-moves are switched off, because the switch means "do not act on
+   * my board for me", and a move still waiting behind it would be acted on. Dropped
+   * when the game stops running, because those entries were chosen against a position
+   * that no longer exists and the next game starts from somewhere else entirely.
+   */
+  useEffect(() => {
+    if (!premoveEnabled) setPremoves([]);
+  }, [premoveEnabled]);
+
   const persistSession = useCallback(
     (nextRoomId: string, nextSession: RoomSession) => {
       const payload: StoredSession = {
         roomId: nextRoomId,
         session: nextSession,
       };
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+      writeStoredSession(payload);
     },
     [],
   );
 
-  const clearPersistedSession = useCallback(() => {
-    localStorage.removeItem(SESSION_STORAGE_KEY);
+  const clearPersistedSession = useCallback((roomId: string) => {
+    clearStoredSession(roomId);
   }, []);
 
   const resolveSessionColor = useCallback(
@@ -536,43 +1537,43 @@ export function ChessRoom() {
   }, []);
 
   /**
- * The signed-in player's permanent Elo key, or null for a guest.
- *
- * Needed on every createRoom/joinRoom from this page, including "تلاش مجدد": if a
- * registered player retried without it, buildPlayerIdentity would fall back to a
- * guest key and their result would be recorded against their browser instead of
- * their account.
- */
-const [ratingKey, setRatingKey] = useState<string | null>(null);
+   * The signed-in player's permanent Elo key, or null for a guest.
+   *
+   * Needed on every createRoom/joinRoom from this page, including "تلاش مجدد": if a
+   * registered player retried without it, buildPlayerIdentity would fall back to a
+   * guest key and their result would be recorded against their browser instead of
+   * their account.
+   */
+  const [ratingKey, setRatingKey] = useState<string | null>(null);
 
-useEffect(() => {
-  const storedProfileName =
-    localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim() ?? "";
-  if (!storedProfileName) {
-    setRatingKey(null);
-    return;
-  }
-  let cancelled = false;
-  void (async () => {
-    try {
-      const response = await fetch(
-        `/api/profile/rating?username=${encodeURIComponent(storedProfileName)}`,
-      );
-      if (!response.ok) return;
-      const payload = await response.json();
-      if (!cancelled && payload?.ratingKey) {
-        setRatingKey(payload.ratingKey);
-      }
-    } catch {
-      // Without the key the player is simply treated as a guest for ratings.
+  useEffect(() => {
+    const storedProfileName =
+      localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim() ?? "";
+    if (!storedProfileName) {
+      setRatingKey(null);
+      return;
     }
-  })();
-  return () => {
-    cancelled = true;
-  };
-}, []);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(
+          `/api/profile/rating?username=${encodeURIComponent(storedProfileName)}`,
+        );
+        if (!response.ok) return;
+        const payload = await response.json();
+        if (!cancelled && payload?.ratingKey) {
+          setRatingKey(payload.ratingKey);
+        }
+      } catch {
+        // Without the key the player is simply treated as a guest for ratings.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-const connectEvents = useCallback(
+  const connectEvents = useCallback(
     (roomId: string) => {
       disconnectEvents();
       const token = sessionRef.current?.token ?? "";
@@ -607,7 +1608,7 @@ const connectEvents = useCallback(
           // anybody asked for, and the player is otherwise left wondering why. A
           // normal finish is already reported on the player bar next to the rating.
           setGameOverModalOpen(
-            nextSnapshot.drawReason?.startsWith("aborted:") === true
+            nextSnapshot.drawReason?.startsWith("aborted:") === true,
           );
         }
 
@@ -629,7 +1630,7 @@ const connectEvents = useCallback(
             roomId: nextSnapshot.roomId,
             session: updatedSession,
           };
-          localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+          writeStoredSession(payload);
           sessionRef.current = updatedSession;
           setSession(updatedSession);
         }
@@ -650,7 +1651,18 @@ const connectEvents = useCallback(
         token,
         version: snapshotRef.current?.version ?? 0,
         onSnapshot: applySnapshot,
-        onError: setError,
+        // Through the same door as every other call: a seat this channel can no
+        // longer read is a seat to take back, not a line to show. The channel stops
+        // itself on a 401 anyway (client.ts), so this is about what is said while it
+        // winds down.
+        onError: (message: string) => {
+          const gone = message.toLowerCase().includes("session");
+          if (gone) {
+            void recoverSeat();
+            return;
+          }
+          setError(message);
+        },
       });
     },
     [disconnectEvents],
@@ -688,19 +1700,18 @@ const connectEvents = useCallback(
       const roomIdFromQuery = normalizeRoomId(
         new URLSearchParams(window.location.search).get("room") ?? "",
       );
-      const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-      if (raw) {
-        let parsed: StoredSession | null = null;
-        try {
-          parsed = JSON.parse(raw) as StoredSession;
-        } catch {
-          // Unreadable storage is genuinely stale, so dropping it is correct.
-          clearPersistedSession();
-        }
-
-        if (parsed?.roomId && parsed?.session?.token) {
+      // The seat for this room and no other: a tab left open on an older game keeps
+      // its own, and a room opened in two tabs cannot take each other's seat away.
+      const parsed = roomIdFromQuery
+        ? readStoredSession(roomIdFromQuery)
+        : null;
+      if (parsed) {
+        if (parsed.roomId && parsed.session?.token) {
           try {
-            const response = await fetchRoom(parsed.roomId, parsed.session.token);
+            const response = await fetchRoom(
+              parsed.roomId,
+              parsed.session.token,
+            );
             if (cancelled) return;
             enterGame(response.snapshot, parsed.session);
             return;
@@ -713,14 +1724,12 @@ const connectEvents = useCallback(
             if (!isSeatGone(cause)) {
               if (!cancelled) {
                 setError(
-                  cause instanceof Error
-                    ? cause.message
-                    : "Could not reconnect to the game.",
+                  describeError(cause, "Could not reconnect to the game."),
                 );
               }
               return;
             }
-            clearPersistedSession();
+            clearPersistedSession(roomIdFromQuery);
           }
         }
       }
@@ -757,11 +1766,15 @@ const connectEvents = useCallback(
       } catch (cause) {
         autoBootstrapRef.current = null;
         if (!cancelled) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Could not start online game.",
-          );
+          // A room this browser cannot open, whatever the reason, is not something a
+          // retry button can fix. The stale seat goes with it, or the next visit to
+          // the same link fails the same way.
+          if (isBeyondRecovery(cause)) {
+            if (roomIdFromQuery) clearPersistedSession(roomIdFromQuery);
+            window.location.assign("/");
+            return;
+          }
+          reportError(cause, "Could not start online game.");
         }
       } finally {
         if (!cancelled) {
@@ -792,14 +1805,14 @@ const connectEvents = useCallback(
   }, [snapshot?.fen]);
 
   useEffect(() => {
-    if (!isChatPanelOpen) return;
+    if (sidebarTab !== "chat") return;
     const chatContainer = chatListRef.current;
     if (!chatContainer) return;
     chatContainer.scrollTo({
       top: chatContainer.scrollHeight,
       behavior: "smooth",
     });
-  }, [chatMessages, isChatPanelOpen]);
+  }, [chatMessages, sidebarTab]);
 
   /**
    * The room and token to check for a warning, or null while the game is live.
@@ -809,7 +1822,8 @@ const connectEvents = useCallback(
    * restart the check each time.
    */
   const warningRoomId =
-    hydratedSnapshot && session &&
+    hydratedSnapshot &&
+    session &&
     hydratedSnapshot.status !== "active" &&
     hydratedSnapshot.status !== "waiting"
       ? hydratedSnapshot.roomId
@@ -853,7 +1867,10 @@ const connectEvents = useCallback(
     const timer = window.setInterval(() => {
       void check();
     }, 20_000);
-    const giveUp = window.setTimeout(() => window.clearInterval(timer), 180_000);
+    const giveUp = window.setTimeout(
+      () => window.clearInterval(timer),
+      180_000,
+    );
 
     return () => {
       cancelled = true;
@@ -880,6 +1897,15 @@ const connectEvents = useCallback(
     }).catch(() => undefined);
   }, [hydratedSnapshot, session]);
 
+  /**
+   * Adds a move to the queue, dropping the oldest once it is full.
+   *
+   * Shared by the two places a pre-move can be queued — a plain click and the answer
+   * to a promotion — so the cap cannot be enforced in one of them and forgotten in the
+   * other. Returns what the queue looks like afterwards, which is what the caller
+   * writes: the promotion path is an update to an entry that may have been made before
+   * the queue was full, so it has to see the same trimming.
+   */
   const handleSquareClick = async (square: Square) => {
     console.info("[ChessRoom] handleSquareClick", {
       square,
@@ -898,12 +1924,26 @@ const connectEvents = useCallback(
       });
       return;
     }
-    if (
-      !session.color ||
-      snapshot.status !== "active" ||
-      snapshot.turn !== session.color
-    ) {
-      console.warn("[ChessRoom] click ignored: not active turn or no color", {
+    if (!session.color || snapshot.status !== "active") {
+      console.warn("[ChessRoom] click ignored: game not active or no color", {
+        square,
+        snapshotStatus: snapshot.status,
+        sessionTurn: session.color,
+      });
+      return;
+    }
+    // The two ways a click can be meant. Normally only the player's own turn is, and
+    // that stays the default: with pre-moves off, a click on a board you do not
+    // control is a click that does nothing, which is what every player expects.
+    const isOwnTurn = snapshot.turn === session.color;
+    const isPremoveTurn = premoveEnabled && !isOwnTurn;
+    // Which board the click is judged against. A pre-move is judged against the
+    // position with the player's own turn hypothetically restored, because that is
+    // the only version of it that can answer "where can this piece go".
+    const targetChess = isPremoveTurn ? premoveChess : reconstructedChess;
+    if (!targetChess) return;
+    if (!isOwnTurn && !isPremoveTurn) {
+      console.warn("[ChessRoom] click ignored: not this player's turn", {
         square,
         snapshotStatus: snapshot.status,
         snapshotTurn: snapshot.turn,
@@ -911,16 +1951,23 @@ const connectEvents = useCallback(
       });
       return;
     }
-    if (pendingPromotion) {
+    // Mid-promotion is a question the player is already answering; a second click
+    // underneath it should not queue a move behind an unanswered one.
+    if (pendingPromotion || pendingPremove) {
       console.warn("[ChessRoom] click ignored: waiting for promotion", {
         square,
         pendingPromotion,
+        pendingPremove,
       });
       return;
     }
 
     if (!selectedSquare) {
-      const piece = reconstructedChess.get(square);
+      // A piece is looked for on the board the player is looking at, which during a
+      // pre-move is the board their queued moves have already been played onto. The
+      // knight that has been promised to f3 is drawn on f3, so that is where it has to
+      // be found — and that is what makes the second move in a chain possible at all.
+      const piece = targetChess.get(square);
       if (!piece || piece.color !== (session.color === "white" ? "w" : "b")) {
         console.warn("[ChessRoom] piece selection blocked", {
           square,
@@ -929,13 +1976,17 @@ const connectEvents = useCallback(
         });
         return;
       }
-      const legalTargets = reconstructedChess
-        .moves({ square, verbose: true })
-        .map((move) => move.to as Square);
+      const ownColour = session.color === "white" ? "w" : "b";
+      const legalTargets = isPremoveTurn
+        ? premoveTargets(targetChess, square, ownColour)
+        : targetChess
+            .moves({ square, verbose: true })
+            .map((move) => move.to as Square);
       console.info("[ChessRoom] piece selected", {
         square,
         piece,
         legalTargets,
+        forPremove: isPremoveTurn,
       });
       setSelectedSquare(square);
       setMoveTargets(legalTargets);
@@ -950,7 +2001,7 @@ const connectEvents = useCallback(
     }
 
     if (!moveTargets.includes(square)) {
-      const piece = reconstructedChess.get(square);
+      const piece = targetChess.get(square);
       console.warn("[ChessRoom] destination not in legal moves", {
         square,
         selectedSquare,
@@ -960,10 +2011,17 @@ const connectEvents = useCallback(
       if (piece && piece.color === (session.color === "white" ? "w" : "b")) {
         console.info("[ChessRoom] selecting different piece", { square });
         setSelectedSquare(square);
-        const legalTargets = reconstructedChess
-          .moves({ square, verbose: true })
-          .map((move) => move.to as Square);
-        setMoveTargets(legalTargets);
+        setMoveTargets(
+          isPremoveTurn
+            ? premoveTargets(
+                targetChess,
+                square,
+                session.color === "white" ? "w" : "b",
+              )
+            : targetChess
+                .moves({ square, verbose: true })
+                .map((move) => move.to as Square),
+        );
       } else {
         console.info("[ChessRoom] clearing selection - invalid target", {
           square,
@@ -980,19 +2038,31 @@ const connectEvents = useCallback(
       selectedSquare,
       moveTargets,
     });
-    const matchingMoves = reconstructedChess
-      .moves({ square: selectedSquare, verbose: true })
-      .filter((move) => move.to === square);
-    const promotionOptions = matchingMoves
-      .map((move) => move.promotion as PromotionPiece | undefined)
-      .filter((promotion): promotion is PromotionPiece => Boolean(promotion));
-    const uniquePromotionOptions = Array.from(new Set(promotionOptions));
+    const uniquePromotionOptions = promotionChoicesFor(
+      targetChess,
+      selectedSquare,
+      square,
+      session.color === "white" ? "w" : "b",
+    );
     if (uniquePromotionOptions.length > 0) {
-      setPendingPromotion({
+      const pending = {
         from: selectedSquare,
         to: square,
         options: uniquePromotionOptions,
+      };
+      if (isPremoveTurn) setPendingPremove(pending);
+      else setPendingPromotion(pending);
+      return;
+    }
+    if (isPremoveTurn) {
+      console.info("[ChessRoom] queueing premove", {
+        from: selectedSquare,
+        to: square,
+        queued: premoves.length,
       });
+      queuePremove({ from: selectedSquare, to: square });
+      setSelectedSquare(null);
+      setMoveTargets([]);
       return;
     }
     console.info("[ChessRoom] executing move", {
@@ -1007,7 +2077,113 @@ const connectEvents = useCallback(
     });
   };
 
+  /**
+   * Plays a move that was spoken rather than clicked.
+   *
+   * "The king goes to b4" names a piece and a square but never says which king or from
+   * where, so the origin is found by asking the board for the piece that can legally
+   * get there. That is the same question the mouse answers by making the player click
+   * twice, and the same board answers it; it is only the asking that differs.
+   *
+   * On the opponent's turn the move joins the pre-move queue rather than being sent,
+   * because it is exactly the thing a pre-move is. On the player's own turn it is
+   * played, and it goes through `submitMove` like any other so the optimistic update,
+   * the server's refusal and the put-back all behave as they always do.
+   */
+  const handleVoiceMove = useCallback(
+    async (intent: VoiceMoveIntent) => {
+      if (!snapshot || !session?.color) return;
+      if (snapshot.status !== "active") return;
+      if (pendingPromotion || pendingPremove) return;
+
+      const board =
+        snapshot.turn === session.color ? reconstructedChess : premoveChess;
+      if (!board) return;
+
+      // The origin, if the piece can legally get to the square that was named. Only
+      // a legal route counts, so a spoken square that is now blocked is refused here
+      // rather than being sent to the server to refuse on our behalf.
+      const candidates = board
+        .moves({ verbose: true })
+        .filter((move) => move.to === intent.to && move.piece === intent.piece)
+        .filter((move) => intent.from === null || move.from === intent.from);
+
+      console.info("[ChessRoom] voice move", {
+        intent,
+        candidates: candidates.map((move) => `${move.from}-${move.to}`),
+      });
+
+      if (candidates.length === 0) {
+        setError("حرکت گفته‌شده در این وضعیت ممکن نیست.");
+        return;
+      }
+
+      // Two kings of a colour cannot both reach the same square, so a name plus a
+      // destination almost always leaves exactly one answer. When it does not — a
+      // rook on a1 and one on a8 both reaching a4 — the first is taken and the rest
+      // are ignored, because refusing the whole thing over an ambiguity a player
+      // cannot see is worse than picking one.
+      const chosen = candidates[0];
+
+      if (snapshot.turn !== session.color && premoveEnabled) {
+        const promotions = Array.from(
+          new Set(
+            candidates
+              .map((move) => move.promotion as PromotionPiece | undefined)
+              .filter((piece): piece is PromotionPiece => Boolean(piece)),
+          ),
+        );
+        if (promotions.length > 0) {
+          // Asking which piece a pawn becomes is a question with no spoken answer, so
+          // it is asked on screen like every other promotion.
+          setPendingPremove({
+            from: chosen.from,
+            to: chosen.to,
+            options: promotions,
+          });
+          return;
+        }
+        queuePremove({ from: chosen.from, to: chosen.to });
+        return;
+      }
+
+      const promotion =
+        (chosen.promotion as PromotionPiece | undefined) ?? undefined;
+      if (snapshot.turn !== session.color) {
+        setError("برای گفتن حرکت، پری‌موو باید روشن باشد.");
+        return;
+      }
+      await submitMove({ from: chosen.from, to: chosen.to, promotion });
+    },
+    [
+      snapshot,
+      session,
+      reconstructedChess,
+      premoveChess,
+      premoveEnabled,
+      pendingPromotion,
+      pendingPremove,
+      enqueuePremove,
+      submitMove,
+    ],
+  );
+
   const handlePromotionChoice = async (promotion: PromotionPiece) => {
+    if (pendingPremove) {
+      console.info("[ChessRoom] queueing premoving premove", {
+        ...pendingPremove,
+        promotion,
+      });
+      setPremoves(
+        enqueuePremove({
+          from: pendingPremove.from,
+          to: pendingPremove.to,
+          promotion,
+        }),
+      );
+      setPendingPremove(null);
+      return;
+    }
     if (!pendingPromotion) return;
     await submitMove({
       from: pendingPromotion.from,
@@ -1015,6 +2191,38 @@ const connectEvents = useCallback(
       promotion,
     });
   };
+
+  const handlePremoveContextMenu = useCallback(
+    (square: Square) => {
+      // Only a square that the chain actually passes through cancels anything. A
+      // right click on empty board is left to do nothing at all rather than being
+      // turned into a way to dismiss the browser's own menu: the gesture is a
+      // shortcut, not a mode.
+      //
+      // Truncates rather than removing one entry, because the moves are a plan in
+      // order and a square halfway along it cannot be lifted out without also lifting
+      // everything queued behind it — those were chosen from the position this square
+      // was part of.
+      let cut = -1;
+      for (let index = premoves.length - 1; index >= 0; index -= 1) {
+        const premove = premoves[index];
+        if (premove.from === square || premove.to === square) {
+          cut = index;
+          break;
+        }
+      }
+      if (cut === -1) return;
+      console.info("[ChessRoom] cancelling the queued plan from a square", {
+        square,
+        cancelled: premoves.slice(cut),
+      });
+      setPremoves((current) => current.slice(0, cut));
+    },
+    [premoves],
+  );
+
+  /** Empties the whole queue, for a player who would rather start again than trim it. */
+  const clearPremoves = useCallback(() => setPremoves([]), []);
 
   const handleResign = async () => {
     if (!snapshot || !session) return;
@@ -1028,9 +2236,109 @@ const connectEvents = useCallback(
       });
       setSnapshot(response.snapshot);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not resign.");
+      reportError(cause, "Could not resign.");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  /**
+   * Leaves the queue when the reader closes the panel.
+   *
+   * Dismissing the dialog used to only hide it: the room went on waiting and the
+   * player stayed in it, so the search would later seat them in a game whose panel
+   * had been closed a minute earlier. Closing is a decision about the wait, so it
+   * ends the wait the same way the retry restarts it.
+   */
+  /**
+   * Takes the seat back when the server says this browser no longer holds it.
+   *
+   * The seat is released for reasons that have nothing to do with the account: the
+   * queue gave up, a room was handed back, another tab opened the same room, or the
+   * token this browser was holding was for a room that has since been replaced. None
+   * of those is a reason to sign anybody out, and none of them is fixed by signing
+   * back in — they are all fixed by taking the seat again, which is the same call
+   * the page already makes when it arrives at a room with no stored session.
+   *
+   * One attempt in flight at a time, because a dead seat fails every action the
+   * reader can take at once and a page that fires five joins for one seat makes
+   * the queue work harder for no reason.
+   */
+  const recoverSeat = useCallback(async () => {
+    const roomId = hydratedSnapshot?.roomId;
+    if (!roomId || recoveringSeatRef.current) return;
+    if (leftQueueRef.current === roomId) return;
+    recoveringSeatRef.current = true;
+    try {
+      clearStoredSession(roomId);
+      const response = await joinRoom({
+        roomId,
+        name: resolveAutoPlayerName(),
+        ratingKey,
+      });
+      persistSession(roomId, response.session);
+      enterGame(response.snapshot, response.session);
+      setError(null);
+    } catch {
+      // Could not take it either: the room is full, closed, or gone. Now the reader
+      // is told, in their language, with a way back.
+      setError(SESSION_GONE_MESSAGE);
+    } finally {
+      recoveringSeatRef.current = false;
+    }
+  }, [
+    enterGame,
+    hydratedSnapshot,
+    persistSession,
+    ratingKey,
+    resolveAutoPlayerName,
+  ]);
+
+  /**
+   * The single door every failure comes through.
+   *
+   * A lost seat is repaired here rather than announced, so the reader sees one
+   * short pause instead of a red line they can do nothing about. Anything else is
+   * shown as it was.
+   */
+  const reportError = useCallback(
+    (cause: unknown, fallback: string) => {
+      if (isSeatGone(cause)) {
+        void recoverSeat();
+        return;
+      }
+      setError(describeError(cause, fallback));
+    },
+    [recoverSeat],
+  );
+
+  const handleLeaveWaitingQueue = async () => {
+    setIsWaitingPanelDismissed(true);
+    const current = snapshot;
+    if (!current || current.status !== "waiting") return;
+    try {
+      await cancelLobbyRoom({
+        roomId: current.roomId,
+        ratingKey: ratingKey ?? null,
+      });
+      // The seat is gone server-side; keeping it here would have the next refresh
+      // read a token that can only ever come back 401, which is the error this
+      // whole path exists to stop.
+      clearPersistedSession(current.roomId);
+      // Nothing should try to give this seat back. The reader closed the panel,
+      // which is how they said they are done waiting; the live channel may still
+      // call once more on its way out, and it must not reopen the queue they left.
+      leftQueueRef.current = current.roomId;
+      // Nothing to write back. A snapshot is either a live game or a seat waiting
+      // for one; there is no status for "no longer in the queue", and inventing one
+      // would leave every other reader of this snapshot guessing. The room is out
+      // of line server-side, which is the thing that mattered.
+    } catch (cause) {
+      // The room may have been matched in the moment between the click and the
+      // request. That is a game the reader is in, not an error to shout about.
+      if (!isStaleWaitingRoom(cause)) {
+        reportError(cause, "Could not leave the queue.");
+      }
     }
   };
 
@@ -1045,21 +2353,25 @@ const connectEvents = useCallback(
     }
     setIsRetryingMatch(true);
     setError(null);
+    // The panel is offered again for the new search. It is reset on the room
+    // turning "waiting" from something else, but a retry goes from one waiting room
+    // to another — so without this the reader who closed the panel gets nothing on
+    // screen at all and no way to tell the search even restarted.
+    setIsWaitingPanelDismissed(false);
+    const roomAlreadyLeft = leftQueueRef.current === snapshot.roomId;
+    leftQueueRef.current = null;
     try {
       const response = await createRoom({
         name: session.name,
-        timeControlMinutes: Math.max(
-          1,
-          Math.round(snapshot.timeControlMs / 60_000),
-        ),
-        incrementSeconds: Math.max(0, Math.round(snapshot.incrementMs / 1_000)),
-        quickMatch: true,
+        ...rematchClock(snapshot),
+        ...rematchPlacement(snapshot),
         ratingKey,
         excludeRoomId: snapshot.roomId,
         // Hand this room back instead of leaving it in the queue: without this,
         // each retry used to leave another room of ours behind for us to be
         // matched into later, which is how a guest ended up playing itself.
-        abandonRoomId: snapshot.roomId,
+        // Unless this reader already handed it back by closing the panel.
+        abandonRoomId: roomAlreadyLeft ? undefined : snapshot.roomId,
       });
       window.history.replaceState(
         {},
@@ -1068,9 +2380,15 @@ const connectEvents = useCallback(
       );
       enterGame(response.snapshot, response.session);
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not retry matchmaking.",
-      );
+      // The room the caller offered to give up was no longer waiting, which means an
+      // opponent had already been seated in it and this snapshot was out of date.
+      // Re-reading is the whole recovery: the room it became is the one the player
+      // is already entitled to see, and it needs no session of its own.
+      if (isStaleWaitingRoom(cause)) {
+        unsubscribeRef.current?.refresh();
+        return;
+      }
+      reportError(cause, "Could not retry matchmaking.");
     } finally {
       setIsRetryingMatch(false);
     }
@@ -1095,46 +2413,6 @@ const connectEvents = useCallback(
   useEffect(() => {
     setBotLevelId(readPreferredMaiaLevel());
   }, []);
-
-  const handlePlayWithBot = async () => {
-    if (
-      !snapshot ||
-      !session ||
-      session.color !== "white" ||
-      snapshot.status !== "waiting"
-    ) {
-      return;
-    }
-    setIsStartingBotGame(true);
-    setError(null);
-    try {
-      const response = await createRoom({
-        name: session.name,
-        timeControlMinutes: Math.max(
-          1,
-          Math.round(snapshot.timeControlMs / 60_000),
-        ),
-        incrementSeconds: Math.max(0, Math.round(snapshot.incrementMs / 1_000)),
-        botLevelId: botLevelId,
-        ratingKey,
-        abandonRoomId: snapshot.roomId,
-      });
-      window.history.replaceState(
-        {},
-        "",
-        `/online?room=${response.snapshot.roomId}`,
-      );
-      enterGame(response.snapshot, response.session);
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not start a game against the bot.",
-      );
-    } finally {
-      setIsStartingBotGame(false);
-    }
-  };
 
   const handleShareRoom = async () => {
     if (!hydratedSnapshot) return;
@@ -1171,9 +2449,7 @@ const connectEvents = useCallback(
       });
       setSnapshot(response.snapshot);
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not send chat message.",
-      );
+      reportError(cause, "Could not send chat message.");
     } finally {
       setIsSendingChat(false);
     }
@@ -1189,9 +2465,7 @@ const connectEvents = useCallback(
       setSnapshot(response.snapshot);
       setDrawOfferOpen(false);
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not offer draw.",
-      );
+      reportError(cause, "Could not offer draw.");
     }
   };
 
@@ -1205,9 +2479,7 @@ const connectEvents = useCallback(
       });
       setSnapshot(response.snapshot);
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not accept draw.",
-      );
+      reportError(cause, "Could not accept draw.");
     }
   };
 
@@ -1224,12 +2496,8 @@ const connectEvents = useCallback(
     try {
       const response = await createRoom({
         name: session.name,
-        timeControlMinutes: Math.max(
-          1,
-          Math.round(snapshot.timeControlMs / 60_000),
-        ),
-        incrementSeconds: Math.max(0, Math.round(snapshot.incrementMs / 1_000)),
-        quickMatch: true,
+        ...rematchClock(snapshot),
+        ...rematchPlacement(snapshot),
       });
       window.history.replaceState(
         {},
@@ -1238,9 +2506,7 @@ const connectEvents = useCallback(
       );
       enterGame(response.snapshot, response.session);
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not start new game.",
-      );
+      reportError(cause, "Could not start new game.");
     }
   };
 
@@ -1255,8 +2521,7 @@ const connectEvents = useCallback(
       setSnapshot(response.snapshot);
       setRematchOfferOpen(true);
     } catch (cause) {
-      const msg =
-        cause instanceof Error ? cause.message : "Could not offer rematch.";
+      const msg = describeError(cause, "Could not offer rematch.");
       setRematchError(msg);
     }
   };
@@ -1276,9 +2541,7 @@ const connectEvents = useCallback(
       enterGame(response.snapshot, response.session);
       setRematchReceived(null);
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not accept rematch.",
-      );
+      reportError(cause, "Could not accept rematch.");
     }
   };
 
@@ -1288,6 +2551,62 @@ const connectEvents = useCallback(
 
   const isWaitingForOpponent =
     hydratedSnapshot?.status === "waiting" && session?.color === "white";
+
+  /**
+   * The panel is offered again the next time the room is waiting.
+   *
+   * Without this it would stay dismissed for the rest of the session, which is right
+   * while the same search runs and wrong once a game has been played and another one is
+   * being set up: the person waiting then has not seen it yet.
+   */
+  useEffect(() => {
+    if (!isWaitingForOpponent) {
+      setIsWaitingPanelDismissed(false);
+    }
+  }, [isWaitingForOpponent]);
+
+  /**
+   * Escape closes it.
+   *
+   * Expected of anything drawn over the board, and the only way out for anyone on a
+   * keyboard: the panel takes the pointer, so without this the board stays unreachable.
+   */
+  useEffect(() => {
+    if (!isWaitingForOpponent || isWaitingPanelDismissed) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") void handleLeaveWaitingQueue();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isWaitingForOpponent, isWaitingPanelDismissed]);
+
+  /**
+   * The bot opponent, when this game has one.
+   *
+   * Returned as the colour it plays rather than the player object, because the stored
+   * seat is only `{id, name}` and carries no colour of its own.
+   *
+   * Declared here rather than beside the bot's turn effect, because a game against
+   * the bot is played without a clock and without an opening countdown, and both of
+   * those are decided further up this page.
+   */
+  const botColor = useMemo<PlayerColor | null>(() => {
+    if (!hydratedSnapshot) return null;
+    const { white, black } = hydratedSnapshot.players;
+    if (white?.isBot) return "white";
+    if (black?.isBot) return "black";
+    return null;
+  }, [hydratedSnapshot]);
+
+  /**
+   * A bot game is played with no time at all: no clocks on the seats and no opening
+   * countdown that could end it. Both exist to stop a person stalling, and there is
+   * nobody here to stall — the only way a bot game ends is on the board.
+   *
+   * Decided from the seats rather than from how the room was created, so it survives
+   * a reload or a shared link into a bot game.
+   */
+  const isBotGame = botColor !== null;
 
   /**
    * The opening countdown, as chess.com shows it: once both players are seated
@@ -1328,6 +2647,7 @@ const connectEvents = useCallback(
 
   const firstMoveSecondsTotal = hydratedSnapshot?.firstMove?.seconds ?? null;
   const showFirstMoveTimer =
+    !isBotGame &&
     firstMoveMsLeft !== null &&
     firstMoveMsLeft > 0 &&
     firstMoveSecondsTotal !== null &&
@@ -1341,9 +2661,14 @@ const connectEvents = useCallback(
    * has not really begun until both sides have played: ply 1 is white and ply 2 is
    * black. So the give-up control outlives the banner, which is what lets black
    * abandon an opening white has already answered.
+   *
+   * False in a bot game, which has no opening window to abandon — the resign
+   * control in the side panel is how a player leaves one.
    */
   const canAbandonOpening =
-    hydratedSnapshot?.status === "active" && hydratedSnapshot.moves.length < 2;
+    !isBotGame &&
+    hydratedSnapshot?.status === "active" &&
+    hydratedSnapshot.moves.length < 2;
 
   /**
    * Ends the game early instead of waiting out the opening countdown.
@@ -1362,77 +2687,256 @@ const connectEvents = useCallback(
       });
       setSnapshot(response.snapshot);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not abandon the opening.");
+      reportError(cause, "Could not abandon the opening.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
   /**
-   * How long matchmaking keeps looking before offering retry and share.
+   * Bumped four times a second purely to re-render the seconds left on the ticket.
    *
-   * Offering them the instant the room opens made the site give up on finding an
-   * opponent, which is the opposite of what someone who just pressed "play
-   * online" wants. For this long the room shows a searching state only; after it
-   * the player is told nobody was found and gets the two options.
+   * The value itself is read from a ref during render rather than held here,
+   * because it is a function of `Date.now()` and storing a derived number in state
+   * is what let a stale copy outlive the room it belonged to.
    */
-  const OPPONENT_SEARCH_SECONDS = 15;
-  const [searchSecondsLeft, setSearchSecondsLeft] = useState<number | null>(null);
-  /** The room the running countdown belongs to, so a retry is told apart from a poll. */
-  const previousRoomRef = useRef<string | null>(null);
+  const [, setSearchTick] = useState(0);
+  /**
+   * Which room the running countdown belongs to, when its ticket lapses, and how
+   * long the window was to begin with.
+   *
+   * Set during render rather than in an effect below. The snapshot arrives
+   * together with the session, so the panel's very first paint already has to know
+   * whether this room is on a countdown or was never queued at all; an effect would
+   * put one frame of the wrong panel on screen first.
+   */
+  const searchStateRef = useRef<{
+    roomId: string | null;
+    expiresAt: number | null;
+    windowMs: number;
+  }>({ roomId: null, expiresAt: null, windowMs: 0 });
+
+  if (
+    hydratedSnapshot &&
+    searchStateRef.current.roomId !== hydratedSnapshot.roomId
+  ) {
+    // Only read once per room. Every later snapshot reports a smaller remainder of
+    // the same absolute deadline, so re-basing on each of them would only add
+    // drift; the countdown is set from the first one and left to run down.
+    const remaining = hydratedSnapshot.matchmakingExpiresInMs ?? null;
+    searchStateRef.current = {
+      roomId: hydratedSnapshot.roomId,
+      // Translated into a local instant exactly once. The server reported a
+      // duration rather than a deadline, so nothing here compares two clocks, and
+      // the countdown cannot reach zero before the queue stops honouring the
+      // ticket — a fast browser clock would need to be wrong by the whole network
+      // round trip, and the round trip is added to the window rather than removed.
+      expiresAt: remaining === null ? null : Date.now() + remaining,
+      // The full window as the server first reported it, kept so the progress bar
+      // has a denominator that does not shrink along with the countdown.
+      windowMs: remaining ?? 0,
+    };
+  }
+
+  const searchSecondsLeft = !isWaitingForOpponent
+    ? null
+    : searchStateRef.current.expiresAt === null
+      ? null
+      : Math.max(
+          0,
+          Math.ceil((searchStateRef.current.expiresAt - Date.now()) / 1000),
+        );
 
   useEffect(() => {
-    if (!isWaitingForOpponent) {
-      // Clearing the ref matters as much as clearing the seconds: it is what lets
-      // the next waiting room be recognised as fresh.
-      previousRoomRef.current = null;
-      setSearchSecondsLeft(null);
+    if (!isWaitingForOpponent || searchStateRef.current.expiresAt === null)
       return;
-    }
-    // Start the window over on a fresh room, but let it keep running when a poll
-    // re-renders the same waiting room.
-    //
-    // The room is compared outside the state updater on purpose. Reading the ref
-    // from inside an updater does not work: React is free to run that updater after
-    // the ref has already been advanced, so the two ids always matched and a retry
-    // kept the exhausted zero instead of searching afresh.
-    const roomId = hydratedSnapshot?.roomId ?? null;
-    if (previousRoomRef.current !== roomId) {
-      previousRoomRef.current = roomId;
-      setSearchSecondsLeft(OPPONENT_SEARCH_SECONDS);
-    }
     const interval = window.setInterval(() => {
-      setSearchSecondsLeft((previous) =>
-        previous === null || previous <= 1 ? 0 : previous - 1,
-      );
-    }, 1000);
+      setSearchTick((previous) => previous + 1);
+    }, 250);
     return () => window.clearInterval(interval);
   }, [isWaitingForOpponent, hydratedSnapshot?.roomId]);
 
+  /**
+   * The ticket has lapsed: this room is out of the queue until the player does
+   * something about it.
+   *
+   * Distinct from having no ticket at all, which is a room that was never queued —
+   * a challenge sent to a named friend — and has nothing to run down.
+   */
   const isOpponentSearchOver = searchSecondsLeft === 0;
+  /**
+   * True for both of those, i.e. whenever there is no countdown left to watch.
+   *
+   * The panel offers the same three ways out either way, and only the wording
+   * differs, so the branch is about which message to lead with rather than about
+   * which controls to draw.
+   */
+  const isWaitingOnOpponentTimeout =
+    searchSecondsLeft === null || isOpponentSearchOver;
+
+  /**
+   * Asks the server whether an opponent really is still missing before saying so.
+   *
+   * The countdown above is a timer, not a query. When it reaches zero the panel
+   * switches to "no opponent found" and offers retry, share and play-with-bot, and
+   * that switch is the first moment the client makes a claim it has not verified:
+   * until then a stale snapshot is harmless, because a searching player has no
+   * reason to look closely at the wording.
+   *
+   * So the one thing the panel must never be is a live game wearing a search
+   * message. An opponent who claimed the seat a moment before the timer ran out
+   * would otherwise find their game hidden behind this panel, with the countdown
+   * sitting at zero and nothing on screen moving it. Asking the server here closes
+   * that window on the last moment it matters: if the room has already gone active
+   * the poll replaces the snapshot, the panel unmounts, and the false claim is never
+   * rendered.
+   */
+  useEffect(() => {
+    if (!isOpponentSearchOver) return;
+    unsubscribeRef.current?.refresh();
+  }, [isOpponentSearchOver]);
+
   const isBoardDisabled =
     !hydratedSnapshot || !session || hydratedSnapshot.status !== "active";
 
   /**
- * Both seats' ratings, kept from before the game started.
- *
- * A rating only moves when a rated game finishes, so the change for the game just
- * played is simply `current - recordedAtStart`. That is why there is no endpoint
- * returning a delta: deriving it here keeps the database from having to remember
- * the pre-game numbers.
- */
-const [ratings, setRatings] = useState<{
+   * Both seats' ratings, kept from before the game started.
+   *
+   * A rating only moves when a rated game finishes, so the change for the game just
+   * played is simply `current - recordedAtStart`. That is why there is no endpoint
+   * returning a delta: deriving it here keeps the database from having to remember
+   * the pre-game numbers.
+   */
+  const [ratings, setRatings] = useState<{
     white: RatingSummary | null;
     black: RatingSummary | null;
   }>({ white: null, black: null });
-  const ratingsAtStart = useRef<{ white: RatingSummary | null; black: RatingSummary | null }>({
+  const ratingsAtStart = useRef<{
+    white: RatingSummary | null;
+    black: RatingSummary | null;
+  }>({
     white: null,
     black: null,
   });
-  const roomId = hydratedSnapshot?.roomId ?? '';
+  const roomId = hydratedSnapshot?.roomId ?? "";
   const roomStatus = hydratedSnapshot?.status ?? null;
+  /**
+   * The queue does not outlive the game it was built for.
+   *
+   * Its entries were chosen against a position that no longer exists once the game is
+   * over or the player has walked away from the board, and the next game starts from
+   * somewhere else entirely — a queue carried across would fire a move the player
+   * never meant for the new position. Keyed on the status rather than the snapshot
+   * because the status is the only part of it that can change this.
+   */
+  useEffect(() => {
+    if (roomStatus !== null && roomStatus !== "active") setPremoves([]);
+  }, [roomStatus]);
+  /**
+   * Reads the board out loud: the opponent's moves, and how the game ended.
+   *
+   * Two things in one effect because they share a reason. The room polls about once a
+   * second and re-renders on every snapshot, so anything keyed on the last move would
+   * say the same sentence about ten times; both are counted, and both are said once.
+   *
+   * The player's own moves are normally silent — being told your own moves back at you
+   * is the one thing that would make this setting intolerable inside ten seconds. The
+   * exception is the move that ends the game, which is read whether it was yours or
+   * theirs: it is the single move a player who cannot see the board most needs to hear,
+   * and after a checkmate there are no more moves to carry it.
+   */
+  useEffect(() => {
+    if (!announceEnabled || !session?.color || !hydratedSnapshot) return;
+    if (!isSpeechSynthesisSupported()) return;
+
+    const moves = hydratedSnapshot.moves;
+    const isFinished = hydratedSnapshot.status !== "active";
+
+    // A rewind — reviewing a finished game, a rematch, a room that arrived with its
+    // history already on it — is not something to announce. Only forward motion is.
+    if (moves.length < announcedMoveCountRef.current) {
+      announcedMoveCountRef.current = 0;
+      announcedEndRef.current = null;
+      return;
+    }
+
+    const lastIndex = moves.length - 1;
+    const latest = moves[lastIndex];
+    const moverColor: PlayerColor = lastIndex % 2 === 0 ? "white" : "black";
+    const newMove =
+      moves.length > announcedMoveCountRef.current && Boolean(latest);
+    if (newMove) announcedMoveCountRef.current = moves.length;
+
+    // The position after the move, which is the only way to know whether it was a
+    // check or the end of the game. Replayed from the room's own list, so it agrees
+    // with the board whatever the player is looking at.
+    let endedByThisMove = false;
+    let gaveCheck = false;
+    if (newMove && latest) {
+      const position = moves.slice(0, lastIndex + 1).reduce((fen, move) => {
+        const board = new Chess(fen);
+        try {
+          board.move(move.san);
+        } catch {
+          // A line this room could not replay says nothing about check or mate, and
+          // the move itself is still worth reading.
+        }
+        return board.fen();
+      }, new Chess().fen());
+      const state = kingState(position);
+      // `kingState` only returns a king that is under attack, so a null state is the
+      // ordinary case of an ordinary move and not a failure to find one.
+      gaveCheck = state !== null;
+      endedByThisMove = isFinished && Boolean(state?.checkmate);
+    }
+
+    if (
+      newMove &&
+      latest &&
+      (moverColor !== session.color || endedByThisMove)
+    ) {
+      const sentence = describeMove(
+        latest.piece,
+        latest.to,
+        announceLanguage,
+        gaveCheck,
+        endedByThisMove,
+      );
+      console.info("[ChessRoom] announcing move", { sentence });
+      speak(sentence, speechTag(announceLanguage, "output"));
+      return;
+    }
+
+    // How it ended, once, whatever ended it: a mate whose move was already read, a
+    // resignation and a flag falling are all the same from the player's side.
+    if (isFinished && announcedEndRef.current !== hydratedSnapshot.status) {
+      announcedEndRef.current = hydratedSnapshot.status;
+      const outcome = describeOutcome(
+        hydratedSnapshot.status,
+        hydratedSnapshot.winner,
+        hydratedSnapshot.drawReason,
+        session.color,
+        announceLanguage,
+      );
+      if (outcome) {
+        console.info("[ChessRoom] announcing outcome", { outcome });
+        speak(outcome, speechTag(announceLanguage, "output"));
+      }
+    }
+  }, [announceEnabled, session, hydratedSnapshot, announceLanguage]);
+
+  // Nothing should still be talking once the player has left the room or turned the
+  // setting off. A voice that keeps going after the panel that started it was closed
+  // is worse than one that never started.
+  useEffect(() => {
+    if (!announceEnabled) stopSpeaking();
+    return () => {
+      stopSpeaking();
+    };
+  }, [announceEnabled]);
+
   const isRoomFinished = Boolean(
-    roomStatus && roomStatus !== 'active' && roomStatus !== 'waiting'
+    roomStatus && roomStatus !== "active" && roomStatus !== "waiting",
   );
 
   const loadRatings = useCallback(async (): Promise<{
@@ -1470,7 +2974,13 @@ const [ratings, setRatings] = useState<{
       setRatings(result);
     };
     void read();
-    const timer = window.setInterval(() => void read(), 3000);
+    // Only here to pick up the opponent's seat once they arrive, so a slow retry is
+    // enough. This endpoint costs a Vercel invocation every time it is called and
+    // returns the same number for the whole game — a rating only moves when a rated
+    // game ends, which is what the effect below re-reads for. At three seconds this
+    // was the second-largest source of traffic in a game, for a value that is
+    // identical almost every time.
+    const timer = window.setInterval(() => void read(), 15_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -1487,13 +2997,16 @@ const [ratings, setRatings] = useState<{
       if (!cancelled && result) setRatings(result);
     };
     void read();
-    const timer = window.setInterval(() => void read(), 3000);
+    // The result is already written by the time the game is reported finished, so
+    // the first read is the answer. The interval only guards against having read it
+    // a moment too early, and it is set well above the point where that matters:
+    // this screen is read by a human, not a machine.
+    const timer = window.setInterval(() => void read(), 15_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
   }, [roomId, isRoomFinished, loadRatings]);
-
 
   const isGameOver =
     hydratedSnapshot &&
@@ -1517,20 +3030,6 @@ const [ratings, setRatings] = useState<{
   })();
 
   /**
-   * The bot opponent, when this game has one.
-   *
-   * Returned as the colour it plays rather than the player object, because the stored
-   * seat is only `{id, name}` and carries no colour of its own.
-   */
-  const botColor = useMemo<PlayerColor | null>(() => {
-    if (!hydratedSnapshot) return null;
-    const { white, black } = hydratedSnapshot.players;
-    if (white?.isBot) return "white";
-    if (black?.isBot) return "black";
-    return null;
-  }, [hydratedSnapshot]);
-
-  /**
    * Ratings as plain numbers, for the bot to be told who it is playing.
    *
    * The bot's strength comes from the snapshot, i.e. from the strength the room
@@ -1540,22 +3039,134 @@ const [ratings, setRatings] = useState<{
    * is what makes the number on the board the number the model is given, and it
    * survives a reload or a shared link.
    */
-  const { botRating, playerRating } = useMemo(() => {
-    if (!botColor || !session) return { botRating: DEFAULT_MAIA_RATING, playerRating: 1500 };
+  const { botRating, playerRating, botTier } = useMemo(() => {
+    if (!botColor || !session) {
+      return {
+        botRating: DEFAULT_MAIA_RATING,
+        playerRating: 1500,
+        botTier: DEFAULT_BOT_TIER,
+      };
+    }
     const own = session.color === "white" ? ratings.white : ratings.black;
-    const opponentSeat = session.color === "white" ? hydratedSnapshot?.players.black : hydratedSnapshot?.players.white;
+    const opponentSeat =
+      session.color === "white"
+        ? hydratedSnapshot?.players.black
+        : hydratedSnapshot?.players.white;
+    const rating = opponentSeat?.botRating ?? DEFAULT_MAIA_RATING;
     return {
       // Only ever read off the bot seat. A game created before strengths were
       // stored has no rating on it, and falls back to the one value those games
       // were all played at.
-      botRating: opponentSeat?.botRating ?? DEFAULT_MAIA_RATING,
+      botRating: rating,
       // A bot game is unrated, so the human may well have no stored rating at all.
       playerRating: own?.rating ?? 1500,
+      // The rating decides which engine plays, so it is resolved through the
+      // ladder rather than assumed to be a Maia game. A room seated before the
+      // ladder existed has no tier on it, and lands on the default rung, which is
+      // Maia at the rating that room was actually played at.
+      botTier: getBotTierByRating(rating),
     };
   }, [botColor, session, ratings, hydratedSnapshot]);
 
   botRatingRef.current = botRating;
   playerRatingRef.current = playerRating;
+  botTierRef.current = botTier;
+
+  /**
+   * The name a seat is shown under.
+   *
+   * A bot seat shows its rung's label and nothing else — «نوآموز کلاس»، «محجوب».
+   * The stored name leads with the marker, «ربات شطرنج — نوآموز کلاس»، which
+   * the bot portrait at the end of the row has already said, and a badge said again;
+   * the rung is the only part of it the player had not read.
+   *
+   * Taken from the rung rather than cut out of the stored name, so a game opened by
+   * a link or a reload is named the same way the one the player just started is.
+   * The stored name is left as it is: the analysis page shows it and identifies the
+   * seat by its prefix.
+   */
+  const seatName = (color: PlayerColor, fallback: string): string => {
+    if (!hydratedSnapshot) return fallback;
+    if (botColor === color) return botTier.label;
+    return hydratedSnapshot.players[color]?.name ?? fallback;
+  };
+
+  /**
+   * The number in the brackets after a seat's name, or null when there is none.
+   *
+   * A bot's rating is not read off the ratings table, because a bot game is unrated and
+   * has no row there at all — which is why the bot's name was the only thing on its tag
+   * while the human player's read "Guest-9FCB5S (950)" on the other side of the same
+   * board. The number the bot is actually playing at is on the seat, and it is the same
+   * one that decides which rung of the ladder plays it, so that is what is shown: a tag
+   * reading "افسانه‌ای (3800)" says the same thing about the opponent that "(950)" says
+   * about the player, and both are honest about the board in front of them.
+   */
+  const seatRating = (color: PlayerColor): number | null => {
+    if (botColor === color) return botRating;
+    return color === "black"
+      ? (ratings.black?.rating ?? null)
+      : (ratings.white?.rating ?? null);
+  };
+
+  /**
+   * How far each seat is ahead on material, signed from that seat's own side.
+   *
+   * Worked out once for the room rather than per bar, because the two numbers are two
+   * halves of one subtraction: a bar that worked it out alone would have to read the
+   * opponent's tally off the board again and could disagree with the other bar by a
+   * promotion. Zero and below mean "not ahead", which is what keeps the figure on one
+   * bar instead of both.
+   */
+  const materialLead = useMemo(() => {
+    if (!hydratedSnapshot) return { white: 0, black: 0 }
+    const points = materialByColour(
+      hydratedSnapshot.fen,
+      hydratedSnapshot.moves,
+    )
+    return {
+      white: points.white - points.black,
+      black: points.black - points.white,
+    }
+  }, [hydratedSnapshot])
+
+  /**
+   * Whether this room has a chat at all.
+   *
+   * A bot has nobody to talk to, so the panel, the toggle that opens it and the
+   * last-message preview under it are all absent rather than empty: a chat that
+   * says "هنوز پیامی ارسال نشده" is a conversation with nobody in it.
+   */
+  const hasChat = !isBotGame;
+
+  /**
+   * Asks for the bot's turn to be attempted again after a pause.
+   *
+   * The pause matters as much as the retry: the room polls about once a second, so
+   * retrying on the next poll would turn one blip into a request per second for as
+   * long as the server stayed unhappy. Long enough not to hammer, short enough that a
+   * player watching a board nobody is answering sees it start answering again without
+   * having to reload.
+   *
+   * Bumps a counter rather than touching the snapshot because the snapshot is exactly
+   * what did not change: the room has been reporting this same position all along.
+   */
+  const scheduleBotRetry = useCallback(() => {
+    if (botRetryTimerRef.current !== null) return;
+    botRetryTimerRef.current = window.setTimeout(() => {
+      botRetryTimerRef.current = null;
+      setBotRetryTick((tick) => tick + 1);
+    }, BOT_RETRY_DELAY_MS);
+  }, []);
+
+  const clearBotRetry = useCallback(() => {
+    if (botRetryTimerRef.current === null) return;
+    window.clearTimeout(botRetryTimerRef.current);
+    botRetryTimerRef.current = null;
+  }, []);
+
+  // A retry that outlives the room would fire against a game that is gone.
+  useEffect(() => clearBotRetry, [clearBotRetry]);
 
   /**
    * Plays the bot's turn.
@@ -1574,79 +3185,147 @@ const [ratings, setRatings] = useState<{
     if (hydratedSnapshot.status !== "active") return;
     if (hydratedSnapshot.turn !== botColor) return;
 
-    // Guards against answering the same position twice. The position itself is the
-    // key rather than the version number, so a poll that reports no change cannot
-    // restart a turn and a reload cannot replay the bot's last move.
+    // The position itself is the key rather than the version number, so a poll that
+    // reports no change cannot restart a turn and a reload cannot replay the bot's
+    // last move.
     const turnKey = `${hydratedSnapshot.roomId}:${hydratedSnapshot.fen}`;
-    if (botTurnKeyRef.current === turnKey) return;
-    botTurnKeyRef.current = turnKey;
+    if (botTurnKeyRef.current !== turnKey) {
+      botTurnKeyRef.current = turnKey;
+      // A move chosen for the position before this one belongs to that one, and a
+      // retry waiting on it is waiting on something that no longer applies.
+      botChosenMoveRef.current = null;
+      clearBotRetry();
+    }
+    if (botAttemptInFlightRef.current) return;
+    botAttemptInFlightRef.current = true;
 
     const roomId = hydratedSnapshot.roomId;
     const position = hydratedSnapshot.fen;
     const token = session.token;
 
     void (async () => {
-      // A beat of delay makes the opponent feel like it is thinking rather than
-      // snapping back instantly, which also gives the board time to render the move
-      // the player just made.
-      await new Promise((resolve) => setTimeout(resolve, BOT_THINK_TIME_MS))
+      const tier = botTierRef.current;
+      let chosen = botChosenMoveRef.current;
+      if (!chosen) {
+        // A beat of delay makes the opponent feel like it is thinking rather than
+        // snapping back instantly, which also gives the board time to render the move
+        // the player just made.
+        await new Promise((resolve) => setTimeout(resolve, BOT_THINK_TIME_MS));
+        try {
+          if (tier.engine === "stockfish") {
+            // The engine opponent is played on the server, so there is nothing to
+            // compute here and nothing to post but the token: the room that comes
+            // back already carries the move. The delay above plus the engine's own
+            // search is what makes this rung look like it is thinking.
+            await makeEngineBotMove({ roomId, token });
+            return;
+          }
+          const picked =
+            tier.engine === "scripted"
+              ? chooseScriptedBotMove(position, scriptedProfileFor(tier.rating))
+              : await suggestMaiaMove({
+                  position,
+                  rating: botRatingRef.current,
+                  opponentRating: playerRatingRef.current,
+                });
+          if (!picked) {
+            // No move for this position, and nothing to retry: the board would have to
+            // change before asking again could answer differently.
+            return;
+          }
+          chosen = {
+            key: turnKey,
+            from: picked.slice(0, 2),
+            to: picked.slice(2, 4),
+            promotion: (picked.slice(4, 5) || undefined) as
+              "q" | "r" | "b" | "n" | undefined,
+          };
+          botChosenMoveRef.current = chosen;
+        } catch (error: unknown) {
+          // The model failed to load or to produce anything. This is the failure that
+          // used to end the game: the position was recorded as handled before the
+          // attempt was made, so nothing ever asked again and the board just sat there
+          // waiting for a bot that had already given up on it.
+          console.warn("[bot] could not choose a move, will retry", error);
+          scheduleBotRetry();
+          return;
+        }
+      }
+
       try {
-        const chosen = await suggestMaiaMove({
-          position,
-          rating: botRatingRef.current,
-          opponentRating: playerRatingRef.current,
-        })
-        if (!chosen) return
         await makeBotMove({
           roomId,
           token,
-          from: chosen.slice(0, 2),
-          to: chosen.slice(2, 4),
-          promotion: (chosen.slice(4, 5) || undefined) as 'q' | 'r' | 'b' | 'n' | undefined,
-        })
+          from: chosen.from,
+          to: chosen.to,
+          promotion: chosen.promotion,
+        });
+        // Nothing left to post for this position, and nothing waiting. The position
+        // changes underneath this anyway, which is what ends the turn.
+        botChosenMoveRef.current = null;
+        clearBotRetry();
       } catch (error: unknown) {
-        // A rejected move means the model produced something illegal, or the game
-        // ended underneath it. Neither is worth interrupting the player for, and the
-        // server has already refused to record it.
-        console.warn("[bot] could not play the bot turn", error)
+        if (error instanceof ChessApiError && error.status < 500) {
+          // The server answered, and the answer was no. Posting this move again would
+          // only be refused again, so the choice is dropped and the next attempt
+          // thinks afresh rather than replaying something the rules will not allow.
+          console.warn(
+            "[bot] the server refused the move, choosing again",
+            error,
+          );
+          botChosenMoveRef.current = null;
+          scheduleBotRetry();
+          return;
+        }
+        // The request never got an answer — a dropped connection, a server restarting,
+        // the tab offline for a moment. The move was most likely never recorded, so
+        // the same move is posted again after a pause instead of being lost.
+        console.warn("[bot] could not play the bot turn, will retry", error);
+        scheduleBotRetry();
       }
-    })()
-  }, [botColor, session, hydratedSnapshot])
+    })().finally(() => {
+      botAttemptInFlightRef.current = false;
+    });
+  }, [
+    botColor,
+    session,
+    hydratedSnapshot,
+    botRetryTick,
+    scheduleBotRetry,
+    clearBotRetry,
+  ]);
 
   const leaveGame = () => {
     disconnectEvents();
-    clearPersistedSession();
+    if (hydratedSnapshot) clearPersistedSession(hydratedSnapshot.roomId);
     setSession(null);
     setSnapshot(null);
     window.location.assign("/");
   };
 
   if (!hydratedSnapshot || !session) {
+    // Nothing is drawn while the room is being opened. The page the reader came from
+    // is still on screen behind this, and it is already saying what is happening —
+    // the tile they pressed is carrying a ring. A second spinner on a page of its own
+    // would be the same news told twice, on a screen with nothing else on it.
+    //
+    // Only a failure is worth a screen of its own: there is no tile behind this to
+    // go back to, and silence about why the game did not start is worse than a line.
+    if (!error) return null;
     return (
-      <main className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 px-4 py-12 text-slate-100">
-        <div className="mx-auto flex w-full max-w-md flex-col gap-4">
-          <section className="rounded-2xl border border-slate-700 bg-slate-900/70 p-6 text-center backdrop-blur">
-            <h1 className="text-xl font-black text-slate-100">
-              در حال آماده‌سازی بازی آنلاین...
-            </h1>
-            <p className="mt-2 text-sm text-slate-300">
-              {isSubmitting
-                ? "در حال ساخت یا ورود خودکار به اتاق. لطفاً کمی صبر کنید."
-                : "در حال تلاش مجدد برای اتصال."}
-            </p>
-            {error ? (
-              <p className="mt-4 rounded-lg bg-red-500/15 px-4 py-3 text-sm text-red-200">
-                {error}
-              </p>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="mt-4 rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-4 py-2 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-500/20"
-            >
-              تلاش مجدد
-            </button>
-          </section>
+      <main className="flex min-h-screen items-center justify-center bg-[#101831] px-4 lg:bg-[#302e2c]">
+        <div
+          className="flex flex-wrap items-center justify-center gap-3 rounded-[4px] bg-[#262421] px-5 py-4 text-sm text-[#e6e3de] ring-1 ring-inset ring-[#3f3b38]"
+          data-testid="room-boot-error"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78]"
+          >
+            تلاش مجدد
+          </button>
         </div>
       </main>
     );
@@ -1654,7 +3333,8 @@ const [ratings, setRatings] = useState<{
 
   const roomShareUrl = `${window.location.origin}/online?room=${hydratedSnapshot.roomId}`;
 
-  const opponentColor: PlayerColor = playerColor === "white" ? "black" : "white";
+  const opponentColor: PlayerColor =
+    playerColor === "white" ? "black" : "white";
 
   /**
    * What a finished game leaves on one seat's bar: the Elo change that seat actually
@@ -1695,48 +3375,139 @@ const [ratings, setRatings] = useState<{
   const seatIsRunning = (seatColor: PlayerColor) =>
     hydratedSnapshot.status === "active" && hydratedSnapshot.turn === seatColor;
 
+  // No margin at the top: the room starts at the top of the window, so the board sits
+  // against it rather than below a band of empty page. The padding it had is kept at
+  // the bottom, which is where the controls need room to breathe.
   return (
-    <main className="min-h-screen bg-[#1f1d1b] px-2 py-5 text-slate-100 sm:px-5 sm:py-6">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
+    <main className="flex min-h-screen flex-col bg-[#101831] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:flex-row lg:pb-2 lg:bg-[#080D1E]">
+      {/* The rail belongs to the room as well as to the home page: a game is where
+          somebody realises they want to leave for the puzzles, and making them walk back
+          through the home page to get there is the sort of detour that ends with them
+          opening a new tab instead.
+
+          Shown by the breakpoint rather than by a measured boolean, so it is in the
+          first paint on a desktop instead of arriving one paint later. `lg:contents`
+          keeps the rail a direct flex child of `main`, exactly where the boolean used
+          to put it. */}
+      {/* Which row of the rail is open follows the game rather than the page. Both
+          kinds of game are played on this page, so the page cannot say: a game
+          against the bot was started from the bot section and belongs back in it,
+          and pointing it at «بازی» instead sent the player to a section they had
+          left. Decided from the seats, so a reload or a shared link still lands on
+          the right row. */}
+      <PageRail activeDestinationId={isBotGame ? "bot" : "game"} />
+      <div className="mx-auto flex w-full max-w-none flex-1 flex-col gap-3 lg:min-w-0 lg:flex-1 lg:overflow-y-auto">
         {error ? (
-          <p className="rounded-lg bg-red-500/15 px-4 py-3 text-sm text-red-200">
-            {error}
-          </p>
+          error === SESSION_GONE_MESSAGE ? (
+            /* Not a red banner: the page is fine, the seat is not. */
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] bg-[#2F2C29] px-4 py-3 text-sm text-[#e6e3de] ring-1 ring-inset ring-[#3f3b38]"
+              data-testid="room-session-gone"
+            >
+              <span>{SESSION_GONE_MESSAGE}</span>
+              <a
+                href="/online"
+                className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78]"
+              >
+                برگشت به بازی‌ها
+              </a>
+            </div>
+          ) : (
+            <p
+              className="rounded-[4px] bg-[#b91b1b]/40 px-4 py-3 text-sm text-red-100"
+              data-testid="room-error"
+            >
+              {error}
+            </p>
+          )
         ) : null}
 
         {/* The board keeps first place in the DOM for tab order and screen readers.
-            This layout is RTL, so a grid's first column sits on the right: `order`
-            puts the chat and move list there and the board on the left, matching
-            where a Persian reader starts. Only applied from lg up, so on a narrow
-            screen the board still comes before the sidebar. */}
-        <section className="grid gap-5 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <div className="flex flex-col items-center gap-4 lg:order-last">
-            <div className="relative w-full max-w-[min(96vw,680px)]">
+            This layout is RTL, so a grid's first column sits on the right, and the two
+            `order`s below decide who gets it: the board goes in that first column and
+            the chat and move list take the one beside it, which puts them on the left.
+            Only applied from lg up, so on a narrow screen the board still comes before
+            the sidebar in the source order and nothing is reordered. */}
+        {/* The first column is the flexible one, and in a right-to-left page the first
+            column is the one on the right. The board therefore takes it and ends up
+            flush against the right edge, while the chat and move list keep the fixed
+            360px on the left. Swapping which child goes in which column without also
+            swapping the widths put the board in the 360px column instead, which is
+            worth remembering: `order` decides who goes where, the template decides how
+            wide that is. */}
+        {/* The sidebar sits under the board on a narrow screen, and it is sized to its
+            own content — so whatever height the viewport had left over stayed the page's
+            own background: an empty band between the board and the panel, and another
+            below it. The leftover height goes to the panel's row rather than the board's,
+            because the board has a size of its own and only the panel has something to do
+            with the rest of the screen. */}
+        <section className="grid flex-1 grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:grid-cols-[minmax(0,1fr)_360px] lg:grid-rows-[auto] lg:gap-y-4">
+          {/* The air above the board belongs to the board, not to the page.
+
+              A board hard against the top edge of the window reads as clipped, so it gets
+              sixteen pixels of air. The air is drawn in the board's own colour rather than
+              the page's, because the alternative is a band of navy across the top of the
+              screen with the board sitting on it — which looks like the padding is a gap
+              in the layout rather than space around a thing.
+
+              This is deliberately the board's own background rather than the whole grid's.
+              On a wide screen the panel is beside the board rather than under it, and the
+              colour above the board is the one that had to change; the desk around and
+              below the board is still the page's, and was before.
+
+              `lg:self-start` for the same reason, and it is not optional: a grid item
+              stretches to its row by default, and this row is as tall as the window, so
+              without it the background carried on all the way down past the board and the
+              desk underneath became the board's colour too. Sizing to the content is what
+              makes "above the board" mean above the board and nowhere else. */}
+          <div className="flex flex-col items-center gap-3 bg-[#1e1e1e] pt-4 lg:order-first lg:self-start">
+            {/* One column, one width: the two player tags and the board share the
+                same edges, because on chess.com they are a single object and a
+                seam between them reads as a layout bug. */}
+            {/* As large as the window allows, and no larger.
+                The width cap this replaces held the board at 660px, which on a 1920px
+                screen left roughly 800px of empty desk beside it and made the squares
+                the size they were on a phone. The height is what bounds it now, so a
+                wide window grows the board and a short one stops it from being cut off:
+                the player strips, the clocks and the controls all sit around it, and a
+                board taller than the window would push them out of sight.
+                The allowance subtracted here is measured rather than guessed: the two
+                player strips and the controls around the board come to about 120px, and
+                the room was laid out with them already at the top of the window. A
+                generous allowance is not free, though — at 300px the board came out
+                smaller than it had been before this change on a 900px-tall window.
+                `dvh` rather than `vh` so the browser's own bars are not counted twice
+                when they collapse on a phone. */}
+            {/* Centred in its column, not held against the right edge. Height is
+                what limits the board, not width, so on a wide screen there is always
+                slack: all of it down one side left the board looking pushed rather
+                than placed, and on a right-to-left page that side is the left, which
+                is the side a reader's eye reaches last. Split in half, it reads as
+                the board being where it belongs. The panels under it are centred the
+                same way, so the two keep the same edges all the way down. */}
+            <div
+              className="relative mx-auto w-full"
+              style={{ maxWidth: "min(100%, calc(100dvh - 140px))" }}
+            >
               {/* Opponent info bar above board */}
               <PlayerStrip
                 color={opponentColor}
-                name={
-                  opponentColor === "black"
-                    ? (hydratedSnapshot.players.black?.name ?? "Waiting...")
-                    : (hydratedSnapshot.players.white?.name ?? "Waiting...")
-                }
+                name={seatName(opponentColor, "در انتظار حریف")}
                 playerId={
                   opponentColor === "black"
                     ? (hydratedSnapshot.players.black?.id ?? null)
                     : (hydratedSnapshot.players.white?.id ?? null)
                 }
-                rating={
+                rating={seatRating(opponentColor)}
+                deviation={
                   opponentColor === "black"
-                    ? (ratings.black?.rating ?? null)
-                    : (ratings.white?.rating ?? null)
-                }
-                warningsIssued={
-                  opponentColor === "black"
-                    ? (ratings.black?.warningsIssued ?? 0)
-                    : (ratings.white?.warningsIssued ?? 0)
+                    ? (ratings.black?.deviation ?? null)
+                    : (ratings.white?.deviation ?? null)
                 }
                 isBot={botColor !== null && botColor === opponentColor}
                 fen={hydratedSnapshot.fen}
+                moves={hydratedSnapshot.moves}
+                lead={materialLead[opponentColor]}
                 remainingMs={
                   opponentColor === "black"
                     ? hydratedSnapshot.blackTimeMs
@@ -1746,7 +3517,7 @@ const [ratings, setRatings] = useState<{
                 running={seatIsRunning(opponentColor)}
                 result={seatResult(opponentColor)}
                 testIdPrefix="opponent"
-                edge="top"
+                showClock={!isBotGame}
               />
               {cheatingWarning && (
                 <CheatingWarningBanner
@@ -1755,41 +3526,45 @@ const [ratings, setRatings] = useState<{
                 />
               )}
               <ChessBoard
-                fen={reviewBoardFen}
-                lastMove={
-                  reviewMoveIndex === null ? hydratedSnapshot.lastMove : null
-                }
+                skinId={boardSkinId}
+                fen={displayedBoardFen}
+                lastMove={reviewMoveIndex === null ? displayedLastMove : null}
                 perspective={(session.color ?? "white") as PlayerColor}
                 selectedSquare={selectedSquare}
                 highlightedMoves={moveTargets}
+                premoveSquares={premoveSquares}
+                premoveTargetSquares={premoveTargetSquares}
                 onSquareClick={handleSquareClick}
+                onSquareContextMenu={handlePremoveContextMenu}
                 disabled={isBoardDisabled}
+                checkSquare={checkSquare}
+                checkmate={
+                  checkmate
+                    ? { square: checkmate, color: liveKingState?.color ?? "w" }
+                    : null
+                }
+                winningKing={winningKing}
+                drawKings={drawnKings}
               />
               {/* Current user info bar below board */}
               <PlayerStrip
                 color={playerColor}
-                name={
-                  playerColor === "white"
-                    ? (hydratedSnapshot.players.white?.name ?? "You")
-                    : (hydratedSnapshot.players.black?.name ?? "You")
-                }
+                name={seatName(playerColor, "You")}
                 playerId={
                   playerColor === "white"
                     ? (hydratedSnapshot.players.white?.id ?? null)
                     : (hydratedSnapshot.players.black?.id ?? null)
                 }
-                rating={
+                rating={seatRating(playerColor)}
+                deviation={
                   playerColor === "white"
-                    ? (ratings.white?.rating ?? null)
-                    : (ratings.black?.rating ?? null)
-                }
-                warningsIssued={
-                  playerColor === "white"
-                    ? (ratings.white?.warningsIssued ?? 0)
-                    : (ratings.black?.warningsIssued ?? 0)
+                    ? (ratings.white?.deviation ?? null)
+                    : (ratings.black?.deviation ?? null)
                 }
                 isBot={botColor !== null && botColor === playerColor}
                 fen={hydratedSnapshot.fen}
+                moves={hydratedSnapshot.moves}
+                lead={materialLead[playerColor]}
                 remainingMs={
                   playerColor === "white"
                     ? hydratedSnapshot.whiteTimeMs
@@ -1799,120 +3574,98 @@ const [ratings, setRatings] = useState<{
                 running={seatIsRunning(playerColor)}
                 result={seatResult(playerColor)}
                 testIdPrefix="own"
-                edge="bottom"
+                showClock={!isBotGame}
               />
+              {isPremoveQueueActive ? (
+                <div
+                  className="mt-2 flex items-center justify-between gap-3 rounded-[4px] border border-[#3f3b38] bg-[#262421] px-3 py-2 text-xs"
+                  data-testid="premove-queue-bar"
+                >
+                  <span className="text-[#d9d4cd]">
+                    {toPersianDigits(String(premoves.length))} حرکت در صف است
+                    {premoves.length >= PREMOVE_QUEUE_LIMIT ? (
+                      // Said rather than left to be found out: once the queue is full
+                      // the next move drops the first one, which is a decision the
+                      // player is making without being told what it costs.
+                      <span className="block text-[10px] leading-4 text-[#8f8a84]">
+                        صف پر است؛ حرکت بعدی اولی را جایگزین می‌کند.
+                      </span>
+                    ) : null}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={clearPremoves}
+                    data-testid="premove-clear-all"
+                    className="shrink-0 rounded-[4px] border border-[#4a4744] px-2 py-1 text-[11px] text-[#b9b5ae] transition hover:bg-[#403d39] hover:text-[#f0f0f0]"
+                  >
+                    پاک کردن صف
+                  </button>
+                </div>
+              ) : null}
               {boardDisabledReason && !isWaitingForOpponent ? (
-                <p className="mt-2 text-sm text-[#d1d0cc]">
+                <p className="mt-2 text-sm text-[#b9b5ae]">
                   {boardDisabledReason}
                 </p>
               ) : null}
-              {isWaitingForOpponent ? (
-                <div
-                  className="absolute inset-0 z-20 flex items-center justify-center rounded-md bg-black/70 p-4"
-                  data-testid="waiting-actions-panel"
-                >
-                  <section className="w-full max-w-sm rounded-2xl border border-[#3a3734] bg-[#262421]/95 p-5 text-center shadow-2xl">
-                    {isOpponentSearchOver ? (
-                      <>
-                        <p
-                          className="text-sm leading-6 text-[#dcd6ce]"
-                          data-testid="waiting-actions-text"
-                        >
-                          هنوز حریفی پیدا نشد. می‌تونی دوباره تلاش کنی یا لینک اتاقت رو
-                          برای دوستت بفرستی.
-                        </p>
-                        <p
-                          className="mt-2 text-xs leading-5 text-[#a8a29a]"
-                          data-testid="waiting-hint-text"
-                        >
-                          یا به‌جای ادامه دادن جستجو، همین حالا با ربات بازی کن.
-                        </p>
-                        <div className="mt-4 grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void handleRetryMatch()}
-                            disabled={isRetryingMatch || isStartingBotGame}
-                            data-testid="waiting-retry-btn"
-                            className="rounded-md border border-cyan-400/40 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            {isRetryingMatch ? "در حال تلاش..." : "تلاش مجدد"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleShareRoom()}
-                            disabled={isStartingBotGame}
-                            data-testid="waiting-share-btn"
-                            className="rounded-md border border-emerald-400/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            اشتراک‌گذاری لینک
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void handlePlayWithBot()}
-                          disabled={isStartingBotGame || isRetryingMatch}
-                          data-testid="waiting-bot-btn"
-                          className="mt-2 w-full rounded-md border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          {isStartingBotGame
-                            ? "در حال آماده‌سازی ربات…"
-                            : `بازی با ربات (${getMaiaLevel(botLevelId).label})`}
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <p
-                          className="text-sm leading-6 text-slate-100"
-                          data-testid="waiting-searching-text"
-                        >
-                          در حال پیدا کردن حریف با ریتینگ نزدیک به شما…
-                        </p>
-                        <p className="mt-2 text-xs text-slate-400" data-testid="waiting-search-countdown">
-                          {searchSecondsLeft} ثانیه دیگر ادامه می‌دهیم
-                        </p>
-                        <div
-                          className="mx-auto mt-4 h-1.5 w-40 overflow-hidden rounded-full bg-[#3a3937]"
-                          role="progressbar"
-                          aria-valuemin={0}
-                          aria-valuemax={OPPONENT_SEARCH_SECONDS}
-                          aria-valuenow={searchSecondsLeft ?? 0}
-                        >
-                          <div
-                            className="h-full rounded-full bg-cyan-400 transition-[width] duration-1000 ease-linear"
-                            style={{
-                              width: `${((searchSecondsLeft ?? 0) / OPPONENT_SEARCH_SECONDS) * 100}%`,
-                            }}
-                          />
-                        </div>
-                      </>
-                    )}
-                  </section>
-                </div>
+              {isWaitingForOpponent && !isWaitingPanelDismissed ? (
+                <WaitingPanel
+                  variant={
+                    isWaitingOnOpponentTimeout
+                      ? isOpponentSearchOver
+                        ? "noOpponent"
+                        : "waitingFriend"
+                      : "searching"
+                  }
+                  onClose={() => void handleLeaveWaitingQueue()}
+                  searchSecondsLeft={searchSecondsLeft}
+                  searchWindowSeconds={Math.ceil(
+                    searchStateRef.current.windowMs / 1000,
+                  )}
+                  isRetryingMatch={isRetryingMatch}
+                  onRetry={() => void handleRetryMatch()}
+                  onShare={() => void handleShareRoom()}
+                />
               ) : null}
             </div>
-            {isWaitingForOpponent ? null : (
-              <p className="text-sm text-[#bfb9b1]">
-                {session.color
-                  ? isPlayerTurn
+            {/* Rendered only when it has something to say. As a bare element it was always in the
+                DOM, and a `text-sm` line with nothing in it is still a full line of
+                height: on a phone that put a strip of the page's own background between
+                the board and the panel below it, which is the gap this panel is meant to
+                close. The message itself has no bearing on the board's layout, so nothing
+                moves when one is shown. */}
+            {(() => {
+              if (isWaitingForOpponent) return null;
+              const message = session.color
+                ? pendingPremove
+                  ? "مهره ارتقا را برای پری‌موو انتخاب کن"
+                  : isPlayerTurn
                     ? isMakingMove
                       ? "در حال ارسال حرکت..."
                       : pendingPromotion
                         ? "مهره ارتقا را انتخاب کن"
                         : null
                     : null
-                  : "حالت تماشاچی"}
-              </p>
-            )}
-            {pendingPromotion ? (
-              <section className="w-full max-w-[min(96vw,680px)] rounded-md border border-[#3a3734] bg-[#262421] p-3">
+                : "حالت تماشاچی";
+              return message ? (
+                <p className="text-sm text-[#bfb9b1]">{message}</p>
+              ) : null;
+            })()}
+            {activePromotion ? (
+              <section
+                className="w-full rounded-[4px] bg-[#262421] p-3"
+                data-testid="promotion-picker"
+                data-for-premove={pendingPremove ? "true" : undefined}
+              >
                 <p
                   className="mb-3 text-sm font-semibold text-[#f3efe8]"
                   data-testid="promotion-picker-title"
                 >
-                  مهره ارتقا را انتخاب کن:
+                  {pendingPremove
+                    ? "مهره ارتقا را برای پری‌موو انتخاب کن:"
+                    : "مهره ارتقا را انتخاب کن:"}
                 </p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {pendingPromotion.options.map((promotion) => {
+                  {activePromotion.options.map((promotion) => {
                     return (
                       <button
                         key={promotion}
@@ -1937,7 +3690,10 @@ const [ratings, setRatings] = useState<{
                 </div>
                 <button
                   type="button"
-                  onClick={() => setPendingPromotion(null)}
+                  onClick={() => {
+                    setPendingPromotion(null);
+                    setPendingPremove(null);
+                  }}
                   className="mt-3 rounded-md border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
                 >
                   انصراف
@@ -1946,94 +3702,262 @@ const [ratings, setRatings] = useState<{
             ) : null}
           </div>
 
-          <aside className="flex flex-col gap-4 lg:order-first">
-            <section className="overflow-hidden rounded-xl border border-[#3a3734] bg-gradient-to-b from-[#2c2926] to-[#24211e] shadow-[0_18px_45px_-28px_rgba(15,23,42,0.85)]">
-              <div className="flex flex-col gap-2 border-b border-[#3a3734] px-3 py-2.5">
+          {/* The same bound and the same centring as the board column, or the panel is
+              a different width from the board it belongs to and sits beside it. */}
+          <aside
+            className="mx-auto flex w-full flex-col overflow-hidden bg-[#262421] pt-4 lg:order-last lg:pt-0"
+            style={{ maxWidth: "min(100%, calc(100dvh - 140px))" }}
+          >
+            {/* One panel, not two cards with a gap between them. The action row and
+                the move list below it are the same subject — both are about the game
+                in progress — and the page's own background showing between them drew
+                a line the page had not drawn, which reads as a seam in the middle of
+                something meant to be one object. The hairline stays: it is the room's
+                own divider between the two, and it is drawn rather than left as
+                space. */}
+            <section className="overflow-hidden">
+              <div
+                className={[
+                  "flex flex-col gap-6 px-3 pb-4 pt-2",
+                  // The hairline separated the action row from the chat body. With no
+                  // chat underneath there is nothing to separate from, so it goes
+                  // with it.
+                  hasChat ? "border-b border-[#3f3b38]" : "",
+                ].join(" ")}
+              >
+                <div
+                  className="flex w-full items-center justify-center gap-2"
+                  dir="ltr"
+                >
+                  <NavButton
+                    onClick={goToFirstMove}
+                    disabled={!canGoFirst}
+                    title="حرکت اول"
+                    icon={<MoveNavIcon name="first" />}
+                  />
+                  <NavButton
+                    onClick={goToPreviousMove}
+                    disabled={!canGoPrevious}
+                    title="حرکت قبلی"
+                    icon={<MoveNavIcon name="prev" />}
+                  />
+                  <NavButton
+                    onClick={handleToggleAutoPlay}
+                    disabled={!canAutoPlay}
+                    title={
+                      isAutoPlaying ? "توقف پخش خودکار" : "پخش خودکار تا آخر"
+                    }
+                    icon={
+                      <MoveNavIcon name={isAutoPlaying ? "pause" : "play"} />
+                    }
+                    active={isAutoPlaying}
+                  />
+                  <NavButton
+                    onClick={goToNextMove}
+                    disabled={!canGoNext}
+                    title="حرکت بعدی"
+                    icon={<MoveNavIcon name="next" />}
+                  />
+                  <NavButton
+                    onClick={goToLastMove}
+                    disabled={!canGoLast}
+                    title="حرکت آخر"
+                    icon={<MoveNavIcon name="last" />}
+                  />
+                </div>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsChatPanelOpen((prev) => !prev)}
-                    data-testid="chat-toggle-btn"
-                    className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-cyan-400/35 bg-cyan-500/10 px-2.5 py-2 text-right text-xs text-cyan-100 transition hover:bg-cyan-500/20"
-                  >
-                    <span className="text-base leading-none">
-                      <img
-                        src="/icons/chat.webp"
-                        alt="chat"
-                        width={20}
-                        height={20}
+                  {/* A row of its own: the microphone's root is a block, so without
+                      `flex` here it dropped onto its own line under the cog instead
+                      of sitting between it and the chat. */}
+                  <div className="flex items-center gap-2">
+                    {/*
+                          The microphone sits beside the cog rather than inside the
+                          panel: it is a control used during a game, not a preference
+                          read once. It only exists while the preference is on, so the
+                          button's appearance is itself the answer to "is this
+                          listening" without anybody having to open anything.
+                        */}
+                    <button
+                      type="button"
+                      onClick={() => setSidebarTab("settings")}
+                      aria-pressed={sidebarTab === "settings"}
+                      aria-expanded={sidebarTab === "settings"}
+                      aria-label="تنظیمات بازی"
+                      data-testid="game-settings-btn"
+                      className={[
+                        "rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]",
+                        sidebarTab === "settings"
+                          ? "bg-[#403d39] text-[#f0f0f0]"
+                          : "",
+                      ].join(" ")}
+                      title="تنظیمات بازی"
+                    >
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
                         className="h-5 w-5"
+                      >
+                        <circle cx="12" cy="12" r="3" />
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                      </svg>
+                    </button>
+                    {voiceEnabled && voiceSupported ? (
+                      <VoiceControl
+                        onMove={handleVoiceMove}
+                        language={voiceLanguage}
                       />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate text-[11px] font-semibold sm:text-xs">
-                        چت بازی
-                      </span>
-                      <span className="block truncate text-[10px] text-cyan-50/75 sm:text-[11px]">
-                        {lastChatPreview(chatMessages)}
-                      </span>
-                    </span>
-                  </button>
+                    ) : null}
+                  </div>
+                  <>
+                    {hasChat ? (
+                      <button
+                        type="button"
+                        onClick={() => setSidebarTab("chat")}
+                        aria-pressed={sidebarTab === "chat"}
+                        title="چت بازی"
+                        aria-label="چت بازی"
+                        data-testid="chat-toggle-btn"
+                        className={[
+                          "rounded-[4px] p-2 transition-colors hover:bg-[#403d39]",
+                          sidebarTab === "chat" ? "bg-[#403d39]" : "",
+                        ].join(" ")}
+                      >
+                        <img
+                          src="/icons/chat.webp"
+                          alt=""
+                          width={20}
+                          height={20}
+                          className="h-5 w-5"
+                        />
+                      </button>
+                    ) : null}
+                    {/* The other half of the same space: the moves of the game, which
+                          used to sit under the chat with both open at once. */}
+                    <button
+                      type="button"
+                      onClick={() => setSidebarTab("history")}
+                      aria-pressed={sidebarTab === "history"}
+                      title="تاریخچه بازی"
+                      aria-label="تاریخچه بازی"
+                      data-testid="history-toggle-btn"
+                      className={[
+                        "rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]",
+                        sidebarTab === "history"
+                          ? "bg-[#403d39] text-[#f0f0f0]"
+                          : "",
+                      ].join(" ")}
+                    >
+                      <MoveHistoryIcon />
+                    </button>
+                  </>
+
                   {hydratedSnapshot.status === "active" ||
                   hydratedSnapshot.status === "waiting" ? (
                     <>
-                      <button
-                        type="button"
-                        disabled={
-                          !session.color ||
-                          hydratedSnapshot.status !== "active" ||
-                          isSendingChat
-                        }
-                        onClick={() => setDrawOfferOpen(true)}
-                        data-testid="chat-draw-btn"
-                        className="rounded-lg border border-slate-500/45 bg-slate-500/10 px-2.5 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                        title="درخواست مساوی"
-                      >
-                        <img
-                          src="/icons/mosavi.webp"
-                          alt="draw"
-                          width={20}
-                          height={20}
-                          className="h-5 w-5"
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={
-                          !session.color ||
-                          hydratedSnapshot.status !== "active" ||
-                          isSubmitting
-                        }
-                        onClick={handleResign}
-                        data-testid="chat-resign-btn"
-                        className="rounded-lg border border-red-500/45 bg-red-500/10 px-2.5 py-2 text-sm font-semibold text-red-100 transition hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                        title="انصراف"
-                      >
-                        <img
-                          src="/icons/enseraf.webp"
-                          alt="resign"
-                          width={20}
-                          height={20}
-                          className="h-5 w-5"
-                        />
-                      </button>
+                      {hydratedSnapshot.status === "active" ? (
+                        <button
+                          type="button"
+                          disabled={!session.color || isSendingChat}
+                          onClick={() => setDrawOfferOpen(true)}
+                          data-testid="chat-draw-btn"
+                          className="mr-auto rounded-[4px] px-2 py-2 transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40"
+                          title="درخواست مساوی"
+                        >
+                          <img
+                            src="/icons/mosavi.webp"
+                            alt="draw"
+                            width={20}
+                            height={20}
+                            className="h-5 w-5"
+                          />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isSubmitting || isRetryingMatch}
+                          onClick={() => void handleRetryMatch()}
+                          data-testid="new-search-btn"
+                          className="mr-auto rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+                          title="جست‌وجوی دوباره"
+                        >
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={2.4}
+                            strokeLinecap="round"
+                            aria-hidden="true"
+                            className="h-5 w-5"
+                          >
+                            <path d="M4 12h16M12 4v16" />
+                          </svg>
+                        </button>
+                      )}
+                      {/* Settings, where the board's appearance and the game's own preferences live.
+                          Placed next to
+                          the draw offer because that is where the player already goes
+                          for the things a game offers beyond playing it. Never disabled:
+                          reading how the board looks is allowed at any time, including
+                          while waiting for an opponent. */}
+                      {hydratedSnapshot.status === "active" ? (
+                        <button
+                          type="button"
+                          disabled={!session.color || isSubmitting}
+                          onClick={() => void handleResign()}
+                          data-testid="chat-resign-btn"
+                          className="rounded-[4px] px-2 py-2 transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40"
+                          title="انصراف"
+                        >
+                          <img
+                            src="/icons/enseraf.webp"
+                            alt="resign"
+                            width={20}
+                            height={20}
+                            className="h-5 w-5"
+                          />
+                        </button>
+                      ) : (
+                        /* No game has started yet, so there is nothing to resign
+                           from: the same slot offers the search again instead. */
+                        <button
+                          type="button"
+                          disabled={isSubmitting}
+                          onClick={() => void handleRetryMatch()}
+                          data-testid="chat-retry-btn"
+                          className="rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+                          title="تلاش مجدد"
+                        >
+                          <RematchIcon />
+                        </button>
+                      )}
                       {hydratedSnapshot.status === "active" && (
                         <ReportOpponentControl
                           roomId={hydratedSnapshot.roomId}
                           token={session.token}
-                          opponentIsBot={botColor !== null}
+                          opponentIsBot={isBotGame}
                           disabled={isSubmitting}
                         />
                       )}
                     </>
                   ) : (
                     <>
-                      <button
-                        type="button"
-                        onClick={() => void handleRematchOffer()}
-                        disabled={isSubmitting || rematchOfferOpen}
-                        className="rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-2.5 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                        title="بازی مجدد"
+                      {/* The review of a finished game. Full navigation rather than
+                          an icon, because it is the one post-game action that is not
+                          another game: a player who clicks it expects to go somewhere
+                          and read, and an icon in a row of three icons that all start
+                          new games does not say that. */}
+                      <a
+                        href={`/analysis?room=${hydratedSnapshot.roomId}`}
+                        data-testid="analyze-game-btn"
+                        className="mr-auto flex items-center gap-1.5 rounded-[4px] px-2.5 py-2 text-sm font-semibold text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
+                        title="تحلیل حرکت‌به‌حرکت بازی"
                       >
                         <svg
                           xmlns="http://www.w3.org/2000/svg"
@@ -2045,14 +3969,24 @@ const [ratings, setRatings] = useState<{
                           strokeLinejoin="round"
                           className="h-5 w-5"
                         >
-                          <polyline points="1 4 1 10 7 10" />
-                          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+                          <path d="M3 3v18h18" />
+                          <path d="m7 14 3.5-4 3 3L21 6" />
                         </svg>
+                        تحلیل بازی
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void handleRematchOffer()}
+                        disabled={isSubmitting || rematchOfferOpen}
+                        className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+                        title="بازی مجدد"
+                      >
+                        <RematchIcon />
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleNewGame()}
-                        className="rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-2.5 py-2 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-500/20"
+                        className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
                         title="بازی جدید"
                       >
                         <svg
@@ -2072,69 +4006,17 @@ const [ratings, setRatings] = useState<{
                     </>
                   )}
                 </div>
-                <div className="flex items-center gap-1 rounded-lg border border-slate-600 bg-slate-800/70 p-1">
-                  <button
-                    type="button"
-                    onClick={goToFirstMove}
-                    disabled={!canGoFirst}
-                    title="حرکت اول"
-                    className="flex flex-1 items-center justify-center rounded-md px-2 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {"|<"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={goToPreviousMove}
-                    disabled={!canGoPrevious}
-                    title="حرکت قبلی"
-                    className="flex flex-1 items-center justify-center rounded-md px-2 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {"<"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleToggleAutoPlay}
-                    disabled={!canAutoPlay}
-                    title={
-                      isAutoPlaying ? "توقف پخش خودکار" : "پخش خودکار تا آخر"
-                    }
-                    className={[
-                      "flex flex-1 items-center justify-center rounded-md px-2 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50",
-                      isAutoPlaying ? "bg-cyan-500/20" : "bg-slate-700/30",
-                    ].join(" ")}
-                  >
-                    {"▶"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={goToNextMove}
-                    disabled={!canGoNext}
-                    title="حرکت بعدی"
-                    className="flex flex-1 items-center justify-center rounded-md px-2 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {">"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={goToLastMove}
-                    disabled={!canGoLast}
-                    title="حرکت آخر"
-                    className="flex flex-1 items-center justify-center rounded-md px-2 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {">|"}
-                  </button>
-                </div>
               </div>
-              {isChatPanelOpen ? (
+              {hasChat && sidebarTab === "chat" ? (
                 <div className="space-y-3 p-3" data-testid="chat-panel">
                   <div
                     ref={chatListRef}
-                    className="h-44 space-y-2 overflow-y-auto rounded-xl border border-[#47413a] bg-[#1e1b18] p-2.5 sm:h-52"
+                    className="h-44 space-y-2 overflow-y-auto bg-[#1e1e1e] p-3 sm:h-52"
                     data-testid="chat-message-list"
                   >
                     {chatMessages.length === 0 ? (
                       <div className="flex h-full items-center justify-center">
-                        <p className="text-center text-xs text-[#9f9a93]">
+                        <p className="text-center text-xs text-[#7e766f]">
                           هنوز پیامی ارسال نشده.
                         </p>
                       </div>
@@ -2149,14 +4031,18 @@ const [ratings, setRatings] = useState<{
                           >
                             <div
                               className={[
-                                "max-w-[84%] rounded-2xl px-3 py-2 shadow-sm",
+                                // chess.com's chat is two flat grey bubbles and no
+                                // avatars: the sender's colour of the room already
+                                // tells you which side typed, and the name line is
+                                // only there for the opponent's messages.
+                                "max-w-[84%] rounded-[4px] px-3 py-2",
                                 isMine
-                                  ? "rounded-br-md bg-cyan-500/16 text-cyan-50"
-                                  : "rounded-bl-md bg-slate-700/35 text-slate-100",
+                                  ? "bg-[#4a4744] text-[#f0f0f0]"
+                                  : "bg-[#403d39] text-[#f0f0f0]",
                               ].join(" ")}
                             >
                               {!isMine ? (
-                                <p className="mb-0.5 text-[10px] font-semibold text-slate-300">
+                                <p className="mb-0.5 text-xs font-semibold text-[#b9b5ae]">
                                   {message.senderName}
                                 </p>
                               ) : null}
@@ -2169,7 +4055,7 @@ const [ratings, setRatings] = useState<{
                               >
                                 {message.value}
                               </p>
-                              <p className="mt-1 text-[10px] text-slate-300/70">
+                              <p className="mt-1 text-xs text-[#7e766f]">
                                 {formatChatMessageTime(message.createdAt)}
                               </p>
                             </div>
@@ -2219,7 +4105,7 @@ const [ratings, setRatings] = useState<{
                           onClick={() => void handleSendChat("text", message)}
                           disabled={isSendingChat || !session.color}
                           data-testid={`chat-quick-${message}`}
-                          className="rounded-lg border border-cyan-400/35 bg-cyan-500/10 px-2 py-1.5 text-[11px] font-medium text-cyan-100 transition hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                          className="rounded-[4px] bg-[#403d39] px-2 py-1.5 text-xs font-medium text-[#b9b5ae] transition-colors hover:bg-[#4a4744] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           {message}
                         </button>
@@ -2237,7 +4123,7 @@ const [ratings, setRatings] = useState<{
                             }
                             data-testid={`chat-sticker-category-${category.id}`}
                             className={[
-                              "shrink-0 rounded-md px-2.5 py-1 text-[11px] font-semibold transition",
+                              "shrink-0 rounded-md px-2.5 py-1 text-xs font-semibold transition",
                               activeStickerCategory === category.id
                                 ? "bg-emerald-500/25 text-emerald-100"
                                 : "bg-[#302c28] text-[#c9c2ba] hover:bg-[#393430] hover:text-slate-100",
@@ -2257,7 +4143,7 @@ const [ratings, setRatings] = useState<{
                             }
                             disabled={isSendingChat || !session.color}
                             data-testid={`chat-sticker-${encodeURIComponent(sticker)}`}
-                            className="rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-1 py-1.5 text-lg text-emerald-100 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                            className="rounded-[4px] bg-[#403d39] px-1 py-1.5 text-lg transition-colors hover:bg-[#4a4744] disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             {sticker}
                           </button>
@@ -2267,21 +4153,22 @@ const [ratings, setRatings] = useState<{
                   )}
 
                   {isSendingChat ? (
-                    <p className="text-[11px] text-cyan-100/80">
-                      در حال ارسال...
-                    </p>
+                    <p className="text-xs text-cyan-100/80">در حال ارسال...</p>
                   ) : null}
                 </div>
               ) : null}
             </section>
             {showFirstMoveTimer ? (
               <div
-                className="text-center text-xs text-[#d1d0cc]"
+                className="text-center text-xs text-[#b9b5ae]"
                 dir="ltr"
                 data-testid="first-move-timer"
               >
                 Your move. Will auto-abandon in{" "}
-                <span className="font-bold tabular-nums" data-testid="first-move-countdown">
+                <span
+                  className="font-bold tabular-nums"
+                  data-testid="first-move-countdown"
+                >
                   {formatTimer(firstMoveMsLeft ?? 0)}
                 </span>
               </div>
@@ -2291,17 +4178,53 @@ const [ratings, setRatings] = useState<{
                 <button
                   type="button"
                   onClick={handleAbortFirstMove}
-                  className="rounded-md border border-[#8a3b3b] px-2 py-1 text-[11px] font-semibold text-[#e8b4b4] hover:bg-[#8a3b3b] hover:text-white"
+                  className="rounded-md border border-[#8a3b3b] px-2 py-1 text-xs font-semibold text-[#e8b4b4] hover:bg-[#8a3b3b] hover:text-white"
                   data-testid="abort-first-move-btn"
                 >
                   انصراف از بازی
                 </button>
               </div>
             ) : null}
-            <MoveList moves={hydratedSnapshot.moves} />
+            {sidebarTab === "settings" ? (
+              <div ref={skinPickerRef}>
+                <GameSettingsPanel
+                  premoveEnabled={premoveEnabled}
+                  onPremoveChange={setPremoveEnabled}
+                  voiceEnabled={voiceEnabled}
+                  onVoiceChange={setVoiceEnabled}
+                  voiceSupported={voiceSupported}
+                  voiceLanguage={voiceLanguage}
+                  onVoiceLanguageChange={setVoiceLanguage}
+                  announceLanguage={announceLanguage}
+                  onAnnounceLanguageChange={setAnnounceLanguage}
+                  announceEnabled={announceEnabled}
+                  onAnnounceChange={setAnnounceEnabled}
+                  announceSupported={announceSupported}
+                  selectedSkinId={boardSkinId}
+                  onSelectSkin={(skinId) => {
+                    setBoardSkinId(skinId);
+                  }}
+                  selectedPieceSkinId={pieceSkinId}
+                  onSelectPieceSkin={setPieceSkinId}
+                  boardLight={activeBoardSkin.light}
+                  boardDark={activeBoardSkin.dark}
+                />
+              </div>
+            ) : null}
+            {sidebarTab === "history" ? (
+              <MoveList
+                moves={hydratedSnapshot.moves}
+                showClock={!isBotGame}
+                activeIndex={boardMoveIndex}
+                onSelectMove={(index) => {
+                  stopAutoPlay();
+                  setReviewMoveIndex(index + 1);
+                }}
+              />
+            ) : null}
             {drawOfferOpen ? (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-                <div className="w-full max-w-sm rounded-xl border border-[#3a3734] bg-[#262421] p-6 shadow-2xl">
+                <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
                   <p className="mb-4 text-center text-sm font-semibold text-[#f3efe8]">
                     درخواست مساوی را تایید میکنید؟
                   </p>
@@ -2309,14 +4232,14 @@ const [ratings, setRatings] = useState<{
                     <button
                       type="button"
                       onClick={() => void handleDrawOffer()}
-                      className="rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-5 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/20"
+                      className="rounded-[4px] bg-[#81b64c] px-5 py-2 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#95cf5b]"
                     >
                       بله، مساوی
                     </button>
                     <button
                       type="button"
                       onClick={() => setDrawOfferOpen(false)}
-                      className="rounded-lg border border-[#57524c] bg-[#34312e] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
+                      className="rounded-[4px] bg-[#403d39] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
                     >
                       لغو
                     </button>
@@ -2331,12 +4254,12 @@ const [ratings, setRatings] = useState<{
       {/* Game Over Modal */}
       {gameOverModalOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-          <div className="relative w-40 rounded-xl border border-[#3a3734] bg-[#262421] p-5 shadow-2xl">
+          <div className="relative w-40 rounded-[4px] bg-[#262421] p-5">
             {/* Close button */}
             <button
               type="button"
               onClick={() => setGameOverModalOpen(false)}
-              className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full border border-[#57524c] bg-[#34312e] text-sm font-bold text-[#e6e2da] transition hover:bg-[#3f3b38]"
+              className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-[#403d39] text-sm font-bold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
             >
               ✕
             </button>
@@ -2347,7 +4270,7 @@ const [ratings, setRatings] = useState<{
             hydratedSnapshot.status !== "waiting" &&
             hydratedSnapshot.drawReason?.startsWith("aborted:") ? (
               <p
-                className="text-center text-xs leading-5 text-[#d1d0cc]"
+                className="text-center text-xs leading-5 text-[#b9b5ae]"
                 data-testid="game-abort-reason"
               >
                 {gameResultText(hydratedSnapshot)}
@@ -2363,7 +4286,7 @@ const [ratings, setRatings] = useState<{
       session?.color &&
       hydratedSnapshot.drawOffer.fromPlayerId !== session.playerId ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-          <div className="w-full max-w-sm rounded-xl border border-[#3a3734] bg-[#262421] p-6 shadow-2xl">
+          <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
             <p className="mb-4 text-center text-sm font-semibold text-[#f3efe8]">
               {hydratedSnapshot.drawOffer.fromPlayerName} پیشنهاد مساوی داده
               است. می‌پذیرید؟
@@ -2372,14 +4295,14 @@ const [ratings, setRatings] = useState<{
               <button
                 type="button"
                 onClick={() => void handleAcceptDraw()}
-                className="rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-5 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/20"
+                className="rounded-[4px] bg-[#81b64c] px-5 py-2 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#95cf5b]"
               >
                 بله
               </button>
               <button
                 type="button"
                 onClick={handleDeclineDraw}
-                className="rounded-lg border border-[#57524c] bg-[#34312e] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
+                className="rounded-[4px] bg-[#403d39] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
               >
                 خیر
               </button>
@@ -2391,7 +4314,7 @@ const [ratings, setRatings] = useState<{
       {/* Rematch request received modal */}
       {rematchReceived ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-          <div className="w-full max-w-sm rounded-xl border border-[#3a3734] bg-[#262421] p-6 shadow-2xl">
+          <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
             <p className="mb-4 text-center text-sm font-semibold text-[#f3efe8]">
               حریف درخواست بازی مجدد را دارد. می‌پذیرید؟
             </p>
@@ -2399,14 +4322,14 @@ const [ratings, setRatings] = useState<{
               <button
                 type="button"
                 onClick={() => void handleAcceptRematch()}
-                className="rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-5 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/20"
+                className="rounded-[4px] bg-[#81b64c] px-5 py-2 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#95cf5b]"
               >
                 بله
               </button>
               <button
                 type="button"
                 onClick={handleDeclineRematch}
-                className="rounded-lg border border-[#57524c] bg-[#34312e] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
+                className="rounded-[4px] bg-[#403d39] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
               >
                 خیر
               </button>

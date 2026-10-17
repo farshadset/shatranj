@@ -1,0 +1,63 @@
+Cburnett chess piece artwork
+============================
+
+Copyright (c) Colin M. L. Burnett ("cburnett").
+See <https://commons.wikimedia.org/wiki/User:Cburnett> and
+<https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces>.
+
+Licence
+-------
+
+BSD, one of the several terms the author offered for this artwork. The Wikimedia
+file pages list GFDL, CC BY-SA 3.0, GPL and BSD; the licence may be chosen, and BSD
+is the one this set is distributed under here because it carries the fewest
+obligations — it asks for the notice above to be kept, and nothing else. Using a
+different term from the same set would also be permitted.
+
+BSD terms, as they apply here:
+
+  Redistribution and use in source and binary forms, with or without modification,
+  are permitted provided that the following conditions are met:
+
+  1. Redistributions of source code must retain the above copyright notice, this
+     list of conditions and the following disclaimer.
+
+  2. Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+  ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+  WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+  ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+  (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+  LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+  ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+  SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+What was changed
+----------------
+
+None of the drawing. Each file is the Wikimedia original with two additions:
+
+  * a `viewBox`, which the originals do not carry — they are `width="45"
+    height="45"` with no viewBox, which an <img> sized by CSS will scale anyway,
+    but not predictably;
+  * the comment at the top of the file naming the author, the source and the
+    licence, which is the notice BSD asks to be kept and which the originals do
+    not carry inside the SVG itself.
+
+Files
+-----
+
+  Chess_klt45.svg → wK.svg      Chess_kdt45.svg → bK.svg
+  Chess_qlt45.svg → wQ.svg      Chess_qdt45.svg → bQ.svg
+  Chess_rlt45.svg → wR.svg      Chess_rdt45.svg → bR.svg
+  Chess_blt45.svg → wB.svg      Chess_bdt45.svg → bB.svg
+  Chess_nlt45.svg → wN.svg      Chess_ndt45.svg → bN.svg
+  Chess_plt45.svg → wP.svg      Chess_pdt45.svg → bP.svg
+
+`lt` is the light set and `dt` the dark one. The renaming is the only other
+change; the geometry and paint are as published.

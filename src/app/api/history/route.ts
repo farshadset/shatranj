@@ -1,0 +1,50 @@
+import { asApiError, jsonResponse } from '@/lib/chess/http'
+import { resolveOwnerFromQuery } from '@/lib/sync/owner'
+import { readHistory } from '@/lib/history/merge'
+
+/**
+ * Everything the reader has played, on every board, newest first.
+ *
+ * `force-dynamic` because it is a reading of a live account rather than a page: the
+ * interface asks for it whenever it is opened, and a cached answer would show a history
+ * that stopped where the cache stopped.
+ */
+export const dynamic = 'force-dynamic'
+
+const MAX_PAGE_SIZE = 100
+const DEFAULT_PAGE_SIZE = 25
+
+export async function GET(request: Request): Promise<Response> {
+  try {
+    const params = new URL(request.url).searchParams
+    const owner = resolveOwnerFromQuery(params)
+
+    const rawSource = params.get('source')
+    const source =
+      rawSource === 'site' || rawSource === 'lichess' || rawSource === 'chesscom' ? rawSource : null
+
+    const rawResult = params.get('result')
+    if (rawResult && !['win', 'loss', 'draw'].includes(rawResult)) {
+      return jsonResponse({ error: { code: 'INVALID_FILTER', message: 'نتیجه معتبر نیست.' } }, 400)
+    }
+
+    const limit = clamp(params.get('limit'), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
+    const offset = clamp(params.get('offset'), 0, 0, 100_000)
+
+    const history = await readHistory({ owner, limit, offset, source, result: rawResult })
+
+    return jsonResponse({ owner, ...history, limit, offset, source, result: rawResult }, 200)
+  } catch (error) {
+    const apiError = asApiError(error)
+    return jsonResponse(
+      { error: { code: apiError.code, message: apiError.message } },
+      apiError.status
+    )
+  }
+}
+
+function clamp(raw: string | null, fallback: number, min: number, max: number): number {
+  const value = Number(raw)
+  if (!Number.isFinite(value)) return fallback
+  return Math.min(max, Math.max(min, Math.floor(value)))
+}

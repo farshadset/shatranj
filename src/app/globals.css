@@ -14,10 +14,45 @@ html,
 body {
   margin: 0;
   min-height: 100%;
-  font-family: var(--font-inter), Inter, system-ui, -apple-system, sans-serif;
+  /* Estedad first because it carries the Latin range too, so a word in Latin prose keeps
+     the same letterforms as the Persian around it instead of switching to a second family
+     mid-sentence. The system stack behind it is the fallback for any glyph Estedad lacks. */
+  font-family: var(--font-estedad), Estedad, system-ui, -apple-system, Tahoma, sans-serif;
 }
 
 body {
-  background: #020617;
-  color: #e2e8f0;
+  background: #302e2c;
+  color: #f0f0f0;
+}
+
+/* The chess pages are drawn on chess.com's warm dark palette rather than the
+   cool slate the rest of the app uses. Exposed as tokens so the board, the
+   player bars, the clocks and the move list all read from one place instead of
+   each repeating its own hex literals. */
+:root {
+  --cc-page: #302e2c;
+  --cc-panel: #262421;
+  --cc-panel-raised: #403d39;
+  --cc-panel-hover: #4a4744;
+  --cc-line: #3f3b38;
+  --cc-text: #f0f0f0;
+  --cc-text-dim: #b9b5ae;
+  --cc-text-faint: #7e766f;
+  --cc-light-square: #eeeed2;
+  --cc-dark-square: #769656;
+  --cc-lastmove-light: #f6f681;
+  --cc-lastmove-dark: #b9ca43;
+  --cc-check: #d64545;
+}
+
+/* Chess.com's pieces are sized to fill their square, which is why the board
+   squares read as a grid of blocks rather than pieces floating on a surface.
+   The default button chrome would add a focus ring and a border to every
+   square, so the squares reset themselves. */
+.cc-square {
+  border: 0;
+  padding: 0;
+  background-clip: padding-box;
+  -webkit-tap-highlight-color: transparent;
+  appearance: none;
 }

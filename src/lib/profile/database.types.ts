@@ -331,6 +331,7 @@ export type Database = {
           black_player: Json | null
           black_player_id: string | null
           black_time_ms: number
+          ended_at: string | null
           created_at: string
           draw_offer: Json | null
           draw_reason: string | null
@@ -339,6 +340,10 @@ export type Database = {
           last_move: Json | null
           pgn: string
           matchmaking_open: boolean
+          matchmaking_expires_at: string | null
+          lobby_open: boolean
+          correspondence: boolean
+          move_count: number
           opponent_is_bot: boolean
           bot_rating: number | null
           rated_applied: boolean
@@ -363,6 +368,7 @@ export type Database = {
           black_player?: Json | null
           black_player_id?: string | null
           black_time_ms?: number
+          ended_at?: string | null
           created_at?: string
           draw_offer?: Json | null
           draw_reason?: string | null
@@ -370,6 +376,10 @@ export type Database = {
           increment_ms?: number
           last_move?: Json | null
           matchmaking_open?: boolean
+          matchmaking_expires_at?: string | null
+          lobby_open?: boolean
+          correspondence?: boolean
+          move_count?: number
           opponent_is_bot?: boolean
           bot_rating?: number | null
           pgn?: string
@@ -395,8 +405,13 @@ export type Database = {
           black_player?: Json | null
           black_player_id?: string | null
           black_time_ms?: number
+          ended_at?: string | null
           created_at?: string
           matchmaking_open?: boolean
+          matchmaking_expires_at?: string | null
+          lobby_open?: boolean
+          correspondence?: boolean
+          move_count?: number
           opponent_is_bot?: boolean
           bot_rating?: number | null
           rated_applied?: boolean
@@ -541,6 +556,7 @@ export type Database = {
           black_think_cv: number | null
           black_top_move_rate: number | null
           black_branching_move_ms: number | null
+          black_deviation: number | null
           detail: Json
           room_id: string
           verdict: string
@@ -554,6 +570,7 @@ export type Database = {
           white_think_cv: number | null
           white_top_move_rate: number | null
           white_branching_move_ms: number | null
+          white_deviation: number | null
         }
         Insert: {
           analyzed_at?: string
@@ -568,6 +585,7 @@ export type Database = {
           black_think_cv?: number | null
           black_top_move_rate?: number | null
           black_branching_move_ms?: number | null
+          black_deviation?: number | null
           detail?: Json
           room_id: string
           verdict?: string
@@ -581,6 +599,7 @@ export type Database = {
           white_think_cv?: number | null
           white_top_move_rate?: number | null
           white_branching_move_ms?: number | null
+          white_deviation?: number | null
         }
         Update: {
           analyzed_at?: string
@@ -595,6 +614,7 @@ export type Database = {
           black_think_cv?: number | null
           black_top_move_rate?: number | null
           black_branching_move_ms?: number | null
+          black_deviation?: number | null
           detail?: Json
           room_id?: string
           verdict?: string
@@ -608,6 +628,7 @@ export type Database = {
           white_think_cv?: number | null
           white_top_move_rate?: number | null
           white_branching_move_ms?: number | null
+          white_deviation?: number | null
         }
         Relationships: [
           {
@@ -693,6 +714,242 @@ export type Database = {
         }
         Relationships: []
       }
+      puzzle_ratings: {
+        Row: {
+          attempt_count: number
+          best_streak: number
+          deviation: number
+          last_played_at: string | null
+          player_key: string
+          rating: number
+          solved_count: number
+          streak: number
+          updated_at: string
+          volatility: number
+        }
+        Insert: {
+          attempt_count?: number
+          best_streak?: number
+          deviation?: number
+          last_played_at?: string | null
+          player_key: string
+          rating?: number
+          solved_count?: number
+          streak?: number
+          updated_at?: string
+          volatility?: number
+        }
+        Update: {
+          attempt_count?: number
+          best_streak?: number
+          deviation?: number
+          last_played_at?: string | null
+          player_key?: string
+          rating?: number
+          solved_count?: number
+          streak?: number
+          updated_at?: string
+          volatility?: number
+        }
+        Relationships: []
+      }
+      puzzle_seen: {
+        Row: {
+          attempts: number
+          first_seen_at: string
+          hint_used: boolean
+          player_key: string
+          puzzle_id: string
+          puzzle_rating: number | null
+          rating_at_time: number | null
+          rating_delta: number | null
+          solved: boolean
+          solved_at: string | null
+          updated_at: string
+        }
+        Insert: {
+          attempts?: number
+          first_seen_at?: string
+          hint_used?: boolean
+          player_key: string
+          puzzle_id: string
+          puzzle_rating?: number | null
+          rating_at_time?: number | null
+          rating_delta?: number | null
+          solved?: boolean
+          solved_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          attempts?: number
+          first_seen_at?: string
+          hint_used?: boolean
+          player_key?: string
+          puzzle_id?: string
+          puzzle_rating?: number | null
+          rating_at_time?: number | null
+          rating_delta?: number | null
+          solved?: boolean
+          solved_at?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      account_links: {
+        Row: {
+          avatar_url: string | null
+          country: string | null
+          created_at: string
+          display_name: string | null
+          external_id: string | null
+          external_username: string
+          id: string
+          imported_game_count: number
+          joined_at: string | null
+          last_imported_at: string | null
+          last_sync_error: string | null
+          last_synced_at: string | null
+          owner_kind: string
+          owner_username: string
+          provider: string
+          ratings: Json
+          stats: Json
+          title: string | null
+          token_ciphertext: string | null
+          token_created_at: string | null
+          updated_at: string
+          verification_method: string
+          verified: boolean
+        }
+        Insert: {
+          avatar_url?: string | null
+          country?: string | null
+          created_at?: string
+          display_name?: string | null
+          external_id?: string | null
+          external_username: string
+          id?: string
+          imported_game_count?: number
+          joined_at?: string | null
+          last_imported_at?: string | null
+          last_sync_error?: string | null
+          last_synced_at?: string | null
+          owner_kind?: string
+          owner_username: string
+          provider: string
+          ratings?: Json
+          stats?: Json
+          title?: string | null
+          token_ciphertext?: string | null
+          token_created_at?: string | null
+          updated_at?: string
+          verification_method?: string
+          verified?: boolean
+        }
+        Update: {
+          avatar_url?: string | null
+          country?: string | null
+          created_at?: string
+          display_name?: string | null
+          external_id?: string | null
+          external_username?: string
+          id?: string
+          imported_game_count?: number
+          joined_at?: string | null
+          last_imported_at?: string | null
+          last_sync_error?: string | null
+          last_synced_at?: string | null
+          owner_kind?: string
+          owner_username?: string
+          provider?: string
+          ratings?: Json
+          stats?: Json
+          title?: string | null
+          token_ciphertext?: string | null
+          token_created_at?: string | null
+          updated_at?: string
+          verification_method?: string
+          verified?: boolean
+        }
+        Relationships: []
+      }
+      imported_games: {
+        Row: {
+          accuracy: number | null
+          eco: string | null
+          external_game_id: string
+          id: string
+          imported_at: string
+          link_id: string
+          move_count: number | null
+          opponent_rating: number | null
+          opponent_username: string | null
+          opening: string | null
+          owner_color: string | null
+          owner_rating: number | null
+          played_at: string | null
+          provider: string
+          rated: boolean | null
+          result: string
+          rules: string | null
+          time_class: string | null
+          time_control: string | null
+          url: string | null
+        }
+        Insert: {
+          accuracy?: number | null
+          eco?: string | null
+          external_game_id: string
+          id?: string
+          imported_at?: string
+          link_id: string
+          move_count?: number | null
+          opponent_rating?: number | null
+          opponent_username?: string | null
+          opening?: string | null
+          owner_color?: string | null
+          owner_rating?: number | null
+          played_at?: string | null
+          provider: string
+          rated?: boolean | null
+          result?: string
+          rules?: string | null
+          time_class?: string | null
+          time_control?: string | null
+          url?: string | null
+        }
+        Update: {
+          accuracy?: number | null
+          eco?: string | null
+          external_game_id?: string
+          id?: string
+          imported_at?: string
+          link_id?: string
+          move_count?: number | null
+          opponent_rating?: number | null
+          opponent_username?: string | null
+          opening?: string | null
+          owner_color?: string | null
+          owner_rating?: number | null
+          played_at?: string | null
+          provider?: string
+          rated?: boolean | null
+          result?: string
+          rules?: string | null
+          time_class?: string | null
+          time_control?: string | null
+          url?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'imported_games_link_id_fkey'
+            columns: ['link_id']
+            isOneToOne: false
+            referencedRelation: 'account_links'
+            referencedColumns: ['id']
+          }
+        ]
+      }
     }
     Views: Record<never, never>
     Functions: {
@@ -708,8 +965,12 @@ export type Database = {
           p_increment_ms: number
           p_status?: string
           p_matchmaking_open?: boolean
+          p_matchmaking_expires_at?: string | null
           p_opponent_is_bot?: boolean
           p_bot_rating?: number | null
+          p_lobby_open?: boolean
+          p_correspondence?: boolean
+          correspondence?: boolean
           p_white_player?: Json
           p_black_player?: Json
           p_white_player_id?: string | null
@@ -780,6 +1041,32 @@ export type Database = {
       }
       prune_stale_games: {
         Args: { p_interval?: string }
+        Returns: number
+      }
+      prune_abandoned_rooms: {
+        Args: { p_interval?: string }
+        Returns: number
+      }
+      close_stale_games: {
+        Args: { p_abandoned_after?: string; p_batch_limit?: number }
+        Returns: {
+          closed_waiting: number
+          closed_flag_fall: number
+          closed_abandoned: number
+        }[]
+      }
+      list_open_bot_games: {
+        Args: { p_client_id: string; p_limit?: number }
+        Returns: {
+          room_id: string
+          bot_rating: number | null
+          opponent_name: string | null
+          ply: number
+          updated_at: string
+        }[]
+      }
+      close_previous_bot_games: {
+        Args: { p_client_id: string; p_except_room_id?: string | null }
         Returns: number
       }
       first_move_seconds: {
@@ -879,6 +1166,17 @@ export type Database = {
         Args: { p_room_id: string; p_token: string }
         Returns: Database['public']['Tables']['game_sessions']['Row']
       }
+      list_lobby_games: {
+        Args: { p_limit?: number; p_client_id?: string | null; p_correspondence?: boolean }
+        Returns: {
+          out_room_id: string
+          out_player_name: string
+          out_time_control_ms: number
+          out_increment_ms: number
+          out_created_at: string
+          out_is_own: boolean
+        }[]
+      }
       claim_waiting_room: {
         Args: {
           p_player_id: string
@@ -915,6 +1213,58 @@ export type Database = {
       set_guest_starting_rating: {
         Args: { p_client_id: string; p_rating: number }
         Returns: undefined
+      }
+      // Puzzle ratings. Separate from get_rating above on purpose: this is how
+      // well a player solves puzzles, not how well they play.
+      get_puzzle_rating: {
+        Args: { p_player_key: string }
+        Returns: Json
+      }
+      puzzle_seen_ids: {
+        Args: { p_player_key: string }
+        Returns: string[]
+      }
+      puzzle_player_key: {
+        Args: { p_player_key: string }
+        Returns: string
+      }
+      puzzle_glicko_update: {
+        Args: {
+          p_idle_periods?: number
+          p_puzzle_deviation: number
+          p_puzzle_rating: number
+          p_rating: number
+          p_score: number
+          p_deviation: number
+          p_volatility: number
+        }
+        Returns: {
+          rating: number
+          deviation: number
+          volatility: number
+          expected: number
+        }[]
+      }
+      puzzle_glicko_f: {
+        Args: {
+          p_x: number
+          p_delta: number
+          p_phi: number
+          p_a: number
+          p_v: number
+        }
+        Returns: number
+      }
+      apply_puzzle_result: {
+        Args: {
+          p_hint_used?: boolean
+          p_player_key: string
+          p_puzzle_deviation: number
+          p_puzzle_id: string
+          p_puzzle_rating: number
+          p_solved: boolean
+        }
+        Returns: Json
       }
       accept_rematch: {
         Args: {

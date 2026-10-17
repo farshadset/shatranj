@@ -33,6 +33,10 @@ const OPTIONS = {
   maxRatingDeviation: 200,
   maxLineMoves: 16,
   seed: 0x5eed1234,
+  // Used only when a row has no usable RatingDeviation. Chosen mid-range: it
+  // barely matters because OPTIONS.maxRatingDeviation already rejects the
+  // puzzles whose difficulty is genuinely uncertain.
+  fallbackDeviation: 80,
   // Over-sample per band so that chess.js validation has spares to fall back on.
   overSample: 4,
 }
@@ -107,7 +111,19 @@ function parseRow(fields) {
   // Need at least the opponent's move plus one solver move.
   if (moveList.length < 2 || moveList.length > OPTIONS.maxLineMoves) return null
 
-  return { id, fen, moveList, rating, themes: themes.split(' '), gameUrl, nbPlays }
+  // ratingDeviation is kept, not just filtered on: the puzzle's own Glicko-2
+  // uncertainty is what decides how much a solve moves the solver's rating, so
+  // dropping it would make every puzzle look equally well determined.
+  return {
+    id,
+    fen,
+    moveList,
+    rating,
+    ratingDeviation: Number.isFinite(ratingDeviation) ? ratingDeviation : OPTIONS.fallbackDeviation,
+    themes: themes.split(' '),
+    gameUrl,
+    nbPlays,
+  }
 }
 
 /**
@@ -319,6 +335,7 @@ async function main() {
       fen: puzzle.fen,
       moves: puzzle.moveList,
       rating: puzzle.rating,
+      ratingDeviation: puzzle.ratingDeviation,
       solverColor: puzzle.solverColor,
       themes: puzzle.themes,
       gameUrl: puzzle.gameUrl,

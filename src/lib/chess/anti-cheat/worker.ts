@@ -5,8 +5,10 @@ import {
   detectSignals,
   scoreSignals,
   MIN_QUALITY_SAMPLES,
-  type PlayerQualityHistory
+  type PlayerQualityHistory,
+  type SignalSet
 } from './scoring'
+import type { SideMeasurement } from './types'
 import type { Decision, PlayerHistory } from './scoring'
 import { readCalibrationReport, warningsPermitted } from './calibration'
 import type { AntiCheatSettings } from './store'
@@ -46,7 +48,6 @@ export interface AnalysisOutcome {
 }
 
 let draining = false
-let timer: ReturnType<typeof setInterval> | null = null
 
 /**
  * Starts the worker once per process.
@@ -56,26 +57,24 @@ let timer: ReturnType<typeof setInterval> | null = null
  * which would have two workers claiming the same queue rows.
  */
 export function ensureAnalysisWorker(): void {
+  // Kept as a no-op on purpose, and this is the second time this has been found.
+  //
+  // An interval that drains the queue every fifteen seconds is correct on a long-lived
+  // server and does nothing on a serverless one, where the instance is frozen as soon as
+  // the response is returned and the timer never fires again. Games were queued and never
+  // analysed; every analysis on record had been produced by running the harness by hand.
+  //
+  // Draining is now driven by the cron endpoint at /api/chess/analyse, which has a
+  // five-minute budget and so actually gets to finish a game. This function stays so the
+  // call in recordMove keeps working and nothing in the codebase still believes a timer
+  // is doing this work.
   const globals = globalThis as unknown as { antiCheatWorkerStarted?: boolean }
-  if (globals.antiCheatWorkerStarted) return
   globals.antiCheatWorkerStarted = true
-
-  // A long interval rather than a tight loop: analysis is a background cost paid
-  // on the same machine as live games, and a burst of finished games should not
-  // be allowed to starve the request path.
-  timer = setInterval(() => {
-    void drainAnalysisQueue()
-  }, 15_000)
-
-  // Never hold the process open for this timer alone. pm2 should be able to shut
-  // down promptly rather than waiting out an interval.
-  if (typeof timer.unref === 'function') timer.unref()
 }
 
 /** Exposed so tests and a manual drain can run the queue on demand. */
+/** Exposed so tests and a manual drain can run the queue on demand. */
 export function stopAnalysisWorker(): void {
-  if (timer) clearInterval(timer)
-  timer = null
   const globals = globalThis as unknown as { antiCheatWorkerStarted?: boolean }
   globals.antiCheatWorkerStarted = false
 }
@@ -149,8 +148,35 @@ export async function analyseRoom(roomId: string): Promise<AnalysisOutcome> {
       whiteScore: sides[0].score,
       blackScore: sides[1].score,
       verdict: verdictFor([sides[0], sides[1]]),
-      tailGaps: { white: sides[0].tailGap, black: sides[1].tailGap }
+      deviations: { white: sides[0].deviation, black: sides[1].deviation }
     })
+
+    // Each seat's game is folded into that player's own history before anything else.
+    //
+    // This is what the whole deviation signal stands on and it used to be missing: the
+    // function was imported and never called, so no player's baseline was ever built,
+    // every seat stayed unjudged, and the mark could never appear. Every test passed
+    // because each of them supplied its own history rather than reading the stored one.
+    //
+    // Deliberately outside the armed gate. Disarming stops warnings; it must not stop
+    // measurement, or the detector could never accumulate the evidence that would justify
+    // arming it.
+    for (const side of sides) {
+      if (!side.playerKey || !analysis.usable) continue
+      try {
+        await updatePlayerProfile({
+          playerKey: side.playerKey,
+          side: side.side,
+          signals: side.signalSet,
+          tailGap: side.deviation,
+          reported: false
+        })
+      } catch (error) {
+        // One player's profile failing must not lose the whole analysis, which is the
+        // record the calibration gate later reads.
+        console.warn('[anti-cheat] profile update failed', side.playerKey, error)
+      }
+    }
 
     // The gate is consulted here rather than trusting `armed` alone. An operator can
     // arm the detector at any time, including while the database still holds too
@@ -196,8 +222,19 @@ interface ResolvedSide {
   color: 'white' | 'black'
   playerKey: string | null
   signals: Record<string, boolean>
+  /** The typed signal set, so the write path can read one field by name. */
+  signalSet: SignalSet
+  /** The measured side, which carries the move quality the profile accumulates. */
+  side: SideMeasurement
   score: number
-  tailGap: number | null
+  /**
+   * Departure from the player's own move-quality history, in their standard deviations.
+   *
+   * Null when there was too little history to judge. That null has to survive all the way
+   * to storage: a player on their first few games is unjudged rather than clear, and
+   * writing zero instead would invent a mark against them.
+   */
+  deviation: number | null
   history: Awaited<ReturnType<typeof readHistory>> | null
   decision: Decision | null
 }
@@ -224,8 +261,10 @@ async function resolveSide(
       color,
       playerKey: null,
       signals: signals as unknown as Record<string, boolean>,
+      signalSet: signals,
+      side,
       score: scoreSignals(signals),
-      tailGap: null,
+      deviation: null,
       history: null,
       decision: null
     }
@@ -266,16 +305,14 @@ async function resolveSide(
     minGamesFlagged: settings.minGamesFlagged
   })
 
-  // The departure from the player's own average, in their own units of variation.
-  // Stored so a reviewer can see the size of it rather than only whether it crossed.
-  const tailGap = signals.qualityDeviation
-
   return {
     color,
     playerKey,
     signals: signals as unknown as Record<string, boolean>,
+    signalSet: signals,
+    side,
     score,
-    tailGap,
+    deviation: signals.qualityDeviation,
     history: stored,
     decision
   }

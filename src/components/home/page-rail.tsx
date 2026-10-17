@@ -1,0 +1,129 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+
+import {
+  HomeSidebar,
+  SIDEBAR_DESTINATIONS,
+  type SidebarDestination,
+} from "@/components/home/home-sidebar";
+import { MobileTabBar } from "@/components/home/mobile-tab-bar";
+import { PROFILE_USERNAME_STORAGE_KEY } from "@/lib/profile/constants";
+import {
+  clearAllStoredSessions,
+  writeStoredSession,
+} from "@/lib/chess/session-storage";
+
+/** The seat in a game, kept in the browser the same way the account is. */
+
+/**
+ * The navigation rail for a page that does not own the home page's state.
+ *
+ * The rail on the home page is fed by that page: it knows which section is open, who is
+ * signed in and how many friend requests are waiting. A game in progress holds none of
+ * that, and moving any of it here would mean the home page and a game disagreed about
+ * who is signed in.
+ *
+ * So this one does not try to hold it either. It sends every choice to the home page as
+ * a link and lets that page answer, which keeps one place where the sections and the
+ * session actually live. The cost is that the rail cannot act in place: a tap leaves
+ * the game, which is what the person tapping it asked for anyway.
+ *
+ * What it does keep is who is signed in, read from the same place the home page writes
+ * it, so the rail does not offer to create an account to someone who already has one.
+ */
+export function PageRail({
+  /** The destination the rail should show as open on this page. */
+  activeDestinationId,
+  /** Friend requests waiting, for the badge. Zero when the page does not know. */
+  friendsBadge = 0,
+}: {
+  activeDestinationId: string;
+  friendsBadge?: number;
+}) {
+  const router = useRouter();
+  const [username, setUsername] = useState<string | null>(null);
+
+  useEffect(() => {
+    const read = () => {
+      const stored =
+        localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim() ?? "";
+      setUsername(stored.length > 0 ? stored : null);
+    };
+    read();
+    // The name is written by the home page, which is a different document: this only
+    // hears about it if it happens while this page is open, so the poll is what keeps
+    // the rail honest rather than a one-off read.
+    const timer = window.setInterval(read, 2_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const goToHome = useCallback(
+    (destination: SidebarDestination) => {
+      // A destination that is its own page is not a section of the home page, so it is
+      // not opened through `?tab=`: sending it there would land on whatever the home
+      // page defaults to and look like the button did nothing.
+      if (destination.href) {
+        router.push(destination.href);
+        return;
+      }
+      router.push(`/?tab=${destination.id}`);
+    },
+    [router],
+  );
+
+  /**
+   * Signs out.
+   *
+   * The same thing the home page does: this session is kept in the browser and nowhere
+   * else, so removing it here is the whole of it, and the home page reads the same keys
+   * and will show the sign-in form next time it is opened.
+   *
+   * Both keys, because the home page clears both. It used to be only the name here,
+   * which left a signed-out player still holding a seat in whatever game they had open —
+   * the session the room page reads to decide whose board it is drawing. Signing out from
+   * a page that is not the home page should leave the same machine as signing out from
+   * the home page does.
+   */
+  /* The destinations already carry the footer tab they belong under, so the bar does not
+   * need a second, disagreeing map. A page with no destination of its own — a game in
+   * progress — lights nothing, which is truer than lighting "home" on it. */
+  const activeTabForDestination =
+    SIDEBAR_DESTINATIONS.find((item) => item.id === activeDestinationId)?.tab ?? "";
+
+  /* The pages a game is played on — the room, and the bot section that leads into it —
+   * are the warm grey ones, and they want the bar in ink rather than in the navy the
+   * gradient is made of. Decided from the destination rather than passed down, so a page
+   * cannot get this wrong by forgetting. */
+  const barTone =
+    activeDestinationId === "game" || activeDestinationId === "bot" ? "ink" : "navy";
+
+  const signOut = useCallback(() => {
+    localStorage.removeItem(PROFILE_USERNAME_STORAGE_KEY);
+    clearAllStoredSessions();
+    setUsername(null);
+  }, []);
+
+  return (
+    <>
+      {/* `lg:contents` so the rail stays a direct flex child of `main` and its `w-60`
+       * is still the width it claims to be, while being out of the way entirely on a
+       * phone — where the bar below is the navigation instead. */}
+      <div className="hidden lg:contents">
+        <HomeSidebar
+          activeDestinationId={activeDestinationId}
+          friendsBadge={friendsBadge}
+          isAuthenticated={username !== null}
+          username={username ?? ""}
+          onOpenAuthForm={(mode) => router.push(`/?tab=profile&auth=${mode}`)}
+          onLogout={signOut}
+          onSelect={goToHome}
+        />
+      </div>
+      <MobileTabBar activeTab={activeTabForDestination} tone={barTone} />
+    </>
+  );
+}
+
+export { SIDEBAR_DESTINATIONS };

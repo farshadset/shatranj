@@ -1,10 +1,22 @@
 {
   "framework": "nextjs",
   "buildCommand": "npm run build",
-  "regions": ["lhr1"],
+  "regions": [
+    "lhr1"
+  ],
   "functions": {
     "src/app/api/chess/rooms/[roomId]/route.ts": {
       "maxDuration": 10
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/chess/analyse",
+      "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/chess/prune",
+      "schedule": "17 4 * * *"
+    }
+  ]
 }

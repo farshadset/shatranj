@@ -126,6 +126,25 @@ upsert_env ".env.production.local" "CHESS_STORE_MODE" "memory"
 upsert_env ".env.production.local" "CHESS_ROOM_STORE_MAX_ROOMS" "500"
 upsert_env ".env.production.local" "CHESS_ROOM_STORE_TTL_MS" "21600000"
 
+log "Fetching Maia model and ONNX Runtime assets"
+# Both are needed before the build and neither is in version control. Without them
+# the site runs and the bot never moves, which is the failure mode that gets
+# mistaken for a broken app.
+#
+# model:quantize builds public/models/maia3-int8.onnx, the 25MB int8 build that
+# devices without WebGPU download instead of the 45MB float16 one. It is this
+# repository's own quantization rather than a download, so it needs Python:
+#   pip install onnx onnxruntime==1.23.2 chess
+# The pin matters — a newer quantizer writes graphs the shipped runtime will not
+# load. Set MAIA_INT8_MODEL_URL instead to use a copy built elsewhere. If neither
+# is available the engine falls back to float16 and the bot still plays, just
+# heavier, so this step does not stop the bootstrap.
+if ! npm run model:quantize; then
+  log "WARNING: could not build the int8 weights; the bot will use the float16 ones"
+  log "         pip install onnx onnxruntime==1.23.2 chess, or set MAIA_INT8_MODEL_URL"
+fi
+npm run assets:fetch || log "WARNING: some Maia assets are missing; the bot will not move"
+
 log "Building Next.js frontend"
 npm run build
 

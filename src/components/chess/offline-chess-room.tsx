@@ -6,7 +6,11 @@ import { ChessBoard } from './chess-board'
 import { MoveList } from './move-list'
 import { PlayerBar } from './player-bar'
 import { MoveHistoryEntry, PieceCode, PlayerColor, RoomSnapshot } from '@/lib/chess/types'
-import { BOT_LEVELS, BotLevel, DEFAULT_BOT_LEVEL_ID, getBotLevel } from '@/lib/chess/bot-levels'
+import { BOT_LEVELS, DEFAULT_BOT_LEVEL_ID, getBotLevel } from '@/lib/chess/bot-levels'
+import { chooseScriptedBotMove, scriptedProfileFor } from '@/lib/chess/scripted-bot'
+import { bothKingSquares, kingState } from '@/lib/chess/check-square'
+import { capturedBy } from '@/lib/chess/captured'
+import { MobileTabBar } from "@/components/home/mobile-tab-bar";
 
 const BOT_ROOM_ID = 'BOT'
 const BOT_LEVEL_STORAGE_KEY = 'offline-chess-bot-level'
@@ -71,78 +75,6 @@ const PROMOTION_ICON_BY_COLOR: Record<'w' | 'b', Record<PromotionPiece, string>>
     b: '/chess/pieces/cburnett/bB.svg',
     n: '/chess/pieces/cburnett/bN.svg',
   },
-}
-
-function evaluateMaterial(chess: Chess): number {
-  let score = 0
-  for (const rank of chess.board()) {
-    for (const piece of rank) {
-      if (!piece) continue
-      const pieceValue = PIECE_VALUES[piece.type as PieceType] ?? 0
-      score += piece.color === 'b' ? pieceValue : -pieceValue
-    }
-  }
-  return score
-}
-
-function centerBonus(square: string): number {
-  const file = square.charCodeAt(0) - 'a'.charCodeAt(0)
-  const rank = Number(square[1]) - 1
-  const distanceFromCenter = Math.abs(file - 3.5) + Math.abs(rank - 3.5)
-  return Math.round((4 - distanceFromCenter) * 8)
-}
-
-function scoreMove(chess: Chess, move: ReturnType<Chess['moves']>[number], level: BotLevel): number {
-  const candidate = new Chess(chess.fen())
-  const result = candidate.move({
-    from: move.from,
-    to: move.to,
-    promotion: move.promotion,
-  })
-  if (!result) {
-    return Number.NEGATIVE_INFINITY
-  }
-
-  if (candidate.isCheckmate()) {
-    return 100000
-  }
-
-  let score = evaluateMaterial(candidate)
-  score += centerBonus(result.to)
-  if (candidate.isCheck()) {
-    score += 35
-  }
-  if (result.captured) {
-    score += PIECE_VALUES[result.captured as PieceType] ?? 0
-  }
-  if (result.promotion) {
-    score += 80
-  }
-
-  score += (Math.random() * 2 - 1) * level.randomNoise
-  return score
-}
-
-function chooseBotMove(chess: Chess, level: BotLevel) {
-  const legalMoves = chess.moves({ verbose: true })
-  if (legalMoves.length === 0) {
-    return null
-  }
-
-  if (Math.random() < level.blunderChance) {
-    return legalMoves[Math.floor(Math.random() * legalMoves.length)]
-  }
-
-  let bestMove = legalMoves[0]
-  let bestScore = Number.NEGATIVE_INFINITY
-  for (const legalMove of legalMoves) {
-    const score = scoreMove(chess, legalMove, level)
-    if (score > bestScore) {
-      bestScore = score
-      bestMove = legalMove
-    }
-  }
-  return bestMove
 }
 
 function describeDraw(chess: Chess): string {
@@ -212,18 +144,19 @@ function buildSnapshot(input: {
   }
 }
 
-function collectCapturedPieces(chess: Chess, capturedBy: 'w' | 'b'): string[] {
-  const board = chess.board()
-  const counts: Record<string, number> = {}
-  for (const rank of board) {
-    for (const piece of rank) {
-      if (!piece) continue
-      if (piece.color === capturedBy) continue
-      const key = `${capturedBy === 'w' ? 'b' : 'w'}${piece.type}`
-      counts[key] = (counts[key] ?? 0) + 1
-    }
-  }
-  return Object.entries(counts).flatMap(([key, count]) => Array.from({ length: count }, () => PIECE_IMAGE[key as 'wp']))
+/**
+ * The icons one side has taken, read off the position.
+ *
+ * This used to count the opponent's pieces that were still standing, which is the
+ * opposite of what a captured-material row shows: it drew a full army beside each
+ * name at the start of every game. Counting what is missing from the opponent's
+ * starting complement is the same arithmetic `capturedBy` does for the online
+ * room, so both rooms count material the one way.
+ */
+function collectCapturedPieces(chess: Chess, capturer: 'w' | 'b'): string[] {
+  return capturedBy(chess.fen(), capturer === 'w' ? 'white' : 'black').pieces.map(
+    (piece) => PIECE_IMAGE[`${piece.color}${piece.type}` as 'wp'],
+  )
 }
 
 export function OfflineChessRoom() {
@@ -255,11 +188,21 @@ export function OfflineChessRoom() {
   const [showSettings, setShowSettings] = useState(false)
 
   const botLevel = useMemo(() => getBotLevel(botLevelId), [botLevelId])
+  const botProfile = useMemo(
+    () => scriptedProfileFor(botLevel.rating),
+    [botLevel.rating]
+  )
   const timeControl = useMemo(
     () => TIME_CONTROLS.find((option) => option.id === timeControlId) ?? TIME_CONTROLS[1],
     [timeControlId]
   )
   const chessState = useMemo(() => new Chess(snapshot.fen), [snapshot.fen])
+  const king = kingState(snapshot.fen)
+  const checkSquare = king?.square ?? null
+  const checkmateSquare = king?.checkmate ? king.square : null
+  // A draw is badged on both kings at once: neither side lost, and a mark on one of
+  // them would say somebody did.
+  const drawnKings = snapshot.status === 'draw' ? bothKingSquares(snapshot.fen) : null
   const isGameActive = snapshot.status === 'active' && !didResign
   const isPlayerTurn = isGameActive && snapshot.turn === 'white'
 
@@ -370,18 +313,18 @@ export function OfflineChessRoom() {
       }
 
       setIsBotThinking(true)
-      const delayMs = botLevel.thinkTimeMs + Math.floor(Math.random() * botLevel.randomDelayMs)
+      const delayMs = botProfile.thinkTimeMs + Math.floor(Math.random() * 180)
       botTimerRef.current = window.setTimeout(() => {
-        const botMove = chooseBotMove(chessAfterPlayer, botLevel)
+        const botMove = chooseScriptedBotMove(chessAfterPlayer.fen(), botProfile)
         if (!botMove) {
           setIsBotThinking(false)
           botTimerRef.current = null
           return
         }
         const result = chessAfterPlayer.move({
-          from: botMove.from,
-          to: botMove.to,
-          promotion: botMove.promotion,
+          from: botMove.slice(0, 2),
+          to: botMove.slice(2, 4),
+          promotion: (botMove.slice(4, 5) || undefined) as PromotionPiece,
         })
         if (!result) {
           setIsBotThinking(false)
@@ -416,7 +359,7 @@ export function OfflineChessRoom() {
         botTimerRef.current = null
       }, delayMs)
     },
-    [botLevel]
+    [botProfile, botLevel.label]
   )
 
   const commitPlayerMove = (
@@ -569,16 +512,16 @@ export function OfflineChessRoom() {
   const boardDisabled = isGameOver || !isPlayerTurn || isBotThinking
 
   return (
-    <main className="min-h-screen bg-[#1f1d1b] px-2 py-5 text-slate-100 sm:px-5 sm:py-6">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
-        <header className="flex flex-col gap-3 rounded-md border border-[#3a3734] bg-[#262421] p-4 sm:flex-row sm:items-center sm:justify-between">
+    <main className="flex min-h-screen flex-col bg-[#302e2c] py-4 text-[#f0f0f0] sm:py-5">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-2 sm:px-4">
+        <header className="flex flex-col gap-3 rounded-[4px] bg-[#262421] p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-emerald-400/40 bg-emerald-500/10 text-lg">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#33404a] text-lg">
               ♟
             </span>
             <div className="space-y-1">
-              <p className="text-[10px] uppercase tracking-[0.24em] text-[#9f9a93]">بازی با بات</p>
-              <h2 className="text-lg font-black tracking-tight text-[#f3efe8]" data-testid="offline-status-label">
+              <p className="text-xs uppercase tracking-[0.24em] text-[#7e766f]">بازی با بات</p>
+              <h2 className="text-lg font-black tracking-tight text-[#f0f0f0]" data-testid="offline-status-label">
                 {statusLine}
               </h2>
             </div>
@@ -589,7 +532,7 @@ export function OfflineChessRoom() {
               onClick={() => setShowSettings((prev) => !prev)}
               data-testid="offline-settings-btn"
               aria-expanded={showSettings}
-              className="rounded-lg border border-slate-600 bg-slate-800/70 px-3 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700"
+              className="rounded-[4px] bg-[#403d39] px-3 py-2 text-xs font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
             >
               تنظیمات
             </button>
@@ -597,7 +540,7 @@ export function OfflineChessRoom() {
               type="button"
               onClick={resetGame}
               data-testid="offline-reset-btn"
-              className="rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/20"
+              className="rounded-[4px] bg-[#81b64c] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#95cf5b]"
             >
               بازی جدید
             </button>
@@ -606,7 +549,7 @@ export function OfflineChessRoom() {
                 type="button"
                 onClick={handleResign}
                 data-testid="offline-resign-btn"
-                className="rounded-lg border border-red-500/45 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-100 transition hover:bg-red-500/20"
+                className="rounded-[4px] bg-[#403d39] px-3 py-2 text-xs font-semibold text-red-200 transition-colors hover:bg-[#4a4744]"
               >
                 تسلیم
               </button>
@@ -616,11 +559,11 @@ export function OfflineChessRoom() {
 
         {showSettings ? (
           <section
-            className="grid gap-3 rounded-md border border-[#3a3734] bg-[#262421] p-4 sm:grid-cols-2"
+            className="grid gap-3 rounded-[4px] bg-[#262421] p-4 sm:grid-cols-2"
             data-testid="offline-settings-panel"
           >
             <div>
-              <p className="mb-2 text-xs font-semibold text-[#9f9a93]">سطح بات</p>
+              <p className="mb-2 text-xs font-semibold text-[#7e766f]">سطح بات</p>
               <div className="flex flex-wrap gap-1.5">
                 {BOT_LEVELS.map((level) => (
                   <button
@@ -629,20 +572,20 @@ export function OfflineChessRoom() {
                     onClick={() => setBotLevelId(level.id)}
                     data-testid={`offline-level-${level.id}`}
                     className={[
-                      'rounded-lg border px-3 py-1.5 text-xs font-semibold transition',
+                      'rounded-[4px] px-3 py-1.5 text-xs font-semibold transition-colors',
                       botLevelId === level.id
-                        ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
-                        : 'border-[#4a4540] bg-[#2f2c29] text-[#c3bdb5] hover:bg-[#39352f]',
+                        ? 'bg-[#81b64c] text-white'
+                        : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744]',
                     ].join(' ')}
                   >
                     {level.label}
-                    <span className="ml-1.5 text-[10px] opacity-70">{level.rating}</span>
+                    <span className="ml-1.5 text-xs opacity-70">{level.rating}</span>
                   </button>
                 ))}
               </div>
             </div>
             <div>
-              <p className="mb-2 text-xs font-semibold text-[#9f9a93]">کنترل زمان</p>
+              <p className="mb-2 text-xs font-semibold text-[#7e766f]">کنترل زمان</p>
               <div className="flex flex-wrap gap-1.5">
                 {TIME_CONTROLS.map((option) => (
                   <button
@@ -651,10 +594,10 @@ export function OfflineChessRoom() {
                     onClick={() => setTimeControlId(option.id)}
                     data-testid={`offline-time-${option.id}`}
                     className={[
-                      'rounded-lg border px-3 py-1.5 text-xs font-semibold transition',
+                      'rounded-[4px] px-3 py-1.5 text-xs font-semibold transition-colors',
                       timeControlId === option.id
-                        ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-100'
-                        : 'border-[#4a4540] bg-[#2f2c29] text-[#c3bdb5] hover:bg-[#39352f]',
+                        ? 'bg-[#4a4744] text-[#f0f0f0]'
+                        : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744]',
                     ].join(' ')}
                   >
                     {option.label}
@@ -665,11 +608,20 @@ export function OfflineChessRoom() {
           </section>
         ) : null}
 
-        {error ? <p className="rounded-lg bg-red-500/15 px-4 py-3 text-sm text-red-200">{error}</p> : null}
+        {error ? <p className="rounded-[4px] bg-[#b91b1b]/40 px-4 py-3 text-sm text-red-100">{error}</p> : null}
 
-        <section className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <section className="grid gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-y-5">
           <div className="flex flex-col items-center gap-3">
-            <div className="relative w-full max-w-[min(96vw,680px)]">
+            {/* As wide as the column allows, bounded by the window's height
+                rather than by a number of pixels. The 660px cap it replaces left
+                the board floating in the middle of a wide screen with empty space
+                down one side, and every panel under it — the promotion picker, the
+                controls, the move list — a different width from the thing they
+                belong to. One width for the whole column now. */}
+            <div
+              className="relative w-full"
+              style={{ maxWidth: 'min(100%, calc(100dvh - 140px))' }}
+            >
               <PlayerBar
                 tone="opponent"
                 name={botLevel.label}
@@ -679,7 +631,9 @@ export function OfflineChessRoom() {
                 isThinking={isBotThinking}
                 capturedPieces={blackCaptured}
               />
-              <div className="border-x border-[#3a3734]">
+              {/* No frame around the board: on chess.com the two player rows and the
+                  grid are a single stack, and a border between them would break it. */}
+              <div>
                 <ChessBoard
                   fen={snapshot.fen}
                   lastMove={snapshot.lastMove}
@@ -688,6 +642,11 @@ export function OfflineChessRoom() {
                   highlightedMoves={moveTargets}
                   onSquareClick={handleSquareClick}
                   disabled={boardDisabled}
+                  checkSquare={checkSquare}
+                  checkmate={
+                    checkmateSquare ? { square: checkmateSquare, color: king?.color ?? 'w' } : null
+                  }
+                  drawKings={drawnKings}
                 />
               </div>
               <PlayerBar
@@ -699,19 +658,19 @@ export function OfflineChessRoom() {
                 capturedPieces={whiteCaptured}
               />
               {isBotThinking ? (
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-black/45 text-sm font-semibold text-cyan-100">
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-sm font-semibold text-[#f0f0f0]">
                   بات در حال فکر کردن...
                 </div>
               ) : null}
             </div>
 
-            <p className="text-sm text-[#bfb9b1]" data-testid="offline-turn-hint">
+            <p className="text-sm text-[#b9b5ae]" data-testid="offline-turn-hint">
               {statusLine}
             </p>
 
             {pendingPromotion ? (
-              <section className="w-full max-w-[min(96vw,680px)] rounded-md border border-[#3a3734] bg-[#262421] p-3">
-                <p className="mb-3 text-sm font-semibold text-[#f3efe8]" data-testid="offline-promotion-picker-title">
+              <section className="w-full rounded-[4px] bg-[#262421] p-3">
+                <p className="mb-3 text-sm font-semibold text-[#f0f0f0]" data-testid="offline-promotion-picker-title">
                   مهره ارتقا را انتخاب کن:
                 </p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -721,7 +680,7 @@ export function OfflineChessRoom() {
                       type="button"
                       onClick={() => handlePromotionChoice(promotion)}
                       data-testid={`offline-promotion-option-${promotion}`}
-                      className="flex items-center justify-center rounded-md border border-cyan-400/40 bg-cyan-500/10 px-3 py-2 transition hover:bg-cyan-500/20"
+                      className="flex items-center justify-center rounded-[4px] bg-[#403d39] px-3 py-2 transition-colors hover:bg-[#4a4744]"
                     >
                       <img
                         src={PROMOTION_ICON_BY_COLOR[pendingPromotion.color][promotion]}
@@ -736,7 +695,7 @@ export function OfflineChessRoom() {
                 <button
                   type="button"
                   onClick={() => setPendingPromotion(null)}
-                  className="mt-3 rounded-md border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+                  className="mt-3 rounded-[4px] bg-[#403d39] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
                 >
                   انصراف
                 </button>
@@ -744,27 +703,35 @@ export function OfflineChessRoom() {
             ) : null}
           </div>
 
-          <aside className="flex flex-col gap-4">
-            <section className="overflow-hidden rounded-xl border border-[#3a3734] bg-gradient-to-b from-[#2c2926] to-[#24211e] shadow-[0_18px_45px_-28px_rgba(15,23,42,0.85)]">
+          {/* The same bound and the same centring as the board column, or the panel is
+              a different width from the board it belongs to and sits beside it. */}
+          <aside
+            className="mx-auto flex w-full flex-col overflow-hidden bg-[#262421] pt-4 lg:pt-0"
+            style={{ maxWidth: 'min(100%, calc(100dvh - 140px))' }}
+          >
+            {/* One panel: the controls above and the move list below are the
+                same subject, and the page background between them drew a seam the
+                page had not drawn. */}
+            <section className="overflow-hidden">
               <div className="border-b border-[#3a3734] px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="text-base leading-none">🤖</span>
                     <span className="min-w-0">
-                      <span className="block truncate text-xs font-semibold text-[#f3efe8]">حریف شما</span>
-                      <span className="block truncate text-[11px] text-[#9f9a93]">
+                      <span className="block truncate text-xs font-semibold text-[#f0f0f0]">حریف شما</span>
+                      <span className="block truncate text-xs text-[#7e766f]">
                         {botLevel.label} · رتبه {botLevel.rating}
                       </span>
                     </span>
                   </div>
                   <span
                     className={[
-                      'shrink-0 rounded-md border px-2 py-1 text-[10px] font-semibold',
+                      'shrink-0 rounded-md border px-2 py-1 text-xs font-semibold',
                       isGameActive
                         ? snapshot.turn === 'black'
-                          ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-100'
-                          : 'border-[#4a4540] bg-[#2f2c29] text-[#a9a49c]'
-                        : 'border-[#4a4540] bg-[#2f2c29] text-[#a9a49c]',
+                          ? 'bg-[#4a4744] text-[#f0f0f0]'
+                          : 'bg-[#403d39] text-[#7e766f]'
+                        : 'bg-[#403d39] text-[#7e766f]',
                     ].join(' ')}
                     data-testid="offline-bot-state"
                   >
@@ -773,15 +740,15 @@ export function OfflineChessRoom() {
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2 p-3">
-                <div className="rounded-lg border border-[#3a3734] bg-[#262421] px-3 py-2">
-                  <p className="text-[10px] text-[#9f9a93]">حرکات شما</p>
-                  <p className="text-base font-bold tabular-nums text-[#f3efe8]">
+                <div className="rounded-[4px] bg-[#1e1e1e] px-3 py-2">
+                  <p className="text-xs text-[#7e766f]">حرکات شما</p>
+                  <p className="text-base font-bold tabular-nums text-[#f0f0f0]">
                     {Math.ceil(snapshot.moves.filter((move) => move.piece.startsWith('w')).length)}
                   </p>
                 </div>
-                <div className="rounded-lg border border-[#3a3734] bg-[#262421] px-3 py-2">
-                  <p className="text-[10px] text-[#9f9a93]">حرکات بات</p>
-                  <p className="text-base font-bold tabular-nums text-[#f3efe8]">
+                <div className="rounded-[4px] bg-[#1e1e1e] px-3 py-2">
+                  <p className="text-xs text-[#7e766f]">حرکات بات</p>
+                  <p className="text-base font-bold tabular-nums text-[#f0f0f0]">
                     {Math.ceil(snapshot.moves.filter((move) => move.piece.startsWith('b')).length)}
                   </p>
                 </div>
@@ -790,20 +757,20 @@ export function OfflineChessRoom() {
 
             <MoveList moves={snapshot.moves} />
 
-            <section className="rounded-xl border border-[#3a3734] bg-[#262421] p-3">
-              <p className="mb-2 text-xs font-semibold text-[#9f9a93]">تنظیم سریع</p>
+            <section className="rounded-[4px] bg-[#1e1e1e] p-3">
+              <p className="mb-2 text-xs font-semibold text-[#7e766f]">تنظیم سریع</p>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={resetGame}
-                  className="rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/20"
+                  className="rounded-[4px] bg-[#81b64c] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#95cf5b]"
                 >
                   بازی جدید
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowSettings((prev) => !prev)}
-                  className="rounded-lg border border-slate-600 bg-slate-800/70 px-3 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700"
+                  className="rounded-[4px] bg-[#403d39] px-3 py-2 text-xs font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
                 >
                   تغییر سطح
                 </button>
@@ -812,6 +779,7 @@ export function OfflineChessRoom() {
           </aside>
         </section>
       </div>
+      <MobileTabBar />
     </main>
   )
 }

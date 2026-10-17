@@ -61,23 +61,48 @@ function historyOf(
 
 console.log('=== folding games into a running spread ===\n')
 
-const folded = [18, 22, 14, 26, 20].reduce<ReturnType<typeof foldQuality>>(
-  (acc, value) => foldQuality(acc, value),
-  { mean: null, m2: null, samples: 0 }
+/**
+ * A history at least as long as the live floor.
+ *
+ * Built by repeating a fixed cycle, so its mean and spread are known in advance and the
+ * arithmetic can be checked against exact figures. Length follows the floor rather than
+ * being fixed, because a shorter history makes every case return null and the arithmetic
+ * goes untested while the probe still reports a result.
+ */
+function seededHistory(): ReturnType<typeof foldQuality> {
+  const cycle = [18, 22, 14, 26, 20]
+  const length = Math.max(MIN_QUALITY_SAMPLES, cycle.length) + 1
+  let acc: ReturnType<typeof foldQuality> = { mean: null, m2: null, samples: 0 }
+  for (let i = 0; i < length; i += 1) {
+    acc = foldQuality(acc, cycle[i % cycle.length])
+  }
+  return acc
+}
+
+const folded = seededHistory()
+check(
+  'every game is counted',
+  folded.samples === Math.max(MIN_QUALITY_SAMPLES, 5) + 1,
+  `got ${folded.samples}, expected ${Math.max(MIN_QUALITY_SAMPLES, 5) + 1}`
 )
-check('every game is counted', folded.samples === 5, `got ${folded.samples}`)
+const cycle = [18, 22, 14, 26, 20]
+const length = Math.max(MIN_QUALITY_SAMPLES, cycle.length) + 1
+const values = Array.from({ length }, (_, i) => cycle[i % cycle.length])
+const expectedMean = values.reduce((a, b) => a + b, 0) / values.length
+const expectedVariance =
+  values.reduce((sum, v) => sum + (v - expectedMean) ** 2, 0) / (values.length - 1)
+
 check(
   'the running mean is the true mean',
-  Math.abs((folded.mean ?? 0) - 20) < 1e-9,
-  `expected 20, got ${folded.mean}`
+  Math.abs((folded.mean ?? 0) - expectedMean) < 1e-9,
+  `expected ${expectedMean.toFixed(6)}, got ${(folded.mean ?? 0).toFixed(6)}`
 )
 
-// Sample variance of [18, 22, 14, 26, 20] is 20, so M2 = 4 * 20 = 80.
 const spread = playerQualitySpread(historyOf(folded.mean, folded.m2, folded.samples))
 check(
   'the spread is the sample standard deviation',
-  spread !== null && Math.abs(spread - Math.sqrt(20)) < 1e-9,
-  `expected ${Math.sqrt(20)}, got ${spread}`
+  spread !== null && Math.abs(spread - Math.sqrt(expectedVariance)) < 1e-9,
+  `expected ${Math.sqrt(expectedVariance).toFixed(6)}, got ${spread === null ? 'null' : spread.toFixed(6)}`
 )
 
 const single = foldQuality({ mean: null, m2: null, samples: 0 }, 20)
@@ -88,35 +113,69 @@ check(
 
 check(
   'an unreadable game is skipped rather than counted as perfect play',
-  foldQuality(folded, null).samples === 5
+  foldQuality(folded, null).samples === folded.samples,
+  'a game the analyser could not read is missing information, not perfect play'
 )
 check(
   'a non-finite reading is skipped too',
-  foldQuality(folded, Number.NaN).samples === 5
+  foldQuality(folded, Number.NaN).samples === folded.samples
 )
 
 console.log('\n=== judging a game against that history ===\n')
 
-// Spread here is about 4.47, so one standard deviation is roughly 4.5 centipawns better.
-const normal = qualityDeviation(sideWithMean(20), historyOf(folded.mean, folded.m2, 5))
+// An average game means a game at this history's own average, so the expectation is
+// zero by construction rather than by a round number that happens to be near it.
+const normal = qualityDeviation(
+  sideWithMean(folded.mean),
+  historyOf(folded.mean, folded.m2, folded.samples)
+)
 check(
-  'an average game is not a departure',
-  normal !== null && Math.abs(normal) < 0.01,
+  'a game at the player own average is not a departure',
+  normal !== null && Math.abs(normal) < 1e-9,
   `got ${normal}`
 )
 
-const better = qualityDeviation(sideWithMean(12), historyOf(folded.mean, folded.m2, 5))
+// Two standard deviations below the player's own average, so the case sits clearly past
+// the mark rather than near it.
+//
+// A fixed number of centipawns will not do. Four centipawns happens to be just under one
+// standard deviation for this particular history, so a test phrased that way is testing
+// arithmetic rather than behaviour and breaks the moment the floor or the cycle changes.
+// Expressed in standard deviations it keeps meaning what it says.
+const ownSpread =
+  playerQualitySpread(historyOf(folded.mean, folded.m2, folded.samples)) ?? 1
+const better = qualityDeviation(
+  sideWithMean((folded.mean ?? 0) - 2 * ownSpread),
+  historyOf(folded.mean, folded.m2, folded.samples)
+)
+// Two standard deviations gives a departure of exactly two, so the comparison allows for
+// floating-point rounding rather than demanding strictly more than the number it just
+// constructed.
 check(
-  'a markedly better game is a positive departure',
-  better !== null && better > 1,
+  'a game two standard deviations better than the player own average is a positive departure',
+  better !== null && better >= 2 - 1e-9,
   `got ${better}`
 )
 check(
   'and it crosses the live threshold',
-  better !== null && better >= DEFAULT_THRESHOLDS.minQualityDeviation
+  better !== null && better >= DEFAULT_THRESHOLDS.minQualityDeviation,
+  `got ${better}, threshold ${DEFAULT_THRESHOLDS.minQualityDeviation}`
 )
 
-const worse = qualityDeviation(sideWithMean(40), historyOf(folded.mean, folded.m2, 5))
+// The other side of the line, which is the case the false-positive budget is spent on.
+const justUnder = qualityDeviation(
+  sideWithMean(
+    (folded.mean ?? 0) - (DEFAULT_THRESHOLDS.minQualityDeviation - 0.1) * ownSpread
+  ),
+  historyOf(folded.mean, folded.m2, folded.samples)
+)
+check(
+  'a game just short of the threshold does not draw the mark',
+  justUnder !== null && justUnder < DEFAULT_THRESHOLDS.minQualityDeviation,
+  `got ${justUnder}`
+)
+
+const worse = qualityDeviation(sideWithMean((folded.mean ?? 0) + 20), historyOf(folded.mean, folded.m2, folded.samples))
 check(
   'a worse game is a negative departure and must not fire',
   worse !== null && worse < -1 && worse < DEFAULT_THRESHOLDS.minQualityDeviation
@@ -138,8 +197,9 @@ check(
   'too few games to have a spread means no judgement',
   qualityDeviation(
     sideWithMean(5),
-    historyOf(20, 0, MIN_QUALITY_SAMPLES - 1)
-  ) === null
+    historyOf(folded.mean, folded.m2, MIN_QUALITY_SAMPLES - 1)
+  ) === null,
+  `asked for a judgement with ${MIN_QUALITY_SAMPLES - 1} games against a floor of ${MIN_QUALITY_SAMPLES}`
 )
 
 check(
@@ -150,7 +210,7 @@ check(
 
 check(
   'a game with no measured quality means no judgement',
-  qualityDeviation(sideWithMean(null), historyOf(folded.mean, folded.m2, 5)) === null
+  qualityDeviation(sideWithMean(null), historyOf(folded.mean, folded.m2, folded.samples)) === null
 )
 
 check(

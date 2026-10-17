@@ -1,0 +1,213 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+
+import {
+  FOOTER_ICON_SIZE,
+  footerIconCanvasWidth,
+  LABEL_OPEN_WIDTH_PX,
+  NAV_ICON_CANVAS_WIDTH,
+  FOOTER_ICONS,
+  useAdminFooterItems,
+} from "@/components/home/footer-items";
+import { SIDEBAR_DESTINATIONS } from "@/components/home/home-sidebar";
+import type { FooterTab } from "@/components/home/footer-items";
+
+/**
+ * The phone's bottom bar.
+ *
+ * A component of its own rather than part of the home page, because the home page was the
+ * only place it existed and every other page had none. A player who opened a game from
+ * the bar and then wanted the puzzle page had to go back first, which makes the bar look
+ * like it belongs to one screen rather than to the site.
+ *
+ * It still asks the home page where to go, the same way `PageRail` does: the sections and
+ * the session live there, and a second copy of that state is a second thing to disagree
+ * about. Everything it needs is handed in.
+ *
+ * Hidden from `lg` up, where the rail down the side is the navigation and two bars would
+ * be one too many.
+ *
+ * `order-last` because the pages that carry a rail render this component first, as part of
+ * the rail, while their content comes after it. In a flex column that would pin the bar to
+ * the top of a long page — `mt-auto` has no free space to absorb when the page scrolls — so
+ * the order is what actually puts it at the bottom.
+ */
+export function MobileTabBar({
+  activeTab,
+  tone = "navy",
+}: {
+  /** Which tab is lit. A string rather than the union so a page can pass what it was
+   *  handed, and optional so a page with no tab of its own can pass nothing. */
+  activeTab?: FooterTab | string;
+  /** Which background the bar wears.
+   *
+   *  `ink` is for the pages a game is actually played on — the bot, the room, the puzzle,
+   *  a game with a friend, a game on your own. Those are warm greys, and the navy the
+   *  gradient is made of sat on them as a bright blue smear. A flat near-black reads as
+   *  the same chrome while staying out of the way of the board. */
+  tone?: "navy" | "ink";
+}) {
+  const router = useRouter();
+  const items = useAdminFooterItems();
+  const activeTabId = (activeTab ?? "") as FooterTab;
+
+  return (
+    <footer className="sticky bottom-0 z-20 order-last mt-auto w-full pb-[env(safe-area-inset-bottom)] pt-0 lg:hidden">
+      <div
+        className={[
+          "rounded-t-[26px] border-x border-t border-white/[0.07] px-3 pb-2.5 pt-2.5",
+          // No cast shadow. The bar sits against the page rather than floating over it,
+          // and the dark blur that used to sit above it read on a dark game page as a
+          // band of black rather than as depth. The 1px inset line stays: that is the
+          // top edge catching the light, not a shadow.
+          "shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl",
+          tone === "ink"
+            ? "bg-[#101831]"
+            : "bg-gradient-to-b from-[#0f1528] via-[#0c1120] to-[#0a0e1b]",
+        ].join(" ")}
+      >
+{/* A row rather than a grid: only the chosen tab widens, and four equal columns
+            would either clip the label or leave the widened row hanging outside its
+            column. Centred as a group so the row grows towards the middle rather
+            than pushing everything to one side.
+
+            `min-w-0` on the nav, so the four pills are allowed to be narrower than
+            their own labels rather than pushing the page sideways. The pills keep
+            `shrink-0`, so what gives way first is the gap and then the label
+            inside each pill, and the row stops being a horizontal scrollbar on a
+            screen under about 220px — where it used to hang off the right edge and
+            scroll the whole page with it. */}
+        <nav className="mx-auto flex w-full min-w-0 max-w-md items-center justify-center gap-1.5">
+          {items.map((item) => {
+            const isActive = item.id === activeTabId;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  // A tab that is its own page is opened directly; the rest are a section
+                  // of the home page and are opened through `?tab=`, the same way the
+                  // rail opens them.
+                  const destination = SIDEBAR_DESTINATIONS.find(
+                    (candidate) =>
+                      candidate.tab === item.id && !candidate.panel,
+                  );
+                  router.push(
+                    destination?.href ?? `/?tab=${item.id}`,
+                  );
+                }}
+                data-testid={`footer-tab-${item.id}`}
+                aria-current={isActive ? "page" : undefined}
+                className={[
+                  "relative flex h-10 shrink items-center justify-center overflow-hidden rounded-full sm:shrink-0",
+                  "text-sm font-bold backdrop-blur-xl",
+                  // The last part overshoots slightly on the way to its size and settles
+                  // back, which is what makes the row feel like it has weight rather
+                  // than sliding on a rail.
+                  "duration-[450ms] ease-[cubic-bezier(0.34,1.36,0.64,1)]",
+                  // The chosen tab is a soft blue rather than the flat cyan it used to
+                  // be. A full-brightness fill on a pill this small is the loudest
+                  // thing on a phone screen and pulls the eye off the board behind it;
+                  // the same blue at a fifth of the strength, with the pale drawing left
+                  // alone instead of turned black to survive it, reads as chosen
+                  // without shouting. Both states carry a border so that choosing a tab
+                  // does not change the pill's size.
+                  isActive
+                    ? "border border-sky-300/25 bg-sky-400/20 px-3.5 text-sky-50 shadow-[0_2px_12px_-6px_rgba(56,189,248,0.35)]"
+                    : "border border-white/10 bg-white/[0.07] px-2.5 text-slate-200 hover:bg-white/[0.13]",
+                ].join(" ")}
+              >
+                {/* A highlight along the top edge and a shade along the bottom, which is
+                  what reads as a raised pane of glass rather than a tinted rectangle. */}
+                <span
+                  aria-hidden="true"
+                  className={[
+                    "pointer-events-none absolute inset-x-0 top-0 h-1/2 transition-opacity duration-300",
+                    isActive ? "opacity-20" : "opacity-50",
+                  ].join(" ")}
+                  style={{
+                    background:
+                      "linear-gradient(to bottom, rgba(255,255,255,0.55), rgba(255,255,255,0))",
+                  }}
+                />
+                {/* The image itself rather than a mask over it. A mask throws away
+                  everything but the alpha channel, which is what flattened these
+                  drawings: the gradient across each surface and the shadow under it
+                  are colour, not shape, and a mask paints over them. Shown as drawn,
+                  the chosen tab needs its icon darkened, since the drawing is pale
+                  grey and the chosen button is bright cyan. Inverting only the chosen
+                  one keeps the shading and turns the pale grey dark enough to read,
+                  rather than flattening it to a silhouette. */}
+                {/* The label comes before the icon, so on a right-to-left page the text
+                  sits at the right and the drawing follows it to the left. */}
+                <span
+                  data-testid={`footer-tab-${item.id}-label`}
+                  className={[
+                    "transition-all duration-[450ms]",
+                    "ease-[cubic-bezier(0.34,1.36,0.64,1)]",
+                    // The label is one line where it can be and is allowed to wrap to
+                    // two where it cannot. `whitespace-nowrap` was what held the row
+                    // open: four pills that refuse to shorten are wider than a 200px
+                    // screen, and the bar hung off the right edge and scrolled the page
+                    // sideways with it. Below `sm` the pill is also a fixed 2.5rem
+                    // square, so a wrapped label has room inside it rather than beside.
+                    "min-w-0 whitespace-normal sm:whitespace-nowrap",
+                    isActive
+                      ? "translate-y-0 opacity-100"
+                      : "translate-y-1 opacity-0",
+                  ].join(" ")}
+                  // Four, not eight. The drawings do not fill the box they are placed
+                  // in, so what sits between the label and the icon is this margin plus
+                  // that built-in air on both sides of the drawing, and at eight the
+                  // pair read as two separate things sitting in the same pill.
+                  style={{
+                    maxWidth: isActive ? LABEL_OPEN_WIDTH_PX : 0,
+                    marginInlineEnd: isActive ? 4 : 0,
+                  }}
+                >
+                  {item.label}
+                </span>
+                <span
+                  aria-hidden="true"
+                  data-testid={`footer-tab-${item.id}-icon`}
+                  style={{
+                    width: FOOTER_ICON_SIZE,
+                    height: FOOTER_ICON_SIZE,
+                  }}
+                  className={[
+                    "relative block shrink-0 overflow-hidden transition-transform duration-[450ms]",
+                    "ease-[cubic-bezier(0.34,1.36,0.64,1)]",
+                    isActive ? "scale-110" : "scale-100",
+                  ].join(" ")}
+                >
+                  <img
+                    src={FOOTER_ICONS[item.id].src}
+                    alt=""
+                    width={footerIconCanvasWidth(
+                      FOOTER_ICONS[item.id].drawnPx,
+                    )}
+                    height={
+                      footerIconCanvasWidth(FOOTER_ICONS[item.id].drawnPx) *
+                      1.5
+                    }
+                    style={{
+                      position: "absolute",
+                      left: "50%",
+                      top: "50%",
+                      transform: "translate(-50%, -50%)",
+                      // Left as drawn on both states now. The chosen pill is a soft
+                      // blue rather than a bright cyan, so the pale drawing reads on it
+                      // directly — inverting it to fight the old fill would leave a dark
+                      // shape on a dark blue.
+                    }}
+                  />
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+    </footer>
+  );
+}

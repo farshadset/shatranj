@@ -1,4 +1,8 @@
 import type { Chess } from 'chess.js'
+import * as nodeModule from 'node:module'
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 
 /**
  * Stockfish access for the anti-cheat analyser.
@@ -20,12 +24,17 @@ import type { Chess } from 'chess.js'
  * therefore captured by installing a stdout writer for the duration of one
  * search and restoring it immediately afterwards, including on failure.
  *
- * The `lite-single` build is deliberate. Detecting engine assistance is about
- * whether a move is better than a strong human finds it, which saturates at low
- * search depth, and the full build is roughly 50x larger and needs SharedArrayBuffer
- * with cross-origin isolation. Measured on this deployment, the lite build
- * answers a position in about 11ms at depth 8, so a 60-ply game costs well
- * under a second.
+* The `lite-single` build is deliberate, and it is a real compromise rather than an
+ * equivalent: Chess.com runs the full NNUE build server-side for its Game Review and
+ * reports diminishing returns only past the low 20s of depth, so this build at depth 12
+ * is meaningfully weaker than what the review is measured against. The full build is
+ * roughly 50x larger and needs SharedArrayBuffer with cross-origin isolation, which a
+ * serverless deployment cannot promise.
+ *
+ * The depth and its measured cost are documented on `DEFAULT_ENGINE_DEPTH` in replay.ts.
+ * The 11ms-at-depth-8 figure that used to be quoted here was measured on a much cheaper
+ * position set than this project actually analyses; the numbers now recorded there are
+ * from the engine's own output on real positions and are the ones to trust.
  */
 
 /** Estimated strength of the lite build, used to convert move quality to Elo. */
@@ -58,6 +67,11 @@ export interface EngineMove {
 
 interface StockfishHandle {
   sendCommand: (command: string) => void
+  /**
+   * The Emscripten module's call interface. Not used by the search code, which goes
+   * through `sendCommand`, but `sendCommand` is built on top of it below.
+   */
+  ccall?: (...args: unknown[]) => unknown
 }
 
 function isSearchable(): boolean {
@@ -89,36 +103,164 @@ function withEngine<T>(task: (engine: StockfishHandle) => Promise<T>): Promise<T
   return run
 }
 
+/**
+ * `createRequire`, whichever shape the module system hands it back in.
+ *
+ * Under a plain runtime `node:module` is the module and the function is a property
+ * of it. A server bundle replaces it with its own shim for Node built-ins, and that
+ * shim arrives as a namespace with the function on `default`, so reading only
+ * `.createRequire` yields undefined and every attempt below fails for the same
+ * uninteresting reason. Both shapes are accepted, because which one appears depends
+ * on the bundler rather than on anything this file decides.
+ */
+/**
+ * Where the engine files live.
+ *
+ * The copy under `engine/` is what a deployment uses. The node_modules path is kept as
+ * a fallback so the engine still runs before the copy step has ever been run locally,
+ * because the fallback is what made it possible to work on this at all.
+ */
+function engineDirectory(): string {
+  const candidates = [
+    resolve(process.cwd(), 'engine'),
+    resolve(process.cwd(), 'node_modules', 'stockfish')
+  ]
+  for (const candidate of candidates) {
+    try {
+      if (existsSync(resolve(candidate, 'index.js'))) return candidate
+    } catch {
+      // A missing directory is the expected case for the first candidate on a machine
+      // where the copy has not run; fall through to the next.
+    }
+  }
+  throw new Error(
+    'the chess engine is not present: expected engine/index.js or node_modules/stockfish/index.js'
+  )
+}
+
+/**
+ * webpack replaces `require` inside a bundle with its own module registry, and it
+ * replaces the `node:module` binding with a stub whose `createRequire` is callable but
+ * returns `undefined`. That is not a hypothetical: it is what the dev server does, and it
+ * made the engine look absent on a machine where the files were sitting right there,
+ * while the deployed bundle — built differently — loaded them without complaint.
+ *
+ * `__non_webpack_require__` is webpack's documented escape hatch for exactly this, and is
+ * absent outside a bundle, so the plain `node:module` route stays as the fallback for
+ * plain Node. Either way the require is created and then used to prove it works, because
+ * a require that cannot be called is the failure being fixed here.
+ */
+declare const __non_webpack_require__: NodeRequire | undefined
+
+function createRequireFrom(base: string): NodeRequire {
+  const nonWebpack = typeof __non_webpack_require__ === 'function' ? __non_webpack_require__ : null
+  if (nonWebpack) {
+    const nodeModule_ = nonWebpack('node:module') as {
+      createRequire?: (path: string) => NodeRequire
+    }
+    if (typeof nodeModule_.createRequire === 'function') {
+      const required = nodeModule_.createRequire(base)
+      if (typeof required === 'function') return required
+    }
+    return nonWebpack
+  }
+
+  const module_ = nodeModule as unknown as {
+    createRequire?: (path: string) => NodeRequire
+    default?: { createRequire?: (path: string) => NodeRequire }
+  }
+  const createRequire = module_.createRequire ?? module_.default?.createRequire
+  if (typeof createRequire !== 'function') {
+    throw new Error('createRequire is unavailable in this runtime.')
+  }
+  return createRequire(base)
+}
+
+/**
+ * A `require` rooted at a directory that exists in the deployed output.
+ *
+ * The base is `process.cwd()` rather than `import.meta.url` because a server bundle
+ * rewrites `import.meta.url` into the module's source path, a file that is in the
+ * repository and not in the build output. A require based there is rooted in a
+ * directory with no `node_modules` beneath it.
+ *
+ * Nothing here asks for the engine by package name. That was the previous approach and
+ * it was the reason the engine was silently missing from production: resolving a bare
+ * specifier like `stockfish/package.json` depends on a `node_modules` tree being present
+ * next to the running server, which a traced deployment does not guarantee. The failure
+ * named a module rather than the mistake, and it happened before any real load was
+ * attempted, so a working engine on the very same deployment looked broken.
+ *
+ * Files are loaded by absolute path instead, which needs no `node_modules` at all.
+ */
+function engineRequire(): NodeRequire {
+  return createRequireFrom(join(process.cwd(), 'package.json'))
+}
+
+/**
+ * The line handler for the search currently in progress, or null when the engine is idle.
+ *
+ * `withEngine` serialises every search through one chain and there is a single engine
+ * instance, so only one search can be listening at a time. Routing output through one
+ * place rather than by replacing `process.stdout.write` also keeps unrelated writes from
+ * being swallowed, and it is the channel the engine itself offers for this purpose.
+ */
+let activeListener: ((line: string) => void) | null = null
+
 async function getEngine(): Promise<StockfishHandle> {
   if (!enginePromise) {
     enginePromise = (async () => {
-      const { createRequire } = await import('node:module')
-      const { readFile } = await import('node:fs/promises')
-      const require_ = createRequire(import.meta.url)
-      const initEngine = require_('stockfish')
+      const require_ = engineRequire()
 
-      // The engine's Emscripten glue detects Node and sets `fetch = null` before
-      // loading the wasm, expecting the Node loader to read the file through
-      // readFileSync instead. It does read synchronously as a fallback, but only
-      // for the module's own path resolution, and the resulting binary comes back
-      // as a promise it does not await, so the first search dies with
-      // "fetch is not a function".
+      // `scripts/copy-engine.mjs` runs before the build and copies the two files this
+      // actually loads into `engine/`. The copy exists because a traced deployment does
+      // not promise to carry the whole of node_modules, and the files the engine needs
+      // are reached through a computed specifier that file tracing cannot follow.
+      const engineDir = engineDirectory()
+      const gluePath = resolve(engineDir, 'bin/stockfish-19-lite-single.js')
+      const wasmPath = resolve(engineDir, 'bin/stockfish-19-lite-single.wasm')
+
+      // The glue is called directly instead of through the package's wrapper.
       //
-      // The fix is to give the module the binary up front, which is exactly what
-      // the stockfish wrapper does when a build ships a split wasm: it sets
-      // wasmBinary on the options object before instantiating. Reading it here and
-      // letting the wrapper's locateFile find it keeps the same mechanism without
-      // reimplementing the factory.
-      const wasmPath = require_.resolve('stockfish/bin/stockfish-19-lite-single.wasm')
+      // The wrapper builds its own options object containing only `locateFile`, so the
+      // Emscripten factory finds no `listener` on it and sends every line to
+      // `console.log` instead. That works on a workstation, where `console.log` happens
+      // to end up at `process.stdout.write`, which is what the old code patched. Deployed,
+      // it does not: the engine reported zero lines of output and every search died on
+      // its timeout while loading the binary perfectly. `listener` is the channel the
+      // engine defines for this, it is read by the factory directly, and it works the
+      // same in every runtime.
+      // Two stages, which is how the package's wrapper calls it too. The first call
+      // resolves the binary and yields a function; the second is handed the options the
+      // module is configured with, including the output listener.
+      //
+      // The require cache is cleared first, because the glue is a one-shot factory. Once
+      // it has been called, that same cached module returns the instance it built rather
+      // than a factory, so a second load in the same process gets an object where a
+      // function is expected and dies on "stageOne is not a function". That is not a
+      // corner case: the dev server loads this module into several bundles that share one
+      // require cache, so whichever one ran first consumed the factory and every other
+      // one failed afterwards, in the same process, on files that were present the whole
+      // time. Each load therefore takes a fresh copy of the glue.
+      delete require_.cache?.[gluePath]
+      const loadModule = require_(gluePath) as (
+        options: Record<string, unknown>
+      ) => Promise<(options: Record<string, unknown>) => Promise<StockfishHandle>>
+
+      // The glue detects Node and sets `fetch = null` before loading the wasm, expecting
+      // the Node loader to read the file itself. It does read synchronously as a
+      // fallback, but only for its own path resolution, and the resulting binary comes
+      // back as a promise it never awaits, so the first search dies with
+      // "fetch is not a function". Handing it the binary up front is what the package's
+      // wrapper does when a build ships a split wasm.
       const wasmBinary = await readFile(wasmPath)
 
-      // A fetch shim that serves only this file. The engine nulls the global
-      // during load, so it is installed immediately before and removed straight
-      // after, and it is scoped to this one path so it cannot mask a real network
-      // failure elsewhere.
       const originalFetch = globalThis.fetch
       globalThis.fetch = (async (input: unknown) => {
-        const url = typeof input === 'string' ? input : String((input as { url?: string })?.url ?? '')
+        const url =
+          typeof input === 'string'
+            ? input
+            : String((input as { url?: string })?.url ?? '')
         if (url.endsWith('.wasm') || url.includes('stockfish-19-lite-single')) {
           return new Response(wasmBinary, {
             headers: { 'content-type': 'application/wasm' },
@@ -127,8 +269,34 @@ async function getEngine(): Promise<StockfishHandle> {
         return originalFetch(input as RequestInfo)
       }) as typeof fetch
 
+      const loadStartedAt = Date.now()
       try {
-        return (await initEngine('lite-single')) as StockfishHandle
+        const locateFile = (path: string) =>
+          path.endsWith('.wasm') ? wasmPath : gluePath
+        const stageOne = await loadModule({ wasmBinary, locateFile })
+        const engine = await stageOne({
+          wasmBinary,
+          locateFile,
+          listener: (line: string) => activeListener?.(line),
+        })
+
+        // Defined here rather than taken from the package wrapper, for the same reason
+        // the factory is called directly. `go` has to be asynchronous, otherwise the
+        // call blocks the loop that has to read the engine's own output back.
+        const ccall = engine.ccall
+        if (typeof ccall !== 'function') {
+          throw new Error('the engine loaded but exposes no call interface, so it cannot be driven.')
+        }
+        engine.sendCommand = (command: string) => {
+          setImmediate(() => {
+            ccall('command', null, ['string'], [command], {
+              async: /^go\b/.test(command),
+            })
+          })
+        }
+
+        console.log(`[anti-cheat] engine loaded in ${Date.now() - loadStartedAt}ms`)
+        return engine
       } finally {
         globalThis.fetch = originalFetch
       }
@@ -287,7 +455,7 @@ function runSearch(
   width = TOP_MOVES
 ): Promise<{ best: RankedMove | null; top: RankedMove[] }> {
   return new Promise((resolve, reject) => {
-    const originalWrite = process.stdout.write.bind(process.stdout)
+    const startedAt = Date.now()
     // Only lines at the requested depth are considered. Stockfish re-reports its
     // best move as it searches deeper, and the leader at an intermediate depth
     // is frequently worse than the final answer: from the start position the
@@ -297,15 +465,16 @@ function runSearch(
     const perDepth = new Map<number, RankedMove[]>()
     let bestDepth = -1
     let settled = false
-
-    const restore = () => {
-      process.stdout.write = originalWrite
-    }
+    // Counted so a failure can say whether the engine was silent or merely slow. Those
+    // two need opposite fixes and the bare timeout message cannot tell them apart.
+    let linesSeen = 0
 
     const settle = (error?: Error) => {
       if (settled) return
       settled = true
-      restore()
+      // Cleared before anything else so a line arriving during teardown goes nowhere
+      // rather than into a search that has already resolved.
+      activeListener = null
       if (error) {
         // Leaving the engine mid-search would corrupt the next caller, so it is
         // stopped before the rejection propagates.
@@ -330,7 +499,16 @@ function runSearch(
     }
 
     const timer = setTimeout(() => {
-      settle(new Error('Stockfish search timed out.'))
+      settle(
+        new Error(
+          `Stockfish search timed out after ${Date.now() - startedAt}ms ` +
+            `for depth ${depth} after ${linesSeen} lines of output ` +
+            `(best depth reached: ${bestDepth}). ` +
+            (linesSeen === 0
+              ? 'The engine produced no output at all, so it is not searching.'
+              : 'The engine is searching but too slowly for the budget.')
+        )
+      )
     }, 30_000)
 
     const settleAndClear = (error?: Error) => {
@@ -342,6 +520,7 @@ function runSearch(
     }
 
     const record = (line: string) => {
+      linesSeen++
       const parsed = parseInfo(line.trim())
       // Deeper output replaces shallower output outright.
       if (!parsed || parsed.depth < bestDepth) return
@@ -355,23 +534,17 @@ function runSearch(
       perDepth.set(parsed.depth, list)
     }
 
-    process.stdout.write = ((chunk: unknown, ...rest: unknown[]) => {
-      for (const line of String(chunk).split('\n')) {
-        if (line.startsWith('bestmove')) {
-          settleAndClear()
-          break
-        }
-        record(line)
+    // One line at a time, from the engine's own listener. The wrapper passed a whole
+    // chunk when it wrote through stdout, so lines are still split: the factory emits a
+    // line per call in practice, but the previous code depended on splitting and the
+    // engine is free to batch.
+    activeListener = (line: string) => {
+      if (line.startsWith('bestmove')) {
+        settleAndClear()
+        return
       }
-      // Engine chatter is swallowed rather than forwarded so it cannot reach the
-      // server's own stdout, but any write callback the caller passed is still
-      // invoked so the write's signature is honoured.
-      const callback = rest.find((value) => typeof value === 'function') as
-        | ((...args: unknown[]) => void)
-        | undefined
-      callback?.()
-      return true
-    }) as typeof process.stdout.write
+      record(line)
+    }
 
     try {
       engine.sendCommand('ucinewgame')
@@ -397,6 +570,103 @@ function runSearch(
  */
 export function engineAvailable(): boolean {
   return isSearchable()
+}
+
+/** How the bot asks the engine for a move, as opposed to asking it to judge one. */
+export interface EngineMoveOptions {
+  /**
+   * The strength to play at, or null for the engine's own full strength.
+   *
+   * Stockfish's own `UCI_Elo` accepts 1320 to 3190. null is the only way to ask
+   * for anything stronger, which is why the top of the bot ladder uses it rather
+   * than passing a number the engine would silently round.
+   */
+  elo: number | null
+  /** A ceiling on the search. The move time below is usually what ends it first. */
+  depth: number
+  /** A floor on thinking, so a position resolved in a millisecond is not a snap. */
+  movetimeMs: number
+}
+
+/**
+ * The engine's move for a position, as UCI.
+ *
+ * This is here rather than in the bot module because the engine instance is the
+ * scarce resource: it is one WASM module that handles a single search at a time
+ * and it costs about 140ms to start. A second module loading its own would mean
+ * a second copy of a 45MB binary in the same process, and the two would fight
+ * over the CPU the site already budgets for the analyser.
+ *
+ * It reads only `bestmove`. The analysis path above parses every `info` line to
+ * build a ranked list, which is what scoring a played move needs and is wasted
+ * work when the caller just wants a move to play.
+ */
+export function suggestEngineMove(
+  fen: string,
+  options: EngineMoveOptions
+): Promise<string | null> {
+  if (!isSearchable()) return Promise.resolve(null)
+
+  return withEngine((engine) =>
+    new Promise<string | null>((resolve, reject) => {
+      let settled = false
+      let uci: string | null = null
+
+      const settle = (error?: Error) => {
+        if (settled) return
+        settled = true
+        activeListener = null
+        if (error) {
+          try {
+            engine.sendCommand('stop')
+          } catch {
+            // The engine is already gone; nothing further to salvage.
+          }
+          reject(error)
+          return
+        }
+        // `(0000)` and an empty answer are Stockfish's way of saying it had no
+        // move to offer, which is a terminal position rather than a failure.
+        resolve(uci && uci !== '(0000)' ? uci : null)
+      }
+
+      // Long enough that the engine always gets to answer for itself first: the
+      // search is bounded by `movetime`, and the depth ceiling is not reached
+      // before it in any position this is called with.
+      const timer = setTimeout(() => {
+        settle(new Error(`Stockfish did not answer within ${options.movetimeMs + 5_000}ms.`))
+      }, options.movetimeMs + 5_000)
+
+      const settleAndClear = (error?: Error) => {
+        clearTimeout(timer)
+        settle(error)
+      }
+
+      activeListener = (line: string) => {
+        if (!line.startsWith('bestmove')) return
+        uci = line.trim().split(/\s+/)[1] ?? null
+        settleAndClear()
+      }
+
+      try {
+        engine.sendCommand('ucinewgame')
+        engine.sendCommand('setoption name MultiPV value 1')
+        // Set per search rather than once, because the same warm engine serves the
+        // analyser at full strength and the bot at a chosen strength, and whichever
+        // ran last would otherwise decide what this one does.
+        if (options.elo === null) {
+          engine.sendCommand('setoption name UCI_LimitStrength value false')
+        } else {
+          engine.sendCommand('setoption name UCI_LimitStrength value true')
+          engine.sendCommand(`setoption name UCI_Elo value ${Math.trunc(options.elo)}`)
+        }
+        engine.sendCommand(`position fen ${fen}`)
+        engine.sendCommand(`go movetime ${Math.max(1, Math.trunc(options.movetimeMs))} depth ${Math.max(1, Math.trunc(options.depth))}`)
+      } catch (error: unknown) {
+        settleAndClear(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+  )
 }
 
 /** Converts a UCI move back to the square pair the rest of the codebase uses. */

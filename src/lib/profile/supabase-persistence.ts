@@ -48,6 +48,35 @@ function toEpochMs(value: string | null): number | null {
   return Number.isNaN(parsed) ? null : parsed
 }
 
+/**
+ * A persistence failure described well enough to act on.
+ *
+ * Two shapes arrive here. PostgREST reports a rejected query as a plain object
+ * carrying `message`, which is already the useful text. The HTTP client throws for
+ * anything that goes wrong at the socket, and its `TypeError: fetch failed` says
+ * nothing at all — the real reason, whether a timeout, a refused connection or a
+ * TLS reset, is on `cause`, which `message` never mentions. Logging only the
+ * message made every socket-level outage look identical and left nothing to act
+ * on, so the cause chain is unwrapped here.
+ *
+ * `cause` is read through a local type because the project's TypeScript target
+ * predates it; the runtime has had it for far longer.
+ */
+function describeFailure(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    const message = String((error as { message: unknown }).message)
+    const causes: string[] = []
+    let cause = (error as { cause?: unknown }).cause
+    while (cause instanceof Error && causes.length < 4) {
+      const code = (cause as { code?: string }).code
+      causes.push(code ? `${cause.message} (${code})` : cause.message)
+      cause = (cause as { cause?: unknown }).cause
+    }
+    return causes.length > 0 ? `${message}: ${causes.join(' <- ')}` : message
+  }
+  return String(error)
+}
+
 export async function readSnapshotFromSupabase(): Promise<UserStoreSnapshot | null> {
   const client = getSupabaseAdmin()
   if (!client) {
@@ -210,8 +239,31 @@ function chunk<T>(items: T[], size: number): T[][] {
  * every write (registration, login, friends, invites, notifications) 503'd. Table
  * operations keep the same replace-per-user semantics while the child rows are
  * deleted per user id, so a write never clobbers another user's rows.
+ *
+ * `scope` narrows the write to the users named in it, and is the reason this is
+ * affordable. Writing the whole graph meant a single registration upserted every
+ * profile row in the table and deleted and rewrote every friendship, invite and
+ * notification row — 651 test accounts made one sign-up take 45 seconds. The unit
+ * of persistence here is the user: a profile row owns the friendship rows, invites
+ * and notifications that name its id, and those are exactly the rows the delete
+ * below removes and the state above re-derives. So writing one user writes that
+ * user and nothing else, and the cost of a write stops depending on how many other
+ * people have accounts.
+ *
+ * Omitted, it writes everyone, which is what the file and remote-blob fallbacks in
+ * persistence.ts still need and what a write with no known baseline has to fall
+ * back to.
+ *
+ * Note that the name-to-id map is always built from the whole snapshot even when
+ * the write is scoped. A friendship between a scoped user and an unscoped one is
+ * still a row naming the scoped user's id, so it has to be deleted and re-derivable;
+ * resolving only the scoped half would silently drop every friendship these users
+ * have with anyone else.
  */
-export async function writeSnapshotToSupabase(snapshot: UserStoreSnapshot): Promise<boolean> {
+export async function writeSnapshotToSupabase(
+  snapshot: UserStoreSnapshot,
+  scope?: ReadonlySet<string>
+): Promise<boolean> {
   const client = getSupabaseAdmin()
   if (!client) {
     return false
@@ -226,7 +278,16 @@ export async function writeSnapshotToSupabase(snapshot: UserStoreSnapshot): Prom
   for (const { normalizedUsername } of entries) {
     idByName.set(normalizedUsername, stableProfileId(normalizedUsername))
   }
-  const idList = [...idByName.values()]
+
+  // What this write touches. Everything else is left exactly as it is.
+  const written = scope
+    ? entries.filter((entry) => scope.has(entry.normalizedUsername))
+    : entries
+  if (written.length === 0) {
+    return true
+  }
+
+  const idList = written.map((entry) => idByName.get(entry.normalizedUsername) as string)
   // PostgREST puts the whole filter in the query string, and a URL has a length
   // limit. One filter naming every user in the store stops being accepted once
   // there are a few hundred of them, which is what made registration start
@@ -234,7 +295,7 @@ export async function writeSnapshotToSupabase(snapshot: UserStoreSnapshot): Prom
   // the semantics and stays under the limit.
   const idBatches = chunk(idList, PROFILE_ID_BATCH_SIZE)
 
-  const profileRows = entries.map(({ normalizedUsername, user }) => ({
+  const profileRows = written.map(({ normalizedUsername, user }) => ({
     id: idByName.get(normalizedUsername) as string,
     username: user.username,
     normalized_username: normalizedUsername,
@@ -263,6 +324,8 @@ export async function writeSnapshotToSupabase(snapshot: UserStoreSnapshot): Prom
       return
     }
     // Accepted friendships are stored once even though both users list each other.
+    // The pair is ordered by id, so the same row is produced whichever of the two
+    // users is being written — which is what lets either one be written alone.
     const [left, right] =
       status === 'accepted' && requesterId > addresseeId ? [addresseeId, requesterId] : [requesterId, addresseeId]
     const key = `${left}|${right}|${status}`
@@ -298,7 +361,7 @@ export async function writeSnapshotToSupabase(snapshot: UserStoreSnapshot): Prom
     created_at: string
   }> = []
 
-  for (const { normalizedUsername, user } of entries) {
+  for (const { normalizedUsername, user } of written) {
     const ownerId = idByName.get(normalizedUsername) as string
     for (const friend of user.friends) {
       addFriendship(normalizedUsername, friend, 'accepted', user.createdAt)
@@ -337,70 +400,111 @@ export async function writeSnapshotToSupabase(snapshot: UserStoreSnapshot): Prom
     }
   }
 
-  // Upserting in batches too: the request body is a JSON array of every user, which
-  // grows without bound in the same way the filters did.
-  for (let i = 0; i < profileRows.length; i += PROFILE_ID_BATCH_SIZE) {
-    const batch = profileRows.slice(i, i + PROFILE_ID_BATCH_SIZE)
-    const profileError = (await client.from('profiles').upsert(batch, { onConflict: 'id' })).error
-    if (profileError) {
-      console.error('[Profile] profiles upsert failed:', profileError.message)
-      return false
+  /**
+   * Replaces one table's rows for the users being written, and reports the first
+   * statement that failed.
+   *
+   * A table is replaced rather than merged: the delete removes every row naming one
+   * of these users and the insert puts back what this process believes should be
+   * there. Those two have to be ordered, or the delete could remove a row the insert
+   * is about to re-insert and the user would be left short of a friend, a request or
+   * a notification.
+   *
+   * The deletes name only the users being written, so an unrelated user's rows are
+   * never removed and re-derived from this process's copy of their state.
+   *
+   * The insert is handed in as a thunk rather than as rows and a table name because
+   * the client is typed per table, and it returns null when there is nothing to
+   * write so the round trip is skipped entirely.
+   */
+  const replaceTable = async (
+    table: string,
+    deleteBatch: (batch: string[]) => PromiseLike<{ error: unknown }>,
+    insertRows: () => PromiseLike<{ error: unknown }> | null
+  ): Promise<string | null> => {
+    for (const batch of idBatches) {
+      const { error } = await deleteBatch(batch)
+      if (error) {
+        return `${table} delete failed: ${describeFailure(error)}`
+      }
     }
+    const insert = insertRows()
+    if (insert) {
+      const { error } = await insert
+      if (error) {
+        return `${table} upsert failed: ${describeFailure(error)}`
+      }
+    }
+    return null
   }
 
-  for (const batch of idBatches) {
-    const idListLiteral = `(${batch.join(',')})`
-    const friendshipDelete = await client
-      .from('friendships')
-      .delete()
-      .or(`requester_id.in.${idListLiteral},addressee_id.in.${idListLiteral}`)
-    if (friendshipDelete.error) {
-      console.error('[Profile] friendships delete failed:', friendshipDelete.error.message)
-      return false
+  const writeProfiles = async (): Promise<string | null> => {
+    // Batched too: the request body is a JSON array of every user being written,
+    // which grows without bound in the same way the filters do.
+    for (let i = 0; i < profileRows.length; i += PROFILE_ID_BATCH_SIZE) {
+      const batch = profileRows.slice(i, i + PROFILE_ID_BATCH_SIZE)
+      const { error } = await client.from('profiles').upsert(batch, { onConflict: 'id' })
+      if (error) {
+        return `profiles upsert failed: ${describeFailure(error)}`
+      }
     }
-  }
-  if (friendshipRows.length > 0) {
-    const friendshipError = (await client.from('friendships').upsert(friendshipRows, { onConflict: 'requester_id,addressee_id' })).error
-    if (friendshipError) {
-      console.error('[Profile] friendships upsert failed:', friendshipError.message)
-      return false
-    }
+    return null
   }
 
-  for (const batch of idBatches) {
-    const inviteDelete = await client.from('game_invites').delete().in('to_id', batch)
-    if (inviteDelete.error) {
-      console.error('[Profile] game_invites delete failed:', inviteDelete.error.message)
-      return false
-    }
-  }
-  if (inviteRows.length > 0) {
-    const inviteError = (await client.from('game_invites').upsert(inviteRows, { onConflict: 'id' })).error
-    if (inviteError) {
-      console.error('[Profile] game_invites upsert failed:', inviteError.message)
-      return false
-    }
-  }
+  // The four tables do not reference one another, so they are written at the same
+  // time rather than one after another. Order mattered within a table and never
+  // mattered between them; running them in sequence spent four round trips of pure
+  // waiting where two would do, which at roughly 300ms a request was most of what
+  // a write cost once it had stopped scaling with the size of the table.
+  const [profileFailure, friendshipFailure, inviteFailure, notificationFailure] =
+    await Promise.all([
+      writeProfiles(),
+      replaceTable(
+        'friendships',
+        async (batch) => {
+          const literal = `(${batch.join(',')})`
+          return client
+            .from('friendships')
+            .delete()
+            .or(`requester_id.in.${literal},addressee_id.in.${literal}`)
+        },
+        () =>
+          friendshipRows.length > 0
+            ? client
+                .from('friendships')
+                .upsert(friendshipRows, { onConflict: 'requester_id,addressee_id' })
+            : null
+      ),
+      // An invite belongs to the recipient, so its rows are keyed by to_id.
+      replaceTable(
+        'game_invites',
+        async (batch) => client.from('game_invites').delete().in('to_id', batch),
+        () =>
+          inviteRows.length > 0
+            ? client.from('game_invites').upsert(inviteRows, { onConflict: 'id' })
+            : null
+      ),
+      replaceTable(
+        'profile_notifications',
+        async (batch) => client.from('profile_notifications').delete().in('user_id', batch),
+        () =>
+          notificationRows.length > 0
+            ? client.from('profile_notifications').upsert(notificationRows, { onConflict: 'id' })
+            : null
+      ),
+    ])
 
-  for (const batch of idBatches) {
-    const notificationDelete = await client
-      .from('profile_notifications')
-      .delete()
-      .in('user_id', batch)
-    if (notificationDelete.error) {
-      console.error(
-        '[Profile] profile_notifications delete failed:',
-        notificationDelete.error.message
-      )
-      return false
+  // Every failure is reported, not just the first. When one write goes wrong the
+  // others usually share the reason, and stopping at the first turns a single
+  // outage into a game of whack-a-mole across separate requests.
+  const failures = [profileFailure, friendshipFailure, inviteFailure, notificationFailure].filter(
+    (failure): failure is string => failure !== null
+  )
+  if (failures.length > 0) {
+    for (const failure of failures) {
+      console.error(`[Profile] ${failure}`)
     }
-  }
-  if (notificationRows.length > 0) {
-    const notificationError = (await client.from('profile_notifications').upsert(notificationRows, { onConflict: 'id' })).error
-    if (notificationError) {
-      console.error('[Profile] profile_notifications upsert failed:', notificationError.message)
-      return false
-    }
+    return false
   }
 
   return true

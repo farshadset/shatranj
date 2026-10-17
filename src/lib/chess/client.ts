@@ -1,5 +1,8 @@
 import { ChessApiError } from './api-error'
-import { RoomSession, RoomSnapshot } from './types'
+import { isCorrespondenceTimeControlMs } from './time-control'
+import { LobbyGame, RoomSession, RoomSnapshot } from './types'
+import type { GameAnalysis } from './analysis/types'
+import { roomSignalsAvailable, subscribeToRoomSignals } from './room-signals'
 
 interface ApiErrorPayload {
   error?: {
@@ -188,17 +191,32 @@ export async function createRoom(input: {
   quickMatch?: boolean
   excludeRoomId?: string
   /**
-   * A waiting room this client created and is now giving up. The server releases
-   * the seat only if the caller actually owns it, so retrying matchmaking does
-   * not leave a trail of rooms the same player could later be matched into.
+   * A waiting room this client created and is now giving up, so that switching to the
+   * bot does not leave the abandoned search behind in the queue where the same
+   * player could be matched into it later.
    */
   abandonRoomId?: string
   ratingKey?: string | null
   /**
    * Seats the Maia bot instead of a human. The game is unrated and the bot is
-   * labelled on the board, so this is a practice opponent rather than a rival.
+   * labelled on the board, so it is a practice opponent rather than a rival.
    */
   botLevelId?: string
+  /**
+   * Publishes this waiting game to the public lobby, where any visitor may take the
+   * second seat. Not the quick-match queue: those are two different ways of finding
+   * an opponent, and a lobby game is chosen by a person rather than claimed by a
+   * matcher.
+   */
+  lobbyOpen?: boolean
+  /**
+   * Publishes this waiting game to the correspondence lobby instead, where it waits for
+   * an opponent for days rather than minutes and is listed on its own.
+   *
+   * Only meaningful with `lobbyOpen`: a private room is waiting for whoever follows the
+   * link, which can take any amount of time and so needs no deadline of its own.
+   */
+  correspondence?: boolean
 }): Promise<SessionResponse> {
   const clientId = buildPlayerIdentity(input.ratingKey)
   const response = await fetch(apiUrl('/api/chess/rooms'), {
@@ -211,6 +229,58 @@ export async function createRoom(input: {
     }),
   })
   return parseApiResponse<SessionResponse>(response)
+}
+
+/**
+ * The waiting games open to anybody, newest first.
+ *
+ * `cache: 'no-store'` because the list is read to decide what can be clicked, and a
+ * cached answer would offer seats that have since been taken. A failure is reported
+ * as an empty list rather than thrown: an unreachable lobby is an empty lobby, and
+ * the player can still start a game from the other tab.
+ *
+ * Sends this browser's client id so the server can mark the caller's own games, the
+ * same identity the create and join calls already send. It is a header rather than a
+ * query parameter for the same reason the room token is: it is not something that
+ * belongs in a shared link or an access log.
+ */
+export async function fetchLobbyGames(
+  ratingKey?: string | null,
+  correspondence = false,
+): Promise<LobbyGame[]> {
+  const clientId = buildPlayerIdentity(ratingKey)
+  const response = await fetch(
+    apiUrl(`/api/chess/rooms/lobby${correspondence ? '?correspondence=1' : ''}`),
+    {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { 'x-chess-client-id': clientId },
+    }
+  )
+  const payload = await parseApiResponse<{ games?: LobbyGame[] }>(response)
+  return payload.games ?? []
+}
+
+/**
+ * Takes this player's own waiting game back out of the lobby.
+ *
+ * Answers whether the row actually went, not whether the request was accepted: the row
+ * can already be gone because somebody sat down in it, which is the outcome the caller
+ * wanted either way.
+ *
+ * Identity is the same header the list is read with, because it is the same question —
+ * whose row is this — and the server settles it rather than the caller claiming it.
+ */
+export async function cancelLobbyRoom(input: {
+  roomId: string
+  ratingKey?: string | null
+}): Promise<{ released: boolean }> {
+  const clientId = buildPlayerIdentity(input.ratingKey)
+  const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/cancel`), {
+    method: 'POST',
+    headers: { 'x-chess-client-id': clientId },
+  })
+  return parseApiResponse<{ released: boolean }>(response)
 }
 
 export async function joinRoom(input: {
@@ -243,14 +313,29 @@ export interface RatingSummary {
   rating: number
   gamesPlayed: number
   /**
-   * True when this player has been warned about cheating.
+   * True when this player's last game sat measurably above their own usual level.
    *
-   * Public, because the opponent's rating is public in the room. It only becomes
-   * true once a warning has actually been issued, which the calibration gate
-   * prevents until the detector is measured.
+   * Public, because the opponent's rating is public in the room. This is a display
+   * signal and not an accusation: it says a game is under review, and it appears whether
+   * or not a warning was ever issued.
    */
   flagged?: boolean
-  /** How many warnings have been issued, which drives the marker's detail text. */
+  /**
+   * How far the last game sat from this player's own historical average, in their own
+   * standard deviations.
+   *
+   * Null means unjudged rather than clear: a player with too little history to compare
+   * against produces no number, and the mark must not appear for them. Kept distinct from
+   * zero for that reason, since zero would read as an exact, unremarkable measurement.
+   */
+  deviation?: number | null
+  /**
+   * How many warnings have been issued.
+   *
+   * Still read, and still needed by the warning banner, which is a separate thing from
+   * the rating mark: warnings are what the decision path issues, and they stay switched
+   * off while the detector is disarmed.
+   */
   warningsIssued?: number
 }
 
@@ -262,6 +347,101 @@ export async function fetchRoomRatings(roomId: string): Promise<{
   const response = await fetch(apiUrl(`/api/chess/rooms/${roomId}/ratings`), {
     method: 'GET',
     cache: 'no-store',
+  })
+  return parseApiResponse(response)
+}
+
+export interface GameAnalysisResponse {
+  analysis: GameAnalysis
+  /** Whether the server already held the review, so this was a cache hit. */
+  cached: boolean
+}
+
+/**
+ * The move-by-move review of a finished game.
+ *
+ * Takes the token because the review is the room's, not the public's: it names both
+ * players and scores how well each of them moved, and the room id is in every URL
+ * that room has appeared in. Sent as a header for the same reason the snapshot is.
+ */
+export async function fetchGameAnalysis(input: {
+  roomId: string
+  token: string
+}): Promise<GameAnalysisResponse> {
+  const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/analysis`), {
+    method: 'GET',
+    cache: 'no-store',
+    headers: input.token ? tokenHeader(input.token) : undefined,
+  })
+  return parseApiResponse<GameAnalysisResponse>(response)
+}
+
+/**
+ * The puzzle tab's own rating, separate from the online Elo, plus the puzzles this
+ * player has already been shown so a repeat is never served.
+ *
+ * `persisted` is false when the server has no database to read from. The caller
+ * plays on with the Lichess starting rating rather than treating that as an
+ * error: puzzles still work, they just do not follow the player between visits.
+ */
+export interface PuzzleStateResponse {
+  rating: {
+    rating: number
+    deviation: number
+    volatility: number
+    solvedCount: number
+    attemptCount: number
+    streak: number
+    bestStreak: number
+    provisional: boolean
+  }
+  seenIds: string[]
+  persisted: boolean
+}
+
+export async function fetchPuzzleState(playerKey: string): Promise<PuzzleStateResponse> {
+  const response = await fetch(apiUrl(`/api/puzzles/state?playerKey=${encodeURIComponent(playerKey)}`), {
+    method: 'GET',
+    cache: 'no-store',
+  })
+  return parseApiResponse<PuzzleStateResponse>(response)
+}
+
+/**
+ * Records the outcome of one puzzle and returns the rating that resulted.
+ *
+ * The server decides whether the rating moves: only the first attempt on a given
+ * puzzle is rated, so a retry cannot double-count. `applied` reports that back.
+ */
+export async function submitPuzzleAttempt(input: {
+  playerKey: string
+  puzzleId: string
+  puzzleRating: number
+  puzzleDeviation: number
+  solved: boolean
+  hintUsed: boolean
+}): Promise<{
+  ok: boolean
+  result?: {
+    applied: boolean
+    rating: number
+    deviation: number
+    delta: number
+    /** What the rating predicted before the attempt, 0..1. */
+    expected: number
+    /** What was actually scored: 1 for a clean solve, 0 for a miss or a hint. */
+    score: number
+    streak: number
+    bestStreak: number
+    solvedCount: number
+    attemptCount: number
+    provisional?: boolean
+  }
+}> {
+  const response = await fetch(apiUrl('/api/puzzles/state'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
   })
   return parseApiResponse(response)
 }
@@ -301,6 +481,26 @@ export async function makeBotMove(input: {
       to: input.to,
       promotion: input.promotion,
     }),
+  })
+  return parseApiResponse<SnapshotResponse>(response)
+}
+
+/**
+ * Asks the server to play the bot's move with the engine.
+ *
+ * The opposite of `makeBotMove` in what crosses the wire: that one carries the
+ * move, this one carries only the token, because an engine opponent is played on
+ * the server and the client is never told which move was chosen until the room
+ * reports it.
+ */
+export async function makeEngineBotMove(input: {
+  roomId: string
+  token: string
+}): Promise<SnapshotResponse> {
+  const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/bot-engine-move`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: input.token }),
   })
   return parseApiResponse<SnapshotResponse>(response)
 }
@@ -444,19 +644,106 @@ export async function acceptRematch(input: { roomId: string; token: string }): P
 }
 
 /**
+ * How long a signalled client waits before asking again on its own.
+ *
+ * This used to be the only way a client heard about a move, and it was charged
+ * straight to the clock: the server anchors a clock the moment it records a move,
+ * so a turn noticed late loses the whole delay in one frame. A knock now brings
+ * the wait down to the fan-out of a Realtime message, which measures around 210ms
+ * at the median but has a tail of several hundred.
+ *
+ * So this interval is the safety net under that knock, not the primary path, and
+ * that is what sets its budget. On the Hobby plan every request to this endpoint
+ * counts against a shared monthly allowance of one million invocations, and a
+ * single game is two clients polling for as long as it lasts: at 300ms a ten-minute
+ * game spends about 4000 of them and the site runs out after roughly 120 games a
+ * month. At this interval the same game costs a few hundred.
+ *
+ * Raising it is only safe because the knock is fast and reliable enough to carry
+ * the latency on its own, and because the fallbacks below still bound the damage
+ * when it is not:
+ *   - a knock triggers a poll immediately, so a move is still noticed in ~210ms;
+ *   - the channel going away does not stop the poll, it only makes it the sole
+ *     path again, and `roomSignalsAvailable()` decides which client is in which
+ *     case, so a client that never had a WebSocket is unaffected by this choice;
+ *   - the knock rate is tracked, and a channel that stops knocking is treated as
+ *     absent and hands the client back to the tight interval.
+ */
+const SIGNALLED_POLL_MS = 3_000
+
+/**
+ * The same net for a client with no doorbell at all.
+ *
+ * Without the signal there is nothing to wait for, so this interval is the entire
+ * cost of noticing a turn and it has to stay tight. It is decided per client:
+ * whether the room is signalled is known in the browser, and one client without a
+ * WebSocket should not decide how carefully the other one polls.
+ */
+const UNSIGNALLED_POLL_MS = 300
+
+/**
+ * The shortest gap between two knock-triggered polls.
+ *
+ * Bounds what a knock can cost. The channel is public, so anyone holding the
+ * project's public key can knock on it, and each knock buys a request against this
+ * room's endpoint. One request per interval caps that at the rate the client would
+ * have spent polling anyway.
+ */
+const KNOCK_MIN_INTERVAL_MS = 250
+
+/**
+ * How long a channel may stay silent before it is treated as broken.
+ *
+ * Two relaxed intervals: the doorbell is missed twice before the client concludes
+ * it is not coming. One interval would be enough to notice, but a single late or
+ * coalesced broadcast should not be enough to throw away a working fast path and
+ * spend the tight interval for the rest of the game.
+ */
+const CHANNEL_SILENCE_MS = SIGNALLED_POLL_MS * 2
+
+/**
+ * How far the poll stretches in a room that is quiet because nothing has happened.
+ *
+ * A correspondence game sits between moves for days, and every one of those days is a
+ * 304. At the relaxed interval that is still 28,800 requests a day per client, on a
+ * route the Hobby plan counts against a shared monthly allowance of a million. The
+ * game cannot deliver its opponent's move any faster than the opponent plays it, so
+ * there is nothing to buy by looking harder; the doorbell still delivers a move in
+ * about 210ms, because a move is what makes the server ring it.
+ *
+ * This is the number that decides what "leaving a correspondence game open for a week"
+ * costs, and it is the reason that question has a cheap answer.
+ */
+const QUIET_POLL_MAX_MS = 60_000
+
+/**
+ * A live subscription to one room.
+ *
+ * Callable, so every existing holder keeps treating it as the unsubscribe it always
+ * was, and carrying `refresh` so a caller that needs an answer now — rather than at
+ * the next interval — can ask for one without tearing the subscription down and
+ * rebuilding it.
+ */
+export interface RoomSubscription {
+  (): void
+  refresh(): void
+}
+
+/**
  * Live updates for a room.
  *
- * Server-Sent Events are not an option here: Vercel's Hobby plan closes idle
- * responses at 60 seconds, and each stream would hold a function instance open
- * for the whole game. Supabase Realtime private channels would be the better fit,
- * but their RLS policy authorizes on `auth.uid()` and chess guests are not signed
- * in yet, so a private channel would refuse every player.
+ * Two paths, and both are always there. The fast one is a Supabase Realtime
+ * broadcast: the server rings a doorbell after every write, and the client answers
+ * it by asking the same authenticated endpoint a poll would ask — so the channel
+ * carries no game state, and the room token stays the only thing that can read a
+ * room. The slow one is the poll below, which exists so that losing the WebSocket
+ * costs latency rather than correctness.
  *
- * Polling the authenticated snapshot endpoint is therefore the honest interim
- * design: the room row carries a `version`, and the poll only spends a request
- * when the stored version differs from what the client already has. Once Supabase
- * Auth is wired into the chess routes, this function is the only place that needs
- * to change to push-based delivery.
+ * Server-Sent Events were not an option: Vercel's Hobby plan closes idle responses
+ * at 60 seconds, and each stream would hold a function instance open for the whole
+ * game. Realtime's `postgres_changes` was not an option either, because it would
+ * need `games` in the realtime publication, which means granting read access to
+ * every row of it. A broadcast carries nothing but a knock.
  */
 export function subscribeToRoom(input: {
   roomId: string
@@ -464,71 +751,139 @@ export function subscribeToRoom(input: {
   version: number
   onSnapshot: (snapshot: RoomSnapshot) => void
   onError?: (message: string) => void
-}): () => void {
+}): RoomSubscription {
   let cancelled = false
   let currentVersion = input.version
-  // Waiting rooms move rarely, so poll slowly; an active game needs to feel live.
-  let delayMs = input.version === 0 ? 2_000 : 1_000
+  const hasChannel = roomSignalsAvailable()
+  // Tracked rather than derived once, because a channel that was there at mount and
+  // has since stopped knocking must be treated exactly like one that never arrived.
+  // That is what keeps the relaxed interval above safe: it is only ever used while
+  // the doorbell is demonstrably working.
+  let channelHealthy = hasChannel
+  let lastKnockAt = 0
+  /**
+   * Whether this room is silent because nobody has played, rather than because
+   * nothing is being written.
+   *
+   * Both the silence detector and the 304 backoff below were written on the premise
+   * that a live game cannot go quiet: the clocks are running, and a timeout settles
+   * and rings on its own. That is true of a ten-minute game and false of a
+   * correspondence one, where the whole point is that the opponent is away for days
+   * and nothing rings until they come back.
+   *
+   * Read from the clock rather than from a flag, because the clock is what the server
+   * already sent and it is the thing that decides how long a quiet stretch means.
+   * Starts as `false` because until the first snapshot arrives there is nothing to
+   * have an opinion about, and the fast intervals are the safe answer to a question
+   * nobody has answered yet.
+   */
+  let quietByNature = false
+  /**
+   * The interval the next poll should use.
+   *
+   * Recomputed per poll rather than captured, so a knock that stops arriving costs
+   * one interval before the client notices and tightens up again on its own.
+   */
+  const intervalMs = (): number =>
+    channelHealthy ? SIGNALLED_POLL_MS : UNSIGNALLED_POLL_MS
+  let delayMs = input.version === 0 ? 2_000 : intervalMs()
   let timer: number | null = null
   // Tracked from the last snapshot the server sent. A 304 carries no body, so this
   // is the only way to know whether the room being polled is one worth staying
   // close to.
   let lastStatus: RoomSnapshot['status'] | null = null
+  let inFlight = false
+  // A knock that arrives while a poll is running must not start a second one. It is
+  // coalesced into a single follow-up instead, so a burst of writes costs one extra
+  // request rather than one each.
+  let knockAgain = false
+
+  /**
+   * Asks for the snapshot once, and reports whether to keep going.
+   *
+   * False is returned only for a credential that will never work again. Every other
+   * outcome — a 304, a transient error, a dropped connection — sets the next
+   * interval and carries on, because none of them should freeze a board.
+   */
+  const requestSnapshot = async (): Promise<boolean> => {
+    // The token travels in a header, not the query string, so it cannot leak into
+    // server logs, browser history, or a Referer header.
+    const response = await fetch(
+      apiUrl(`/api/chess/rooms/${input.roomId}?version=${currentVersion}`),
+      {
+        method: 'GET',
+        cache: 'no-store',
+        headers: tokenHeader(input.token),
+      }
+    )
+
+    if (response.status === 304) {
+      // Nothing changed.
+      //
+      // Backing off is only safe for a room that is quiet by construction. In a
+      // live game the quiet period is exactly the stretch before the opponent's next
+      // move, so escalating here did not avoid wasted requests so much as delay the
+      // moment they mattered. A healthy channel relaxes to the safety net because a
+      // knock is what should arrive; one that has gone quiet cannot, and falls back
+      // to the tight interval.
+      //
+      // A correspondence game is the exception, and it is not a small one. The same
+      // reasoning says a quiet stretch there means the game is working: the opponent
+      // is not at the board. What would be delayed by waiting longer is a move that
+      // cannot have been made yet — and the move that does arrive is delivered by the
+      // knock, which skips the interval entirely.
+      delayMs = quietByNature
+        ? Math.min(QUIET_POLL_MAX_MS, Math.max(SIGNALLED_POLL_MS, delayMs * 2))
+        : lastStatus === 'active'
+          ? intervalMs()
+          : Math.min(4_000, Math.round(delayMs * 1.5))
+      return true
+    }
+
+    const payload = (await response.json()) as SnapshotResponse & ApiErrorPayload
+    if (!response.ok) {
+      input.onError?.(payload.error?.message ?? 'Live updates stopped.')
+      // A rejected token will never start working again, so stop retrying.
+      if (response.status === 401 || response.status === 403) return false
+      delayMs = 3_000
+      return true
+    }
+
+    currentVersion = Number((payload.snapshot as unknown as { version?: number }).version ?? currentVersion)
+    lastStatus = payload.snapshot.status
+    quietByNature = isCorrespondenceTimeControlMs(payload.snapshot.timeControlMs)
+    delayMs = payload.snapshot.status === 'active' ? intervalMs() : 3_000
+    input.onSnapshot(payload.snapshot)
+    return true
+  }
 
   const poll = async (): Promise<void> => {
     if (cancelled) return
+    if (inFlight) {
+      // Something asked while this one was still on the wire. The version it is
+      // fetching may already be stale, so one more pass is queued to pick up
+      // whatever landed in the meantime.
+      knockAgain = true
+      return
+    }
+    inFlight = true
+    let keepGoing = true
     try {
-      // The token travels in a header, not the query string, so it cannot leak into
-      // server logs, browser history, or a Referer header.
-      const response = await fetch(
-        apiUrl(`/api/chess/rooms/${input.roomId}?version=${currentVersion}`),
-        {
-          method: 'GET',
-          cache: 'no-store',
-          headers: tokenHeader(input.token),
-        }
-      )
-
-      if (response.status === 304) {
-        // Nothing changed.
-        //
-        // Backing off is only safe for a room that is quiet by construction. In a
-        // live game the quiet period is exactly the stretch before the opponent's
-        // next move, so escalating here did not avoid wasted requests so much as
-        // delay the moment they mattered: the old backoff grew to 4s, which meant a
-        // move could sit unseen for up to four seconds plus a full poll. An active
-        // room therefore holds its 1s cadence, and only waiting or finished rooms
-        // relax.
-        delayMs =
-          lastStatus === 'active'
-            ? 1_000
-            : Math.min(4_000, Math.round(delayMs * 1.5))
-        schedule()
-        return
-      }
-
-      const payload = (await response.json()) as SnapshotResponse & ApiErrorPayload
-      if (!response.ok) {
-        input.onError?.(payload.error?.message ?? 'Live updates stopped.')
-        // A rejected token will never start working again, so stop retrying.
-        // Anything else is worth another attempt: a single failed poll should not
-        // silently freeze the board for the rest of the game.
-        if (response.status === 401 || response.status === 403) {
-          cancelled = true
-          return
-        }
-        delayMs = 3_000
-        schedule()
-        return
-      }
-
-      currentVersion = Number((payload.snapshot as unknown as { version?: number }).version ?? currentVersion)
-      lastStatus = payload.snapshot.status
-      delayMs = payload.snapshot.status === 'active' ? 1_000 : 3_000
-      input.onSnapshot(payload.snapshot)
+      keepGoing = await requestSnapshot()
     } catch {
       // A dropped connection is normal on mobile networks; retry quietly.
       delayMs = 3_000
+    } finally {
+      inFlight = false
+    }
+    if (cancelled || !keepGoing) return
+
+    if (knockAgain) {
+      // Straight back in rather than waiting out the interval: the whole point of a
+      // knock is that the answer is wanted now.
+      knockAgain = false
+      void poll()
+      return
     }
     schedule()
   }
@@ -540,17 +895,104 @@ export function subscribeToRoom(input: {
     }, delayMs)
   }
 
+  /**
+   * Acts on a knock: skips the wait and asks now.
+   *
+   * The pending timer is dropped first, because leaving it would put a second poll
+   * on the wire moments after this one for no reason.
+   *
+   * Arriving at all also re-marks the channel as working, which is what lets the
+   * client recover on its own from a dropped socket: once the socket is back, the
+   * next knock puts it on the relaxed interval again without anything else having
+   * to notice that it had gone.
+   */
+  const pollNow = (): void => {
+    if (cancelled) return
+    const now = Date.now()
+    channelHealthy = true
+    if (now - lastKnockAt < KNOCK_MIN_INTERVAL_MS) return
+    lastKnockAt = now
+    if (timer !== null) {
+      window.clearTimeout(timer)
+      timer = null
+    }
+    void poll()
+  }
+
   void poll()
 
-  return () => {
+  const unsubscribeSignals = hasChannel
+    ? subscribeToRoomSignals(input.roomId, pollNow)
+    : undefined
+
+  /**
+   * Marks the channel unhealthy once it has been quiet for a whole interval.
+   *
+   * The relaxed interval is only safe while knocks are arriving, and a channel can
+   * fail quietly: a proxy that holds the socket open without forwarding, a network
+   * that drops the connection without the browser noticing. In those cases nothing
+   * reports an error, so the only way to find out is that the doorbell has not rung
+   * for longer than it should have.
+   *
+   * A live game cannot be silent for this long — the clocks are running, and a
+   * timeout settles and rings on its own — so silence past this point means the
+   * knock is not coming. The client then polls at the tight interval again, which
+   * is what it would have done had it never had a channel at all.
+   *
+   * Except in a room that is quiet by nature, where a knock is not supposed to be
+   * coming and polling tightly for the gap is the whole cost. Demoting the channel
+   * there would buy nothing — the interval below does not escalate on an `active`
+   * room — and would put a correspondence game on a 300ms poll for the entire week it
+   * is allowed to take. The price of not demoting is that a genuinely dead socket in
+   * a correspondence game is noticed by the next successful poll rather than by the
+   * detector, which is the right trade for a room whose fastest possible event is
+   * days away.
+   *
+   * A room still waiting for an opponent is silent by construction: nothing happens
+   * in it, so nothing rings. That silence is exactly the case this used to exempt,
+   * on the grounds that a channel which had not knocked yet should not be judged. It
+   * is the wrong way round. A player sitting in a waiting room is the client most
+   * dependent on the doorbell, because the one event they are waiting for — an
+   * opponent claiming their seat — is the event that decides whether they are still
+   * searching. Exempting them left them on the relaxed interval with no doorbell
+   * behind it, so a missed knock was only ever repaired by a multi-second poll.
+   */
+  const watchChannel = hasChannel
+    ? window.setInterval(() => {
+        if (cancelled || !channelHealthy || quietByNature) return
+        if (Date.now() - lastKnockAt > CHANNEL_SILENCE_MS) {
+          channelHealthy = false
+        }
+      }, CHANNEL_SILENCE_MS)
+    : null
+
+  const unsubscribe = (): void => {
     cancelled = true
+    unsubscribeSignals?.()
+    if (watchChannel !== null) {
+      window.clearInterval(watchChannel)
+    }
     if (timer !== null) {
       window.clearTimeout(timer)
       timer = null
     }
   }
-}
 
+  /**
+   * Asks the server what the room looks like right now, ahead of the next interval.
+   *
+   * The intervals above are a cost decision, and a cost decision is the wrong thing
+   * to be deciding when the answer is about to be shown to the player as fact. The
+   * matchmaking countdown runs on local wall-clock time, so the moment it expires
+   * the client is about to tell someone no opponent exists — a claim it has not
+   * checked. `refresh` is what lets it check first.
+   */
+  unsubscribe.refresh = (): void => {
+    pollNow()
+  }
+
+  return unsubscribe
+}
 
 export async function abortFirstMove(input: { roomId: string; token: string }): Promise<SnapshotResponse> {
   const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/abort-first-move`), {

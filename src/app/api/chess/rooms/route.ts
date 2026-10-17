@@ -1,5 +1,6 @@
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
 import { asApiError, jsonResponse, parseJson } from '@/lib/chess/http'
+import { MAX_TIME_CONTROL_MINUTES } from '@/lib/chess/time-control'
 
 interface CreateRoomBody {
   name: string
@@ -12,6 +13,10 @@ interface CreateRoomBody {
   clientId?: string
   /** Seats the Maia bot as Black instead of queueing for a human opponent. */
   botLevelId?: string
+  /** Publishes this waiting game to the public lobby, where any visitor may join. */
+  lobbyOpen?: boolean
+  /** Publishes it to the correspondence lobby instead, on a window measured in days. */
+  correspondence?: boolean
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -25,10 +30,17 @@ export async function POST(request: Request): Promise<Response> {
     const abandonRoomId = (body.abandonRoomId ?? '').trim()
     const clientId = (body.clientId ?? '').trim()
     const botLevelId = (body.botLevelId ?? '').trim()
+    const lobbyOpen = Boolean(body.lobbyOpen)
+    const correspondence = lobbyOpen && Boolean(body.correspondence)
 
-    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 1440) {
+    if (!Number.isFinite(minutes) || minutes < 1 || minutes > MAX_TIME_CONTROL_MINUTES) {
       return jsonResponse(
-        { error: { code: 'INVALID_TIME_CONTROL', message: 'timeControlMinutes must be between 1 and 1440.' } },
+        {
+          error: {
+            code: 'INVALID_TIME_CONTROL',
+            message: `timeControlMinutes must be between 1 and ${MAX_TIME_CONTROL_MINUTES}.`,
+          },
+        },
         400
       )
     }
@@ -56,6 +68,8 @@ export async function POST(request: Request): Promise<Response> {
           timeControlMs: Math.floor(minutes * 60_000),
           incrementMs: Math.floor(incrementSeconds * 1_000),
           botLevelId: botLevelId || undefined,
+          lobbyOpen,
+          correspondence,
           abandonRoomId: abandonRoomId || undefined,
         })
 

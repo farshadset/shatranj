@@ -1,11 +1,16 @@
 import { test, expect, type Page } from '@playwright/test'
+import { requireDataApi } from './data-api-guard'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { adminCookieHeader, signInAsAdmin } from './helpers/admin'
 
 const SELECTED_TIME_CLASS = /bg-emerald-500\/15/
 // Creating a room round-trips through Next dev compilation on a cold server, so the
 // redirect is not instantaneous the way an assertion's 5s default assumes.
 const ROOM_URL_TIMEOUT = 30_000
+
+test.beforeAll(requireDataApi);
 
 /**
  * A guest is asked their strength the first time they start an online game, which
@@ -95,6 +100,70 @@ const cleanupTrackedRooms = async () => {
 }
 
 /**
+ * Profiles created by these tests, removed once each test is done.
+ *
+ * Registered users were never cleaned up, and the cost was not visible until it
+ * was: the profile store persists by rewriting the whole graph, so every
+ * registration upserted every user in the table and deleted and rewrote every
+ * friendship, invite and notification row. The table filled with test accounts —
+ * all 651 rows in it were test residue — and registration went from instant to
+ * taking half a minute, which blew the assertions here and had nothing to do with
+ * the feature under test.
+ *
+ * One delete, because the schema cascades. Every foreign key from friendships,
+ * game_invites and profile_notifications onto profiles is ON DELETE CASCADE, so
+ * naming the children was redundant — and worse than redundant: PostgREST ANDs
+ * separate query parameters, so the "delete the friendship rows naming either of
+ * these ids" filter was written as an AND and matched almost nothing. It deleted
+ * nothing, and the rows it failed to remove were then the reason the profile
+ * delete did not happen either. The whole cascade is expressed by the parent.
+ */
+const trackedProfiles = new Set<string>()
+
+/**
+ * The profile id for a username, derived the same way the store derives it.
+ *
+ * The API does not hand this back, so the tests have to recompute it to find the
+ * rows a registration created. Mirrored from stableProfileId in
+ * src/lib/profile/supabase-persistence.ts rather than approximated: the digest is
+ * truncated to sixteen bytes and the version and variant nibbles are rewritten, so
+ * anything that hashes the whole digest lands on a different id and deletes
+ * nothing while still reporting success.
+ */
+const profileIdFor = (username: string): string => {
+  const bytes = Buffer.from(
+    createHash('sha256')
+      .update(`chillichess:profile:${username.trim().toLowerCase()}`)
+      .digest()
+      .subarray(0, 16)
+  )
+  bytes[6] = (bytes[6] & 0x0f) | 0x50
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = bytes.toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+const cleanupTrackedProfiles = async () => {
+  const usernames = [...trackedProfiles]
+  trackedProfiles.clear()
+  const url = supabaseEnv('SUPABASE_URL')
+  const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
+  if (!url || !key || usernames.length === 0) {
+    return
+  }
+  const ids = usernames.map(profileIdFor).join(',')
+  try {
+    await globalThis.fetch(`${url}/rest/v1/profiles?id=in.(${ids})`, {
+      method: 'DELETE',
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(30_000),
+    })
+  } catch (error) {
+    console.warn('[cleanup] failed to delete profiles', error)
+  }
+}
+
+/**
  * The room snapshot endpoint is token-gated: a bare `fetch` from the page returns
  * 401, so any assertion that inspects server state has to reuse the session the app
  * already persisted.
@@ -109,6 +178,7 @@ const readRoomSnapshot = (targetPage: Page, roomId: string) =>
   }, roomId)
 
 const registerUser = async (targetPage: Page, username: string, password = 'secret123') => {
+  trackedProfiles.add(username.trim().toLowerCase())
   await targetPage.goto('/')
   await targetPage.evaluate(() => localStorage.clear())
   await targetPage.reload()
@@ -177,6 +247,7 @@ test.describe('Home actions and profile registration', () => {
 
   test.afterEach(async () => {
     await cleanupTrackedRooms()
+    await cleanupTrackedProfiles()
   })
 
   test('a guest is asked their strength once, when they first play online', async ({
@@ -289,6 +360,38 @@ test.describe('Home actions and profile registration', () => {
     await expect(page.getByTestId('waiting-share-btn')).toBeVisible()
   })
 
+  test('the sidebar shows either the chat or the move history, never both', async ({ page, context }) => {
+    const seed = Date.now()
+    const firstUser = `tabs-a-${seed}`
+    const secondUser = `tabs-b-${seed}`
+
+    await registerUser(page, firstUser)
+    await page.getByTestId('online-play-btn').click()
+    await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
+
+    const secondContext = await context.browser()?.newContext()
+    if (!secondContext) {
+      throw new Error('Could not create second browser context')
+    }
+    const secondPage = await secondContext.newPage()
+    await registerUser(secondPage, secondUser)
+    await secondPage.getByTestId('online-play-btn').click()
+    await expect(secondPage).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
+
+    // The panel is one space, so it opens on the moves: a game is read by its moves
+    // first, and the chat is one click away.
+    await expect(page.getByTestId('move-list')).toBeVisible()
+    await expect(page.getByTestId('chat-panel')).toBeHidden()
+
+    await page.getByTestId('chat-toggle-btn').click()
+    await expect(page.getByTestId('chat-panel')).toBeVisible()
+    await expect(page.getByTestId('move-list')).toBeHidden()
+
+    await page.getByTestId('history-toggle-btn').click()
+    await expect(page.getByTestId('move-list')).toBeVisible()
+    await expect(page.getByTestId('chat-panel')).toBeHidden()
+  })
+
   test('online game shows messenger-style chat with sticker categories', async ({ page, context }) => {
     const seed = Date.now()
     const firstUser = `chat-a-${seed}`
@@ -344,31 +447,320 @@ test.describe('Home actions and profile registration', () => {
   })
 
   test('home shows bot and personal options', async ({ page }) => {
+    // On a wide window the home screen shows the lobby rather than the menu, so the
+    // rail is the way into the ladder; the button lives on the menu, which is what
+    // a narrow window gets. Both are checked because both are real routes in.
     await page.goto('/')
-    // The bot option now opens an online game against Maia rather than the old local
-    // game, so the label says so too.
-    await expect(page.getByTestId('offline-play-btn')).toContainText('بازی با ربات آنلاین')
-    await expect(page.getByTestId('bot-levels')).toBeVisible()
-    await expect(page.getByTestId('personal-play-btn')).toContainText('بازی شخصی')
+    await expect(page.getByTestId('sidebar-item-bot')).toBeVisible()
+    await page.getByTestId('sidebar-item-bot').click()
+    await expect(page).toHaveURL(/\/bot$/)
+    await expect(page.getByTestId('bot-level-picker')).toBeVisible()
 
+    await page.setViewportSize({ width: 430, height: 900 })
+    await page.goto('/')
+    await expect(page.getByTestId('offline-play-btn')).toContainText('بازی با ربات')
+    await page.getByTestId('offline-play-btn').click()
+    await expect(page).toHaveURL(/\/bot$/)
+    await expect(page.getByTestId('bot-level-picker')).toBeVisible()
+
+    await page.goto('/')
+    await expect(page.getByTestId('personal-play-btn')).toContainText('بازی شخصی')
     await page.getByTestId('personal-play-btn').click()
     await expect(page).toHaveURL(/\/personal$/)
     await expect(page.getByTestId('chess-square-e2')).toBeVisible()
   })
 
-  test('news tab has default اخبار and switches to ویدیو and آموزش', async ({ page }) => {
+  // The news section is the administrator's. These are the tests that actually cover the
+  // guard: every other news test signs in first and would pass just as happily if the
+  // guard were not there, which is the usual way a control like this goes untested.
+  test('news is closed to everyone who is not signed in', async ({ page, request }) => {
+    // Typed straight into the address. Following the navigation would only prove the
+    // navigation is hidden, which is a different and much weaker claim.
+    await page.goto('/news')
+    await expect(page).toHaveURL(/\/admin\?next=%2Fnews$/)
+    await expect(page.getByTestId('admin-login-form')).toBeVisible()
+
+    // The article pages are the same feature and are guarded the same way.
+    await page.goto('/news/any-slug-at-all')
+    await expect(page).toHaveURL(/\/admin\?next=/)
+
+    // And the API is guarded as firmly as the page. Hiding the page while leaving this
+    // open would be no protection at all: the same stories, scraped and translated, would
+    // still be handed to anyone who asked, with the photographs to match.
+    for (const path of ['/api/news', '/api/news/article?slug=x', '/api/news/image?url=x']) {
+      const response = await request.get(path)
+      expect(response.status(), `${path} must be refused`).toBe(401)
+    }
+  })
+
+  test('the news link is drawn for the administrator and nobody else', async ({ page }) => {
+    // Not drawn at all for a visitor, rather than drawn and refused: a link to a page
+    // that bounces you to a sign-in form is worse than no link.
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/')
+    await expect(page.getByTestId('sidebar-item-news')).toHaveCount(0)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/')
+    await expect(page.getByTestId('footer-tab-news')).toHaveCount(0)
+
+    await signInAsAdmin(page)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/')
+    await expect(page.getByTestId('sidebar-item-news')).toBeVisible()
+  })
+
+  // A guard whose cookie can be forged is not a guard, so the ways of getting one without
+  // the password are checked directly rather than left to the reading of the code.
+  test('the news cookie cannot be forged or stretched', async ({ page, request }) => {
+    const cookie = await adminCookieHeader(page)
+    expect(cookie).not.toBe('chilli-admin=')
+
+    // A signature that is not the one this server would write.
+    const tampered = await request.get('/api/news', {
+      headers: { cookie: 'chilli-admin=99999999999999.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' },
+    })
+    expect(tampered.status()).toBe(401)
+
+    // A real expiry with the signature replaced, which is what moving the clock on the
+    // cookie itself would look like. The timestamp is inside the signature, so a longer
+    // one does not verify.
+    const genuine = cookie.replace('chilli-admin=', '')
+    const [expiry] = genuine.split('.')
+    const stretched = await request.get('/api/news', {
+      headers: { cookie: `chilli-admin=${Number(expiry) + 10 * 365 * 24 * 3600 * 1000}.${genuine.split('.')[1]}` },
+    })
+    expect(stretched.status()).toBe(401)
+
+    // Nothing at all, and the empty value a cleared cookie leaves behind.
+    for (const value of ['', 'nonsense', genuine.split('.')[0]]) {
+      const response = await request.get('/api/news', { headers: { cookie: `chilli-admin=${value}` } })
+      expect(response.status(), `"${value}" must be refused`).toBe(401)
+    }
+  })
+
+  test('a wrong password is refused and the right one opens the section', async ({ page }) => {
+    await page.goto('/admin')
+    await page.getByTestId('admin-password-input').fill('definitely-not-the-password')
+    await page.getByTestId('admin-login-submit').click()
+    await expect(page.getByTestId('admin-login-error')).toBeVisible()
+    // Still on the sign-in page, with no cookie granted.
+    await expect(page).toHaveURL(/\/admin/)
+    expect((await page.context().cookies()).some((c) => c.name === 'chilli-admin')).toBe(false)
+
+    await signInAsAdmin(page)
+    await expect(page.getByTestId('news-page')).toBeVisible()
+
+    // Signing out takes the cookie away again, so the control has to undo what signing in
+    // did — and the link has to go with it, or the page looks like it did nothing.
+    await page.getByTestId('admin-signout-btn').click()
+    await expect(page).toHaveURL(/\/admin/)
+    expect((await page.context().cookies()).some((c) => c.name === 'chilli-admin')).toBe(false)
+    await page.goto('/')
+    await expect(page.getByTestId('sidebar-item-news')).toHaveCount(0)
+  })
+
+  // The sign-in page carries a `next` so signing in returns the reader to where they were
+  // headed. It has to be a path on this site and nothing else, or the sign-in page becomes
+  // a way of sending anyone anywhere they like wearing this site's name.
+  test('signing in only ever returns to a path on this site', async ({ page }) => {
+    // Taken after the first navigation: the page starts on about:blank, which has no host
+    // to compare against.
+    await page.goto('/admin?next=https://evil.example.com/steal')
+    const base = new URL(page.url()).host
+
+    for (const next of ['https://evil.example.com/steal', '//evil.example.com/steal']) {
+      // Signed out before each case: a browser still holding the cookie is shown the
+      // "already signed in" panel instead of the form, and this is about the form.
+      await page.context().clearCookies()
+      await page.goto(`/admin?next=${encodeURIComponent(next)}`)
+      await expect(page.getByTestId('admin-login-form')).toBeVisible()
+
+      await page.getByTestId('admin-password-input').fill(supabaseEnv('ADMIN_PASSWORD'))
+      await page.getByTestId('admin-login-submit').click()
+      await page.waitForURL(/\/news$/)
+
+      // Same host, so nothing was forwarded to anywhere else.
+      expect(new URL(page.url()).host).toBe(base)
+    }
+  })
+
+  // News is its own page rather than a section of the home screen, so both the phone's
+  // bottom bar and the desktop rail have to navigate rather than switch a tab. The
+  // scraping and translation behind it are covered by the API route's own tests; what this
+  // asserts is that the destination exists and is wired to it.
+  //
+  // The two controls are checked at two widths because exactly one of them is on screen
+  // at a time: the bar is hidden from the `lg` breakpoint up, and the rail is hidden below
+  // it. Checking one at the other's width waits for an element that is never rendered.
+  test('news opens the news page from the phone bar and the desktop rail', async ({ page }) => {
+    // Signed in first, because both controls are the administrator's and are not drawn
+    // otherwise — which is what the test below the pair of them asserts.
+    await signInAsAdmin(page)
+
+    await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/')
     await page.getByTestId('footer-tab-news').click()
-    await expect(page.getByTestId('news-section-tab-news')).toHaveClass(/bg-cyan-400/)
-    await expect(page.getByTestId('news-section-title')).toContainText('اخبار')
+    await expect(page).toHaveURL(/\/news$/)
+    await expect(page.getByTestId('news-page')).toBeVisible()
+    await expect(page.getByTestId('news-back-btn')).toBeVisible()
 
-    await page.getByTestId('news-section-tab-video').click()
-    await expect(page.getByTestId('news-section-tab-video')).toHaveClass(/bg-cyan-400/)
-    await expect(page.getByTestId('news-section-title')).toContainText('ویدیو')
+    await page.getByTestId('news-back-btn').click()
+    await expect(page).toHaveURL((url) => new URL(url).pathname === '/')
 
-    await page.getByTestId('news-section-tab-education').click()
-    await expect(page.getByTestId('news-section-tab-education')).toHaveClass(/bg-cyan-400/)
-    await expect(page.getByTestId('news-section-title')).toContainText('آموزش')
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.getByTestId('sidebar-item-news').click()
+    await expect(page).toHaveURL(/\/news$/)
+    await expect(page.getByTestId('news-page')).toBeVisible()
+  })
+
+  test('news shows the four publishers as filters', async ({ page }) => {
+    await signInAsAdmin(page)
+
+    // The filter row is rendered from the API payload, so waiting on it is waiting on the
+    // feed having been read — which is also what puts a card on screen.
+    await expect(page.getByTestId('news-filter-all')).toBeVisible({ timeout: 30_000 })
+    for (const sourceId of ['chess-com', 'chessbase', 'fide', 'guardian']) {
+      await expect(page.getByTestId(`news-filter-${sourceId}`)).toBeVisible()
+    }
+
+    // The scraping can fail or be slow depending on what the publishers are doing, so the
+    // list is allowed to be empty. What must not happen is the page breaking.
+    await expect(page.getByTestId('news-page')).toBeVisible()
+  })
+
+  // The store is the reason the news pipeline is cheap: an article already read is never
+  // translated again. This is asserted on the endpoint rather than the page because that
+  // is where the decision is made, and a page-level check would pass just as happily if
+  // the work were being done twice behind the same markup.
+  test('news is stored and an article already read is not fetched again', async ({ page, request }) => {
+    // The API is guarded as firmly as the page, so this needs a session of its own. It
+    // borrows the cookie from a signed-in browser rather than building one, so there is
+    // still only one way to be signed in.
+    const cookie = await adminCookieHeader(page)
+    const auth = { headers: { cookie } }
+
+    const first = await request.get('/api/news', auth)
+    expect(first.status()).toBe(200)
+    const before = await first.json()
+
+    // Nothing new can have appeared in the seconds between the two calls, so a second
+    // forced refresh has to find nothing to do.
+    const second = await request.get('/api/news?refresh=1', auth)
+    expect(second.status()).toBe(200)
+    const after = await second.json()
+
+    expect(after.newArticleCount).toBe(0)
+    expect(after.storedCount).toBe(before.storedCount)
+
+    // Same articles, in the same order, and the page still shows a list rather than
+    // emptying itself once everything has been seen.
+    expect(after.articles.map((a: { id: string }) => a.id)).toEqual(
+      before.articles.map((a: { id: string }) => a.id)
+    )
+    expect(after.storedCount).toBeGreaterThanOrEqual(before.articles.length)
+
+    // And nothing is repeated, which is what "not fetched again" has to mean to a reader.
+    const ids = after.articles.map((a: { id: string }) => a.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  // A card opens the story on this site rather than sending the reader away. The scraping
+  // behind it depends on the publisher, so what is asserted here is the destination and the
+  // shape of what comes back — a publisher being down has to leave a readable page with a
+  // link out, not a broken one.
+  test('a news card opens the story on this site, not on the publisher', async ({ page }) => {
+    await signInAsAdmin(page)
+    await expect(page.getByTestId('news-filter-all')).toBeVisible({ timeout: 30_000 })
+
+    const card = page.getByTestId('news-card').first()
+    await expect(card).toBeVisible()
+    const href = await card.getAttribute('href')
+    // On this site, and not the publisher's page.
+    expect(href).toMatch(/^\/news\/.+/)
+    expect(href).not.toContain('http')
+
+    await card.click()
+    await expect(page).toHaveURL(/\/news\/.+/)
+    await expect(page.getByTestId('news-article-page')).toBeVisible()
+    await expect(page.getByTestId('news-article-title')).not.toBeEmpty()
+
+    // However the fetch went, there is a way back and a way out.
+    await expect(page.getByTestId('news-article-back')).toBeVisible()
+    await expect(page.getByTestId('news-article-source-link')).toBeVisible()
+
+    await page.getByTestId('news-article-back').click()
+    await expect(page).toHaveURL(/\/news$/)
+  })
+
+  // The image proxy fetches a URL it is handed, so it must not fetch anything that is not
+  // a publisher's. An open proxy here would be a request forgery against the whole server.
+  test('the news image proxy only serves the publishers it scrapes', async ({ page, request }) => {
+    const cookie = await adminCookieHeader(page)
+    const auth = { headers: { cookie } }
+
+    const denied = [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://127.0.0.1:3001/api/news',
+      'http://localhost:4000/health',
+      'file:///etc/passwd',
+      // A domain that merely ends with an allowed one.
+      'https://guim.co.uk.example.com/x.jpg',
+      'https://not-a-publisher.example/x.jpg',
+    ]
+    for (const url of denied) {
+      const response = await request.get(`/api/news/image?url=${encodeURIComponent(url)}`, auth)
+      expect(response.status(), `${url} must be refused`).toBe(400)
+    }
+
+    // The referrer is a second URL the route acts on, so it is checked too.
+    const response = await request.get(
+      `/api/news/image?url=${encodeURIComponent('https://www.fide.com/x.jpg')}&ref=${encodeURIComponent('http://169.254.169.254/')}`,
+      auth
+    )
+    expect(response.status()).not.toBe(500)
+  })
+
+  // A translation that is not written down is repeated on every fresh process — every
+  // restart, every deployment, every serverless cold start — and the translator is the part
+  // that rate-limits. The flag is the difference between "this was translated once" and
+  // "this was translated again just now", which is the whole guarantee.
+  test('a translated article is kept, not translated again', async ({ page, request }) => {
+    await signInAsAdmin(page)
+    await expect(page.getByTestId('news-filter-all')).toBeVisible({ timeout: 30_000 })
+    const href = await page.getByTestId('news-card').first().getAttribute('href')
+    expect(href).toMatch(/^\/news\/.+/)
+
+    const cookie = await adminCookieHeader(page)
+    const auth = { headers: { cookie } }
+
+    const first = await request.get(
+      `/api/news/article?slug=${href!.replace('/news/', '')}`,
+      auth
+    )
+    expect(first.status()).toBe(200)
+    const firstBody = await first.json()
+
+    const second = await request.get(
+      `/api/news/article?slug=${href!.replace('/news/', '')}`,
+      auth
+    )
+    expect(second.status()).toBe(200)
+    const secondBody = await second.json()
+
+    // Whether the first call had to translate depends on whether a previous run already
+    // did, so it is asserted only one way round: by the second call the translation must
+    // already be on disk.
+    expect(secondBody.wasTranslatedEarlier).toBe(true)
+
+    // And the two answers are the same article, not two different renderings of it.
+    expect(secondBody.title).toBe(firstBody.title)
+    expect(secondBody.blocks).toEqual(firstBody.blocks)
+
+    // A publisher that cannot be read still answers, with a body of nothing rather than
+    // an error — otherwise one slow site takes the article page down with it.
+    const missing = await request.get('/api/news/article?slug=not-a-real-article', auth)
+    expect(missing.status()).toBe(404)
   })
 
   test('friend play shows friends with online indicator', async ({ page, context }) => {
@@ -458,23 +850,34 @@ test.describe('Home actions and profile registration', () => {
   })
 
   test('the bot game starts and Maia answers a move', async ({ page }) => {
-    await page.goto('/')
-    await page.getByTestId('online-time-option-30-0').click()
-    await page.getByTestId('offline-play-btn').click()
+    await page.goto('/bot')
+    await page.getByTestId('bot-level-1500').click()
 
     await expect(page).toHaveURL(/\/online\?room=/)
     await expect(page.getByTestId('move-list')).toContainText('هنوز حرکتی انجام نشده')
-    // The opponent is labelled rather than shown as a person.
-    await expect(page.getByTestId('opponent-bot-badge')).toBeVisible()
+    // The opponent is marked as a bot by the picture at the end of its row, and
+    // named for the rung that was chosen rather than for a person.
+    await expect(page.getByTestId('opponent-avatar-bot')).toBeVisible()
+    await expect(page.getByTestId('opponent-name')).toHaveText('آسان')
 
     await page.getByTestId('chess-square-e2').click()
     await page.getByTestId('chess-square-e4').click()
 
-    // Maia runs in the browser, so its first move has to download a 44MB model. The
-    // wait is generous for that but the reply itself is a fraction of a second.
-    await expect(page.getByTestId('move-list')).toContainText('e4', { timeout: 90_000 })
-    const moves = await page.getByTestId('move-list').innerText()
-    expect(moves.trim().split(/\s+/).length, 'the bot should have replied').toBeGreaterThan(6)
+    // Maia runs in the browser, so its first move has to download a 44MB model.
+    //
+    // Waiting for the text 'e4' here waited for nothing: it is the player's own
+    // move, so the assertion was already true the moment the click landed and the
+    // generous timeout below it was never spent — the check that followed ran while
+    // the model was still downloading.
+    //
+    // Counting the moves themselves: the list is two columns wide, so a round is
+    // numbered once however many sides have played in it, and counting numbers
+    // would count rounds rather than plies.
+    const plies = async () => page.locator('[data-testid^="move-list-row-"]').count()
+
+    await expect
+      .poll(plies, { timeout: 90_000, message: 'the bot should have replied' })
+      .toBeGreaterThanOrEqual(2)
   })
 
   test('profile supports register, notifications, cancel request, unfriend, and online game', async ({ page, context }) => {
@@ -545,6 +948,50 @@ test.describe('Home actions and profile registration', () => {
   })
 })
 
+test.describe('the phone bar', () => {
+  test('the navigation bar sits on the bottom edge rather than floating above it', async ({ page }) => {
+    await page.setViewportSize({ width: 480, height: 900 })
+    await page.goto('/?tab=puzzle')
+    await expect(page.getByTestId('puzzle-content')).toBeVisible({ timeout: 60_000 })
+
+    // A floor under the safe-area inset left the bar a finger-width short of the
+    // bottom on every phone that reports no inset — which is every phone that is not
+    // notched — and the gap read as the page stopping short of the screen.
+    const edges = await page.evaluate(() => {
+      const bar = document.querySelector('footer')!.firstElementChild as HTMLElement
+      return {
+        bar: Math.round(bar.getBoundingClientRect().bottom),
+        viewport: window.innerHeight,
+      }
+    })
+    expect(edges.bar).toBe(edges.viewport)
+  })
+})
+
+test.describe('the address follows the rail', () => {
+  test('a section picked in the rail is named in the address, so a refresh comes back to it', async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByTestId('puzzle-content')).toHaveCount(0)
+
+    await page.getByTestId('sidebar-item-puzzle').click()
+    await expect(page.getByTestId('puzzle-content')).toBeVisible({ timeout: 60_000 })
+    expect(page.url()).toContain('tab=puzzle')
+
+    // The complaint this covers: a refresh used to drop the reader on the start page,
+    // because the rail named the section in state and nowhere else.
+    await page.reload()
+    await expect(page.getByTestId('puzzle-content')).toBeVisible({ timeout: 60_000 })
+
+    // And back again, so the address does not go stale and keep claiming a section
+    // that is no longer on screen.
+    await page.getByTestId('sidebar-item-game').click()
+    await expect(page.getByTestId('puzzle-content')).toHaveCount(0)
+    expect(page.url()).toContain('tab=game')
+    await page.reload()
+    await expect(page.getByTestId('puzzle-content')).toHaveCount(0)
+  })
+})
+
 test.describe('room layout', () => {
   const enterRoom = async (page: import('@playwright/test').Page, viewport: { width: number; height: number }) => {
     await page.setViewportSize(viewport)
@@ -571,8 +1018,10 @@ test.describe('room layout', () => {
     const side = (await sidebar.boundingBox())!
 
     expect(side.x, 'the sidebar should be to the right of the board').toBeGreaterThan(board.x)
-    // And the sidebar must not steal the board's width: it is the fixed column.
-    expect(Math.round(side.width)).toBe(340)
+    // And the sidebar must not steal the board's width: it is the fixed column. The
+    // grid is written `lg:grid-cols-[360px_minmax(0,1fr)]`, and 360 is what keeps the
+    // move list's clock column from being truncated on a 1440px viewport.
+    expect(Math.round(side.width)).toBe(360)
     expect(board.width).toBeGreaterThan(500)
   })
 

@@ -1,6 +1,16 @@
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import {
+  test,
+  expect,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
+import { existsSync } from "node:fs";
+import { BOT_TIERS, getBotTierByRating } from "@/lib/chess/bot-ladder";
+import { requireDataApi } from "./data-api-guard";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+test.beforeAll(requireDataApi);
 
 /**
  * End-to-end cover for the Maia bot opponent.
@@ -11,62 +21,75 @@ import { resolve } from 'node:path'
  * that none of it touches anybody's rating.
  */
 
-const CREATED_ROOMS = new Set<string>()
-const CREATED_GUESTS: string[] = []
+const CREATED_ROOMS = new Set<string>();
+const CREATED_GUESTS: string[] = [];
 
 /** Playwright does not load .env.local, so cleanup needs it explicitly. */
 const supabaseEnv = (key: string): string => {
-  const fromProcess = process.env[key]?.trim()
-  if (fromProcess) return fromProcess
+  const fromProcess = process.env[key]?.trim();
+  if (fromProcess) return fromProcess;
   try {
-    for (const line of readFileSync(resolve(process.cwd(), '.env.local'), 'utf8').split('\n')) {
-      const [name, ...rest] = line.trim().split('=')
-      if (name?.trim() === key) return rest.join('=').trim().replace(/^["']|["']$/g, '')
+    for (const line of readFileSync(
+      resolve(process.cwd(), ".env.local"),
+      "utf8",
+    ).split("\n")) {
+      const [name, ...rest] = line.trim().split("=");
+      if (name?.trim() === key)
+        return rest
+          .join("=")
+          .trim()
+          .replace(/^["']|["']$/g, "");
     }
   } catch {
     // no .env.local
   }
-  return ''
-}
+  return "";
+};
 
 const cleanupRooms = async () => {
-  const url = supabaseEnv('SUPABASE_URL')
-  const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
-  if (!url || !key || CREATED_ROOMS.size === 0) return
-  const headers = { apikey: key, Authorization: `Bearer ${key}` }
-  const filter = `room_id=in.(${[...CREATED_ROOMS].join(',')})`
-  for (const table of ['game_moves', 'game_chat', 'game_sessions', 'games']) {
-    await fetch(`${url}/rest/v1/${table}?${filter}`, { method: 'DELETE', headers })
+  const url = supabaseEnv("SUPABASE_URL");
+  const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key || CREATED_ROOMS.size === 0) return;
+  const headers = { apikey: key, Authorization: `Bearer ${key}` };
+  const filter = `room_id=in.(${[...CREATED_ROOMS].join(",")})`;
+  for (const table of ["game_moves", "game_chat", "game_sessions", "games"]) {
+    await fetch(`${url}/rest/v1/${table}?${filter}`, {
+      method: "DELETE",
+      headers,
+    });
   }
-  CREATED_ROOMS.clear()
-}
+  CREATED_ROOMS.clear();
+};
 
 test.afterEach(async () => {
-  await cleanupRooms()
-})
+  await cleanupRooms();
+});
 
 test.afterAll(async () => {
-  await cleanupRooms()
-  const url = supabaseEnv('SUPABASE_URL')
-  const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
-  if (!url || !key || CREATED_GUESTS.length === 0) return
-  const headers = { apikey: key, Authorization: `Bearer ${key}` }
-  await fetch(`${url}/rest/v1/guest_ratings?client_id=in.(${CREATED_GUESTS.join(',')})`, {
-    method: 'DELETE',
-    headers,
-  })
-})
+  await cleanupRooms();
+  const url = supabaseEnv("SUPABASE_URL");
+  const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key || CREATED_GUESTS.length === 0) return;
+  const headers = { apikey: key, Authorization: `Bearer ${key}` };
+  await fetch(
+    `${url}/rest/v1/guest_ratings?client_id=in.(${CREATED_GUESTS.join(",")})`,
+    {
+      method: "DELETE",
+      headers,
+    },
+  );
+});
 
 const gameRow = async (roomId: string) => {
-  const url = supabaseEnv('SUPABASE_URL')
-  const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
+  const url = supabaseEnv("SUPABASE_URL");
+  const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
   const response = await fetch(
     `${url}/rest/v1/games?room_id=eq.${roomId}&select=status,turn,fen,opponent_is_bot,bot_rating,rated_applied,black_player_id`,
-    { headers: { apikey: key, Authorization: `Bearer ${key}` } }
-  )
-  const rows = (await response.json()) as Record<string, unknown>[]
-  return rows[0]
-}
+    { headers: { apikey: key, Authorization: `Bearer ${key}` } },
+  );
+  const rows = (await response.json()) as Record<string, unknown>[];
+  return rows[0];
+};
 
 /**
  * What the client is about to hand the model as elo_self.
@@ -79,31 +102,42 @@ const gameRow = async (roomId: string) => {
  */
 const maiaRatingsInFlight = (page: Page): Promise<number[]> =>
   page.evaluate(() =>
-    ((window as unknown as { __maiaRatings?: number[] }).__maiaRatings ?? []).slice()
-  )
+    (
+      (window as unknown as { __maiaRatings?: number[] }).__maiaRatings ?? []
+    ).slice(),
+  );
 
 const storedMoves = async (roomId: string) => {
-  const url = supabaseEnv('SUPABASE_URL')
-  const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
+  const url = supabaseEnv("SUPABASE_URL");
+  const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
   const response = await fetch(
     `${url}/rest/v1/game_moves?room_id=eq.${roomId}&select=ply,from_square,to_square&order=ply.asc`,
-    { headers: { apikey: key, Authorization: `Bearer ${key}` } }
-  )
-  return (await response.json()) as { ply: number; from_square: string; to_square: string }[]
-}
+    { headers: { apikey: key, Authorization: `Bearer ${key}` } },
+  );
+  return (await response.json()) as {
+    ply: number;
+    from_square: string;
+    to_square: string;
+  }[];
+};
 
 const startBotGame = async (page: Page, levelId: string): Promise<string> => {
-  await page.goto('/')
-  await page.evaluate(() => localStorage.clear())
-  await page.reload()
-  await page.getByTestId('online-time-option-30-0').click()
-  await page.getByTestId(`bot-level-${levelId}`).click()
-  await expect(page).toHaveURL(/\/online\?room=/, { timeout: 60_000 })
-  const roomId = new URL(page.url()).searchParams.get('room') ?? ''
-  CREATED_ROOMS.add(roomId)
-  await expect(page.getByTestId('chess-square-e2')).toBeVisible({ timeout: 60_000 })
-  return roomId
-}
+  // The ladder is on its own page rather than on the home screen, because it is
+  // forty rungs and the home screen's column of ways to start a game is not where
+  // a control that size belongs. Picking a rung starts the game, so the card is
+  // the only click: there is no second button to confirm a choice already made.
+  await page.goto("/bot");
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.getByTestId(`bot-level-${levelId}`).click();
+  await expect(page).toHaveURL(/\/online\?room=/, { timeout: 60_000 });
+  const roomId = new URL(page.url()).searchParams.get("room") ?? "";
+  CREATED_ROOMS.add(roomId);
+  await expect(page.getByTestId("chess-square-e2")).toBeVisible({
+    timeout: 60_000,
+  });
+  return roomId;
+};
 
 /**
  * Puts the player in a waiting room they own, without going through the queue.
@@ -117,207 +151,388 @@ const startBotGame = async (page: Page, levelId: string): Promise<string> => {
 const startInWaitingRoom = async (page: Page): Promise<string> => {
   // A relative fetch only resolves on a real origin, so the page has to be somewhere
   // first. evaluate() runs before the first goto would leave it on about:blank.
-  await page.goto('/')
+  await page.goto("/");
   // The room has to be created under the identity the room page will send, because
   // releasing an abandoned waiting room only works for the client that owns it. The
   // page's own guest id is used for exactly that reason; an arbitrary one here would
   // leave the room queued forever and the handover below would be a lie.
   const created = await page.evaluate(async () => {
-    const stored = localStorage.getItem('realtime-chess-client-id')
-    const clientId = `g:${stored ?? `wait-widget-${Date.now()}`}`
-    localStorage.setItem('realtime-chess-client-id', stored ?? clientId.slice(2))
-    const response = await fetch('/api/chess/rooms', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+    const stored = localStorage.getItem("realtime-chess-client-id");
+    const clientId = `g:${stored ?? `wait-widget-${Date.now()}`}`;
+    localStorage.setItem(
+      "realtime-chess-client-id",
+      stored ?? clientId.slice(2),
+    );
+    const response = await fetch("/api/chess/rooms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        name: 'Wait-Widget',
+        name: "Wait-Widget",
         timeControlMinutes: 5,
         incrementSeconds: 3,
         clientId,
       }),
-    })
-    const body = await response.json()
+    });
+    const body = await response.json();
     localStorage.setItem(
-      'realtime-chess-session',
-      JSON.stringify({ roomId: body.snapshot.roomId, session: body.session })
-    )
-    return body.snapshot.roomId as string
-  })
+      "realtime-chess-session",
+      JSON.stringify({ roomId: body.snapshot.roomId, session: body.session }),
+    );
+    return body.snapshot.roomId as string;
+  });
 
   // Tracked so a failed run cannot leave a waiting room behind for the next one to
   // find. The test that uses this hands the room back to the bot, which deletes it,
   // but a failure partway through would otherwise skip that.
-  CREATED_ROOMS.add(created)
+  CREATED_ROOMS.add(created);
 
-  await page.goto(`/online?room=${created}`)
-  await expect(page.getByTestId('waiting-actions-panel')).toBeVisible({ timeout: 60_000 })
-  return created
-}
+  await page.goto(`/online?room=${created}`);
+  await expect(page.getByTestId("waiting-actions-panel")).toBeVisible({
+    timeout: 60_000,
+  });
+  return created;
+};
 
-test.describe('maia bot opponent', () => {
-  test('the home page offers labelled strength levels next to the online options', async ({
+test.describe("the bot ladder", () => {
+  test("every rung carries a name of its own, and the ladder climbs", () => {
+    // A picker lists forty rungs, so two of them sharing a name is a rung the
+    // player cannot name back to the site afterwards. Duplicates did happen:
+    // «کامران» and «نوید» were each handed to two rungs.
+    const labels = BOT_TIERS.map((tier) => tier.label);
+    expect(new Set(labels).size).toBe(BOT_TIERS.length);
+
+    // And ascending, because the whole list is read as a climb: the picker shows
+    // the rung and the picker sorts by it.
+    const ratings = BOT_TIERS.map((tier) => tier.rating);
+    expect([...ratings].sort((a, b) => a - b)).toEqual(ratings);
+  });
+
+  test("a face on the ladder is a file that is there, and no two rungs share one", () => {
+    const faces = BOT_TIERS.map((tier) => tier.face).filter(
+      (face): face is string => Boolean(face),
+    );
+    // A rung whose face 404s shows a broken card rather than a face.
+    for (const face of faces) {
+      expect(
+        existsSync(resolve(process.cwd(), "public", face.replace(/^\//, ""))),
+      ).toBe(true);
+    }
+    // Two rungs wearing one photograph would make two different names look like
+    // the same person, which is the one thing the ladder's names have to avoid.
+    expect(new Set(faces).size).toBe(faces.length);
+  });
+});
+
+test.describe("maia bot opponent", () => {
+  test("the ladder offers every rung with the rating it will actually play at", async ({
     page,
   }) => {
-    await page.goto('/')
-    const picker = page.getByTestId('bot-levels')
-    await expect(picker).toBeVisible()
-    // Every level is offered with the rating it will actually play at, so the choice
+    await page.goto("/bot");
+    await expect(page.getByTestId("bot-level-picker")).toBeVisible();
+
+    // Nothing is folded away, so the very first rung is on the page without a
+    // click. This is the thing an accordion gets wrong: it shows six headings and
+    // hides the answer to "who is the beginner" behind one.
+    await expect(page.getByTestId("bot-level-300")).toBeVisible();
+
+    // Every rung is offered with the rating it will actually play at, so the choice
     // is informed rather than a vague "easy/hard".
-    for (const [levelId, rating] of [
-      ['novice', '1100'],
-      ['beginner', '1300'],
-      ['casual', '1500'],
-      ['club', '1700'],
-      ['strong', '1900'],
-    ] as const) {
-      const button = page.getByTestId(`bot-level-${levelId}`)
-      await expect(button).toBeVisible()
-      await expect(button).toContainText(rating)
+    for (const levelId of ["1100", "1300", "1500", "1700", "1900"]) {
+      const button = page.getByTestId(`bot-level-${levelId}`);
+      await expect(button).toBeVisible();
+      await expect(button).toContainText(levelId);
+      await expect(button).toBeEnabled();
     }
-    // It sits with the other ways to start a game rather than hidden elsewhere.
-    await expect(page.getByTestId('online-play-btn')).toBeVisible()
-    await expect(page.getByTestId('friend-play-btn')).toBeVisible()
-  })
 
-  test('a bot game seats a labelled bot and the bot answers a move', async ({ page }) => {
-    const roomId = await startBotGame(page, 'novice')
+    // The rungs named after a player are named by surname and playable: an engine
+    // rung the site cannot serve would be listed but not offered.
+    const named = page.getByTestId("bot-level-2800");
+    await expect(named).toContainText("فیروزجا");
+    await expect(named).toContainText("2800");
+    await expect(named).toBeEnabled();
 
-    // The opponent must say what it is. A bot wearing a human name is the one thing
-    // this feature must never do.
-    await expect(page.getByTestId('opponent-bot-badge')).toBeVisible()
-    await expect(page.getByTestId('opponent-name')).toContainText('ربات')
+    // Past every human, still playable and still on the ladder.
+    await expect(page.getByTestId("bot-level-3800")).toBeEnabled();
 
-    const seated = await gameRow(roomId)
-    expect(seated.opponent_is_bot, 'the room should be flagged as a bot game').toBe(true)
-    expect(seated.black_player_id, 'the bot should hold the black seat').toBeTruthy()
+    // The rungs read as one ladder rather than six lists: every card is on the
+    // page, and they appear in rating order from 300 to 3800.
+    // `button`, not the testid prefix alone: the picker's own testid starts the
+    // same way and would otherwise be counted as a rung.
+    const order = await page.evaluate(() =>
+      [...document.querySelectorAll('button[data-testid^="bot-level-"]')].map(
+        (node) =>
+          Number(node.getAttribute("data-testid")?.replace("bot-level-", "")),
+      ),
+    );
+    // Counted against the ladder itself rather than a number written here, which
+    // goes stale the moment a rung is added and stops noticing one that the picker
+    // has quietly dropped.
+    expect(order, "no rung may be hidden behind a click").toEqual(
+      BOT_TIERS.map((tier) => tier.rating),
+    );
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  test("both ways into the ladder lead to the ladder", async ({ page }) => {
+    // On a wide window the home screen shows the lobby rather than the menu, so the
+    // rail is the way in; the button on the menu is the way in from a narrow one.
+    // Both are checked because neither is the only route a player has.
+    await page.goto("/");
+    await expect(page.getByTestId("home-sidebar")).toBeVisible();
+    await page.getByTestId("sidebar-item-bot").click();
+    await expect(page).toHaveURL(/\/bot$/, { timeout: 30_000 });
+    await expect(page.getByTestId("bot-level-picker")).toBeVisible();
+
+    await page.setViewportSize({ width: 430, height: 900 });
+    await page.goto("/");
+    await page.getByTestId("offline-play-btn").click();
+    await expect(page).toHaveURL(/\/bot$/, { timeout: 30_000 });
+    await expect(page.getByTestId("bot-level-picker")).toBeVisible();
+  });
+
+  test("a bot game seats a labelled bot and the bot answers a move", async ({
+    page,
+  }) => {
+    const roomId = await startBotGame(page, "1100");
+
+    // The opponent must not be mistaken for a person. The bot portrait at the end of
+    // its row is what says so; the name beside it is the rung that was chosen, and
+    // carries nothing else.
+    await expect(page.getByTestId("opponent-avatar-bot")).toBeVisible();
+    // The rung's own name, taken from the ladder rather than written here: the bots
+    // are named after people, and a name written into the test outlives the rename.
+    await expect(page.getByTestId("opponent-name")).toHaveText(
+      getBotTierByRating(1100).label,
+    );
+
+    const seated = await gameRow(roomId);
+    expect(
+      seated.opponent_is_bot,
+      "the room should be flagged as a bot game",
+    ).toBe(true);
+    expect(
+      seated.black_player_id,
+      "the bot should hold the black seat",
+    ).toBeTruthy();
 
     // White plays, and the bot has to answer on its own.
-    await page.getByTestId('chess-square-e2').click()
-    await page.getByTestId('chess-square-e4').click()
+    await page.getByTestId("chess-square-e2").click();
+    await page.getByTestId("chess-square-e4").click();
 
     await expect
       .poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 })
-      .toBeGreaterThanOrEqual(2)
+      .toBeGreaterThanOrEqual(2);
 
-    const moves = await storedMoves(roomId)
-    expect(moves[0].from_square + moves[0].to_square).toBe('e2e4')
+    const moves = await storedMoves(roomId);
+    expect(moves[0].from_square + moves[0].to_square).toBe("e2e4");
     // The reply has to be a real move in the position the human left behind. An
     // illegal one would mean the model's output was not checked, and the server
     // refusing it is exactly the failure this guards against.
-    expect(moves[1].ply).toBe(2)
-    expect(['e7e5', 'e7e6', 'c7c5', 'c7c6', 'd7d5', 'd7d6', 'g8f6', 'g8h6', 'b8c6', 'a7a6', 'a7a5']).toContain(
-      moves[1].from_square + moves[1].to_square
-    )
-  })
+    expect(moves[1].ply).toBe(2);
+    expect([
+      "e7e5",
+      "e7e6",
+      "c7c5",
+      "c7c6",
+      "d7d5",
+      "d7d6",
+      "g8f6",
+      "g8h6",
+      "b8c6",
+      "a7a6",
+      "a7a5",
+    ]).toContain(moves[1].from_square + moves[1].to_square);
+  });
 
   /**
- * Both ends of the range, not just one.
- *
- * A single level would pass even with the strength still hardcoded, as long as the
- * hardcoded value happened to be the one being tested. Checking the weakest and the
- * strongest means no single constant can satisfy both.
- */
-for (const [levelId, rating] of [
-  ['novice', 1100],
-  ['strong', 1900],
-] as const) {
-  test(`the ${levelId} level is stored and is the rating actually given to the model`, async ({
+   * Both ends of the range, not just one.
+   *
+   * A single level would pass even with the strength still hardcoded, as long as the
+   * hardcoded value happened to be the one being tested. Checking the weakest and the
+   * strongest means no single constant can satisfy both.
+   */
+  for (const [levelId, rating] of [
+    ["1100", 1100],
+    ["1900", 1900],
+  ] as const) {
+    test(`the ${levelId} level is stored and is the rating actually given to the model`, async ({
+      page,
+    }) => {
+      const roomId = await startBotGame(page, levelId);
+
+      // Stored on the game, so the strength is server-side and survives a reload or a
+      // shared link rather than depending on this browser's localStorage.
+      const stored = await gameRow(roomId);
+      expect(
+        stored.bot_rating,
+        "the chosen strength belongs on the game row",
+      ).toBe(rating);
+      expect(stored.opponent_is_bot).toBe(true);
+
+      await page.getByTestId("chess-square-e2").click();
+      await page.getByTestId("chess-square-e4").click();
+      await expect
+        .poll(async () => (await storedMoves(roomId)).length, {
+          timeout: 60_000,
+        })
+        .toBeGreaterThanOrEqual(2);
+
+      // The part that actually matters. Everything above only proves the number was
+      // stored; this proves it reached elo_self. When the strength was hardcoded on the
+      // client this read [1500] for every level while the stored row said 1100.
+      const used = await maiaRatingsInFlight(page);
+      expect(
+        used.length,
+        "the bot should have run the model at least once",
+      ).toBeGreaterThan(0);
+      expect(
+        used.every((value) => value === rating),
+        `every inference should have run at ${rating}, got ${JSON.stringify(used)}`,
+      ).toBe(true);
+    });
+  }
+
+  /**
+   * The rungs above the model's band, where a real engine plays instead.
+   *
+   * These are a different path end to end, not just a different number: the move is
+   * computed on the server and the client is never told what it was, so a test that
+   * only checked the stored rating would pass on a rung whose engine was never
+   * wired up. Asserting that the bot actually answered is what separates the two.
+   */
+  for (const [levelId, rating, namedAfter] of [
+    ["2600", 2600, "محجوب"],
+    ["3800", 3800, "نامحدود"],
+  ] as const) {
+    test(`the ${levelId} engine rung is stored, named, and answers a move`, async ({
+      page,
+    }) => {
+      const roomId = await startBotGame(page, levelId);
+
+      const stored = await gameRow(roomId);
+      expect(stored.bot_rating, "the chosen rung belongs on the game row").toBe(
+        rating,
+      );
+      expect(stored.opponent_is_bot).toBe(true);
+
+      // The player has to be able to see which rung they are about to face.
+      await expect(page.getByTestId("opponent-name")).toContainText(namedAfter);
+
+      await page.getByTestId("chess-square-e2").click();
+      await page.getByTestId("chess-square-e4").click();
+      await expect
+        .poll(async () => (await storedMoves(roomId)).length, {
+          timeout: 60_000,
+        })
+        .toBeGreaterThanOrEqual(2);
+    });
+  }
+
+  test("a player stuck in matchmaking can switch to the bot from the waiting room", async ({
     page,
   }) => {
-    const roomId = await startBotGame(page, levelId)
-
-    // Stored on the game, so the strength is server-side and survives a reload or a
-    // shared link rather than depending on this browser's localStorage.
-    const stored = await gameRow(roomId)
-    expect(stored.bot_rating, 'the chosen strength belongs on the game row').toBe(rating)
-    expect(stored.opponent_is_bot).toBe(true)
-
-    await page.getByTestId('chess-square-e2').click()
-    await page.getByTestId('chess-square-e4').click()
-    await expect
-      .poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 })
-      .toBeGreaterThanOrEqual(2)
-
-    // The part that actually matters. Everything above only proves the number was
-    // stored; this proves it reached elo_self. When the strength was hardcoded on the
-    // client this read [1500] for every level while the stored row said 1100.
-    const used = await maiaRatingsInFlight(page)
-    expect(used.length, 'the bot should have run the model at least once').toBeGreaterThan(0)
-    expect(
-      used.every((value) => value === rating),
-      `every inference should have run at ${rating}, got ${JSON.stringify(used)}`
-    ).toBe(true)
-  })
-}
-
-  test('a player stuck in matchmaking can switch to the bot from the waiting room', async ({
-    page,
-  }) => {
-    const waitingRoomId = await startInWaitingRoom(page)
+    const waitingRoomId = await startInWaitingRoom(page);
 
     // The panel is already up; the escape hatch appears once the countdown expires.
-    const botButton = page.getByTestId('waiting-bot-btn')
-    await expect(botButton).toBeVisible({ timeout: 60_000 })
+    const botButton = page.getByTestId("waiting-bot-btn");
+    await expect(botButton).toBeVisible({ timeout: 60_000 });
     // It sits with the other two ways out of the search, not somewhere else on screen.
-    await expect(page.getByTestId('waiting-retry-btn')).toBeVisible()
-    await expect(page.getByTestId('waiting-share-btn')).toBeVisible()
+    await expect(page.getByTestId("waiting-retry-btn")).toBeVisible();
+    await expect(page.getByTestId("waiting-share-btn")).toBeVisible();
 
-    await botButton.click()
-    // The address bar is rewritten in place, so the pattern alone would already
-    // match. Waiting for it to differ is what proves a second room was opened.
+    // It is a link to the bot ladder rather than a second room opened in place:
+    // one page that owns "play a bot" is one page that cannot drift from it. The
+    // game itself is covered where the ladder starts one, so this stops at the
+    // landing and costs one navigation rather than a room.
+    await botButton.click();
+    await expect(page).toHaveURL(/\/bot/, { timeout: 60_000 });
+    await expect(page.getByTestId("bot-level-picker")).toBeVisible();
+  });
+
+  test("a bot move that fails is retried rather than left unplayed", async ({
+    page,
+  }) => {
+    // The failure a player sees most often is not "the bot chose badly" but a request
+    // that never got an answer: a dropped connection, a server restarting, a deploy
+    // landing mid-move. It used to end the game outright, because the position was
+    // recorded as handled before the attempt was made and nothing ever asked again —
+    // the board stayed live and the bot never answered until the page was reloaded.
+    const roomId = await startBotGame(page, "1100");
+
+    // Registered after the game starts because the bot only asks for a move once the
+    // player has made one, so nothing before this point can be caught by it.
+    let attempts = 0;
+    await page.route("**/api/chess/rooms/*/bot-move", async (route) => {
+      attempts += 1;
+      if (attempts <= 2) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: { code: "UNAVAILABLE", message: "down" },
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.getByTestId("chess-square-e2").click();
+    await page.getByTestId("chess-square-e4").click();
+
+    // Retried on its own: no reload, and no second click from the player.
     await expect
-      .poll(() => new URL(page.url()).searchParams.get('room'), { timeout: 60_000 })
-      .not.toBe(waitingRoomId)
-    const botRoomId = new URL(page.url()).searchParams.get('room') ?? ''
-    CREATED_ROOMS.add(botRoomId)
+      .poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 })
+      .toBeGreaterThanOrEqual(2);
 
-    // The same guarantees as a game started from the home page: the opponent is
-    // labelled, and it is seated and rated as a bot game.
-    await expect(page.getByTestId('opponent-bot-badge')).toBeVisible({ timeout: 60_000 })
-    await expect(page.getByTestId('opponent-name')).toContainText('ربات')
+    // Bounded by the retry delay rather than resent on every poll, so a server that
+    // stays down is not turned into a hundred requests.
+    expect(attempts).toBeLessThan(20);
+  });
 
-const seated = await gameRow(botRoomId)
-    expect(seated.opponent_is_bot).toBe(true)
-    expect(seated.black_player_id, 'the bot should hold the black seat').toBeTruthy()
+  test("a finished bot game moves no rating for anyone", async ({
+    page,
+    request,
+  }) => {
+    const guest = `bot-unrated-${Date.now()}`;
+    CREATED_GUESTS.push(guest);
+    await request.post("/api/profile/rating", {
+      data: { clientId: guest, rating: 1400 },
+    });
 
-    // The waiting room it replaced is handed back rather than left queued, so the
-    // player cannot later be matched into their own abandoned room.
-    await expect
-      .poll(async () => (await gameRow(waitingRoomId))?.status ?? null, { timeout: 30_000 })
-      .not.toBe('waiting')
-  })
-
-  test('a finished bot game moves no rating for anyone', async ({ page, request }) => {
-    const guest = `bot-unrated-${Date.now()}`
-    CREATED_GUESTS.push(guest)
-    await request.post('/api/profile/rating', { data: { clientId: guest, rating: 1400 } })
-
-    const roomId = await startBotGame(page, 'novice')
+    const roomId = await startBotGame(page, "1100");
 
     // Resign, which is the cheapest way to end a rated-eligible game.
-    await page.getByTestId('chess-square-e2').click()
-    await page.getByTestId('chess-square-e4').click()
-    await expect.poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 }).toBeGreaterThanOrEqual(2)
-    await page.getByTestId('chat-resign-btn').click()
+    await page.getByTestId("chess-square-e2").click();
+    await page.getByTestId("chess-square-e4").click();
+    await expect
+      .poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 })
+      .toBeGreaterThanOrEqual(2);
+    await page.getByTestId("chat-resign-btn").click();
 
     // Settling the rating happens after the result is committed, so it lands a moment
     // after the status flips. Reading too early would see a finished game that has not
     // been written up yet.
     await expect
-      .poll(async () => (await gameRow(roomId)).rated_applied, { timeout: 30_000 })
-      .toBe(true)
+      .poll(async () => (await gameRow(roomId)).rated_applied, {
+        timeout: 30_000,
+      })
+      .toBe(true);
     await expect
       .poll(async () => (await gameRow(roomId)).status, { timeout: 30_000 })
-      .not.toBe('active')
+      .not.toBe("active");
 
-    const row = await gameRow(roomId)
-    expect(row.rated_applied, 'a bot game is settled without touching a rating').toBe(true)
+    const row = await gameRow(roomId);
+    expect(
+      row.rated_applied,
+      "a bot game is settled without touching a rating",
+    ).toBe(true);
 
     // And the player's own stored rating is untouched.
     const ratings = (await (
       await request.get(`/api/chess/rooms/${roomId}/ratings`)
-    ).json()) as { white: { rating: number; gamesPlayed: number } | null }
-    expect(ratings.white?.rating ?? 1400).toBe(1400)
-    expect(ratings.white?.gamesPlayed ?? 0).toBe(0)
-  })
-})
+    ).json()) as { white: { rating: number; gamesPlayed: number } | null };
+    expect(ratings.white?.rating ?? 1400).toBe(1400);
+    expect(ratings.white?.gamesPlayed ?? 0).toBe(0);
+  });
+});

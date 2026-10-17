@@ -267,6 +267,53 @@ NEXT_PUBLIC_CHESS_API_BASE_URL=https://api.your-domain.ir
 
 ---
 
+## گام ۷.۵: دارایی‌های ربات Maia روی Vercel
+
+**این گام را رد نکنید.** `npm run build` روی Vercel این دو دستور را اجرا نمی‌کند و
+هیچ خطایی هم نمی‌دهد اگر جا بمانند.
+
+| فایل | حجم | از کجا |
+| --- | --- | --- |
+| `public/models/maia3.onnx` | ۴۵MB | `MAIA_MODEL_URL` |
+| `public/models/maia3-int8.onnx` | ۲۵MB | **خودمان می‌سازیم** — `npm run model:quantize` |
+| `public/ort/ort-wasm-simd-threaded.{wasm,mjs}` | ۱۱MB | از `node_modules` |
+| `public/ort/ort-wasm-simd-threaded.asyncify.{wasm,mjs}` | ۲۵MB | از `node_modules` |
+
+`public/models/` و `public/ort/` در `.gitignore` هستند، پس روی Vercel وجود ندارند
+مگر اینکه در build ساخته شوند یا در یک asset host آپلود شوند.
+
+### راه پیشنهادی: build command را عوض کنید
+
+```json
+{
+  "buildCommand": "npm run assets:fetch && npm run build"
+}
+```
+
+ولی `assets:fetch` برای فایل int8 چیزی برای دانلود ندارد. یا:
+
+- فایل int8 را روی یک asset host بگذارید و `MAIA_INT8_MODEL_URL` را ست کنید، یا
+- در `buildCommand` قبل از `assets:fetch` بنویسید `pip install onnx onnxruntime==1.23.2 chess && npm run model:quantize` (اگر image بیلد پایتون دارد)، یا
+- **ساده‌ترین و بی‌دردسر:** فایل را محلی با `npm run model:quantize` بسازید و در
+  Vercel → Project → Settings → Build & Deployment اضافه کنید، یا در
+  `.vercelignore` دست نزنید و به‌عنوان asset استاتیک از جایی سرو کنید.
+
+اگر هیچ‌کدام نشد، دیپلوی خراب نیست: engine خودش به وزن‌های float16 برمی‌گردد و ربات
+بازی می‌کند، فقط ۲۰ مگابایت سنگین‌تر برای کسانی که WebGPU ندارند.
+
+### بعد از دیپلوی چک کنید
+
+```bash
+# ۲۰۰ یعنی وزن‌های int8 منتشر شده‌اند؛ ۴۰۴ یعنی نیستند
+curl -sI https://your-domain.ir/models/maia3-int8.onnx | head -1
+curl -sI https://your-domain.ir/ort/ort-wasm-simd-threaded.asyncify.wasm | head -1
+```
+
+**پین `onnxruntime==1.23.2` مهم است:** نسخه‌های جدیدتر کوانتیزر گرافی می‌نویسند که
+`onnxruntime-web` نسخه‌ی ۱.۲۳ که سایت استفاده می‌کند نمی‌تواند باز کند.
+
+---
+
 ## گام ۸: اعتبارسنجی
 
 بعد از هر مرحله، همان چهار مجموعه تست موجود را اجرا کنید تا رگرسیون‌ها دیده شوند:
@@ -288,9 +335,10 @@ cd /tmp/online-verify/ui && BASE=http://127.0.0.1:3210 npx playwright test   # �
 
 1. `opencode mcp auth supabase` و تأیید اتصال
 2. ساخت پروژه ساپابیس + اجرای اسکیما (گام ۲)
-3. تصمیم درباره گزینه‌ی الف در گام ۵ (نگه‌داشتن Go روی VPS)
+3. تصمیم درباره‌ی گزینه‌ی الف در گام ۵ (نگه‌داشتن Go روی VPS)
 4. اصلاح `vercel.json` و `next.config.js` (گام ۶)
-5. پیاده‌سازی لایه ساپابیس (گام ۳) + اصلاح دوازده مسیر بدون ذخیره‌سازی
-6. بازسازی احراز هویت (گام ۴)
-7. تنظیم متغیرهای محیطی و دیپلوی
-8. اجرای تست‌ها روی دامنه‌ی staging
+5. **انتشار دارایی‌های Maia (گام ۷.۵)** — بدون این، ربات حرکت نمی‌کند
+6. پیاده‌سازی لایه ساپابیس (گام ۳) + اصلاح دوازده مسیر بدون ذخیره‌سازی
+7. بازسازی احراز هویت (گام ۴)
+8. تنظیم متغیرهای محیطی و دیپلوی
+9. اجرای تست‌ها روی دامنه‌ی staging

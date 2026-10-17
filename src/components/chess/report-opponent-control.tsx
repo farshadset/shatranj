@@ -62,7 +62,7 @@ export function ReportOpponentControl({
         onClick={() => setOpen((value) => !value)}
         disabled={disabled || sending}
         data-testid="report-opponent-button"
-        className="flex items-center gap-1.5 rounded px-2 py-1 text-xs text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+        className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
       >
         <Flag aria-hidden className="h-3.5 w-3.5" />
         گزارش تقلب
@@ -72,9 +72,9 @@ export function ReportOpponentControl({
         <div
           role="dialog"
           aria-label="گزارش تقلب"
-          className="absolute bottom-full right-0 z-20 mb-2 w-60 rounded-lg border border-border bg-card p-3 text-start shadow-xl"
+          className="absolute bottom-full right-0 z-20 mb-2 w-60 rounded-[4px] bg-[#262421] p-3 text-start shadow-[0_10px_24px_rgba(0,0,0,0.45)]"
         >
-          <p className="mb-2 text-xs leading-relaxed text-muted-foreground">
+          <p className="mb-2 text-xs leading-relaxed text-[#b9b5ae]">
             اگر فکر می‌کنید حریف شما از موتور شطرنج استفاده کرده، گزارش دهید. گزارش شما
             بررسی می‌شود و به حریف شما اطلاع داده نمی‌شود.
           </p>
@@ -82,14 +82,14 @@ export function ReportOpponentControl({
           <ul className="mb-3 space-y-1">
             {REPORT_REASONS.map((option) => (
               <li key={option.id}>
-                <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-xs hover:bg-accent">
+                <label className="flex cursor-pointer items-center gap-2 rounded-[4px] px-1 py-0.5 text-xs text-[#f0f0f0] hover:bg-[#403d39]">
                   <input
                     type="radio"
                     name="report-reason"
                     value={option.id}
                     checked={reason === option.id}
                     onChange={() => setReason(option.id)}
-                    className="accent-destructive"
+                    className="accent-[#81b64c]"
                   />
                   {option.label}
                 </label>
@@ -98,7 +98,7 @@ export function ReportOpponentControl({
           </ul>
 
           {failed && (
-            <p role="alert" className="mb-2 text-xs text-destructive">
+            <p role="alert" className="mb-2 text-xs text-red-300">
               ارسال نشد. دوباره تلاش کنید.
             </p>
           )}
@@ -109,14 +109,14 @@ export function ReportOpponentControl({
               onClick={submit}
               disabled={sending}
               data-testid="report-opponent-submit"
-              className="flex-1 rounded bg-destructive/90 px-2 py-1 text-xs text-destructive-foreground transition hover:bg-destructive disabled:opacity-50"
+              className="flex-1 rounded-[4px] bg-[#81b64c] px-2 py-1 text-xs font-semibold text-white transition-colors hover:bg-[#95cf5b] disabled:opacity-50"
             >
               {sending ? "در حال ارسال…" : "ارسال گزارش"}
             </button>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="rounded px-2 py-1 text-xs text-muted-foreground transition hover:bg-accent"
+              className="rounded-[4px] bg-[#403d39] px-2 py-1 text-xs text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
             >
               انصراف
             </button>

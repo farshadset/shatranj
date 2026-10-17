@@ -5,9 +5,13 @@ export default defineConfig({
   // Every profile/game action rewrites shared state in one Supabase database and
   // one in-memory store, so parallel workers race each other into lost updates.
   fullyParallel: false,
+  // One test at a time on purpose, on top of `fullyParallel: false`: every one of
+  // these opens a room and calls the RPCs against the one shared database, and a
+  // fleet of them at once is what leaves PostgREST holding transactions whose
+  // clients gave up on them minutes ago.
+  workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: 1,
   reporter: 'list',
   // These tests drive the real Supabase-backed API, so registration plus a
   // two-player matchmaking flow regularly outlasts Playwright's 30s default.

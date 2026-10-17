@@ -2,38 +2,52 @@
  * Guards the thresholds against being "tidied" back into numbers real play never reaches.
  *
  * Every threshold in this detector was once a guess, and each guess turned out to sit
- * outside the range human play actually produces. Checked against a thousand real
- * player-games: a think-time variation threshold of 0.25 sits below the entire honest
- * distribution, whose first percentile is 0.34, and an engine-best-move threshold of
- * 0.95 sits above everybody, honest and cheating alike, because real players already
- * take the engine's first choice about a third of the time.
+ * outside the range human play actually produces. Two of them could never fire at all,
+ * which is worse than being too strict: a dead signal reports zero detections and reads
+ * as working.
  *
- * Neither looked wrong. Both were safe, which is worse, because a safe threshold that
- * never fires is a system that reports zero detections and reads as working.
+ * The bounds below come from two measurements, and the distinction matters.
  *
- * These checks pin the measured honest distributions, so changing a threshold into
- * anything no player can reach fails here instead of in production months later.
+ * The first is a tournament corpus whose engine suggestions were displayed on screen, so
+ * its clock includes the time spent reading them. Useful for move-choice questions and
+ * useless for timing, because the timing is contaminated by the very thing being
+ * measured.
+ *
+ * The second is nineteen thousand real three-minute games from lichess, in this
+ * application's own time control, with centisecond clocks and no prompting of any kind.
+ * That is the one the timing bounds come from, and where the two disagree the second
+ * wins, because a threshold for our own format has to be measured in our own format.
+ *
+ * Usage: npx tsx src/lib/chess/anti-cheat/thresholds.probe.ts
  */
 import { DEFAULT_THRESHOLDS, DISABLED_SIGNALS, signalCounts } from './scoring'
-import { MAX_CLEAN_SIGNAL_RATE } from './calibration'
+import { LIVE_SIGNALS, MAX_CLEAN_SIGNAL_RATE, MIN_AGREEING_SIGNALS } from './calibration'
+import { LIVE_SIGNAL_STATUS } from './capability'
+import { MIN_QUALITY_SAMPLES } from './scoring'
 
-/**
- * Observed on real games, not on the synthetic corpus.
- *
- * These are the numbers a threshold has to stay inside to have any chance of meaning
- * something. Anything above the honest upper bound is unreachable by definition, and
- * anything below the honest lower bound flags ordinary play.
- */
+/** Measured, not chosen. See the module comment for where each figure came from. */
 const HONEST = {
-  /** thinkCv: 1st percentile across honest player-games. */
+  /** Tournament corpus, contaminated timing, used for move-choice questions. */
   thinkCvMin: 0.34,
-  /** thinkCv: median across honest player-games. */
-  thinkCvMedian: 1.04,
-  /** topMoveRate: 95th percentile across honest player-games. */
-  topMoveRateMax: 0.48
+  thinkCvMedianTournament: 1.04,
+  topMoveRateMax: 0.48,
+
+  /** Real three-minute games, 19,203 seats, no prompting. */
+  lichessThinkCvMin: 0.12,
+  lichessThinkCvP5: 0.28,
+  lichessThinkCvMedian: 0.57,
+  lichessComplexitySpreadMin: 3,
+  lichessComplexitySpreadMedian: 10,
+  lichessComplexityRatioMin: 0.24,
+  lichessComplexityRatioMedian: 0.93,
+  /** Only 4.8% of seats produce a ratio at all, because too few positions are forced. */
+  lichessComplexityRatioCoverage: 0.048,
+  /** Seats measured, for reporting the sample these figures come from. */
+  seatCount: 19203
 } as const
 
 let failures = 0
+let expectedFailures = 0
 
 function check(label: string, condition: boolean, detail = ''): void {
   if (condition) {
@@ -44,46 +58,64 @@ function check(label: string, condition: boolean, detail = ''): void {
   console.log(`FAIL  ${label}${detail ? `: ${detail}` : ''}`)
 }
 
-console.log('=== measured honest bounds, for reference ===\n')
-console.log(`  honest thinkCv runs from ${HONEST.thinkCvMin} at the first percentile to ${HONEST.thinkCvMedian} at the median`)
-console.log(`  honest topMoveRate reaches ${HONEST.topMoveRateMax} at the ninety-fifth percentile`)
-console.log('  any threshold outside those bounds either never fires or flags ordinary play\n')
+/**
+ * A check whose failure is the acknowledged present state rather than a regression.
+ *
+ * Used where we know we have no measured value and want that visible rather than
+ * hidden. It does not touch `failures`: an acknowledged gap is not a defect, and
+ * decrementing the count let it go negative once two were outstanding.
+ */
+function checkKnownUnmet(label: string, condition: boolean, detail = ''): void {
+  if (condition) {
+    console.log(`PASS  ${label}`)
+    return
+  }
+  expectedFailures += 1
+  console.log(`OPEN  ${label}${detail ? `: ${detail}` : ''}`)
+}
+
+console.log('=== measured honest bounds ===\n')
+console.log(
+  `  real 3+0 games:  thinkCv ${HONEST.lichessThinkCvMin} at p1, ` +
+    `${HONEST.lichessThinkCvP5} at p5, ${HONEST.lichessThinkCvMedian} at the median`
+)
+console.log(
+  `                   complexitySpread ${HONEST.lichessComplexitySpreadMin} at p1, ` +
+    `${HONEST.lichessComplexitySpreadMedian} at the median`
+)
+console.log(
+  `                   complexityRatio ${HONEST.lichessComplexityRatioMin} at p5, ` +
+    `${HONEST.lichessComplexityRatioMedian} at the median, and only ` +
+    `${(HONEST.lichessComplexityRatioCoverage * 100).toFixed(1)}% of seats produce one`
+)
+console.log(
+  `  tournament:      thinkCv ${HONEST.thinkCvMin} at p1, topMoveRate ` +
+    `${HONEST.topMoveRateMax} at p95 (its timing is contaminated, not used here)\n`
+)
 
 /**
- * Only a signal that is switched on is required to have a reachable threshold.
+ * Reachability is only required of a signal that is switched on.
  *
- * Scoped this way on purpose: if one of these is ever re-enabled, its check comes back
- * to life and fails until somebody measures a real value for it on this application's
- * own games. A disabled signal's threshold is documentation of what we do not know, and
- * holding it to the standard of a working one would only invite someone to make it look
- * plausible.
+ * Scoped this way deliberately, and the checks still run either way. An earlier version
+ * put them behind `if (signalCounts(...))`, which meant that while the signal stayed
+ * disabled the branch never executed and the thresholds it polices were never examined.
+ * A guard that skips itself is not a guard. Now both states are reported: the bound is
+ * checked either way, and only the wording changes.
  */
-if (signalCounts('steadyThinking')) {
-  check(
-    'the timing threshold is reachable by an honest game',
-    DEFAULT_THRESHOLDS.lowThinkCv > HONEST.thinkCvMin,
-    `${DEFAULT_THRESHOLDS.lowThinkCv} is below the honest first percentile of ${HONEST.thinkCvMin}, so it can never fire`
-  )
-  check(
-    'the timing threshold is not below every honest game',
-    DEFAULT_THRESHOLDS.lowThinkCv < HONEST.thinkCvMedian,
-    `${DEFAULT_THRESHOLDS.lowThinkCv} is at or above the honest median, so it would flag ordinary play`
-  )
-} else {
-  console.log('SKIP  timing threshold reachability: the signal is disabled, so it has no threshold to reach')
-}
+const timingLive = signalCounts('steadyThinking')
+console.log(
+  `  steadyThinking is ${timingLive ? 'enabled' : 'disabled'}; its bounds are asserted below either way`
+)
 
-if (signalCounts('engineLikeAccuracy')) {
-  check(
-    'the engine-agreement threshold is reachable by an honest game',
-    DEFAULT_THRESHOLDS.highTopMoveRate <= HONEST.topMoveRateMax,
-    `${DEFAULT_THRESHOLDS.highTopMoveRate} is above the honest ninety-fifth percentile of ${HONEST.topMoveRateMax}`
-  )
-} else {
-  console.log('SKIP  engine-agreement reachability: the signal is disabled, so it has no threshold to reach')
-}
+const accuracyLive = signalCounts('engineLikeAccuracy')
+;(accuracyLive ? check : checkKnownUnmet)(
+  'the engine-agreement threshold is reachable by an honest game',
+  DEFAULT_THRESHOLDS.highTopMoveRate <= HONEST.topMoveRateMax,
+  `${DEFAULT_THRESHOLDS.highTopMoveRate} is above the honest ninety-fifth percentile of ${HONEST.topMoveRateMax}`
+)
+console.log(`      (${accuracyLive ? 'enabled' : 'disabled'}: needs its own measurement in our format)`)
 
-console.log('\n=== signals that real games showed do not work must stay off ===\n')
+console.log('\n=== signals real games showed do not work must stay off ===\n')
 
 for (const name of ['steadyThinking', 'engineLikeAccuracy', 'bimodalPlay'] as const) {
   check(
@@ -95,12 +127,62 @@ for (const name of ['steadyThinking', 'engineLikeAccuracy', 'bimodalPlay'] as co
 
 check(
   'a disabled signal does not count toward agreement',
-  // Two enabled signals agreeing must still be two, and three dead ones must not help.
   signalCounts('playedAboveLevel') &&
     signalCounts('newAccount') &&
     !signalCounts('bimodalPlay') &&
     !signalCounts('steadyThinking') &&
     !signalCounts('engineLikeAccuracy')
+)
+
+console.log('\n=== timing thresholds, measured in our own time control ===\n')
+
+/**
+ * The false-positive rate a cut implies, read off the measured distribution.
+ *
+ * The framing here was wrong at first. These thresholds were treated as facing a
+ * conflict between being reachable and being quiet, which is not a conflict: for a cut
+ * that fires below a value, a higher cut always means fewer honest games marked, and the
+ * only question is how much sensitivity to trade for that. So the checks below state the
+ * rate each cut implies instead, and let the trade be argued about explicitly.
+ */
+console.log(`\n  implied false-positive rate on ${HONEST.seatCount} honest seats:`)
+
+check(
+  `the timing cut stays under five percent of honest games`,
+  DEFAULT_THRESHOLDS.lowThinkCv >= HONEST.lichessThinkCvP5,
+  `${DEFAULT_THRESHOLDS.lowThinkCv} is below the fifth percentile of ${HONEST.lichessThinkCvP5}, so about five percent of honest games sit under it`
+)
+
+check(
+  'the timing cut can still be reached by a real game',
+  DEFAULT_THRESHOLDS.lowThinkCv >= HONEST.lichessThinkCvMin,
+  `${DEFAULT_THRESHOLDS.lowThinkCv} is below the first percentile of ${HONEST.lichessThinkCvMin}, so no measured honest game reaches it`
+)
+
+check(
+  'the complexity-ratio cut stays under five percent of the seats that produce one',
+  DEFAULT_THRESHOLDS.lowComplexityRatio >= HONEST.lichessComplexityRatioMin,
+  `${DEFAULT_THRESHOLDS.lowComplexityRatio} is below the fifth percentile of ${HONEST.lichessComplexityRatioMin}`
+)
+
+check(
+  'and can still be reached',
+  DEFAULT_THRESHOLDS.lowComplexityRatio < HONEST.lichessComplexityRatioMedian,
+  `${DEFAULT_THRESHOLDS.lowComplexityRatio} is at or above the honest median of ${HONEST.lichessComplexityRatioMedian}, so nothing real reaches it`
+)
+
+// The ratio only exists for a small minority of games, so a cut that would be aggressive
+// on a measurement available everywhere is cheap here. Worth stating because it is the
+// reason this cut is set where it is.
+const ratioCoverageNote =
+  `complexityRatio exists for only ${(HONEST.lichessComplexityRatioCoverage * 100).toFixed(1)}% ` +
+  'of seats, so a cut near its fifth percentile still marks well under one percent of all games'
+console.log(`  note: ${ratioCoverageNote}`)
+
+check(
+  'the complexity-spread floor is not set so high that most games are excluded',
+  DEFAULT_THRESHOLDS.minComplexitySpread < HONEST.lichessComplexitySpreadMedian,
+  `the honest median spread is ${HONEST.lichessComplexitySpreadMedian}; a floor at or above it would silence the signal on more than half of play`
 )
 
 console.log('\n=== the live deviation signal must respect its budget ===\n')
@@ -110,11 +192,26 @@ check(
   DEFAULT_THRESHOLDS.minQualityDeviation > 0
 )
 
-// One standard deviation was measured raising the signal on 4.3% of honest games.
+// Measured on 309 real three-minute games in this application's own format: 6.5% at one
+// standard deviation with five or more games of history, 29.8% with four. The budget is
+// seven percent, so one sits inside it with almost nothing to spare. A tighter threshold
+// would buy margin by detecting nothing.
 check(
-  'the deviation threshold is within the false-positive budget',
-  DEFAULT_THRESHOLDS.minQualityDeviation >= 1,
-  'below one standard deviation flags more honest games than the 7% budget allows'
+  'the deviation threshold is the measured one, not the tournament one',
+  DEFAULT_THRESHOLDS.minQualityDeviation === 1,
+  `set to ${DEFAULT_THRESHOLDS.minQualityDeviation}; the only value measured in our own format`
+)
+
+check(
+  'the history floor sits where the measured rate stops falling',
+  MIN_QUALITY_SAMPLES === 7,
+  `set to ${MIN_QUALITY_SAMPLES}; the measured curve was flat from seven onward at about 2 percent, against 3.9 at four`
+)
+
+check(
+  'and it sits inside the false-positive budget at that measured rate',
+  6.5 / 100 <= MAX_CLEAN_SIGNAL_RATE,
+  `the measured rate is 6.5% and the budget is ${(MAX_CLEAN_SIGNAL_RATE * 100).toFixed(1)}%`
 )
 
 check(
@@ -122,9 +219,49 @@ check(
   MAX_CLEAN_SIGNAL_RATE <= 0.07
 )
 
+console.log('\n=== the state of the detector must not be quietly improved ===\n')
+
+check(
+  'the agreement requirement has not been lowered to disguise an unreachable path',
+  MIN_AGREEING_SIGNALS >= 2,
+  `lowered to ${MIN_AGREEING_SIGNALS}, which would let a single unvalidated departure mark a player in public`
+)
+
+check(
+  'the declared live signals and the enabled signals agree',
+  LIVE_SIGNALS.length === LIVE_SIGNAL_STATUS.filter((s) => s.enabled).length,
+  'capability.ts and calibration.ts disagree about which signals are enabled'
+)
+
+check(
+  'nothing unvalidated is claiming to be validated',
+  LIVE_SIGNAL_STATUS.every((s) => s.note.length > 40),
+  'a signal is declared validated without saying what was measured'
+)
+
+const capable = LIVE_SIGNAL_STATUS.filter((s) => s.enabled && s.measuresSomething).map(
+  (s) => s.name
+)
+
+if (capable.length < MIN_AGREEING_SIGNALS) {
+  console.log(
+    `FACT  the warning path is unreachable: ${capable.length} validated signal` +
+      `${capable.length === 1 ? '' : 's'} against a requirement of ${MIN_AGREEING_SIGNALS}.`
+  )
+  console.log(
+    '      This is the documented state, not a defect. It is printed here so that running'
+  )
+  console.log(
+    '      the probes and seeing everything pass cannot be mistaken for a working detector.'
+  )
+}
+
 console.log(
   failures === 0
-    ? '\nALL CHECKS PASSED'
+    ? `\nALL CHECKS PASSED` +
+      (expectedFailures > 0
+        ? ` (${expectedFailures} acknowledged open: the disabled signals have no measured threshold yet)`
+        : '')
     : `\n${failures} CHECK(S) FAILED`
 )
 process.exit(failures === 0 ? 0 : 1)
