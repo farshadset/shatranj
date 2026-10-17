@@ -54,6 +54,14 @@ export interface NewsArticle {
   sourceLabel: string;
   sourceAccent: string;
   publishedAt: string | null;
+  /**
+   * When the administrator published this story, or null while it is a draft.
+   *
+   * A reader never receives a null here — the feed is built from published rows only —
+   * but the field is on the type because the desk needs the whole archive, drafts
+   * included, and one shape for both is easier than two that have to be kept in step.
+   */
+  articlePublishedAt: string | null;
   /** A picture to show on the card, when the feed gave one this site will fetch. */
   imageUrl: string | null;
 }

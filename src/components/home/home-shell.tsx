@@ -3614,11 +3614,13 @@ export function HomeShell() {
     <main
       className={[
         "flex min-h-[100dvh] flex-col text-slate-100 lg:flex-row",
-        // One ground for the whole shell, on a phone and above the breakpoint alike.
-        // It used to differ between the two: the puzzle tab was on #101831 like the
-        // game pages and every other tab on #0C1426, so the same site had two navies
-        // and which one a reader saw depended on the tab and the width at once.
-        "bg-[#0C1226]",
+        // Two grounds, on purpose this time. A phone gets the near-black the board is
+        // drawn on, so the board is not a bright island in a lit room; above the
+        // breakpoint the shell is the site's navy. It used to vary the other way round
+        // and worse: the puzzle tab sat on #101831 while every other tab was on a
+        // different navy, so which one a reader saw depended on the tab and the width
+        // at once.
+        "bg-[#1E1E1E] lg:bg-[#0C1226]",
       ].join(" ")}
     >
       {/* The rail is on screen from the first paint rather than being mounted once a

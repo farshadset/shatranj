@@ -46,6 +46,21 @@ export interface StoredArticle {
   imageCheckedAt: string | null;
   /** When this server first saw the article. ISO 8601. */
   fetchedAt: string;
+  /**
+   * When the administrator published this article, or null while it is still a draft.
+   *
+   * Absent on articles stored before publishing existed, which the file's two-space
+   * format makes likely rather than unlikely: `JSON.stringify` drops an `undefined`, and
+   * these rows were written by a build that had no such field. So every read treats
+   * "missing" as "not published", and a row only needs the key written once — when it is
+   * published — to become visible.
+   *
+   * Publication is not a status this pipeline sets. The scraper stores what the feeds
+   * carry and stops there; a reader sees nothing until a person has decided this is
+   * worth showing, because a machine publishing a headline is a machine nobody chose to
+   * read.
+   */
+  publishedAt?: string | null;
 }
 
 export interface NewsStore {
@@ -109,6 +124,24 @@ export interface NewsStore {
    */
   updateTranslations(
     rows: Array<{ key: string; title: string; summary: string }>,
+  ): Promise<number>;
+  /**
+   * Publishes articles, or takes them back down.
+   *
+   * `publishedAt` is the moment of publication and `null` is a withdrawal, so one method
+   * covers both directions rather than leaving `publishArticle` and `unpublishArticle` to
+   * disagree about what a second call means. Publishing twice keeps the first timestamp:
+   * the reader is told when a story appeared, and re-publishing a story that was briefly
+   * taken down should not claim it appeared twice.
+   *
+   * Separate from `addArticles` for the same reason `updateTranslations` is: a refresh
+   * carries no opinion about what should be visible, so it must not be able to set this.
+   *
+   * Returns how many articles changed state — keys that were not stored, or were already
+   * in the state asked for, are not counted and are not an error.
+   */
+  setPublication(
+    rows: Array<{ key: string; publishedAt: string | null }>,
   ): Promise<number>;
   /**
    * The newest stored articles, most recent first.

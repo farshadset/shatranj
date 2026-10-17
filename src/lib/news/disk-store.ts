@@ -237,6 +237,37 @@ export function createDiskNewsStore(): NewsStore {
       });
     },
 
+    async setPublication(
+      rows: Array<{ key: string; publishedAt: string | null }>,
+    ): Promise<number> {
+      if (rows.length === 0) return 0;
+
+      return enqueue(async () => {
+        const file = await readFile_();
+        const wanted = new Map(rows.map((row) => [row.key, row.publishedAt]));
+        let changed = 0;
+
+        for (const article of file.articles) {
+          if (!wanted.has(article.key)) continue;
+          const requested = wanted.get(article.key) ?? null;
+
+          // Publishing keeps the timestamp it already had. A reader is told when a story
+          // appeared, and a story that was briefly taken down and put back up did not
+          // appear twice — so re-publishing must not move the date forward and make the
+          // archive claim a freshness the article does not have.
+          if (requested !== null && article.publishedAt) continue;
+
+          // `?? null` rather than `|| null`: a withdrawal writes an explicit null so the
+          // key is written, which is what stops the next publish from looking like a
+          // first publication to a reader watching the file.
+          article.publishedAt = requested ?? null;
+          changed += 1;
+        }
+        if (changed > 0) await writeFile_(file);
+        return changed;
+      });
+    },
+
     async listArticles(limit: number): Promise<StoredArticle[]> {
       const file = await readFile_();
       // A copy before sorting: `file.articles` is the order they were added, and sorting

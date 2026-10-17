@@ -1726,13 +1726,21 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
           thing wherever it appears on the site. Beside the board from lg up, and
           below it on a phone, which is the order the reader wants on a screen too
           narrow to give the list a column of its own. */}
-      {/* One panel: the controls sit on it and the list runs on under them, the
-          way the room's own sidebar is a single surface rather than two. */}
-      <div className="w-full shrink-0 lg:w-[300px]" data-testid="puzzle-history">
-        {/* Centred, like the row above the board: the controls belong to the list
-            they sit over, not to either edge of it. */}
+      {/* One panel: the controls and the list are one surface, the way the room's own
+          sidebar is. They used to be two — a dark rounded strip with the buttons on
+          it, and a second dark rounded box under it with the list — so the pair met
+          at a seam with a rounded corner facing each other and read as two objects
+          stacked rather than one object. The surface moved out to the wrapper and the
+          corner out with it; the buttons are now just the first row of the panel. */}
+      <div
+        className="w-full shrink-0 overflow-hidden rounded-[4px] bg-[#1E1E1E] lg:w-[300px]"
+        data-testid="puzzle-history"
+      >
+        {/* Centred like the row above the board, and inset by the panel rather than
+            by a strip of its own: the controls belong to the list they sit over, not
+            to either edge of it. */}
         <div
-          className="flex items-center justify-center gap-2 rounded-t-[4px] bg-[#1E1E1E] px-3 py-2"
+          className="flex w-full items-center justify-center gap-2 px-3 pb-3 pt-2"
           data-testid="puzzle-move-controls"
           /* The order of this row is a statement about the walk — start and back
              on the left, play in the middle, forward and end on the right — and it
@@ -1768,11 +1776,11 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
           />        </div>
 
         {puzzle.moves.length === 0 ? (
-          <div className="rounded-b-[4px] bg-[#1E1E1E] px-3 py-4 text-center text-sm text-[#7e766f]">
+          <div className="px-3 pb-4 text-center text-sm text-[#7e766f]">
             هنوز حرکتی انجام نشده.
           </div>
         ) : (
-          <div className="w-full overflow-hidden rounded-b-[4px] bg-[#1E1E1E]">
+          <div className="w-full">
             {/* Taller beside the board than under it: the column has the window's
                 height to itself there, where below the board it competes with it. */}
             <div className="max-h-[38vh] overflow-y-auto lg:max-h-[58vh]">
