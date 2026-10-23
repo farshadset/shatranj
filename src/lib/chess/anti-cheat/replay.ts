@@ -77,6 +77,16 @@ export const DEFAULT_MIN_PLIES = 16
  */
 export const DEFAULT_ENGINE_DEPTH = 12
 
+/**
+ * How many of the engine's lines a review asks for.
+ *
+ * A ranking needs a handful, not a list: the played move is either in the first few or
+ * it is not among them, and in the second case the code already measures it against the
+ * best move that was considered. Ten lines at a deep search is several times the work of
+ * four for a question four answers.
+ */
+export const DEFAULT_MULTIPV_WIDTH = 4
+
 /** A stored move plus the colour that played it, which ply parity implies. */
 interface PositionedMove extends StoredMove {
   color: PlayerColor
@@ -252,6 +262,7 @@ function measureWithoutEngine(game: GameForAnalysis): EngineFreeMeasurement | nu
       evalAfterCp: null,
       moveRank: null,
       cpLoss: null,
+      secondBestCp: null,
       isTopMove: null,
       bestMoveUci: null,
       plyElo: null,
@@ -316,6 +327,13 @@ function attachEngine(
       // that are not a real difference in decision quality, and a negative loss
       // would read as a better-than-best move.
       cpLoss: Math.max(0, Math.round(cpLoss)),
+      // Stockfish reports each line's score as it stands after that line is played,
+      // from the side to move. So the second line's number is what the position would
+      // be worth if the player found the next best move instead, and the distance from
+      // the first line's number is how far ahead of the field the engine's choice
+      // stands. That distance is what "the only good move in the position" means, and
+      // it is here rather than searched for again because it was in the output already.
+      secondBestCp: analysis.topMoves[1]?.cp ?? null,
       isTopMove: playedIndex === 0,
       bestMoveUci: best?.uci ?? null,
     }
@@ -460,6 +478,20 @@ export interface AnalyseOptions {
   skipOpeningPlies?: number
   minPlies?: number
   engineElo?: number
+  /**
+   * How many of the engine's lines to ask for.
+   *
+   * The engine is asked for several lines at once so a move can be ranked among them,
+   * and how many is a cost rather than a detail: ten lines to a given depth is several
+   * times the work of one, and a review at depth sixteen with ten lines per position
+   * ran past two minutes on a twenty-two ply game and came back with no engine at all.
+   *
+   * Four is what a ranking actually needs. The played move outside those four is
+   * reported as not considered rather than as fourth, which is what happens today with
+   * a deeper list too, and its centipawn loss is measured against the best move that
+   * was considered.
+   */
+  multipvWidth?: number
 }
 
 /**
@@ -480,11 +512,12 @@ export interface AnalyseOptions {
 async function askEngine(
   fens: string[],
   depth: number,
-  onFailure: (reason: string) => void
+  onFailure: (reason: string) => void,
+  width = DEFAULT_MULTIPV_WIDTH
 ): Promise<Array<{ uci: string; cp: number; topMoves: Array<{ uci: string; cp: number }> } | null>> {
   if (fens.length === 0) return []
   try {
-    return await analysePositions(fens, depth)
+    return await analysePositions(fens, depth, width)
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error)
     onFailure(message)
@@ -509,6 +542,7 @@ export async function analyseGame(
     skipOpeningPlies = DEFAULT_SKIP_OPENING_PLIES,
     minPlies = DEFAULT_MIN_PLIES,
     engineElo = 2200,
+    multipvWidth = DEFAULT_MULTIPV_WIDTH,
   } = options
 
   const measured = measureWithoutEngine(game)
@@ -551,7 +585,8 @@ export async function analyseGame(
   const engineResults = await askEngine(
     [...beforeFens, measured.finalFen],
     engineDepth,
-    recordFailure
+    recordFailure,
+    multipvWidth
   )
   // The trailing final-position result is not a "before" evaluation and no ply reads
   // it as one, so it is cut back off before the results are paired with plies.

@@ -1,7 +1,8 @@
 "use client";
-import { MobileTabBar } from "@/components/home/mobile-tab-bar";
+import { PageRail } from "@/components/home/page-rail";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chess, Square } from "chess.js";
 
 import { ChessBoard } from "../chess/chess-board";
@@ -10,15 +11,37 @@ import { AnalysisMoveList } from "./analysis-move-list";
 import { AccuracyOverview, AnalysisTakeaways } from "./analysis-summary";
 import { EvaluationBar } from "./evaluation-bar";
 import { GameArcChart, toArcData } from "./game-arc-chart";
-import { fetchGameAnalysis, fetchRoom } from "@/lib/chess/client";
+import {
+  fetchBestMove,
+  fetchGameAnalysis,
+  fetchRoom,
+} from "@/lib/chess/client";
+import { readPreferredReviewDepth } from "@/lib/chess/review-depth";
+import {
+  applyFreeMove,
+  freeMoveTargets,
+  promotionFor,
+  promotionOf,
+  type FreeMove,
+} from "@/lib/chess/free-moves";
+import {
+  evaluationAfterBestMove,
+  type EngineOpinion,
+} from "@/lib/chess/analysis/engine-opinion";
 import type {
   AnalysisMove,
   AnalysisPlayer,
   GameAnalysis,
 } from "@/lib/chess/analysis/types";
 import type { MoveHistoryEntry, PlayerColor } from "@/lib/chess/types";
+import type { MoveClass } from "@/lib/chess/anti-cheat/review";
 import { readStoredSession } from "@/lib/chess/session-storage";
 import { botSeatLabel } from "@/lib/chess/bot-ladder";
+import {
+  bothKingSquares,
+  kingState,
+  winningKingSquare,
+} from "@/lib/chess/check-square";
 
 /**
  * The move-by-move review of a finished game.
@@ -114,7 +137,10 @@ const BREATH_SLOWEST = 1.5;
  */
 function breathAt(elapsed: number): number {
   const cycle = ((elapsed % BREATH_PERIOD_MS) / BREATH_PERIOD_MS) * Math.PI * 2;
-  return BREATH_QUICKEST + ((BREATH_SLOWEST - BREATH_QUICKEST) * (1 - Math.cos(cycle))) / 2;
+  return (
+    BREATH_QUICKEST +
+    ((BREATH_SLOWEST - BREATH_QUICKEST) * (1 - Math.cos(cycle))) / 2
+  );
 }
 
 /**
@@ -143,6 +169,95 @@ function materialOnBoard(chess: Chess): number {
   return total;
 }
 
+/**
+ * The width the board and the controls are both measured against.
+ *
+ * They are one subject — the walk through the game, board and bar together — so they
+ * are drawn to the same measure: the board is square and as wide as the window has
+ * height to spare, and the bar under it takes that number so it ends where the board
+ * ends instead of stretching to the edge of the column on a wide screen.
+ */
+const PANEL_MAX_WIDTH = "min(100%, calc(100dvh - 216px))";
+
+const PANEL_WIDTH: CSSProperties = {
+  maxWidth: PANEL_MAX_WIDTH,
+};
+
+/**
+ * How far the engine's answer is played past the move it answers.
+ *
+ * Five moves, which is enough to see what happened and to see it going wrong again:
+ * the mistake taken back and the reply that punishes it. Ten moves was tried and read as
+ * a second game — the board spends so long away from the game being reviewed that the
+ * review stops being a review of that game — and the extra five added no answer the
+ * first five had not already given.
+ *
+ * Plies rather than moves per side, because the line alternates and a count of one
+ * side's moves is a count of half of it.
+ */
+const VARIATION_MAX_PLIES = 5;
+
+/**
+ * How long each move of the answer sits on the board before the next one.
+ *
+ * Half a second, which is what the page already gives a move of the game being replayed
+ * while it waits for the engine: long enough to read the move and the position it was
+ * played in, short enough that five of them are a walk rather than a wait. The point of
+ * playing them is that the answer is a sequence — the mistake taken back is only
+ * meaningful beside what came after it.
+ */
+const VARIATION_STEP_MS = 500;
+
+/**
+ * How long the page waits before asking the engine about a position.
+ *
+ * Long enough that a reader holding an arrow key down queues one question rather than
+ * twenty, and short enough that the answer is there before the eye has finished moving
+ * to the next move.
+ */
+const ENGINE_ANSWER_DEBOUNCE_MS = 350;
+
+/**
+ * The depth this page asks about a single position.
+ *
+ * The review behind the page is built at depth twelve, which is the right depth for a
+ * pass over every move of a game — it is a fifth of a second a position — but twelve is
+ * not where the engine stops changing its mind. Measured on real positions: depth twelve
+ * disagrees with depth sixteen on four of five (Bg5 against O-O, Bh6 against Nh3, g3
+ * against Kg1, Be2 against h3), and depth sixteen agrees with depth eighteen on all
+ * five. Sixteen is where the answers stop moving, at two to five seconds a position —
+ * which is what a reader pressing the key and waiting for an answer can be asked to
+ * wait, and is why the arrow keeps the review's answer until this one arrives.
+ */
+const ENGINE_ASK_DEPTH = 16;
+
+/**
+ * The depth every answer on this page is asked at.
+ *
+ * One depth, everywhere: the arrow, the bar, the reply and every move of the engine's
+ * own line. It was tempting to ask the first move at sixteen and its continuation at
+ * twelve, which walks faster and reads no worse — until the numbers beside the line stop
+ * being the numbers the engine gave for those positions, because a shallower search
+ * answers a slightly different question. A reader comparing two positions on one bar is
+ * comparing searches, and two searches at two depths is two engines. Sixteen is also
+ * where the answers stop moving: it agrees with eighteen on every position measured,
+ * where twelve disagrees with sixteen on four of five.
+ *
+ * The cost is honest and small: a step of the walk takes seconds the first time a
+ * position is asked about and milliseconds afterwards, because every answer is kept.
+ */
+const ENGINE_CONTINUATION_DEPTH = ENGINE_ASK_DEPTH;
+
+/**
+ * How long a move that was already computed waits before the next one is asked for.
+ *
+ * The half second is for a move the engine had to be asked about, so that the reader
+ * can see where it was played. A move that was kept has had all that waiting already
+ * done, and the point of keeping it is that pressing the key a second time is quick:
+ * the line appears at the speed of reading it rather than at the speed of a search.
+ */
+const VARIATION_CACHED_STEP_MS = 120;
+
 export function GameAnalysisView({ roomId }: { roomId: string }) {
   const [analysis, setAnalysis] = useState<GameAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -160,6 +275,20 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
    */
   const [moves, setMoves] = useState<MoveHistoryEntry[]>([]);
   const [replayPly, setReplayPly] = useState(0);
+
+  /**
+   * Which half of the sidebar is open.
+   *
+   * The column holds two different things that want the whole box each: the reading of
+   * the game (the arc, the two accuracies, the tally behind them) and the list of moves
+   * to pick from. Stacked, they are a page inside a page — the reader scrolls past the
+   * verdict of the game to reach the first move and scrolls back up to remember what
+   * the verdict was. The tab bar says which one is being asked for and gives the other
+   * the same box, so the column stays the height of the room's sidebar either way.
+   */
+  const [sidebarTab, setSidebarTab] = useState<"analysis" | "moves">(
+    "analysis",
+  );
 
   /**
    * Walks the game from the first move while the review is being computed.
@@ -240,7 +369,12 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
   const moveDwellMs = useMemo<number[]>(() => {
     const dwells: number[] = [];
     for (let move = 0; move * 2 < dwellMs.length; move += 1) {
-      dwells.push(Math.max(dwellMs[move * 2] ?? ORDINARY_DWELL_MS, dwellMs[move * 2 + 1] ?? ORDINARY_DWELL_MS));
+      dwells.push(
+        Math.max(
+          dwellMs[move * 2] ?? ORDINARY_DWELL_MS,
+          dwellMs[move * 2 + 1] ?? ORDINARY_DWELL_MS,
+        ),
+      );
     }
     return dwells;
   }, [dwellMs]);
@@ -277,7 +411,8 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
         // How much of the wait each ply is costing against how much of the game it
         // delivered. Above one means the replay is running late and needs to hurry.
         const perPly = elapsed / index;
-        const wanted = dwellMs.slice(0, index).reduce((sum, ms) => sum + ms, 0) / index;
+        const wanted =
+          dwellMs.slice(0, index).reduce((sum, ms) => sum + ms, 0) / index;
         factor = Math.min(
           MAX_SPEED_FACTOR,
           Math.max(MIN_SPEED_FACTOR, wanted / perPly),
@@ -323,8 +458,34 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
   const [step, setStep] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [perspective, setPerspective] = useState<PlayerColor>("white");
+
+  /**
+   * The reader's own colour, in the engine's one-letter form.
+   *
+   * Read off the perspective rather than off a stored seat, because the perspective is
+   * what the board is drawn from and can be turned round mid-review: whichever way it is
+   * turned, the seat at the bottom is the reader's, and that is the seat whose moves the
+   * arrows are green.
+   */
+  const ownColor = perspective === "white" ? "w" : "b";
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [legalTargets, setLegalTargets] = useState<Square[]>([]);
+  /**
+   * The moves the reader has made on the board, on top of the game.
+   *
+   * Empty means the board is standing on the game as it was played. Anything in it means
+   * the board has left that game, and everything on the page that claims to be about the
+   * game has to stop claiming it: the marker on the chart is one of those things, and
+   * showing it on a position the game never reached is the chart saying a move was
+   * played that was not.
+   */
+  const [freeMoves, setFreeMoves] = useState<FreeMove[]>([]);
+  /**
+   * The ply the reader branched from, kept so the chart can draw their line where it
+   * left the game rather than after the last move of it.
+   */
+  const [branchPly, setBranchPly] = useState(0);
+  const [pendingJudgement, setPendingJudgement] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -355,13 +516,25 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
         if (!cancelled) setMoves([]);
       });
 
-    fetchGameAnalysis({ roomId, token: stored })
+    fetchGameAnalysis({
+      roomId,
+      token: stored,
+      depth: readPreferredReviewDepth(),
+    })
       .then((response) => {
         if (cancelled) return;
         setAnalysis(response.analysis);
-        // Opened on the last move, the way a review is read: the end of the game is
-        // what a player opens the page to see, and the arc is there to walk back from.
-        setStep(response.analysis.totalPlies);
+        // Opened on the first move, not the last: the page is a review, and a review is
+        // walked from the beginning. Arriving on the final position with the graph's
+        // worst moment already under the reader's eye starts the walk backwards, and the
+        // move list's first entry — the one every reader wants first — is two dozen
+        // presses away. The arc shows where the game ends either way; the board shows
+        // where the reader is, and the reader has not moved yet.
+        //
+        // `current ?? 0` because the review answers after the replay has already been
+        // on screen for the length of the engine's think, and a reader who stepped into
+        // the game while waiting is not to be thrown back to move one when it lands.
+        setStep((current) => current ?? 0);
       })
       .catch((cause: unknown) => {
         if (cancelled) return;
@@ -389,6 +562,275 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
   const totalMoves = allMoves.length;
 
   /**
+   * The ply the reader pressed the key on, or null while the key is not pressed.
+   *
+   * A ply and not a switch, because the key answers one question and not another: it
+   * says "what should have been played here", and "here" is the move the reader is
+   * standing on. Storing the ply rather than a flag is what lets the game before it stay
+   * exactly as it was played — a review that rewrote the whole game would be answering a
+   * different question, and would put moves the reader has already been shown back in
+   * front of them as if they had been the question.
+   */
+  const [variationStart, setVariationStart] = useState<number | null>(null);
+  const showBestLine = variationStart !== null;
+
+  /**
+   * The answer in notation, the moves the engine would have played from the one pressed
+   * on. The same five plies the board draws, so the words beside the key and the pieces
+   * on the board are one answer rather than two, and empty when the key is not pressed —
+   * the line is what the reader asked for, and it is not left behind afterwards.
+   */
+  /**
+   * The answer so far, one engine search at a time.
+   *
+   * Held in state and appended to as the walk goes rather than worked out in one go:
+   * each move is the engine's answer about the position the previous move produced, and
+   * that position does not exist until the previous move has been played. The first move
+   * is asked for the moment the key is pressed — that is the one the arrow is about —
+   * and every move after it is asked for when the walk reaches it.
+   */
+  const [engineLine, setEngineLine] = useState<string[]>([]);
+
+  /**
+   * True between pressing the key and the engine's first answer arriving.
+   *
+   * The answer takes seconds — the small build a second or two, the full one five or
+   * more — and a key that shows nothing for five seconds is a key that looks broken
+   * rather than one that is thinking. The board steps back the instant the key goes
+   * down, and this is the other half of that: the key says it is waiting, and the line
+   * beside it has somewhere for the moves to land when they come.
+   */
+  const [enginePending, setEnginePending] = useState(false);
+
+  /**
+   * Whether the walk has finished rebuilding the answer, whatever the reason.
+   *
+   * The walk can end ahead of its quota when the engine has nothing more to say — a
+   * position with no legal moves, a search that came back empty. `pending` alone would
+   * then read true while nothing is being computed, so the board stays locked for a
+   * line that will never grow. This flips once the walk stops for any reason and is
+   * reset when the key is pressed again.
+   */
+  const [engineDone, setEngineDone] = useState(false);
+
+  /**
+   * The engine's other answers for the position the walk is standing in, best first.
+   *
+   * The engine is asked for several lines at once, so the alternatives come out of the
+   * same search that produced the move being played — there is nothing extra to ask for
+   * and nothing extra to pay for. They are kept here because the position changes as
+   * the walk goes, and the list that belongs to a position belongs to that position: the
+   * reader sees White's five best answers at the turn that is White's and Black's five
+   * at the turn that is Black's.
+   */
+  const [engineTopMoves, setEngineTopMoves] = useState<
+    Array<{ san: string; cp: number }>
+  >([]);
+  /* The engine's evaluation of the position its line has reached: the one number the
+     bar can honestly show while that line is being played. */
+  const [walkEval, setWalkEval] = useState(0);
+
+  /**
+   * The last ply the answer reaches, and the end of the walk.
+   *
+   * One number rather than three places each working it out: the controls, the autoplay
+   * and the replay all have to stop here, and the reason the walk ends is the same
+   * reason the next button is disabled at the end of the walk — the answer is five moves
+   * long and not the length of the game.
+   */
+  const variationEnd =
+    showBestLine && variationStart !== null
+      ? Math.max(0, variationStart - 1) + Math.max(1, engineLine.length)
+      : totalMoves;
+
+  /**
+   * The walk itself, and the only thing here that moves the board on its own.
+   *
+   * Held in a ref rather than in state so that pressing a control of the review's own
+   * can stop it: the answer is something the reader watches, and a timer that keeps
+   * stepping over a position they have just stepped to is the timer being the reader.
+   */
+  const variationTimer = useRef<number | null>(null);
+
+  /**
+   * Whether the last move of the walk came out of the store rather than out of a
+   * search, and so how long the next one waits.
+   *
+   * Held in a ref because it is about the walk's own pace and not about anything the
+   * page renders: the walk is driven by an effect that re-runs whenever the line grows,
+   * and this is what tells it whether to hurry.
+   */
+  const lastMoveCached = useRef(false);
+
+  /** Numbers the reader's moves as they are made, so the line can be replayed in the
+      order they were played no matter what order the engine answers in. */
+  const freeSeq = useRef(0);
+
+  const stopVariation = useCallback(() => {
+    if (variationTimer.current === null) return;
+    window.clearInterval(variationTimer.current);
+    variationTimer.current = null;
+  }, []);
+
+  /**
+   * Whether the answer the key asked for is still being built: either the first search
+   * has not returned yet, or the walk is still filling the line one ply at a time.
+   *
+   * While this is true the strip says it is computing and the board is closed: a reader
+   * picking up a piece halfway through the answer would be standing in a position the
+   * walk is about to leave, and chess.com closes the board for exactly this reason —
+   * the answer belongs to the position it was asked about.
+   */
+  const variationComputing =
+    enginePending ||
+    (showBestLine && !engineDone && engineLine.length < VARIATION_MAX_PLIES);
+
+  /**
+   * The key: step back to the move before the one pressed and play the answer.
+   *
+   * Stepping back is the half that makes it an answer. The board has to be standing in
+   * the position the mistake was made in before it can show what should have been played
+   * there, so the walk starts one ply earlier than the reader was and the mistake itself
+   * is the first move of the answer rather than something already on the board.
+   *
+   * Pressed again, it puts the mistake back exactly where it was and stops the walk: the
+   * reader asked a question and is finished with the answer, not left in a position
+   * that never happened.
+   */
+  const toggleVariation = useCallback(() => {
+    stopVariation();
+    setVariationStart((from) => {
+      if (from !== null) {
+        setStep(from);
+        return null;
+      }
+      const pressed = step ?? 0;
+      setStep(Math.max(0, pressed - 1));
+      return pressed;
+    });
+  }, [step, stopVariation]);
+
+  /* The first question, asked as the key goes down: what should have been played here.
+     The walk below cannot start without it, so this is the one search the reader waits
+     for, and it is the search that makes the line the engine's own rather than a line
+     stitched out of answers about a game the board has left. */
+  useEffect(() => {
+    if (variationStart === null) {
+      setEngineLine([]);
+      setEnginePending(false);
+      setEngineTopMoves([]);
+      setEngineDone(false);
+      return;
+    }
+    const head = Math.max(0, variationStart - 1);
+    setEngineDone(false);
+    try {
+      const chess = new Chess();
+      for (let index = 0; index < head && index < allMoves.length; index += 1) {
+        chess.move(allMoves[index].san);
+      }
+      const startFen = chess.fen();
+      let cancelled = false;
+      setEnginePending(true);
+      fetchBestMove({ fen: startFen, depth: ENGINE_ASK_DEPTH })
+        .then((opinion) => {
+          if (cancelled) return;
+          setEnginePending(false);
+          if (!opinion) {
+            setEngineDone(true);
+            return;
+          }
+          setWalkEval(evaluationAfterBestMove(opinion));
+          setEngineTopMoves(opinion.alternatives);
+          setEngineLine([opinion.best.san]);
+          setStep(head + 1);
+        })
+        .catch(() => {
+          // No engine here. The stored answer is still worth showing, and is what the
+          // board falls back to below, so the key does nothing rather than showing a
+          // line the engine has not vouched for.
+          if (!cancelled) {
+            setEngineLine([]);
+            setEnginePending(false);
+            setEngineDone(true);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    } catch {
+      setEngineLine([]);
+    }
+  }, [allMoves, variationStart]);
+
+  /* The walk, one engine answer at a time: step on, ask about the position it produced,
+     and play what comes back. A search that fails ends the walk where it stands rather
+     than carrying on with the review's answers, because the reader asked the machine and
+     the machine's silence is not a licence to answer for it. */
+  useEffect(() => {
+    if (variationStart === null) return;
+    const head = Math.max(0, variationStart - 1);
+    if (engineLine.length === 0) return;
+
+    let cancelled = false;
+    const askThenStep = async () => {
+      /* From the position the mistake was made in, and not from the start of the game:
+         the answer's first move is a move in the middle of it, and played on the
+         opening position it is not a move at all — so the walk stopped after one move
+         and reported an answer of one move long. The game up to the mistake is the
+         game's own, and the answer is played on top of it. */
+      const chess = new Chess();
+      try {
+        for (
+          let index = 0;
+          index < head && index < allMoves.length;
+          index += 1
+        ) {
+          chess.move(allMoves[index].san);
+        }
+        for (const san of engineLine) chess.move(san);
+      } catch {
+        stopVariation();
+        return;
+      }
+      if (
+        engineLine.length >= VARIATION_MAX_PLIES ||
+        !fenHasMoves(chess.fen())
+      ) {
+        stopVariation();
+        setEngineDone(true);
+        return;
+      }
+      const opinion = await fetchBestMove({
+        fen: chess.fen(),
+        depth: ENGINE_CONTINUATION_DEPTH,
+      }).catch(() => null);
+      if (cancelled) return;
+      if (!opinion) {
+        stopVariation();
+        setEngineDone(true);
+        return;
+      }
+      lastMoveCached.current = opinion.cached;
+      setWalkEval(evaluationAfterBestMove(opinion));
+      setEngineTopMoves(opinion.alternatives);
+      setEngineLine((line) => [...line, opinion.best.san]);
+      setStep(head + engineLine.length + 1);
+    };
+    /* The delay belongs to the move that was just played rather than to the walk: a
+       move that was searched for is worth a beat on the board, and a move that was kept
+       is not. */
+    variationTimer.current = window.setTimeout(
+      askThenStep,
+      lastMoveCached.current ? VARIATION_CACHED_STEP_MS : VARIATION_STEP_MS,
+    );
+    return () => {
+      cancelled = true;
+      stopVariation();
+    };
+  }, [allMoves, engineLine, showBestLine, stopVariation, variationStart]);
+
+  /**
    * The board's position.
    *
    * Replayed from the start each time rather than stepped forward, because the page
@@ -396,17 +838,45 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
    * a forward-only cursor would have to walk back through every move in between to get
    * there. A game is short enough that the replay is not worth the complexity.
    */
-  const boardFen = useMemo(() => {
+  /**
+   * The position the reader's own moves start from: the game as it was played, or the
+   * engine's answer when that is what is being shown.
+   */
+  const gameFen = useMemo(() => {
     if (!analysis) return "";
     const target = step ?? 0;
     try {
       const chess = new Chess();
-      for (
-        let index = 0;
-        index < target && index < allMoves.length;
-        index += 1
-      ) {
-        chess.move(allMoves[index].san);
+      /* The game as it was played up to the move the key was pressed on, and the
+         engine's answer from there on. Ten plies is the length of the answer: enough to
+         see the mistake taken back and the chance that was missed going, and short
+         enough that the board is not showing a different game for the rest of the
+         session. */
+      const head = showBestLine
+        ? Math.min((variationStart ?? 0) - 1, target)
+        : target;
+      const line = showBestLine
+        ? [
+            ...allMoves.slice(0, Math.max(0, head)).map((move) => move.san),
+            ...engineLine,
+          ]
+        : allMoves.map((move) => move.san);
+      const limit = showBestLine
+        ? head + Math.max(0, Math.min(target - head, engineLine.length))
+        : target;
+      for (let index = 0; index < limit && index < line.length; index += 1) {
+        /* Stop where the line stops being playable rather than falling off the end.
+           The engine's line is stitched from its own answer at each ply, and those
+           answers are answers about the game as it was played — so once the board has
+           left the played line, a later move of the line can be a move that is not legal
+           where the board now stands. Cutting the line there draws the part of it that
+           can be drawn, which is the whole of the answer to the question the key was
+           pressed to ask; returning nothing would have taken the board down with it. */
+        try {
+          chess.move(line[index]);
+        } catch {
+          break;
+        }
       }
       return chess.fen();
     } catch {
@@ -415,7 +885,36 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
       // starting position is the only honest thing to show.
       return "";
     }
-  }, [allMoves, step, analysis]);
+  }, [allMoves, step, analysis, engineLine, showBestLine, variationStart]);
+
+  /**
+   * The last move the engine's answer played, as the two squares the board washes.
+   *
+   * Read off the answer itself rather than off the ply the page happens to be standing
+   * on, so the wash and the pieces on the board cannot disagree: the board is showing
+   * the position after the last move of the line, and the wash is that move.
+   */
+  const engineLastMove = useMemo(() => {
+    const last = engineLine[engineLine.length - 1];
+    if (!last) return null;
+    try {
+      const head = Math.max(0, (variationStart ?? 0) - 1);
+      const chess = new Chess();
+      for (let index = 0; index < head && index < allMoves.length; index += 1) {
+        chess.move(allMoves[index].san);
+      }
+      let played = null;
+      for (const san of engineLine) played = chess.move(san);
+      if (!played) return null;
+      return {
+        from: played.from as Square,
+        to: played.to as Square,
+        san: last,
+      };
+    } catch {
+      return null;
+    }
+  }, [allMoves, engineLine, variationStart]);
 
   /** The move that produced the position on the board, or null at the start. */
   const currentMove = useMemo(() => {
@@ -425,21 +924,220 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
 
   const currentEvalCp = currentMove ? currentMove.evalAfterCp : 0;
 
+  /**
+   * The board's position: the game or the engine's line, with whatever the reader has
+   * played on top of it.
+   *
+   * The reader's own moves are applied last and are replayed by squares rather than by
+   * notation, the same way they were validated when they were made. A busy parser never
+   * has to be trusted twice: the squares are the record, and the replay walks the record.
+   */
+  const boardFen = useMemo(() => {
+    if (gameFen === "") return "";
+    /* Play the reader's moves back with the same call that validated them. A plain
+        chess.js move cannot silently skip an illegal one, and the replay follows the
+        recorded order — so the board the reader walks back to is the position their
+        own line actually reached. */
+    let fen = gameFen;
+    for (const move of freeMoves) {
+      const applied = applyFreeMove(
+        fen,
+        move.from,
+        move.to,
+        promotionOf(move.san),
+      );
+      if (!applied) break;
+      fen = applied.fen;
+    }
+    return fen;
+  }, [gameFen, freeMoves]);
+
+  /**
+   * The ply the chart should mark, and null whenever the board is not on the game.
+   *
+   * The chart plots the game. While the reader is on the engine's answer, or on moves of
+   * their own, the position on the board is one the game never reached, and a marker
+   * drawn there is the chart claiming a move was played that was not. The move list
+   * draws nothing in the same situation; the chart has to as well.
+   */
+  const chartActivePly =
+    showBestLine || freeMoves.length > 0 ? null : (currentMove?.ply ?? null);
+
+  /**
+   * What the engine says about the position on the board, asked when the reader stops.
+   *
+   * The position on the board, and not the one before the move being looked at. Both the
+   * analysis boards this follows draw their arrow and their bar for the position in front
+   * of the reader — the best available move *over the board* — and an arrow about the
+   * position a move was played from points at squares whose pieces have since left or
+   * arrived: the tail ends on empty board and the head lands on the piece that was played
+   * instead, which reads as a mark on nothing. What should have been played at this move
+   * is not lost by asking about the board: the row says it in its class and its list of
+   * the best moves, and the key beside the name plays that answer out as a line.
+   *
+   * Asked of the engine rather than read off the stored review, because the two are not
+   * the same question once a move has been taken back: the review's answer belongs to the
+   * game as it was played, and the page has since walked off that game. One search per
+   * position, debounced and abandoned when the reader moves on, so walking the game with
+   * the arrow keys does not queue a search per move behind the one being read.
+   */
+  const [engineBest, setEngineBest] = useState<{
+    fen: string;
+    opinion: EngineOpinion;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!analysis || showBestLine || boardFen === "") {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      fetchBestMove({ fen: boardFen, depth: ENGINE_ASK_DEPTH })
+        .then((opinion) => {
+          if (!cancelled && opinion) setEngineBest({ fen: boardFen, opinion });
+        })
+        .catch(() => {
+          /* No engine, no search, or no answer: there is no arrow to draw rather than a
+             borrowed one. The stored review is the played game seen from a shallower
+             search, and an arrow from it beside a deeper search's bar would ask the
+             reader to read one arrow and one number as one answer when they are two.
+             The board shows nothing until the engine that was asked answers. */
+          if (!cancelled) setEngineBest(null);
+        });
+    }, ENGINE_ANSWER_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [analysis, boardFen, showBestLine]);
+
+  /**
+   * The engine's opinion about the position the board is drawing.
+   *
+   * Keyed by FEN and required to match, because an answer for another position is not a
+   * slower answer for this one: it is an answer to a different question, and the arrow
+   * and the bar would be reading it as though it were about the squares on screen.
+   */
+  const liveOpinion = engineBest?.fen === boardFen ? engineBest.opinion : null;
+
+  /**
+   * What the bar is drawn with.
+   *
+   * One question, one source: the engine's evaluation of the position being shown. While
+   * the engine's own line is playing, the number is the one that search already gave for
+   * the position its move produced — the same answer the line came out of, so the bar
+   * and the board cannot be describing different games. The played game's own value is
+   * the fallback for positions the engine has not answered yet, and it is a fallback
+   * rather than a guess: it is the review's reading of that exact move.
+   */
+  const displayedEvalCp = showBestLine
+    ? walkEval
+    : liveOpinion
+      ? liveOpinion.evaluationCp
+      : currentEvalCp;
+
+  /**
+   * The one arrow, and the colour it is drawn in.
+   *
+   * The rule the analysis boards use, and the only rule there is: the arrow is the
+   * engine's best move *in the position on the board*, and it is green because it is the
+   * best move. Whose best move that is depends on whose turn it happens to be — it is
+   * the reader's move when it is their turn and the opponent's when it is the
+   * opponent's — and the arrow does not change colour to say so, because a colour that
+   * changes meaning with the turn is a colour the reader has to keep decoding.
+   *
+   * Red is the one exception, and it is an exception about what the move does rather
+   * than whose it is: when it is the opponent's turn and their best move takes a piece of
+   * the reader's, the arrow is drawn in the colour of a threat. The piece is read off
+   * the position rather than out of the move's notation, so it is the board that decides
+   * — a capture written as an `x`, an en passant written the same way, and a promotion
+   * that takes something all read from the square the move lands on.
+   *
+   * And nothing at all is drawn when the engine's best move is the move that was played:
+   * the arrow would point at the piece already standing on the square it names, and the
+   * move list already reports that the move was the engine's own choice by leaving the
+   * row unmarked.
+   */
+  const engineArrow = useMemo(() => {
+    if (!liveOpinion) return null;
+    const arrow = uciSquares(liveOpinion.best.uci);
+    if (
+      currentMove &&
+      currentMove.from === arrow.from &&
+      currentMove.to === arrow.to
+    ) {
+      return null;
+    }
+    const opponentToMove = liveOpinion.sideToMove !== ownColor;
+    if (!opponentToMove) return { ...arrow, tone: "green" as const };
+    /* What stands on the square the move lands on. Read from the position rather than
+       out of the move's notation, so the board decides: an en passant capture and a
+       promotion that takes something are captures the same way an ordinary one is. */
+    let taken: { color: "w" | "b" } | undefined;
+    try {
+      taken = new Chess(boardFen).get(arrow.to);
+    } catch {
+      return { ...arrow, tone: "green" as const };
+    }
+    return {
+      ...arrow,
+      tone: taken?.color === ownColor ? ("red" as const) : ("green" as const),
+    };
+  }, [boardFen, currentMove, liveOpinion, ownColor]);
+
+  /**
+   * Where the check is on the position the board is drawing.
+   *
+   * The same reading the room takes, from the same helpers: the side to move's king and
+   * nothing else, because only the side to move can be under attack. It is read off the
+   * position being shown rather than off the game as a whole, so walking back through
+   * the moves washes the square red wherever a move put a king in check and takes it
+   * away again where the king came out — which is the one thing the board's own red
+   * wash can say that nothing else on this page does.
+   */
+  const kingStateHere = useMemo(() => kingState(boardFen), [boardFen]);
+  const checkSquare = kingStateHere?.square ?? null;
+
+  /**
+   * The crowns at the end of the game.
+   *
+   * Shown on the position where the game actually finished, not on every position: a
+   * crown on a king that was simply in check along the way would be claiming a result
+   * that had not happened. So the mated king and the winner are marked only when the
+   * position drawn is mate, and the draw mark only when the game is recorded as drawn.
+   */
+  const atGameEnd =
+    analysis !== null && (currentMove?.ply ?? 0) >= analysis.totalPlies;
+  const matedKing =
+    kingStateHere?.checkmate && atGameEnd ? kingStateHere.square : null;
+  const winningKing = matedKing ? winningKingSquare(boardFen) : null;
+  const drawnKings =
+    atGameEnd && analysis?.status === "draw" ? bothKingSquares(boardFen) : null;
+
   const goTo = useCallback(
     (next: number) => {
       setIsPlaying(false);
+      // Stepping by hand ends the engine's answer mid-walk: the reader has taken the
+      // position over, and a timer still running would move it back.
+      stopVariation();
+      setFreeMoves([]);
+      setBranchPly(0);
+      freeSeq.current = 0;
       setSelectedSquare(null);
       setLegalTargets([]);
-      setStep(Math.max(0, Math.min(totalMoves, next)));
+      // Capped at the end of the answer while it is on the board: past its last move
+      // there is nothing to show, and the game it would continue into is a different
+      // position from the one the reader asked about.
+      setStep(Math.max(0, Math.min(variationEnd, next)));
     },
-    [totalMoves],
+    [stopVariation, variationEnd],
   );
 
   const goToFirst = useCallback(() => goTo(0), [goTo]);
-  const goToLast = useCallback(() => goTo(totalMoves), [goTo, totalMoves]);
+  const goToLast = useCallback(() => goTo(variationEnd), [goTo, variationEnd]);
   const goToPrevious = useCallback(
-    () => goTo((step ?? totalMoves) - 1),
-    [goTo, step, totalMoves],
+    () => goTo((step ?? variationEnd) - 1),
+    [goTo, step, variationEnd],
   );
   const goToNext = useCallback(
     () => goTo((step === null || step === 0 ? 0 : step) + 1),
@@ -474,31 +1172,40 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
   }, [goToNext, goToPrevious]);
 
   const canGoPrevious = (step ?? totalMoves) > 0;
-  const canGoNext = step !== null && step < totalMoves;
-  const canAutoplay = totalMoves > 0 && step !== null && step < totalMoves;
+  const canGoNext = step !== null && step < variationEnd;
+  const canAutoplay = totalMoves > 0 && step !== null && step < variationEnd;
 
   // The autoplay. Driven by a timer rather than by an interval so the state settles
   // before the next step, and torn down the moment the reader touches anything.
   useEffect(() => {
     if (!isPlaying || step === null) return;
-    if (step >= totalMoves) {
+    if (step >= variationEnd) {
       setIsPlaying(false);
       return;
     }
     const timer = window.setTimeout(() => {
       setStep((current) =>
-        current === null ? null : Math.min(totalMoves, current + 1),
+        current === null ? null : Math.min(variationEnd, current + 1),
       );
     }, moveDwellMs[step] ?? AUTOPLAY_ORDINARY_MS);
     return () => window.clearTimeout(timer);
-  }, [isPlaying, step, totalMoves, moveDwellMs]);
+  }, [isPlaying, step, variationEnd, moveDwellMs]);
 
   /**
    * Clicking the board.
    *
-   * The review is read by looking at positions, so the board is still explorable
-   * here: clicking a piece shows where it can go. Nothing can be moved, because
-   * there is no game left to move in.
+   * Two clicks make a move: one on the piece, one on the square it can reach. Every
+   * square it can reach is lit, so the second click cannot be wrong — and a click on
+   * anything else is not a move either way.
+   *
+   * Free play is outside the recorded game, not outside the rules of chess: white and
+   * black take turns, and only the side to move can be picked up — a rule `freeMoveTargets`
+   * answers for, so a move that would leave a king in check cannot be made, and neither
+   * can one made out of turn.
+   *
+   * A move made here is not a move of the game, so it is kept apart from one: the game
+   * line, the tally and the mark on the chart all stay as they were, and the reader's
+   * own moves are added to the chart beside the game rather than into it.
    */
   const handleSquareClick = useCallback(
     (square: Square) => {
@@ -508,23 +1215,113 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
         return;
       }
       if (!boardFen) return;
-      let destinations: Square[] = [];
-      try {
-        const chess = new Chess(boardFen);
-        const piece = chess.get(square);
-        if (piece)
-          destinations = chess
-            .moves({ square, verbose: true })
-            .map((m) => m.to);
-      } catch {
-        destinations = [];
+      /* The board is closed while the answer is being built. A pick-up here would be
+           answered by the arrow and the bar of a position the walk is about to leave,
+           and the reader asked for the answer before asking for their own line — chess.com
+           holds the board for the same wait. Navigation by the controls still goes, they
+           step along the answer the board is showing rather than leaving it. */
+      if (variationComputing) return;
+
+      // The second click of a move, when the square it names is somewhere the piece can go.
+      if (selectedSquare && legalTargets.includes(square)) {
+        const from = selectedSquare;
+        const applied = applyFreeMove(
+          boardFen,
+          from,
+          square,
+          promotionFor(boardFen, from, square),
+        );
+        setSelectedSquare(null);
+        setLegalTargets([]);
+        if (!applied) return;
+
+        /* Judged by the engine before it is drawn, and drawn before it is judged: the
+           reader's move goes on the board at once because they made it, and its number
+           and its class arrive when the search that can answer for them does. A point
+           with no number is not drawn rather than drawn at zero, which would put a
+           position nobody measured on the same axis as the ones that were. */
+        setPendingJudgement(true);
+        if (freeMoves.length === 0) setBranchPly(currentMove?.ply ?? 0);
+        const seq = ++freeSeq.current;
+        /* The rows carry the number they were made with, and are stored sorted by it:
+            answers arrive in no particular order, so an append of whatever landed last
+            would leave the replayed line out of step with the moves the reader played. */
+        const played = {
+          from,
+          to: square,
+          promotion: promotionFor(boardFen, from, square),
+        };
+        const record = (row: FreeMove): void => {
+          setFreeMoves((current) =>
+            [...current, row].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)),
+          );
+        };
+        /* On the board the moment the click is read: the reader made the move, and the
+            board that waits seconds for a search to confirm what already happened
+            misses the move they are still looking at. The judgement below replaces
+            this row in place once it exists. */
+        record({
+          san: applied.san,
+          from,
+          to: square,
+          color: applied.color,
+          seq,
+          evaluationCp: null,
+          moveClass: null,
+          expectedPointsLost: null,
+        });
+        const judge = (row: FreeMove): void => {
+          setFreeMoves((current) =>
+            current.map((existing) =>
+              existing.seq === seq &&
+              existing.from === from &&
+              existing.to === square
+                ? {
+                    ...existing,
+                    evaluationCp: row.evaluationCp,
+                    moveClass: row.moveClass,
+                    expectedPointsLost: row.expectedPointsLost,
+                  }
+                : existing,
+            ),
+          );
+        };
+        fetchBestMove({ fen: boardFen, depth: ENGINE_ASK_DEPTH, played })
+          .then((answer) => {
+            if (answer?.played) {
+              judge({
+                ...answer.played!,
+                seq,
+                evaluationCp: answer.played!.evaluationCp,
+                moveClass: answer.played!.moveClass,
+              });
+            }
+            /* No judgement, and the row already stands on the board with no number:
+               an answer that never arrives leaves the move played and unlabeled, which
+               is the truth rather than a failure. */
+          })
+          .catch(() => {
+            /* As above: the move was real, whether or not the engine could be asked
+               about it this once. */
+          })
+          .finally(() => setPendingJudgement(false));
+        return;
       }
+
+      const destinations = freeMoveTargets(boardFen, square);
       // Selecting an empty square clears rather than showing nothing: a selection with
       // no highlights reads as a broken board.
       setSelectedSquare(destinations.length > 0 ? square : null);
       setLegalTargets(destinations);
     },
-    [boardFen, selectedSquare],
+    [
+      boardFen,
+      selectedSquare,
+      legalTargets,
+      freeMoves.length,
+      currentMove?.ply,
+      variationComputing,
+    ],
   );
 
   /**
@@ -537,7 +1334,11 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
     if (moves.length === 0) return "";
     try {
       const chess = new Chess();
-      for (let index = 0; index < replayPly && index < moves.length; index += 1) {
+      for (
+        let index = 0;
+        index < replayPly && index < moves.length;
+        index += 1
+      ) {
         chess.move(moves[index].san);
       }
       return chess.fen();
@@ -553,11 +1354,17 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
     // would be worse than a sentence saying what is happening.
     if (!replayFen) {
       return (
-        <main className="flex min-h-screen flex-col items-center justify-center bg-[#302e2c] text-[#f0f0f0]">
-          <p className="text-sm text-[#b9b5ae]" data-testid="analysis-loading">
-            در حال تحلیل بازی با موتور… ممکن است چند ثانیه طول بکشد.
-          </p>
-          <MobileTabBar />
+        <main className="flex min-h-screen flex-col items-center justify-center bg-[#302e2c] text-[#f0f0f0] lg:flex-row">
+          <PageRail activeDestinationId="game" />
+          <div className="flex flex-1 flex-col items-center justify-center">
+            <p
+              className="text-sm text-[#b9b5ae]"
+              data-testid="analysis-loading"
+            >
+              در حال تحلیل بازی با موتور… اولین بار برای هر بازی ممکن است چند
+              دقیقه طول بکشد.
+            </p>
+          </div>
         </main>
       );
     }
@@ -566,13 +1373,19 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
 
     return (
       <main
-        className="flex min-h-screen flex-col bg-[#302e2c] px-2 py-4 text-[#f0f0f0] sm:px-4 sm:py-5"
+        className="flex min-h-screen flex-col bg-[#302e2c] px-2 py-4 text-[#f0f0f0] sm:px-4 sm:py-5 lg:flex-row"
         data-testid="analysis-replay"
       >
-        <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-4">
+        <PageRail activeDestinationId="game" />
+        <div className="mx-auto flex w-full max-w-[1180px] flex-1 flex-col gap-4 lg:min-w-0">
           <header className="flex flex-col gap-2">
-            <h1 className="text-base font-bold text-[#f0f0f0]">در حال تحلیل بازی</h1>
-            <p className="text-sm text-[#b9b5ae]" data-testid="analysis-loading">
+            <h1 className="text-base font-bold text-[#f0f0f0]">
+              در حال تحلیل بازی
+            </h1>
+            <p
+              className="text-sm text-[#b9b5ae]"
+              data-testid="analysis-loading"
+            >
               موتور هنوز دارد بازی را بررسی می‌کند. بازی از اول در حال پخش است.
             </p>
             {/* The move counter, so the bar across the page moves as well as the board
@@ -609,7 +1422,11 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
               perspective={perspective}
               lastMove={
                 replayPly > 0 && replayPly <= moves.length
-                  ? { from: moves[replayPly - 1].from, to: moves[replayPly - 1].to, san: moves[replayPly - 1].san }
+                  ? {
+                      from: moves[replayPly - 1].from,
+                      to: moves[replayPly - 1].to,
+                      san: moves[replayPly - 1].san,
+                    }
                   : null
               }
               selectedSquare={null}
@@ -619,15 +1436,15 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
             />
           </section>
         </div>
-        <MobileTabBar />
       </main>
     );
   }
 
   if (error || !analysis) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center bg-[#302e2c] text-[#f0f0f0]">
-        <div className="mx-4 max-w-md rounded-[4px] bg-[#262421] p-5 text-center">
+      <main className="flex min-h-screen flex-col items-center justify-center bg-[#302e2c] text-[#f0f0f0] lg:flex-row">
+        <PageRail activeDestinationId="game" />
+        <div className="mx-4 flex max-w-md flex-1 flex-col justify-center rounded-[4px] bg-[#262421] p-5 text-center">
           <p
             className="text-sm leading-6 text-[#b9b5ae]"
             data-testid="analysis-error"
@@ -641,7 +1458,6 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
             بازگشت به بازی
           </a>
         </div>
-        <MobileTabBar />
       </main>
     );
   }
@@ -652,108 +1468,282 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
   const bottomSeat = perspective === "white" ? whiteSeat : blackSeat;
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#302e2c] px-2 py-4 text-[#f0f0f0] sm:px-4 sm:py-5">
-      <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-4">
-        {/* The board column and the analysis column. In RTL the first grid column is
-            on the right, so the analysis sits there and the board is ordered last —
-            which is also what keeps the board first for tab order and screen readers. */}
-        <section className="grid gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
+    <main className="flex min-h-screen flex-col overflow-y-auto bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:h-screen lg:flex-row lg:overflow-hidden lg:pb-2 lg:bg-[#080D1E]">
+      <PageRail activeDestinationId="game" />
+      <div className="mx-auto flex w-full max-w-none flex-1 flex-col gap-3 lg:min-h-0 lg:min-w-0 lg:flex-1 lg:overflow-hidden">
+        {/* The room's own shell, taken verbatim: the board column first — in a
+            right-to-left page the first grid column is the right-hand one, so the board
+            sits under the rail on the right and the panel stands on the left — and the
+            panel column 300px, the width the room's sidebar uses. Two pages about one
+            game that measure the same parts differently read as two different games.
+
+            `lg:h-screen lg:overflow-hidden` is the other half of that, and it is what
+            makes the two pages behave alike: the room is a fixed window with the board
+            sized to the height it has, and a review that grows a page-wide scrollbar
+            turns the board into something the reader has to scroll back to. */}
+        <section className="grid flex-1 grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[minmax(0,1fr)] lg:gap-y-4">
           {/* Read top to bottom in the order the questions arrive: what happened in the
               game, then how each side did, then the list to pick a move from. A panel
               describing the selected move used to sit between the two, and it repeated
               what the board already marks and the list already names — the badge for
               the move being looked at was printed twice on the same page. */}
-          <div className="flex flex-col gap-3">
-            {/* The arc of the whole game comes before the tally of it. Both summarise the
-                same game and both are read top to bottom, so the shape of what happened
-                belongs above the count of how it was played: a reader who stops after the
-                graph still knows the story, and one who wants the numbers has them next. */}
-            <GameArcChart
-              data={toArcData(analysis.whiteMoves, analysis.blackMoves)}
-              totalPlies={analysis.totalPlies}
-              activePly={currentMove?.ply ?? null}
-              onSelectPly={(ply) => goTo(ply)}
-            />
+          {/* The one column on the page that is allowed to scroll, because it is the one with
+              more in it than a window holds: the room's sidebar is a fixed box and its
+              move list scrolls inside it, and this column is that box. `h-full` against
+              the grid row and `min-h-0` are what make it a scroll box rather than a
+              column that drags the page taller than the window.
 
-            {analysis.available ? (
-              <AccuracyOverview white={whiteSeat} black={blackSeat} />
-            ) : (
-              <section className="rounded-[6px] border border-[#3a3734] bg-[#262421] p-3.5">
-                <p className="text-sm leading-6 text-[#b9b5ae]">
-                  {analysis.unavailableReason}
-                </p>
-              </section>
-            )}
+              The ground is the panel colour rather than the page's, which is the other
+              half of being the room's sidebar: a column of separate cards with the desk
+              showing between them reads as a stack of objects put on a table, where the
+              room's one panel with air inside it reads as a panel. The air above the
+              first panel is drawn in this column's colour on a narrow screen for the
+              same reason the room draws its board column's. */}
+          <div className="flex w-full flex-col gap-3 overflow-hidden bg-[#262421] pt-4 lg:order-last lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pt-0">
+            {/* The bar is drawn in the column's own colour and separated by one rule
+                rather than a panel of its own, so the two tabs read as two views of one
+                column instead of two more cards stacked on the desk. */}
+            <div
+              className="flex shrink-0 items-stretch gap-1 border-b border-[#3f3b38] px-1"
+              role="tablist"
+              aria-label="بخش‌های تحلیل"
+            >
+              {(
+                [
+                  { id: "analysis", label: "تحلیل" },
+                  { id: "moves", label: "حرکات" },
+                ] as const
+              ).map((tab) => {
+                const selected = sidebarTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    id={`analysis-tab-${tab.id}`}
+                    aria-selected={selected}
+                    aria-controls="analysis-sidebar-panel"
+                    onClick={() => setSidebarTab(tab.id)}
+                    className={[
+                      "-mb-px border-b-2 px-3 py-2 text-sm font-semibold transition-colors",
+                      selected
+                        ? "border-[#81b64c] text-[#f0f0f0]"
+                        : "border-transparent text-[#b9b5ae] hover:text-[#f0f0f0]",
+                    ].join(" ")}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
 
-            {/* The tally comes after the two figures it decomposes rather than before
-                them: the reader takes the number first and then wants to know what it was
-                made of, and the table's own header repeats the names printed above it. */}
-            <AnalysisTakeaways
-              whiteMoves={analysis.whiteMoves}
-              blackMoves={analysis.blackMoves}
-              white={whiteSeat}
-              black={blackSeat}
-              onSelectPly={(ply) => goTo(ply)}
-            />
+            <div
+              id="analysis-sidebar-panel"
+              role="tabpanel"
+              aria-labelledby={`analysis-tab-${sidebarTab}`}
+              className="flex flex-col gap-3"
+            >
+              {/* The arc of the whole game comes before the tally of it. Both summarise the
+                  same game and both are read top to bottom, so the shape of what happened
+                  belongs above the count of how it was played: a reader who stops after the
+                  graph still knows the story, and one who wants the numbers has them next. */}
+              {sidebarTab === "analysis" ? (
+                <>
+                  {/* The reader's try-out line is a board concern and no longer a chart
+                      one: a second line on the game's arc read as a second story, and the
+                      game's shape is the only story this chart exists to tell. */}
+                  <GameArcChart
+                    data={toArcData(analysis.whiteMoves, analysis.blackMoves)}
+                    totalPlies={analysis.totalPlies}
+                    activePly={chartActivePly}
+                    onSelectPly={(ply) => goTo(ply)}
+                  />
 
-            <AnalysisMoveList
-              moves={allMoves}
-              activePly={currentMove?.ply ?? null}
-              onSelectPly={(ply) => goTo(ply)}
-            />
+                  {analysis.available ? (
+                    <AccuracyOverview white={whiteSeat} black={blackSeat} />
+                  ) : (
+                    <section className="rounded-[4px] bg-[#262421] p-3.5">
+                      <p className="text-sm leading-6 text-[#b9b5ae]">
+                        {analysis.unavailableReason}
+                      </p>
+                    </section>
+                  )}
+
+                  {/* The tally comes after the two figures it decomposes rather than before
+                      them: the reader takes the number first and then wants to know what it
+                      was made of, and the table's own header repeats the names printed above
+                      it. */}
+                  <AnalysisTakeaways
+                    whiteMoves={analysis.whiteMoves}
+                    blackMoves={analysis.blackMoves}
+                    white={whiteSeat}
+                    black={blackSeat}
+                    onSelectPly={(ply) => goTo(ply)}
+                  />
+                </>
+              ) : (
+                <AnalysisMoveList
+                  moves={allMoves}
+                  /* Nothing in the game is the move being looked at while the engine's
+                     answer is on the board: the position on it is not one this game ever
+                     reached, so a row lit up among them would be saying the reader is
+                     standing on a move of the game they are not standing on. The answer
+                     is marked where it is written — beside the key. */
+                  activePly={showBestLine ? null : (currentMove?.ply ?? null)}
+                  onSelectPly={(ply) => goTo(ply)}
+                />
+              )}
+            </div>
           </div>
 
           {/* First on a phone and last on a wide screen. Stacked, the board is what the page is
               for and it is the only part of it that needs to be seen without scrolling;
-              side by side there is room for both and the analysis reads first from the
-              right, which is where the first grid column is in a right-to-left page. */}
-          <div className="order-first flex flex-col items-center gap-3 lg:order-last">
-            <div className="w-full max-w-[min(94vw,660px)]">
-              <AnalysisPlayerTag player={topSeat} edge="top" fen={boardFen} />
-              {/* The evaluation bar sits between the two tags, along the board's own
-                  edge. Inside the board's container rather than beside it so it shares
-                  the board's height exactly, which is what makes the bar readable as
-                  a measurement of this position rather than of the page. After the board
-                  in the source, which in a right-to-left row is the board's left edge. */}
-              <div className="flex items-stretch gap-1.5">
+              side by side there is room for both and the board takes the right, which is
+              where the first grid column is in a right-to-left page.
+
+              The frame is the room's: a darker ground behind the tags and the board, the
+              one place the room draws a surface instead of the page's own. `self-start`
+              for the same reason the room has it — a grid item stretches to its row, and
+              this row is as tall as the analysis column beside it, so without it the
+              board's ground would carry on down the page past the board. */}
+          <div className="order-first flex flex-col items-center gap-3 bg-[#1e1e1e] pt-4 pb-4 lg:order-first lg:self-start">
+            <div className="relative mx-auto w-full" style={PANEL_WIDTH}>
+              <AnalysisPlayerTag
+                player={topSeat}
+                edge="top"
+                fen={boardFen}
+                variationToggle={{
+                  active: showBestLine,
+                  onToggle: toggleVariation,
+                  line: engineLine,
+                  pending: variationComputing,
+                  maxMoves: VARIATION_MAX_PLIES,
+                  topMoves: engineTopMoves,
+                  startPly: Math.max(0, (variationStart ?? 1) - 1),
+                }}
+              />
+              {/* The evaluation bar along the board's own left edge, in a row with the
+                  board rather than painted behind it. It was painted behind it so it could
+                  reach the panel's edge, but a measurement drawn that wide stops being a
+                  measurement of the position and becomes a slab of the panel's ground with
+                  a line across it — and its width then depended on how much slack the
+                  board happened to leave, so the same bar was a sliver on one window and a
+                  column on the next. Beside the board at a fixed width, it is the same
+                  object on every screen, and the reading on it has room to be a reading.
+
+                  After the board in the source, which in a right-to-left row is the board's
+                  left edge, so the two share an edge with nothing drawn between them. */}
+              <div className="flex items-stretch">
                 <div className="min-w-0 flex-1">
                   <ChessBoard
                     fen={boardFen}
+                    /* Which move is washed on the board: the move the game played, or —
+                       while the engine's answer is on it — the last move of the answer.
+                       The wash is the only mark the answer gets on the board, so the
+                       squares it washes are exactly the squares it played on and the
+                       reader can watch the line move without the game's own history
+                       being marked as if it were on the board. */
                     lastMove={
-                      currentMove
+                      showBestLine
+                        ? (engineLastMove as {
+                            from: Square;
+                            to: Square;
+                            san: string;
+                          } | null)
+                        : currentMove
+                          ? {
+                              from: currentMove.from as Square,
+                              to: currentMove.to as Square,
+                              san: currentMove.san,
+                            }
+                          : null
+                    }
+                    /* The class the engine gave the move being looked at, badged above
+                       the piece it landed on. The same mark the move list prints on the
+                       row and the arc prints on the game: three places saying one thing
+                       about one move, and the board is the one the reader is already
+                       looking at. Null at the starting position, which is not a move. */
+                    /* The badge marks the move that was played, so it goes with the
+                       arrow when the board stops showing that move. */
+                    moveClassBadge={
+                      currentMove && !showBestLine
                         ? {
-                            from: currentMove.from as Square,
-                            to: currentMove.to as Square,
-                            san: currentMove.san,
+                            square: currentMove.to as Square,
+                            moveClass: currentMove.class as MoveClass,
                           }
                         : null
                     }
                     perspective={perspective}
                     selectedSquare={selectedSquare}
                     highlightedMoves={legalTargets}
+                    /* The same marks the room puts on its own board: the checked king's
+                       square in red wherever the walk has landed, and the crowns on both
+                       kings at the position where the game ended. */
+                    /* The engine's best move in the position on the board, drawn from
+                       that position's own answer and from nothing else. The review's best
+                       move is not used as a stand-in: it came from a shallower search of
+                       the game as it was played, and setting it under a deeper search's
+                       bar asks the reader to take one arrow and one number as one answer
+                       when they are two. No answer yet means no arrow, which is what the
+                       engine's silence means. */
+                    greenArrow={
+                      engineArrow?.tone === "green" ? engineArrow : null
+                    }
+                    redArrow={engineArrow?.tone === "red" ? engineArrow : null}
+                    checkSquare={checkSquare}
+                    checkmate={
+                      matedKing
+                        ? {
+                            square: matedKing,
+                            color: kingStateHere?.color ?? "w",
+                          }
+                        : null
+                    }
+                    winningKing={winningKing}
+                    drawKings={drawnKings}
                     onSquareClick={handleSquareClick}
                   />
                 </div>
-                <EvaluationBar cp={currentMove ? currentEvalCp : 0} />
+                {/* `items-stretch` on the row is what makes the bar the board's height;
+                    a height of its own would be measured against a row whose height the
+                    board is still deciding. */}
+                <EvaluationBar cp={displayedEvalCp} className="w-[20px]" />
               </div>
-              <AnalysisPlayerTag player={bottomSeat} edge="bottom" fen={boardFen} />
+              <AnalysisPlayerTag
+                player={bottomSeat}
+                edge="bottom"
+                fen={boardFen}
+                /* Given to both tags and placed by the one that is the white seat: which
+                   tag is white is a question about the board's direction, and the key
+                   belongs beside the reader's own name whichever way it is turned. */
+                variationToggle={{
+                  active: showBestLine,
+                  onToggle: toggleVariation,
+                  line: engineLine,
+                  pending: variationComputing,
+                  maxMoves: VARIATION_MAX_PLIES,
+                  topMoves: engineTopMoves,
+                  startPly: Math.max(0, (variationStart ?? 1) - 1),
+                }}
+              />
             </div>
 
-            <MoveControls
-              canGoPrevious={canGoPrevious}
-              canGoNext={canGoNext}
-              canAutoplay={canAutoplay}
-              isPlaying={isPlaying}
-              onFirst={goToFirst}
-              onPrevious={goToPrevious}
-              onNext={goToNext}
-              onLast={goToLast}
-              onTogglePlay={() => setIsPlaying((playing) => !playing)}
-            />
+            <div className="mx-auto w-full px-2" style={PANEL_WIDTH}>
+              <MoveControls
+                canGoPrevious={canGoPrevious}
+                canGoNext={canGoNext}
+                canAutoplay={canAutoplay}
+                isPlaying={isPlaying}
+                onFirst={goToFirst}
+                onPrevious={goToPrevious}
+                onNext={goToNext}
+                onLast={goToLast}
+                onTogglePlay={() => setIsPlaying((playing) => !playing)}
+              />
+            </div>
           </div>
         </section>
       </div>
-      <MobileTabBar />
     </main>
   );
 }
@@ -787,11 +1777,28 @@ function AnalysisPlayerTag({
   player,
   edge,
   fen,
+  variationToggle = null,
 }: {
   player: AnalysisPlayer;
   edge: "top" | "bottom";
   /** The position being looked at, which is what the captured material is read off. */
   fen: string;
+  /** The key that swaps the board between the game and the engine's line. */
+  variationToggle?: {
+    active: boolean;
+    onToggle: () => void;
+    /** The engine's moves from the pressed one on, written beside the key. */
+    line?: string[];
+    /** True while the first of those moves is being searched for. */
+    pending?: boolean;
+    /** How many moves the answer runs to at most. */
+    maxMoves?: number;
+    /** The engine's other answers for the position being shown. */
+    topMoves?: Array<{ san: string; cp: number }>;
+    /** The plies of the game played before the answer's first move, which is what
+     *  numbers the answer's plies with the game's own numbering. */
+    startPly?: number;
+  } | null;
 }) {
   return (
     <div
@@ -809,15 +1816,103 @@ function AnalysisPlayerTag({
         rating={player.rating}
         deviation={null}
         isBot={player.isBot}
+        botRating={player.botRating}
         fen={fen}
         remainingMs={0}
         activeSince={null}
         running={false}
         result={null}
         testIdPrefix={player.color === "white" ? "own" : "opponent"}
+        /* One strip and not two: it is one switch over the whole board, and two of them
+           would be two things that look as though they could disagree. It goes on the
+           white seat's strip because that is the one that carries the `own` prefix —
+           beside the reader's own name, whatever way the board is turned. */
+        variationToggle={player.color === "white" ? variationToggle : null}
         showClock={false}
       />
     </div>
+  );
+}
+
+/**
+ * One tile of the walk, drawn the way the room draws it.
+ *
+ * The five steps were characters (`|<`, `<`, `▶`) on a flat row, and the room moved to
+ * filled tiles with the same shapes in them. Two lists of moves walked with two sets of
+ * controls that do not look like each other is one of the small things that makes a
+ * review feel like a different site from the room it came out of, so the tiles here are
+ * the room's: the same height, the same floor width, the same gradient, the same shape
+ * when it cannot be pressed.
+ */
+function MoveNavButton({
+  onClick,
+  disabled,
+  title,
+  icon,
+  active = false,
+}: {
+  onClick: () => void;
+  disabled: boolean;
+  title: string;
+  icon: ReactNode;
+  active?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={title}
+      className={[
+        "flex h-[47px] min-w-[47px] flex-1 items-center justify-center rounded-xl transition-colors",
+        disabled
+          ? "cursor-not-allowed bg-gradient-to-b from-[#38352f] to-[#2c2a27] text-[#7e766f]"
+          : active
+            ? "bg-gradient-to-b from-[#57544f] to-[#403d39] text-[#f0f0f0] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)]"
+            : "bg-gradient-to-b from-[#403d39] to-[#2c2a27] text-[#c8c4bd] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)] hover:from-[#4a4744] hover:to-[#403d39] hover:text-[#f0f0f0]",
+      ].join(" ")}
+    >
+      {icon}
+    </button>
+  );
+}
+
+/**
+ * The five steps as shapes rather than characters: `|<` and `<` cannot be scaled or
+ * aligned with the play triangle beside them, and they render at whatever weight the
+ * board font happens to carry.
+ */
+function MoveNavIcon({
+  name,
+}: {
+  name: "first" | "prev" | "play" | "pause" | "next" | "last";
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className="h-7 w-7 fill-current"
+    >
+      {name === "first" ? (
+        <path d="m6.07 22h-.13c-1.6 0-1.93-.33-1.93-1.93v-16.13c0-1.6.33-1.93 1.93-1.93h.13c1.6 0 1.93.33 1.93 1.93v16.13c0 1.6-.33 1.93-1.93 1.93zm13.86-.87-.07.07c-1.13 1.13-1.6 1.13-2.73 0l-6.4-6.37c-1.73-1.77-1.73-3.9 0-5.67l6.4-6.37c1.13 1.13 1.6 1.13 2.73 0l.07.07c1.13 1.13 1.13 1.6 0 2.73l-6.37 6.4 6.37 6.4c1.13 1.13 1.13 1.6 0 2.73zm0 0" />
+      ) : null}
+      {name === "prev" ? (
+        <path d="m16.27 21.13-.07.07c-1.13 1.13-1.6 1.13-2.73 0l-6.4-6.37c-1.73-1.77-1.73-3.9 0-5.67l6.4-6.37c1.13 1.13 1.6 1.13 2.73 0l.07.07c1.13 1.13 1.13 1.6 0 2.73l-6.37 6.4 6.37 6.4c1.13 1.13 1.13 1.6 0 2.73zm0 0" />
+      ) : null}
+      {name === "play" ? (
+        <path d="m20.5 12.8-12.73 8.73c-1.27.9-1.77.63-1.77-.93v-17.27c0-1.53.5-1.8 1.77-.9l12.73 8.77c.83.57.83 1.03 0 1.6zm0 0" />
+      ) : null}
+      {name === "pause" ? (
+        <path d="m8 5.5v13c0 1.1-.9 2-2 2s-2-.9-2-2v-13c0-1.1.9-2 2-2s2 .9 2 2zm12 0v13c0 1.1-.9 2-2 2s-2-.9-2-2v-13c0-1.1.9-2 2-2s2 .9 2 2z" />
+      ) : null}
+      {name === "next" ? (
+        <path d="m7.73 2.87.07-.07c1.13-1.13 1.6-1.13 2.73 0l6.4 6.37c1.73 1.77 1.73 3.9 0 5.67l-6.4 6.37c-1.13 1.13-1.6 1.13-2.73 0l-.07-.07c-1.13-1.13-1.13-1.6 0-2.73l6.37-6.4-6.37-6.4c-1.13-1.13-1.13-1.6 0-2.73zm0 0" />
+      ) : null}
+      {name === "last" ? (
+        <path d="m17.93 2h.13c1.6 0 1.93.33 1.93 1.93v16.13c0 1.6-.33 1.93-1.93 1.93h-.13c-1.6 0-1.93-.33-1.93-1.93v-16.13c0-1.6.33-1.93 1.93-1.93zm-13.86.87.07-.07c1.13-1.13 1.6-1.13 2.73 0l6.4 6.37c1.73 1.77 1.73 3.9 0 5.67l-6.4 6.37c-1.13 1.13-1.6 1.13-2.73 0l-.07-.07c-1.13-1.13-1.13-1.6 0-2.73l6.37-6.4-6.37-6.4c-1.13-1.13-1.13-1.6 0-2.73zm0 0" />
+      ) : null}
+    </svg>
   );
 }
 
@@ -842,71 +1937,85 @@ function MoveControls({
   onLast: () => void;
   onTogglePlay: () => void;
 }) {
-  const base =
-    "rounded-[4px] px-3 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40";
-  // The same glyphs the room's own review controls use, so stepping through a game
-  // means the same thing on both pages. Reusing them rather than drawing a second set
-  // is also what stops the two pages from disagreeing about which button goes
-  // backwards in a right-to-left layout.
-  const buttons = [
-    {
-      key: "first",
-      label: "|<",
-      title: "اولین حرکت",
-      onClick: onFirst,
-      disabled: !canGoPrevious,
-    },
-    {
-      key: "prev",
-      label: "<",
-      title: "حرکت قبلی",
-      onClick: onPrevious,
-      disabled: !canGoPrevious,
-    },
-    {
-      key: "play",
-      label: isPlaying ? "■" : "▶",
-      title: isPlaying ? "توقف پخش خودکار" : "پخش خودکار تا آخر",
-      onClick: onTogglePlay,
-      disabled: !canAutoplay && !isPlaying,
-      active: isPlaying,
-    },
-    {
-      key: "next",
-      label: ">",
-      title: "حرکت بعدی",
-      onClick: onNext,
-      disabled: !canGoNext,
-    },
-    {
-      key: "last",
-      label: ">|",
-      title: "آخرین حرکت",
-      onClick: onLast,
-      disabled: !canGoNext,
-    },
-  ];
+  // Left to right on purpose: first, back, play, forward, last, the same order and the
+  // same direction as the room's. `dir="ltr"` is what keeps the chevrons pointing the
+  // way the reader expects on a page that is otherwise right to left — the buttons that
+  // take the game back are on the left and their arrows point left, the buttons that
+  // take it forward are on the right and their arrows point right, and nothing about the
+  // row depends on the page's own direction.
+  //
+  // No panel of its own: the row is the room's row, drawn on whatever surface it lands
+  // on — the sidebar's colour there, the board column's here. A ground under it made the
+  // controls one more card on a panel that is already a card, and the tiles have their
+  // own gradient, so they read as tiles on a surface rather than needing one of their own.
   return (
-    <div className="flex w-full max-w-[min(94vw,660px)] items-center gap-1 rounded-[4px] bg-[#262421] p-1.5">
-      {buttons.map((button) => (
-        <button
-          key={button.key}
-          type="button"
-          onClick={button.onClick}
-          disabled={button.disabled}
-          title={button.title}
-          className={[
-            base,
-            "flex-1",
-            button.active ? "bg-[#403d39] text-[#f0f0f0]" : "",
-          ].join(" ")}
-        >
-          {button.label}
-        </button>
-      ))}
+    <div className="flex w-full items-center justify-center gap-2" dir="ltr">
+      <MoveNavButton
+        onClick={onFirst}
+        disabled={!canGoPrevious}
+        title="حرکت اول"
+        icon={<MoveNavIcon name="first" />}
+      />
+      <MoveNavButton
+        onClick={onPrevious}
+        disabled={!canGoPrevious}
+        title="حرکت قبلی"
+        icon={<MoveNavIcon name="prev" />}
+      />
+      <MoveNavButton
+        onClick={onTogglePlay}
+        disabled={!canAutoplay && !isPlaying}
+        title={isPlaying ? "توقف پخش خودکار" : "پخش خودکار تا آخر"}
+        icon={<MoveNavIcon name={isPlaying ? "pause" : "play"} />}
+        active={isPlaying}
+      />
+      <MoveNavButton
+        onClick={onNext}
+        disabled={!canGoNext}
+        title="حرکت بعدی"
+        icon={<MoveNavIcon name="next" />}
+      />
+      <MoveNavButton
+        onClick={onLast}
+        disabled={!canGoNext}
+        title="حرکت آخر"
+        icon={<MoveNavIcon name="last" />}
+      />
     </div>
   );
 }
+/**
+ * The two squares a move in the engine's notation is between.
+ *
+ * The engine answers in UCI — "e2e4", or with a promotion suffix — so the squares are
+ * the first four characters. Spelled out here rather than imported from the engine
+ * module, which spawns a process and cannot travel to a browser at all.
+ */
+function uciSquares(uci: string): { from: Square; to: Square } {
+  const squares = uci.slice(0, 4);
+  return {
+    from: squares.slice(0, 2) as Square,
+    to: squares.slice(2, 4) as Square,
+  };
+}
+
+/**
+ * The room token for this room, from where the room page keeps it.
+ *
+ * The analysis endpoint requires the token, so this is the only thing that decides
+ * whether the page can load at all. It is read from the same key the room writes,
+ * because there is nothing to negotiate with: either this browser played this game
+ * or it did not, and a review of somebody else's game is not what this page is.
+ */
+/** Whether a position is one anybody can still play a move in. */
+function fenHasMoves(fen: string): boolean {
+  try {
+    return new Chess(fen).moves().length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The room token for this room, from where the room page keeps it.
  *

@@ -16,6 +16,15 @@ export interface AnalysisPlayer extends Omit<PlayerReview, 'moves'> {
   /** True when this seat was played by the bot rather than a person. */
   isBot: boolean
   /**
+   * The strength the bot played at, on the bot seat only.
+   *
+   * Null on a human seat, and on a bot game stored before the strength was written.
+   * It is carried because the page draws the same portrait the room drew: without it
+   * the analysis page falls back to the drawn robot while the room beside it shows the
+   * rung's own face, and one bot is then two pictures.
+   */
+  botRating: number | null
+  /**
    * The seat's id, which is what the generated portrait is coloured from.
    *
    * Null only where the room never recorded one. It is carried because the analysis

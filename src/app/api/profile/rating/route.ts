@@ -64,11 +64,73 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   const row = data as { rating: number; games_played: number; rating_key: string | null } | null
+
+  // Per-category Elo series (bullet/blitz/rapid/daily) for the profile cards.
+  let categories: Array<{
+    category: string
+    rating: number
+    gamesPlayed: number
+    change: number
+    history: number[]
+  }> = []
+  const ratingKey = row?.rating_key ?? null
+  if (ratingKey) {
+    const { data: categoryRows, error: categoryError } = await admin.rpc(
+      'get_category_ratings',
+      { p_player_key: `u:${ratingKey}` }
+    )
+    // Last month's rating points per category, oldest first — the sparkline input.
+    const history = new Map<string, number[]>()
+    const historyDates = new Map<string, string[]>()
+    const { data: historyRows, error: historyError } = await admin.rpc(
+      'get_category_rating_history',
+      { p_player_key: `u:${ratingKey}`, p_days: 30 }
+    )
+    if (!historyError && Array.isArray(historyRows)) {
+      for (const historyRow of historyRows) {
+        const points = history.get(historyRow.category) ?? []
+        const dates = historyDates.get(historyRow.category) ?? []
+        points.push(historyRow.rating)
+        dates.push(historyRow.recorded_at)
+        history.set(historyRow.category, points)
+        historyDates.set(historyRow.category, dates)
+      }
+    }
+    if (!categoryError && Array.isArray(categoryRows)) {
+      categories = categoryRows.map((entry) => {
+        const points = history.get(entry.category) ?? []
+        const dates = historyDates.get(entry.category) ?? []
+        const change = points.length >= 2 ? points[points.length - 1] - points[0] : 0
+        return {
+          category: entry.category,
+          rating: typeof entry.rating === 'number' ? entry.rating : 1200,
+          gamesPlayed: typeof entry.games_played === 'number' ? entry.games_played : 0,
+          change: Number.isFinite(change) ? change : 0,
+          history: points,
+          historyDates: dates,
+        }
+      })
+    }
+  }
+
+  // How many times other users have looked at this profile.
+  let views = 0
+  if (ratingKey) {
+    const { data: viewCount, error: viewsError } = await admin.rpc('get_profile_views', {
+      p_player_key: `u:${ratingKey}`,
+    })
+    if (!viewsError && typeof viewCount === 'number' && Number.isFinite(viewCount)) {
+      views = viewCount
+    }
+  }
+
   return jsonResponse(
     {
       rating: row?.rating ?? null,
       gamesPlayed: row?.games_played ?? null,
-      ratingKey: row?.rating_key ?? null,
+      ratingKey,
+      views,
+      categories,
     },
     200
   )

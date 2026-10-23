@@ -1,5 +1,8 @@
 'use client'
 
+import { useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+
 import { CLASS_LABELS } from '@/lib/chess/anti-cheat/review'
 import { PlayerAvatar } from '@/components/chess/player-strip'
 import { MoveClassIcon, TALLY_ORDER, classColor } from './move-class-icon'
@@ -16,15 +19,20 @@ import type { AnalysisMove, AnalysisPlayer } from '@/lib/chess/analysis/types'
  *
  *   label · slack · White · badge · Black
  *
- * The two flexible columns at the start push everything else to the far end of a
- * right-to-left row, and the badge column between the two players is what the tally puts
- * its class badge in — empty in the panel above, so the two columns of figures in the
- * tally sit under the two portraits in the panel above them.
+ * The label column is a width of its own rather than a flexible one, because a flexible
+ * one in a panel this narrow hands the class name less room than the word needs and the
+ * name is then cut off — «درخشان» is not half a word, and a class whose label reads as
+ * «درخشـ…» is a class the page can no longer name. Fixed, it also gives every row the
+ * same left edge whatever the length of its label, which is what keeps the two columns of
+ * figures in the tally standing under the two portraits in the panel above them.
+ *
+ * The badge column between the two players is what the tally puts its class badge in —
+ * empty in the panel above, so those figures sit under those portraits.
  */
 const SEAT_COLUMNS =
-  'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_4.5rem_auto_4.5rem] items-center gap-x-3'
+  'grid grid-cols-[5.5rem_minmax(0,1fr)_4rem_auto_4rem] items-center gap-x-2'
 /** The width of the panel's inside, so both panels' columns land in the same places. */
-const SEAT_PADDING = 'px-5'
+const SEAT_PADDING = 'px-3'
 
 /**
  * The two players and their accuracy, as the reference's overview prints it.
@@ -59,7 +67,7 @@ export function AccuracyOverview({
 
   return (
     <section
-      className="rounded-[6px] border border-[#3a3734] bg-[#262421]"
+      className="rounded-[4px] bg-[#262421]"
       data-testid="accuracy-overview"
     >
       {/* One grid for both rows, not one grid per row: a grid sizes its own `auto`
@@ -82,7 +90,7 @@ export function AccuracyOverview({
 
         {/* Spanning the label too, so the rule between the rows is one line and not
             three. */}
-        <div className="col-span-full my-2 h-px bg-[#3a3734]" />
+        <div className="col-span-full my-2 h-px bg-[#3f3b38]" />
         <span className="text-sm font-semibold text-[#f0f0f0]">دقت</span>
         <span />
         {seats[0] ? <AccuracyChip player={seats[0]} /> : null}
@@ -119,6 +127,7 @@ function PlayerCell({ player }: { player: AnalysisPlayer }) {
         name={player.name}
         playerId={player.playerId}
         isBot={player.isBot}
+        botRating={player.botRating}
         size="lg"
       />
     </div>
@@ -201,6 +210,17 @@ export function AnalysisTakeaways({
   black: AnalysisPlayer
   onSelectPly: (ply: number) => void
 }) {
+  /**
+   * Whether the classes nobody played are shown as well.
+   *
+   * A row of two zeroes is the reference's own idea of what to leave out: a game is
+   * mostly good moves and mostly ordinary ones, so printing nine rows to say that four
+   * of them are empty is a page the reader has to read past. The ones that happened are
+   * left, and the rest are a press of the chevron away rather than gone — a reader who
+   * wants to confirm that nothing was missed can still see that nothing was.
+   */
+  const [expanded, setExpanded] = useState(false)
+
   /** The first move of a class by one side, which is what a count of them links to. */
   const firstOf = (moves: AnalysisMove[], moveClass: string) =>
     moves.find((move) => move.class === moveClass) ?? null
@@ -210,62 +230,117 @@ export function AnalysisTakeaways({
     0,
   )
 
+  /** Both sides' count of a class, which is what decides whether the row has anything. */
+  const total = (moveClass: (typeof TALLY_ORDER)[number]) =>
+    white.counts[moveClass] + black.counts[moveClass]
+
+  /** How many classes are being kept out of the table until it is opened. */
+  const hidden = TALLY_ORDER.filter((moveClass) => total(moveClass) === 0).length
+
   return (
     <section
-      className="overflow-hidden rounded-[6px] border border-[#3a3734] bg-[#262421]"
+      className="overflow-hidden rounded-[4px] bg-[#262421]"
       data-testid="analysis-takeaways"
     >
-      {TALLY_ORDER.map((moveClass) => {
-        const color = classColor(moveClass)
-        const whiteFirst = firstOf(whiteMoves, moveClass);
-        const blackFirst = firstOf(blackMoves, moveClass);
-        return (
-          <div
-            key={moveClass}
-            className={`${SEAT_COLUMNS} ${SEAT_PADDING} border-b border-[#3a3734] py-1.5 last:border-0`}
-          >
-            <span className="truncate text-sm font-semibold text-[#f0f0f0]">
-              {CLASS_LABELS[moveClass]}
-            </span>
-            <span />
-            {whiteFirst === null ? (
-              <span className="text-center font-mono text-sm font-bold tabular-nums" style={{ color }}>
-                {white.counts[moveClass]}
-              </span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onSelectPly(whiteFirst.ply)}
-                title={`${white.name} — ${describePly(whiteFirst)}`}
-                className="rounded-[4px] text-center font-mono text-sm font-bold tabular-nums transition-colors hover:bg-[#403d39]"
-                style={{ color }}
-              >
-                {white.counts[moveClass]}
-              </button>
-            )}
-            <MoveClassIcon moveClass={moveClass} size={22} />
-            {blackFirst === null ? (
-              <span className="text-center font-mono text-sm font-bold tabular-nums" style={{ color }}>
-                {black.counts[moveClass]}
-              </span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onSelectPly(blackFirst.ply)}
-                title={`${black.name} — ${describePly(blackFirst)}`}
-                className="rounded-[4px] text-center font-mono text-sm font-bold tabular-nums transition-colors hover:bg-[#403d39]"
-                style={{ color }}
-              >
-                {black.counts[moveClass]}
-              </button>
-            )}
-          </div>
-        )
-      })}
-
       {scored === 0 ? (
-        <p className="px-5 py-2 text-xs text-[#8f8a84]">هیچ حرکتی برای امتیازدهی نبود.</p>
-      ) : null}
+        <p className="px-3 py-2 text-xs text-[#8f8a84]">هیچ حرکتی برای امتیازدهی نبود.</p>
+      ) : (
+        <>
+          {TALLY_ORDER.map((moveClass) => {
+            const color = classColor(moveClass)
+            const whiteFirst = firstOf(whiteMoves, moveClass);
+            const blackFirst = firstOf(blackMoves, moveClass);
+            const count = total(moveClass)
+            /* Only the rows that can actually close are animated.
+             *
+             * Every row stays in the document and is opened or closed by the height of
+             * its own row, because a row that is added to the list appears at full size
+             * and the panel grows in one step under the reader's hand — a jump, not a
+             * movement. A row nobody played is the only row whose height ever changes,
+             * so it is the only row that pays for a transition: nine of them running
+             * their own height at once is nine layouts a frame, and a table that is
+             * moving once should not cost that. Nothing fades with them either — the
+             * clipping is the whole of the effect, and a cross-fade over a growing box
+             * reads as the rows arriving late rather than as the table opening. */
+            const collapsible = count === 0
+            const shown = expanded || count > 0
+            return (
+              <div
+                key={moveClass}
+                aria-hidden={shown ? undefined : true}
+                className={[
+                  'grid',
+                  collapsible
+                    ? 'transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none'
+                    : '',
+                  shown ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
+                ].join(' ')}
+              >
+                <div className="overflow-hidden">
+                  <div className={`${SEAT_COLUMNS} ${SEAT_PADDING} py-1.5`}>
+                    <span className="whitespace-nowrap text-sm font-semibold text-[#f0f0f0]">
+                      {CLASS_LABELS[moveClass]}
+                    </span>
+                    <span />
+                    {whiteFirst === null ? (
+                      <span className="text-center font-mono text-sm font-bold tabular-nums" style={{ color }}>
+                        {white.counts[moveClass]}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onSelectPly(whiteFirst.ply)}
+                        title={`${white.name} — ${describePly(whiteFirst)}`}
+                        className="rounded-[4px] text-center font-mono text-sm font-bold tabular-nums transition-colors hover:bg-[#403d39]"
+                        style={{ color }}
+                      >
+                        {white.counts[moveClass]}
+                      </button>
+                    )}
+                    <MoveClassIcon moveClass={moveClass} size={22} />
+                    {blackFirst === null ? (
+                      <span className="text-center font-mono text-sm font-bold tabular-nums" style={{ color }}>
+                        {black.counts[moveClass]}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onSelectPly(blackFirst.ply)}
+                        title={`${black.name} — ${describePly(blackFirst)}`}
+                        className="rounded-[4px] text-center font-mono text-sm font-bold tabular-nums transition-colors hover:bg-[#403d39]"
+                        style={{ color }}
+                      >
+                        {black.counts[moveClass]}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+
+          {/* The reference's own chevron, under the table it belongs to. It is the only
+              thing on the page that says there is more here, which is why it is a button
+              with a name rather than a hint in the margin. */}
+          {hidden > 0 || expanded ? (
+            <div className="flex justify-center py-1.5">
+              <button
+                type="button"
+                onClick={() => setExpanded((value) => !value)}
+                aria-expanded={expanded}
+                aria-label={expanded ? 'پنهان‌کردن موارد بدون حرکت' : 'نمایش همه موارد'}
+                title={expanded ? 'پنهان‌کردن موارد بدون حرکت' : 'نمایش همه موارد'}
+                data-testid="analysis-takeaways-toggle"
+                className="flex h-10 w-10 items-center justify-center rounded-[4px] text-[#b9b5ae] transition-colors hover:text-[#f0f0f0]"
+              >
+                <ChevronDown
+                  className={`h-6 w-6 transition-transform ${expanded ? 'rotate-180' : ''}`}
+                />
+              </button>
+            </div>
+          ) : null}
+        </>
+      )}
     </section>
   )
 }

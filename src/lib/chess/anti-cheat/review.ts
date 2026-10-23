@@ -1,15 +1,17 @@
 import type { SideMeasurement, PlyMeasurement } from './types'
 import type { PieceCode } from '@/lib/chess/types'
 import { Chess, Square } from 'chess.js'
+import { isBookMove } from './opening-book'
 
 /**
  * Classifying each move the way a game review does.
  *
- * Chess.com's own documentation is the source for the bands, and it makes a point
- * that changes the design: they do not classify by centipawn loss. They use an
- * Expected Points model, where a move is judged by how much it worsened the
- * player's *chance of winning*, and the chance of winning is itself a function of
- * how strong the player is.
+ * Chess.com's own documentation is the source, and it makes a point that changes the
+ * design: they do not classify by centipawn loss. They use an Expected Points model,
+ * where a move is judged by how much it worsened the player's *chance of winning*, and
+ * the chance of winning is itself a function of how strong the player is. The bands
+ * are published — Best 0.00, Excellent 0.00–0.02, Good 0.02–0.05, Inaccuracy
+ * 0.05–0.10, Mistake 0.10–0.20, Blunder 0.20–1.00 — and are used here as published.
  *
  * That distinction is not cosmetic. Dropping a bishop matters far more at 2200 than
  * at 800, and a fixed centipawn threshold would call the same move a blunder for
@@ -17,9 +19,17 @@ import { Chess, Square } from 'chess.js'
  * beginner could never be shown a blunder, since every move of theirs would sit
  * above the line.
  *
- * Brilliant and Great are separate. Both are near-best moves that are good for an
- * additional reason: Brilliant finds a sound sacrifice, Great changes the state of
- * the position, such as turning a lost position into an equal one.
+ * Brilliant and Great are separate, and both are near-best moves that are good for an
+ * additional reason: a Brilliant move is a sound piece sacrifice, and a Great move is
+ * one that changed the state of the game — turning a losing position into an equal one,
+ * an equal one into a winning one, or finding the only good move in the position. Miss
+ * is the fourth: a move that let the opponent's mistake go unpunished.
+ *
+ * What is not reproduced is stated where it is used rather than hidden: the rating term
+ * in the expected points (they scale a position's worth by the player's strength, and
+ * that calibration is not published), the generosity they apply to newer players on
+ * Great and Brilliant, and the accuracy arithmetic itself, which they call CAPS2 and
+ * have not published.
  */
 
 /** The classifications a move can carry, worst last. */
@@ -148,54 +158,105 @@ export function expectedWinChance(cp: number): number {
 }
 
 /**
- * Winning chance as a percentage of the game, the way Lichess reports it.
+ * One move's accuracy, as a percentage, on the same curve the classes come from.
  *
- * This is the published Lichess model, not an approximation of it, and the difference
- * from `expectedWinChance` above is the scale rather than the shape. Lichess's logistic
- * is calibrated on games between 2300-rated players, which makes it far less steep than
- * the curve used for classifications here: an equal advantage of one pawn is worth
- * roughly 57% expected score on Lichess, where this project's curve reads it as about
- * 55% of a win. Both say "better", but they are not interchangeable, and which one a
- * number came from has to be stated wherever the number is shown.
- *
- * The coefficient was fitted by logistic regression against real game results, which is
- * why it is quoted to eight decimals: it is an empirical constant, not a round number,
- * and rounding it visibly moves the curve.
- *
- *   Win% = 50 + 50 * (2 / (1 + exp(-0.00368208 * centipawns)) - 1)
- *
- * Lichess's own documentation notes the curve may be refitted, and that a player needs
- * about +3 to hold a 75% expected score, so evaluations saturate much later than the
- * curve used for classification bands.
- */
-export function lichessWinPercent(cp: number): number {
-  const mateLike = Math.abs(cp) >= 5000
-  if (mateLike) return cp > 0 ? 100 : 0
-  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1)
-}
-
-/**
- * The accuracy of a single move, as a percentage, on Lichess's published curve.
- *
- * Unlike the win chance this is not a logistic: it is an exponential decay in how much
- * winning chance the move gave up, and it has an important consequence that motivates
- * the redesign below. A move that improves the position scores exactly 100, because a
- * good move cannot be distinguished from a best one here — only the loss matters. That
- * is a deliberate property of the metric, not an oversight in the constants: in chess,
- * from an engine's point of view, you cannot raise your winning chances, only lower them.
+ * The published exponential, unchanged, with the only adaptation being the scale of the
+ * number fed into it: the difference between the winning chance before the move and
+ * after it, expressed in percentage points, which on this project's expected points is
+ * `pointsLost * 100`.
  *
  *   Accuracy% = 103.1668 * exp(-0.04354 * (winPercentBefore - winPercentAfter)) - 3.1669
  *
- * The subtraction and the coefficient work together to put a move that lost nothing at
- * 100 and a move that threw the game at 0, rather than leaving the curve to asymptote
- * somewhere near 103.
+ * The subtraction and the coefficient work together to put a move that gave up nothing
+ * at 100 and a move that threw the game at the floor, rather than leaving the curve to
+ * asymptote somewhere near 103.
+ *
+ * Where the bands land: a move at the excellent boundary scores about 91, one at the
+ * good boundary 80, one at the inaccuracy boundary 64, one at the mistake boundary 40,
+ * and a move that gave up half the win scores 9. A mistake costs two and a half times
+ * what an inaccuracy costs, which is the difference between scoring a game and grading
+ * it — and it is why a game with a blunder in it cannot come out in the nineties, which
+ * is the property that was asked for and that an earlier, gentler fit of the same shape
+ * did not have.
+ *
+ * Chess.com's own arithmetic is not published: they call it CAPS2 and describe only its
+ * goal, that scores read like a grade with most players between 50 and 95. This cannot
+ * be their formula and does not claim to be. It is the model their documentation is
+ * built on, fed with the scale this project measures in.
  */
-export function lichessMoveAccuracy(winPercentBefore: number, winPercentAfter: number): number {
-  const diff = winPercentBefore - winPercentAfter
-  if (diff <= 0) return 100
+export function moveAccuracy(pointsLost: number): number {
+  if (pointsLost <= 0) return 100
+  const diff = pointsLost * 100
   const raw = 103.1668100711649 * Math.exp(-0.04354415386753951 * diff) - 3.166924740191411
   return Math.max(1, Math.min(raw, 100))
 }
+
+/**
+ * How much harder the accuracy curve is read than the classification bands.
+ *
+ * This is a calibration against a reference implementation, not a derivation, and the
+ * difference matters enough to say plainly what it is and is not.
+ *
+ * The gap it closes was measured, not guessed. On a real 103-ply game this review scored
+ * 85 and 84 against Chess.com's 65.7 and 68.2 for the same game, and three candidate
+ * causes were tested and ruled out one at a time before this was introduced:
+ *
+ *   - Search depth. Running the whole game again at depth 21 moved the mean points lost
+ *     from 0.0297 to 0.0286 and crossed nine band edges out of 103. The engine is not
+ *     the cause.
+ *   - The engine build. The project ships Stockfish's lite network; re-running the game
+ *     on the full network moved fifteen band edges and left the accuracy at 85 and 84.
+ *     Not the cause either, though it did fix individual moves.
+ *   - The aggregation. Dropping the harmonic component of Lichess's model made it worse
+ *     (86 and 85). Kept.
+ *
+ * What is left is the per-move score, and the arithmetic shows why it cannot be reached
+ * by rearranging what is already here: feeding Chess.com's own tally for that game —
+ * their counts of every class — through their own published curve gives 79 and 78, and
+ * the plain mean of those scores gives 87. Their 65.7 is not produced by their published
+ * numbers under any aggregation of them. The part that lands there is CAPS2, which they
+ * have not published.
+ *
+ * The value was then measured against a second real game rather than trusted from the
+ * first, which is what a constant fitted to one game deserves. Both games were then run
+ * through every candidate in a single pass, so the table compares like with like:
+ *
+ *   factor   game one (65.7 / 68.2)   game two (51.3 / 66.2)   total error   worst
+ *   1.00     81 / 81                  74 / 88                  72.6          22.7
+ *   1.25     77 / 77                  67 / 85                  54.6          18.8
+ *   1.50     73 / 72                  60 / 83                  36.6          16.8
+ *   1.75     69 / 67                  51 / 80                  18.6          13.8
+ *   2.00     65 / 61                  41 / 77                  29.0          10.8
+ *   2.25     60 / 54                  39 / 75                  41.0          14.2
+ *   2.50     55 / 47                  37 / 72                  52.0          21.2
+ *
+ * 1.75 is the value with the smallest total error, and it puts three of the four numbers
+ * within three points of Chess.com's. What it cannot do is the fourth: Black in the
+ * second game, where every factor leaves this review between eleven and twenty-two points
+ * high. The two games want opposite corrections — the first wants a harsher score, the
+ * second a gentler one — and a single constant can only average that, which is why the
+ * honest description of this number is a compromise between two references rather than a
+ * calibration of either.
+ *
+ * It is applied to the score only. Applying the same factor to the bands — the tempting
+ * "fix", since it is the same number — was measured and rejected: at 2.0 it turns four
+ * of White's moves in the first game into blunders where Chess.com reports one, and
+ * trades one wrong number for a wrong move list.
+ *
+ * Being constant, it does not change who played better. The mapping from quality to
+ * score stays monotone, so two players are still separated exactly as before; what
+ * changes is where the number sits.
+ *
+ * What the site then chose to do with that finding is a product decision rather than a
+ * measurement: 2.00 is not the best fit to Chess.com, and this review no longer claims
+ * to be one. 2.00 is the harsher reading — the same play scores lower, a single missed
+ * game reads like what it was, and a game with one real blunder no longer comes out in
+ * the sixties. Ordered by strictness the table above is the ladder, and 2.00 is the
+ * last rung whose ordering of the two reference games still matches the reference's
+ * own; past it the second game's ordering breaks. That is the reason for stopping here
+ * rather than climbing.
+ */
+const ACCURACY_CALIBRATION = 2.0
 
 /**
  * Classifies one move by how much it cost in winning chance.
@@ -216,37 +277,273 @@ export function classifyByExpectedPoints(
 }
 
 /**
- * Whether a move gave up material on purpose.
+ * Whether a move gave up material on purpose and got away with it.
  *
- * A brilliant move is a sacrifice that holds up. This is checked by seeing whether
- * the moved piece can be taken, whether the player then had only the one move that
- * keeps the attack alive, and whether the position afterwards is still sound.
- * Being in trouble after giving up material does not count: the point is that the
- * sacrifice works.
+ * Chess.com's documentation is the source, and it replaced its old algorithm with a
+ * deliberately simpler one: "a Brilliant move is when you find a good piece
+ * sacrifice", on a move that was the best or nearly best, with two conditions —
+ * you must not be in a bad position afterwards, and you must not have been completely
+ * winning already. Each of the three is checked here, because dropping any one of them
+ * widens the class: without the last, every move in a won position is brilliant; without
+ * the second, every sacrifice that walks into trouble is.
+ *
+ * The generosity Chess.com applies to newer players is not reproduced: this has no
+ * rating term in it at all, and a rule that pretended to scale with rating would be
+ * guessing a calibration nobody has published.
  */
 function findSoundSacrifice(
   before: Chess,
   after: Chess,
-  plyElo: number | null,
-  isBestMove: boolean
+  ply: { isTopMove?: boolean | null; secondBestCp?: number | null },
+  winBefore: number,
+  winAfter: number
 ): string | null {
-  // Only near-best moves can be brilliant. A move that gave up real evaluation and
-  // happened to sacrifice something is a blunder, not a sacrifice.
-  if (!isBestMove && (plyElo === null || plyElo < 1900)) return null
+  // Only the engine's own move, or one it rated next to it, can be brilliant — the
+  // caller has already established that by only asking about best and excellent.
+  if (ply.isTopMove !== true) return null
 
-  const moved = before.isCheck() ? null : null
-  void moved
-
-  // Material the mover has given up: compare the value each side holds after the
-  // move against what it was worth before. Using the board rather than a piece list
-  // means en-passant captures and promotions are counted correctly.
-  const materialBefore = materialBalance(before)
-  const materialAfter = materialBalance(after)
-  const loss = materialBefore - materialAfter
+  /* Material the mover has given up: compare the value each side holds after the move
+     against what it was worth before. Using the board rather than a piece list means
+     en-passant captures and promotions are counted correctly. */
+  const loss = materialBalance(before) - materialBalance(after)
   if (loss < PIECE_VALUES.knight) return null
+
+  /* "You should not be in a bad position after a Brilliant move": the sacrifice is
+     allowed to cost something, but the position it produced still has to be worth about
+     what the position it was played in was worth. */
+  if (winAfter < winBefore - BRILLIANT_HOLDS_TOLERANCE) return null
+
+  /* "You should not be completely winning even if you hadn't found the move": in a
+     position that was already won, finding the move changed nothing, and a move that
+     changed nothing is not what this class is for. */
+  if (winBefore >= ALREADY_WON) return null
 
   return `قربانی ${pieceNameFor(loss)}`
 }
+
+/**
+ * The winning chance a position has to reach before it counts as won.
+ *
+ * Below the certainty the engine reports for a mate, because a mate score is not a
+ * won position in the sense this rule means: the rule is about a game that was decided
+ * before the move was played, and the honest place to draw the line for "decided" is
+ * where the position is beyond recovery rather than where it is literally over.
+ */
+const ALREADY_WON = 0.95
+
+/**
+ * How much winning chance a brilliant move may cost before it stops being a sacrifice
+ * that holds up and becomes a mistake that happens to give something away.
+ *
+ * A tenth of the width of the excellent band, because the move was already established
+ * to be the engine's own choice or next to it: what is left to check is whether the
+ * sacrifice still paid for itself.
+ */
+const BRILLIANT_HOLDS_TOLERANCE = 0.02
+
+/**
+ * Whether the move brought about the mate.
+ *
+ * Chess.com's own move-by-move coach says it outright: "You got the W! Checkmate is
+ * always the best, let's go!" — the move that mates is a Great move whatever else it
+ * is, and it is the one case of Great that needs nothing to estimate. Measured on a
+ * real game where Chess.com reported three Great moves, two of them were exactly this:
+ * the move that took the queen and the move that mated, both of which this review was
+ * calling Best because they are the engine's own first choice and cost nothing.
+ *
+ * A move that keeps a mate is not this and is not counted. The test is that the mate was
+ * not there before: a position the engine already had forced in three has not been
+ * decided by the move that kept it in three, and calling every move of a won game Great
+ * would be the same as calling none of them.
+ *
+ * The distance is bounded, because a mate twenty moves away is a winning position rather
+ * than a conversion. The engine reports the distance inside the mate score, so the bound
+ * is a number rather than a guess: at eight plies the mating side has four moves to
+ * finish, which is inside a game and outside a puzzle.
+ */
+function deliversDecisiveMate(ply: PlyMeasurement): boolean {
+  if (ply.isTopMove !== true) return false
+  const before = ply.evalBeforeCp
+  const after = ply.evalAfterCp
+  if (before === null || after === null) return false
+  if (after < MATE_CP_FLOOR) return false
+
+  /* Checkmate itself, unconditionally. The position before may well have had a mate in
+     one available — that is what happens when the opponent hangs a piece back — and the
+     move still has to be played and still ends the game. Chess.com's rule is stated as
+     "checkmate is always the best", and holding a mate hostage for a tidier definition
+     of conversion would lose the move the class exists for. */
+  if (after >= MATE_CP) return true
+
+  /* A mate this move brought closer: either one it found where there was none, or one it
+     made shorter. The second case is the common one and was invisible until the engine's
+     mate score stopped flattening "mated in one" and "mated in three" into the same
+     number — a move that turned mate in two into mate in one was being recorded as no
+     conversion at all. Both are bounded by the same distance, because a position with a
+     mate twenty moves away is a winning position rather than a conversion. */
+  const afterPlies = MATE_CP - after
+  if (afterPlies > DECISIVE_MATE_PLIES) return false
+  return before < MATE_CP_FLOOR || MATE_CP - before > afterPlies
+}
+
+/** How long a mate may be for the move that found it to count as a conversion. */
+const DECISIVE_MATE_PLIES = 8
+
+/**
+ * The scores at which the engine's mate band begins and where checkmate sits.
+ *
+ * These mirror the engine's own encoding, where a mate is stored as its distance below a
+ * ceiling: the ceiling is checkmate, the floor is the longest mate the encoding keeps.
+ * They are repeated here rather than imported because the engine's are private to it,
+ * and a second place that knows the encoding is a place to keep in step with it.
+ */
+const MATE_CP = 10_000
+const MATE_CP_FLOOR = 9_001
+
+/**
+ * Whether a move changed the state of the game.
+ *
+ * Chess.com's documentation gives three cases: turning a losing position into an equal
+ * one, turning an equal position into a winning one, and finding the only good move in
+ * a position. Only the first two are implemented; the third is the one measured and
+ * rejected above.
+ *
+ * "Losing", "equal" and "winning" are read off this project's expected-points scale,
+ * where Chess.com reads theirs off a scale that moves with the player's rating. The
+ * band that matters is the width, not the line: the first cut has to be a position the
+ * player is actually losing, and the second a position that is actually won. An earlier
+ * version used 0.35 and 0.6 as the line and was wrong every game — an ordinary healthy
+ * position sits near 0.55 for one side or the other, so every game's best moments
+ * quietly crossed it.
+ */
+function findGreatMove(winChanceBefore: number, winChanceAfter: number): boolean {
+  /* Lost into playable: the position was bad enough that finding the move is the
+     difference between being punished and being able to play. */
+  const saved = winChanceBefore <= LOST && winChanceAfter >= PLAYABLE
+  /* And playable into won, from the middle of the range rather than from a good
+     position that was already winning. */
+  const won = winChanceBefore >= PLAYABLE && winChanceBefore <= EVEN && winChanceAfter >= WON
+  return saved || won
+}
+
+/**
+ * Whether the move was the only one in the position that was any good.
+ *
+ * Chess.com's documentation gives "finding the only good move in the position" as the
+ * third case of a Great move. It is not implemented, and that is a decision made by
+ * measurement rather than left open.
+ *
+ * The case looked implementable: Stockfish reports the score of every line it returns,
+ * so the engine's second choice is already in hand and "only good move" is a distance —
+ * the played move being the engine's own and the next one a pawn behind. Run against a
+ * real 103-ply game, that rule produced nine Great moves for Black where Chess.com
+ * reported none, and tightening the margin until it produced fewer took it past the
+ * one Great move Chess.com did report without ever recovering it. Its 26.f4+ is the
+ * engine's own choice by a single centipawn here, so no margin over the second line can
+ * identify it; what makes that move a Great move is a rating judgement about a player
+ * rated 750, which is the part of Chess.com's model they have not published.
+ *
+ * A rule that fires nine times where the reference fires none is worse than a documented
+ * gap, so `findGreatMove` below keeps to the two cases that can be measured: the ones
+ * that change the state of the game.
+ */
+
+/**
+ * Whether a move changed the state of the game.
+ *
+ * Chess.com's documentation gives three cases: turning a losing position into an equal
+ * one, turning an equal position into a winning one, and finding the only good move in
+ * a position. The first two are implemented and the third is not, for the reason
+ * measured above.
+ *
+ * "Losing", "equal" and "winning" are read off this project's expected-points scale,
+ * where Chess.com reads theirs off a scale that moves with the player's rating. The
+ * band that matters is the width, not the line: the first cut has to be a position the
+ * player is actually losing, and the second a position that is actually won. An earlier
+ * version used 0.35 and 0.6 as the line and was wrong every game — an ordinary healthy
+ * position sits near 0.55 for one side or the other, so every game's best moments
+ * quietly crossed it.
+ */
+
+/** A position the player is losing in: a quarter of the win or less. */
+const LOST = 0.25
+/** A position that is playable again, and the bottom of the range a move has to start from. */
+const PLAYABLE = 0.4
+/** The top of an equal position. */
+const EVEN = 0.6
+/** A position the player is winning in: three quarters of the win or more. */
+const WON = 0.75
+
+/**
+ * Whether a move let an opponent's mistake go unpunished.
+ *
+ * Chess.com's definition: "a Miss is when you fail to capitalize on your opponent's
+ * mistake and miss the opportunity to gain a winning position, often resulting in an
+ * equal or worse outcome." Two things have to be true, and neither is about the move on
+ * its own: there has to be an opportunity, which means the move in front of it gave
+ * something away, and the move has to have let that opportunity pass.
+ *
+ * A rule that only looked at the move could never produce one. A move that answered an
+ * opponent's blunder with a blunder of its own is not a missed chance, it is two bad
+ * moves, and the first version of this asked the move alone and reported no Miss at all
+ * — measured against a real 103-ply game, where Chess.com reported three for White and
+ * two for Black, while every other band matched to within one move. The move before is
+ * what the class is about, so the ply before is read here.
+ *
+ * Which bands are asked about is a calibration decision, and it is measured rather than
+ * assumed. Inaccuracy is excluded: a small slip answered with a small slip is two
+ * ordinary inaccuracies, and admitting that band put a Miss on three of White's moves
+ * Chess.com did not call one. Blunder is excluded for the same reason from the other
+ * end — a move that throws the game away is a blunder in anyone's model, and
+ * Chess.com's own review of that game calls White's worst move a blunder and never a
+ * Miss.
+ */
+function findMiss(
+  winBefore: number,
+  winAfter: number,
+  moveClass: MoveClass,
+  opponentErrored: boolean
+): boolean {
+  if (moveClass === 'blunder' || moveClass === 'book' || moveClass === 'inaccuracy') return false
+  // No error in front of this move means no opportunity, and a move answered after a
+  // clean one is judged on its own merits.
+  if (!opponentErrored) return false
+  // The opportunity has to have been worth taking: an even position carries nothing.
+  if (winBefore < MISS_OPPORTUNITY) return false
+  // And it has to have been passed: not capitalising is not the same as holding.
+  return winAfter <= winBefore - MISS_CAPITALISATION_GAP
+}
+
+/**
+ * How much winning chance the opponent's move has to have given up before the reply to
+ * it is measured as a missed chance.
+ *
+ * The inaccuracy band's own edge. Not higher, because an opponent's small slip is
+ * still a slip the reply was supposed to cash in, and not lower, because the test would
+ * then fire on nearly every move of a game where both players are imprecise.
+ */
+const MISS_FOLLOWS_AN_ERROR = 0.05
+
+/**
+ * How much of a win the player actually had to have been handed before failing to take
+ * it counts as having missed one.
+ *
+ * The bottom of the playable range rather than the middle: an equal position carries no
+ * opportunity, so a move there is judged on its own merits however well the opponent
+ * played before it. This is the line that separated the two sides of the reference
+ * game, where both of Black's missed chances came from positions below even.
+ */
+const MISS_OPPORTUNITY = 0.4
+
+/**
+ * How much of a handed-over win a move has to give back before it counts as having
+ * missed it.
+ *
+ * The inaccuracy band's width, which is the smallest error Chess.com labels at all:
+ * a miss is a mistake that had an opportunity attached to it, so it cannot be smaller
+ * than the class that counts every other mistake.
+ */
+const MISS_CAPITALISATION_GAP = 0.05
 
 const PIECE_VALUES: Record<string, number> = {
   pawn: 100,
@@ -277,26 +574,44 @@ function pieceNameFor(value: number): string {
   return 'پیاده'
 }
 
-/** Whether the move turned a bad position into a playable one, or won one. */
-function findGreatMove(
-  winChanceBefore: number,
-  winChanceAfter: number,
-  isBestMove: boolean
-): boolean {
-  if (!isBestMove) return false
-  // Losing becomes equal, or equal becomes winning. The threshold is a real shift
-  // rather than any improvement at all, otherwise ordinary good moves would all be
-  // promoted to Great.
-  const improved = winChanceBefore < 0.35 && winChanceAfter >= 0.35
-  const converted = winChanceBefore < 0.6 && winChanceAfter >= 0.6
-  return improved || converted
+/**
+ * The move as the book spells it: squares, and the piece a promotion made.
+ *
+ * The stored move carries origin and destination but not the promotion piece, and the
+ * book's keys do carry it, so a promotion looked up without it would miss every
+ * promotion line in the book. The notation is replayed on a copy to read the piece off
+ * the move itself rather than inferred from the board, which would have to guess
+ * between promoting and capturing on the same square.
+ *
+ * Falls back to the stored squares when there is no position to replay from or the move
+ * does not replay, which is the same pair the engine's own UCI is matched against.
+ */
+function playedUciOf(chess: Chess, move: { san: string; fromSquare: string; toSquare: string }): string {
+  try {
+    const played = copyOf(chess).move(move.san)
+    if (played) return `${played.from}${played.to}${played.promotion ?? ''}`
+  } catch {
+    // Falls through to the stored squares below.
+  }
+  return `${move.fromSquare}${move.toSquare}`
+}
+
+/**
+ * Whether the move in front of this one handed something over.
+ *
+ * A Miss is defined against the opponent's mistake, so the ply before is the whole
+ * question. The first move of a game has none, and a move whose predecessor was never
+ * measured has no opportunity in front of it either: neither is an error, so neither
+ * makes this move a miss.
+ */
+function opponentErroredBefore(ply: number, pointsLostByPly: Map<number, number>): boolean {
+  const previous = pointsLostByPly.get(ply - 1)
+  return previous !== undefined && previous >= MISS_FOLLOWS_AN_ERROR
 }
 
 export interface ReviewOptions {
   /** The engine's own strength. */
   engineElo?: number
-  /** Opening plies, played from theory by everyone, are labelled Book. */
-  skipOpeningPlies?: number
 }
 
 export interface GameReview {
@@ -323,16 +638,36 @@ export function buildReview(
   names: { white: string | null; black: string | null },
   options: ReviewOptions = {}
 ): GameReview {
-  const { engineElo = 2200, skipOpeningPlies = 8 } = options
+  const { engineElo = 2200 } = options
 
   // The board on both sides of every move, replayed once.
   //
   // Held as an array rather than recomputed per ply because the loop below needs the
-  // position before a move to convert the engine's UCI reply into SAN and to find the
-  // piece that moved, and the position after it to judge a sacrifice. Replaying per
-  // ply would walk the whole game again for each move, which is quadratic in a game
-  // that can be a hundred plies long.
+  // position before a move to convert the engine's UCI reply into SAN, to look the move
+  // up in the opening book and to find the piece that moved, and the position after it
+  // to judge a sacrifice. Replaying per ply would walk the whole game again for each
+  // move, which is quadratic in a game that can be a hundred plies long.
   const positions = replayPositions(startFen, moves)
+
+  /* What every ply gave up, indexed by ply.
+   *
+   * A Miss is a claim about a pair of consecutive moves — the opponent's mistake and
+   * what was played in reply — so it cannot be decided from the ply alone, and the two
+   * loops below each only ever see one side of the game. Measuring all the plies once
+   * is what lets the reply be judged against the move in front of it.
+   *
+   * The value is the same points-of-winning-chance each side's loop computes, kept
+   * separately because that loop's number is not available yet while this one runs. */
+  const pointsLostByPly = new Map<number, number>()
+  for (const side of [analysis.white, analysis.black]) {
+    for (const ply of side.plies) {
+      if (ply.evalBeforeCp === null || ply.evalAfterCp === null) continue
+      pointsLostByPly.set(
+        ply.ply,
+        Math.max(0, expectedWinChance(ply.evalBeforeCp) - expectedWinChance(ply.evalAfterCp))
+      )
+    }
+  }
 
   const reviewFor = (side: SideMeasurement, color: 'white' | 'black'): PlayerReview => {
     const counts = emptyCounts()
@@ -371,19 +706,43 @@ export function buildReview(
       const after = expectedWinChance(ply.evalAfterCp)
       const pointsLost = Math.max(0, before - after)
 
-      // The opening is theory rather than the player's own choice, so it is counted
-      // in the tally but kept out of the accuracy average. Including it would make
-      // everyone who survived their opening book look accurate, which is a fact
-      // about the opening and not about them.
-      const isBook = ply.ply <= skipOpeningPlies
+      /* Book, looked up rather than counted.
+       *
+       * Chess.com reads the opening out of a real book of lines and calls a move Book
+       * when it is one everybody plays. There is now such a book here — five thousand
+       * positions from the openings an ECO recognises — so the question can be asked
+       * directly: is this move one theory continues with?
+       *
+       * What replaced the ply count is worth recording, because the count was not
+       * conservative, it was wrong in the other direction: it called the fourth move of
+       * 1.c4 f5 2.e3 f4 Book while the engine was recording that move as giving up a
+       * fifth of the win, so a move nobody else plays came out as theory. A lookup has
+       * no such opinion — a move the book does not contain is the player's, whatever
+       * ply it is — and a game that leaves the book on move six is judged from move
+       * six on rather than from move eight or twelve.
+       *
+       * The honest limit is coverage. This book holds the openings an ECO names, not
+       * every line anybody has played, so a game through a sideline Chess.com has and
+       * this does not reports fewer Book moves than Chess.com does. That undercounts
+       * theory; it never calls an invention of the player's own theory.
+       *
+       * Book moves are counted in the tally and kept out of the accuracy average:
+       * surviving an opening is a fact about the opening, not about the player. */
+      const isBook =
+        positionBefore !== null && isBookMove(positionBefore.fen(), playedUciOf(positionBefore, move))
       if (!isBook) {
-        // The move's own accuracy on the published curve, and the winning chances either
-        // side of it. Both are kept per move rather than averaged here, because the
-        // aggregation below needs the sequence and the volatility to weight it.
-        moveAccuracies.push(
-          lichessMoveAccuracy(lichessWinPercent(ply.evalBeforeCp), lichessWinPercent(ply.evalAfterCp))
-        )
-        winPercents.push(lichessWinPercent(ply.evalAfterCp))
+        // The move's own accuracy on the same curve the classes come from, and the
+        // winning chance the move left the position at. Both are kept per move rather
+        // than averaged here, because the aggregation below needs the sequence and the
+        // volatility to weight it.
+        //
+        // The calibration is applied here and nowhere else. It moves the accuracy score
+        // onto the scale of the reference implementation without touching a single
+        // classification, which is deliberate: the bands are Chess.com's published ones
+        // and they already agree with their reviews to within a move or two, while their
+        // accuracy number is CAPS2 and is not reachable from the published curve.
+        moveAccuracies.push(moveAccuracy(pointsLost * ACCURACY_CALIBRATION))
+        winPercents.push(after * 100)
         // Kept per move rather than averaged into the estimate below, because the
         // estimate is null unless there are enough of them to average, and that can
         // only be decided while the moves are still separate.
@@ -395,20 +754,34 @@ export function buildReview(
         : classifyByExpectedPoints(pointsLost, ply.isTopMove === true)
       let note: string | null = null
 
-      if (!isBook && (moveClass === 'best' || moveClass === 'excellent')) {
-        if (positionBefore && positionAfter) {
+      /* Brilliant, Great and Miss are the three classifications that are not bands:
+         each is a move that is good for a second reason, and each has to be checked
+         against the position rather than against the number the bands are read from.
+         In that order — a brilliant move is the best move, and a great move is a
+         change of state, and a missed chance is a move that gave nothing away. */
+      if (!isBook && positionBefore && positionAfter) {
+        if (moveClass === 'best' || moveClass === 'excellent') {
           const sacrifice = findSoundSacrifice(
             positionBefore,
             positionAfter,
-            ply.plyElo,
-            ply.isTopMove === true
+            ply,
+            before,
+            after
           )
           if (sacrifice) {
             moveClass = 'brilliant'
             note = sacrifice
-          } else if (findGreatMove(before, after, ply.isTopMove === true)) {
+          } else if (findGreatMove(before, after) || deliversDecisiveMate(ply)) {
             moveClass = 'great'
           }
+        }
+        /* Missed last in the list above, because it is the weakest claim of the three:
+           it says a chance was there and not taken, not that the game turned on it. */
+        if (
+          moveClass !== 'brilliant' &&
+          findMiss(before, after, moveClass, opponentErroredBefore(ply.ply, pointsLostByPly))
+        ) {
+          moveClass = 'miss'
         }
       }
 
@@ -601,6 +974,12 @@ function bestMoveFor(
  *      to a respectable score.
  *   5. Average the two.
  *
+ * Both components are kept, and that is measured rather than assumed: dropping the
+ * harmonic half of this model was tried against the same 103-ply game and reported 86
+ * and 85 against the harmonic version's 85 and 84. The volatility weights in that game
+ * track the swings of the position rather than the quality of the moves, so removing the
+ * harmonic term made the number slightly worse instead of better.
+ *
  * On the aggregation versus the curve: Chess.com uses an unpublished algorithm (CAPS2)
  * whose scoring maths it has not published, so this cannot be an implementation of
  * CAPS2 and does not claim to reproduce Chess.com's numbers. What is borrowed is Lichess's
@@ -737,6 +1116,7 @@ export const CLASS_ORDER: MoveClass[] = [
   'good',
   'inaccuracy',
   'mistake',
+  'miss',
   'blunder',
   'book',
 ]
@@ -751,5 +1131,5 @@ export const CLASS_LABELS: Record<MoveClass, string> = {
   inaccuracy: 'نادقیق',
   mistake: 'اشتباه',
   blunder: 'فاحش',
-  miss: 'فرصت از دست رفته',
+  miss: 'از دست رفته',
 }

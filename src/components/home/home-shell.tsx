@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import { useRouter } from "next/navigation";
 import {
   cancelLobbyRoom,
@@ -10,6 +18,10 @@ import {
   joinRoom,
 } from "@/lib/chess/client";
 import { PuzzleContent } from "@/components/puzzle/puzzle-content";
+import {
+  dismissAppToast,
+  showAppToast,
+} from "@/components/ui/app-toast";
 import {
   HomeSidebar,
   SIDEBAR_DESTINATIONS,
@@ -22,7 +34,7 @@ import {
   GuestLevelPrompt,
   hasAnsweredLevelQuestion,
 } from "@/components/profile/guest-level-prompt";
-import { MyGamesPanel } from "@/components/profile/my-games-panel";
+import { GameHistoryPanel } from "@/components/profile/game-history-panel";
 import { toPersianDigits } from "@/lib/news/format";
 import { formatLobbyTimeControl } from "@/lib/chess/time-control";
 import type { LobbyGame, RoomSnapshot } from "@/lib/chess/types";
@@ -53,7 +65,8 @@ interface NotificationItem {
 
 type HomePanel = "menu" | "friend-play";
 type ProfileMode = "login" | "register";
-type ProfilePanel = "friends" | "games" | "notifications" | "password";
+type ProfilePanel = "overview" | "friends" | "games" | "notifications" | "password" | "account";
+type UsernameCheckStatus = "idle" | "checking" | "available" | "taken";
 
 interface GameInviteItem {
   id: string;
@@ -85,10 +98,19 @@ interface ApiResponse {
   incomingCount?: number;
   incomingGameInvites?: GameInviteItem[];
   users?: Array<{ username: string; relation: FriendRelation }>;
+  joinedAt?: number;
+  /** The signed-in account's own stance on who may see it online. */
+  presenceVisibility?: "everyone" | "friends" | "nobody";
   notifications?: NotificationItem[];
   unreadCount?: number;
   invite?: { toUsername: string; inviteId: string };
   response?: { inviteId: string; action: "accept" | "reject" };
+  available?: boolean;
+  suggestions?: string[];
+  /** The avatar route's acceptance stamp and the copy of the new URL it hands back. */
+  ok?: boolean;
+  version?: number;
+  avatarUrl?: string;
   error?: { code?: string; message?: string };
 }
 
@@ -245,12 +267,11 @@ const TIME_CONTROL_CATEGORY_LABELS: Record<
  * would make the reader sort them by eye, and the sort is the whole reason they are two
  * things.
  */
-type LobbyTab = "quick" | "lobby" | "correspondence";
+type LobbyTab = "quick" | "lobby";
 
 const LOBBY_TABS: Array<{ id: LobbyTab; label: string }> = [
   { id: "quick", label: "بازی سریع" },
   { id: "lobby", label: "لابی" },
-  { id: "correspondence", label: "مکاتبه‌ای" },
 ];
 
 interface CorrespondenceTimeControlOption {
@@ -291,16 +312,21 @@ const MINUTES_PER_DAY = 24 * 60;
  * is two numbers the sliders then show.
  */
 const CUSTOM_TIME_PRESETS: Array<{ minutes: number; increment: number }> = [
-  { minutes: 1, increment: 0 },
-  { minutes: 2, increment: 1 },
-  { minutes: 3, increment: 0 },
-  { minutes: 3, increment: 2 },
-  { minutes: 5, increment: 0 },
+  // The six the wider web plays that the clock pools above do not already carry.
+  // Picked against the published popularity data — chess.com's 2025 survey of
+  // 19.8M games has its pool ladders as the most-played (10+0, 3+0, 1+0, 5+0,
+  // then the increments 3+2 / 1+1 / 2+1 / 15+10), and its own standard card adds
+  // 5|2, 5|5 and the 20-minute rapid, while lichess plays most at 2+0, 10+10 and
+  // the classical 15+15 — six notches the pools skip.
+  { minutes: 2, increment: 0 },
+  { minutes: 5, increment: 2 },
+  { minutes: 5, increment: 5 },
+  { minutes: 10, increment: 10 },
+  { minutes: 15, increment: 15 },
+  { minutes: 20, increment: 0 },
+  // The card's own defaults, kept beside the ones above.
   { minutes: 5, increment: 3 },
-  { minutes: 10, increment: 0 },
   { minutes: 10, increment: 5 },
-  { minutes: 15, increment: 10 },
-  { minutes: 30, increment: 0 },
   { minutes: 30, increment: 20 },
 ];
 
@@ -316,13 +342,66 @@ const LOBBY_REFRESH_MS = 5000;
  * released inside twenty seconds, and a row that does change that fast is one the
  * reader will see on their next look regardless.
  */
-const CORRESPONDENCE_REFRESH_MS = 60_000;
 
 /** The slider ranges, matching what the server accepts for a room's clock. */
 const CUSTOM_MINUTES_MIN = 1;
 const CUSTOM_MINUTES_MAX = 180;
 const CUSTOM_INCREMENT_MIN = 0;
 const CUSTOM_INCREMENT_MAX = 30;
+
+/**
+ * The fold animation for a form the reader asked for and dismissed.
+ *
+ * CSS animations rather than a state-driven transition: an animation's timeline is
+ * fixed at the commit, so the form can never paint at full height first and pretend
+ * to open after — the mid-flight frames exist whether the browser coalesces the
+ * commits or not. Opening mounts with `.fold-open`; closing flips `.fold-close`,
+ * lets it play out, and then drops the content.
+ */
+function FoldPanel({ open, children }: { open: boolean; children: ReactNode }) {
+  const [rendered, setRendered] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    if (open) {
+      setCollapsed(false);
+      setRendered(true);
+      return;
+    }
+    if (!rendered) {
+      return;
+    }
+    setCollapsed(true);
+    // The animation runs 330ms; a shorter wait would cut the fold visibly, a longer
+    // one leaves a blank gap the reader could catch.
+    const timer = setTimeout(() => setRendered(false), 330);
+    return () => clearTimeout(timer);
+  }, [open, rendered]);
+  if (!rendered) {
+    return null;
+  }
+  return (
+    <div className={collapsed ? "fold-close" : "fold-open"}>
+      <div className="min-h-0 overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
+/** The desktop presets: the three clocks chess.com's own card puts on its row —
+ *  short, medium, and long — rather than every half-step the server would accept. */
+/** The desktop presets, north to south: the six web-popular clocks the sites' own
+ *  data rates most (see the ladder above), then the card's three defaults — nine on
+ *  one column of three rows, so the ladder reads as one spread. */
+const DESKTOP_PRESET_IDS = new Set([
+  "2-0",
+  "5-2",
+  "5-3",
+  "5-5",
+  "10-5",
+  "10-10",
+  "15-15",
+  "20-0",
+  "30-20",
+]);
 
 /**
  * The custom game panel: two sliders and the preset ladder.
@@ -338,6 +417,24 @@ function CustomGamePanel({
   onIncrementChange,
   onStart,
   isStarting,
+  /**
+   * The breakpoint this copy serves, so the phone's copy carries its own testids.
+   * Both copies ship in the document — the media query only hides one — and two
+   * identical ids would leave a test reading whichever it meets first.
+   */
+  testIdPrefix = "",
+  /**
+   * The desktop-only preset ladder. The phone's slider row has no room for eleven
+   * extra tiles, so the mobile copy asks for the presets to be left out and gets the
+   * sliders alone.
+   */
+  showPresets = true,
+  /**
+   * Whether the panel draws its own border. The desktop copy floats in the card and
+   * needs the box; the phone's copy already sits inside the pool box, so an inner
+   * border is a frame on a frame.
+   */
+  boxed = true,
 }: {
   minutes: number;
   increment: number;
@@ -345,34 +442,37 @@ function CustomGamePanel({
   onIncrementChange: (value: number) => void;
   onStart: () => void;
   isStarting: boolean;
+  testIdPrefix?: string;
+  showPresets?: boolean;
+  boxed?: boolean;
 }) {
   const matchesPreset = (preset: { minutes: number; increment: number }) =>
     preset.minutes === minutes && preset.increment === increment;
 
   return (
     <div
-      className="space-y-4 rounded-2xl border border-slate-700 bg-slate-950/55 p-4"
-      data-testid="custom-game-panel"
+      className={`space-y-4 rounded-2xl bg-slate-950/55 p-4 ${boxed ? "border border-slate-700" : ""}`}
+      data-testid={`${testIdPrefix}custom-game-panel`}
     >
       <div className="flex items-center justify-center gap-6">
         <label className="flex-1 text-center">
           <span className="mb-2 flex items-center justify-between text-xs text-slate-300">
-            <span>دقیقه برای هر بازیکن</span>
             <span
               className="rounded bg-slate-800 px-2 py-0.5 font-bold text-cyan-200"
               dir="ltr"
             >
-              {minutes}
+              {increment}s
             </span>
+            <span>افزایش بعد از هر حرکت</span>
           </span>
           <input
             type="range"
-            min={CUSTOM_MINUTES_MIN}
-            max={CUSTOM_MINUTES_MAX}
+            min={CUSTOM_INCREMENT_MIN}
+            max={CUSTOM_INCREMENT_MAX}
             step={1}
-            value={minutes}
-            onChange={(event) => onMinutesChange(Number(event.target.value))}
-            data-testid="custom-minutes-slider"
+            value={increment}
+            onChange={(event) => onIncrementChange(Number(event.target.value))}
+            data-testid={`${testIdPrefix}custom-increment-slider`}
             className="w-full accent-cyan-400"
             dir="ltr"
           />
@@ -384,54 +484,71 @@ function CustomGamePanel({
               className="rounded bg-slate-800 px-2 py-0.5 font-bold text-cyan-200"
               dir="ltr"
             >
-              {increment}
+              {minutes}m
             </span>
-            <span>افزایش هر حرکت (ثانیه)</span>
+            <span>دقیقه برای هر بازیکن</span>
           </span>
           <input
             type="range"
-            min={CUSTOM_INCREMENT_MIN}
-            max={CUSTOM_INCREMENT_MAX}
+            min={CUSTOM_MINUTES_MIN}
+            max={CUSTOM_MINUTES_MAX}
             step={1}
-            value={increment}
-            onChange={(event) => onIncrementChange(Number(event.target.value))}
-            data-testid="custom-increment-slider"
+            value={minutes}
+            onChange={(event) => onMinutesChange(Number(event.target.value))}
+            data-testid={`${testIdPrefix}custom-minutes-slider`}
             className="w-full accent-cyan-400"
             dir="ltr"
           />
         </label>
       </div>
-      <div className="grid grid-cols-6 gap-2" data-testid="custom-presets">
-        {CUSTOM_TIME_PRESETS.map((preset) => (
-          <button
-            key={`${preset.minutes}-${preset.increment}`}
-            type="button"
-            onClick={() => {
-              onMinutesChange(preset.minutes);
-              onIncrementChange(preset.increment);
-            }}
-            data-testid={`custom-preset-${preset.minutes}-${preset.increment}`}
-            className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
-              matchesPreset(preset)
-                ? "border-emerald-400 bg-emerald-500/15 text-emerald-100"
-                : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
-            }`}
-            dir="ltr"
-          >
-            {preset.minutes}+{preset.increment}
-          </button>
-        ))}
-      </div>
+      {showPresets ? (
+        <div
+          className="grid grid-cols-3 gap-2"
+          data-testid={`${testIdPrefix}custom-presets`}
+        >
+          {CUSTOM_TIME_PRESETS.filter((preset) =>
+            DESKTOP_PRESET_IDS.has(`${preset.minutes}-${preset.increment}`),
+          ).map((preset) => (
+            <button
+              key={`${preset.minutes}-${preset.increment}`}
+              type="button"
+              onClick={() => {
+                onMinutesChange(preset.minutes);
+                onIncrementChange(preset.increment);
+              }}
+              data-testid={`${testIdPrefix}custom-preset-${preset.minutes}-${preset.increment}`}
+              className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
+                matchesPreset(preset)
+                  ? "border-emerald-400 bg-emerald-500/15 text-emerald-100"
+                  : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
+              }`}
+              dir="ltr"
+            >
+              {preset.minutes}+{preset.increment}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <button
         type="button"
         onClick={onStart}
         disabled={isStarting}
-        data-testid="custom-game-create-btn"
+        data-testid={`${testIdPrefix}custom-game-create-btn`}
         className="w-full rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-4 py-3 text-base font-semibold text-cyan-100 transition hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {isStarting
-          ? "در حال ساخت..."
-          : `ساخت بازی ${minutes}+${increment} و نمایش در لابی`}
+        {isStarting ? (
+          "در حال ساخت..."
+        ) : (
+          // The same writing the clock pools use: no increment reads `X min`, any
+          // increment reads `X|Y` — the `+` is this page's slider label, not the way
+          // a clock is announced elsewhere on the site.
+          <span>
+            ساخت بازی{" "}
+            <span dir="ltr" className="inline-block font-bold">
+              {increment > 0 ? `${minutes}|${increment}` : `${minutes} min`}
+            </span>
+          </span>
+        )}
       </button>
     </div>
   );
@@ -590,9 +707,6 @@ function CorrespondencePanel({
 }) {
   return (
     <div className="space-y-5" data-testid="correspondence-panel">
-      <p className="text-center text-base text-slate-300">
-        بازی مکاتبه‌ای یعنی هر بازیکن چند روز برای کل بازی وقت دارد.
-      </p>
       <div
         className="grid grid-cols-3 gap-2 sm:grid-cols-5"
         data-testid="correspondence-pools"
@@ -619,10 +733,6 @@ function CorrespondencePanel({
           </button>
         ))}
       </div>
-      <p className="text-center text-sm text-slate-400">
-        روی یکی از تایل‌ها بزنید تا بازی شما ساخته شود و تا دو هفته در همین لیست
-        بماند.
-      </p>
       <div className="border-t border-slate-800 pt-4">
         <h3 className="mb-3 text-center text-sm font-semibold text-slate-300">
           بازی‌های مکاتبه‌ای که منتظر حریف هستند
@@ -722,13 +832,13 @@ function HomeContent({
   isStartingOnline,
   isGuestMode,
   selectedTimeControlId,
+  lastMobileTileKind,
+  onSelectLastTileKind: setLastMobileTileKind,
   lobbyGames,
   isLobbyLoading,
   joiningLobbyRoomId,
   cancellingLobbyRoomId,
   onCancelLobbyGame,
-  correspondenceGames,
-  isCorrespondenceLoading,
   selectedCorrespondencePoolId,
   onSelectCorrespondencePool,
   onStartCorrespondenceGame,
@@ -760,15 +870,14 @@ function HomeContent({
   isStartingOnline: boolean;
   isGuestMode: boolean;
   selectedTimeControlId: string;
+  /** The home pool's two tile families share one "alive now" lit tile; read-only here. */
+  lastMobileTileKind: "quick" | "daily";
+  onSelectLastTileKind: (kind: "quick" | "daily") => void;
   lobbyGames: LobbyGame[];
   isLobbyLoading: boolean;
   joiningLobbyRoomId: string | null;
   cancellingLobbyRoomId: string | null;
   onCancelLobbyGame: (roomId: string) => void;
-  /** The correspondence lobby's rows. Kept apart from the fast list so each tab shows
-   *  only the games it can be joined to. */
-  correspondenceGames: LobbyGame[];
-  isCorrespondenceLoading: boolean;
   /** The pool whose tile is lit. Local to this panel because a pool is only a choice
    *  until it is pressed, and pressing one creates the game. */
   selectedCorrespondencePoolId: string;
@@ -781,6 +890,22 @@ function HomeContent({
 }) {
   const [customMinutes, setCustomMinutes] = useState(5);
   const [customIncrement, setCustomIncrement] = useState(3);
+
+  /**
+   * The tile whose start request is in the air, by its own id.
+   *
+   * The remembered selections (`selectedTimeControlId`, the correspondence pool)
+   * answer "what did the player pick last" and are good for lighting a tile, but a
+   * spinner has to answer "which tile did THIS click land on" — otherwise a click on
+   * a Daily tile runs its spinner on whichever quick control the player happened to
+   * settle on days ago. Set on the click, dropped the moment the start settles.
+   */
+  const [busyTileId, setBusyTileId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isStartingOnline && busyTileId !== null) {
+      setBusyTileId(null);
+    }
+  }, [isStartingOnline, busyTileId]);
 
   /**
    * The height the quick tab's panel settles at, in pixels.
@@ -818,11 +943,39 @@ function HomeContent({
     }
   }, [lobbyTab, isCustomGameOpen, measureQuickPanel]);
 
+  // The phone's copy of the same trick: its quick branch (pool box and the start
+  // button under it) is held as a measured height, and the lobby and
+  // correspondence branches are asked to be at least that tall, so no tab
+  // change drags the page's whole lower half shorter and back. The measure only
+  // lands while the branch is on screen — on a desktop the phone shell is
+  // display:none and a hidden node reads zero, so zero is never recorded.
+  const mobileQuickRef = useRef<HTMLDivElement | null>(null);
+  const [mobileQuickHeight, setMobileQuickHeight] = useState<number | null>(
+    null,
+  );
+
+  const measureMobileQuick = useCallback(() => {
+    const node = mobileQuickRef.current;
+    if (!node) return;
+    const height = node.getBoundingClientRect().height;
+    if (height < 1) return;
+    setMobileQuickHeight((current) =>
+      current !== null && Math.abs(current - height) < 1 ? current : height,
+    );
+  }, []);
+
+  useEffect(() => {
+    if (lobbyTab === "quick") {
+      measureMobileQuick();
+    }
+  }, [lobbyTab, measureMobileQuick]);
+
   const handleSelectLobbyTab = (tab: LobbyTab) => {
     if (tab === lobbyTab) return;
     // Measured before the state change hides it, which is the only moment it is on
     // screen and therefore the only moment it can be read.
     measureQuickPanel();
+    measureMobileQuick();
     onSelectLobbyTab(tab);
   };
 
@@ -988,6 +1141,7 @@ function HomeContent({
       key={option.id}
       type="button"
       onClick={() => {
+        setBusyTileId(option.id);
         onSelectTimeControl(option.id);
         onStartOnlineAtTimeControl(option.id);
       }}
@@ -999,7 +1153,7 @@ function HomeContent({
           : "border-slate-600 bg-slate-800/60 text-slate-200 hover:border-slate-500 hover:bg-slate-800"
       }`}
     >
-      {isStartingOnline && selectedTimeControlId === option.id ? (
+      {isStartingOnline && busyTileId === option.id ? (
         <StartingSpinner size="lg" />
       ) : (
         <>
@@ -1021,8 +1175,11 @@ function HomeContent({
 
   const desktopLobby = (
     <section className="w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900/70 p-5 shadow-lg">
+      {/* Centered with a shoulder of air between the labels: tighter than the
+          full-width thirds, looser than the packed pair, and clear of the box's
+          own edges. */}
       <div
-        className="mb-5 flex justify-center gap-2 border-b border-slate-700"
+        className="mb-5 flex justify-center gap-10 border-b border-slate-700"
         role="tablist"
       >
         {LOBBY_TABS.map((tab) => (
@@ -1033,7 +1190,7 @@ function HomeContent({
             aria-selected={lobbyTab === tab.id}
             onClick={() => handleSelectLobbyTab(tab.id)}
             data-testid={`lobby-tab-${tab.id}`}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold transition ${
+            className={`-mb-px border-b-2 px-2 py-2 text-sm font-semibold transition ${
               lobbyTab === tab.id
                 ? "border-cyan-400 text-cyan-200"
                 : "border-transparent text-slate-400 hover:text-slate-200"
@@ -1045,9 +1202,6 @@ function HomeContent({
       </div>
       {lobbyTab === "quick" ? (
         <div ref={quickPanelRef}>
-          <p className="mb-4 text-center text-base text-slate-300">
-            برای شروع بازی، تایم‌کنترل را انتخاب کنید.
-          </p>
           <div className="space-y-3" data-testid="online-time-pools">
             <div className="grid grid-cols-3 gap-3">
               {fastOptions.map(renderPool)}
@@ -1055,19 +1209,73 @@ function HomeContent({
             <div className="grid grid-cols-2 gap-3">
               {rapidOptions.map(renderPool)}
             </div>
-            <button
-              type="button"
-              onClick={onToggleCustomGame}
-              aria-expanded={isCustomGameOpen}
-              data-testid="online-custom-toggle"
-              className="flex w-full flex-col items-center justify-center gap-1 rounded-2xl border border-slate-600 bg-slate-800/60 px-4 py-6 text-slate-200 transition hover:border-slate-500 hover:bg-slate-800"
-            >
-              <span className="text-2xl font-bold leading-tight">Custom</span>
-              <span className="text-sm font-medium uppercase tracking-wide text-slate-400">
-                دقیقه و اینکرمنت دلخواه
-              </span>
-            </button>
-            {isCustomGameOpen ? (
+            {/* Daily below the long-clock pools: on the desktop the day tiles take
+                the same shape as the minute tiles above them — the span on top and
+                the category label beneath — because a lobby reads pools, not
+                settings. A click opens the game at once, the way the phone's Daily
+                row does, and lights the same pool the correspondence tab shows. */}
+            <div className="grid grid-cols-3 gap-3">
+              {CORRESPONDENCE_TIME_OPTIONS.filter(
+                (pool) => pool.days === 1 || pool.days === 3 || pool.days === 7,
+              ).map((pool) => (
+                <button
+                  key={pool.id}
+                  type="button"
+                  onClick={() => {
+                    setLastMobileTileKind("daily");
+                    setBusyTileId(pool.id);
+                    onSelectCorrespondencePool(pool.id);
+                    onStartCorrespondenceGame(pool.days * MINUTES_PER_DAY);
+                  }}
+                  disabled={isStartingOnline}
+                  data-testid={`daily-option-${pool.days}d`}
+                  className={`flex flex-col items-center justify-center gap-1 rounded-2xl border px-4 py-6 transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                    lastMobileTileKind === "daily" &&
+                    selectedCorrespondencePoolId === pool.id
+                      ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
+                      : "border-slate-600 bg-slate-800/60 text-slate-200 hover:border-slate-500 hover:bg-slate-800"
+                  }`}
+                >
+                  {isStartingOnline && busyTileId === pool.id ? (
+                    <StartingSpinner size="lg" />
+                  ) : (
+                    <>
+                      <span
+                        className="text-4xl font-bold leading-tight"
+                        dir="ltr"
+                      >
+                        {pool.days} {pool.days === 1 ? "day" : "days"}
+                      </span>
+                      <span
+                        className="text-base font-medium uppercase tracking-wide text-slate-400"
+                        dir="ltr"
+                      >
+                        Daily
+                      </span>
+                    </>
+                  )}
+                </button>
+              ))}
+            </div>
+            {/* The desktop's own Custom runs the phone's one fold: closed, the big
+              card is the invitation; open, the form and a slim close button take its
+              place inside the same animated fold, so the door and the room swap in
+              one motion instead of the room appearing under a door that stays. */}
+            {!isCustomGameOpen ? (
+              <button
+                type="button"
+                onClick={onToggleCustomGame}
+                aria-expanded={false}
+                data-testid="online-custom-toggle"
+                className="flex w-full flex-col items-center justify-center gap-1 rounded-2xl border border-slate-600 bg-slate-800/60 px-4 py-6 text-slate-200 transition hover:border-slate-500 hover:bg-slate-800"
+              >
+                <span className="text-2xl font-bold leading-tight">Custom</span>
+                <span className="text-sm font-medium uppercase tracking-wide text-slate-400">
+                  دقیقه و اینکرمنت دلخواه
+                </span>
+              </button>
+            ) : null}
+            <FoldPanel open={isCustomGameOpen}>
               <CustomGamePanel
                 minutes={customMinutes}
                 increment={customIncrement}
@@ -1076,7 +1284,19 @@ function HomeContent({
                 onStart={handleStartLobbyGame}
                 isStarting={isStartingOnline}
               />
-            ) : null}
+              <button
+                type="button"
+                onClick={onToggleCustomGame}
+                aria-expanded={isCustomGameOpen}
+                data-testid="online-custom-toggle"
+                className="mt-3 flex w-full flex-col items-center justify-center gap-1 rounded-2xl border border-slate-600 bg-slate-800/60 px-4 py-3 text-slate-200 transition hover:border-slate-500 hover:bg-slate-800"
+              >
+                <span className="text-lg font-bold leading-tight">بستن</span>
+                <span className="text-xs font-medium uppercase tracking-wide text-slate-400">
+                  دقیقه و اینکرمنت دلخواه
+                </span>
+              </button>
+            </FoldPanel>
           </div>
         </div>
       ) : (
@@ -1089,36 +1309,15 @@ function HomeContent({
               : { minHeight: quickPanelHeight }
           }
         >
-          {lobbyTab === "correspondence" ? (
-            <CorrespondencePanel
-              games={correspondenceGames}
-              isLoading={isCorrespondenceLoading}
-              isStarting={isStartingOnline}
-              isJoiningRoomId={joiningLobbyRoomId}
-              cancellingRoomId={cancellingLobbyRoomId}
-              selectedPoolId={selectedCorrespondencePoolId}
-              onSelectPool={(optionId) => {
-                const pool = CORRESPONDENCE_TIME_OPTIONS.find(
-                  (entry) => entry.id === optionId,
-                );
-                if (!pool) return;
-                onSelectCorrespondencePool(optionId);
-                onStartCorrespondenceGame(pool.days * MINUTES_PER_DAY);
-              }}
-              onJoin={handleJoinLobbyGame}
-              onCancel={handleCancelLobbyGame}
-            />
-          ) : (
-            <LobbyGameList
-              games={lobbyGames}
-              isLoading={isLobbyLoading}
-              isJoiningRoomId={joiningLobbyRoomId}
-              cancellingRoomId={cancellingLobbyRoomId}
-              onJoin={handleJoinLobbyGame}
-              onCancel={handleCancelLobbyGame}
-              emptyMessage="فعلاً بازی بازی وجود ندارد. از تب «بازی سریع» یک بازی کاستوم بسازید تا اینجا دیده شود."
-            />
-          )}
+          <LobbyGameList
+            games={lobbyGames}
+            isLoading={isLobbyLoading}
+            isJoiningRoomId={joiningLobbyRoomId}
+            cancellingRoomId={cancellingLobbyRoomId}
+            onJoin={handleJoinLobbyGame}
+            onCancel={handleCancelLobbyGame}
+            emptyMessage="فعلاً بازی وجود ندارد. از تب «بازی سریع» یک بازی سفارشی بسازید تا اینجا دیده شود."
+          />
         </div>
       )}
     </section>
@@ -1148,171 +1347,332 @@ function HomeContent({
               شما به عنوان مهمان وارد شده‌اید. فقط بازی آنلاین قابل اجراست.
             </div>
           ) : null}
+          {/* The room's three ways to play, on the phone too: the same tablist the
+              desktop card has, sharing its `lobbyTab` state — the phone used to
+              offer only the quick pool and had no door to the lobby or
+              correspondence at all. */}
+          <div
+            className="flex border-b border-slate-700"
+            role="tablist"
+            aria-label="انتخاب نوع بازی"
+          >
+            {LOBBY_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={lobbyTab === tab.id}
+                onClick={() => handleSelectLobbyTab(tab.id)}
+                data-testid={`mobile-lobby-tab-${tab.id}`}
+                className={`-mb-px flex-1 border-b-2 px-2 py-2 text-base font-semibold transition ${
+                  lobbyTab === tab.id
+                    ? "border-cyan-400 text-cyan-200"
+                    : "border-transparent text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
           <div className="space-y-3">
-            <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/55 p-3">
-              {/* Category: Bullet */}
-              <div>
-                <p
-                  className="mb-2 flex items-center gap-2 text-lg font-bold text-cyan-300/80"
-                  dir="ltr"
-                >
-                  <img
-                    src="/icons/time-controls/bullet.webp"
-                    alt="Bullet"
-                    width={32}
-                    height={32}
-                    className="h-8 w-8"
-                  />
-                  <span>Bullet</span>
-                </p>
-                <div className="grid grid-cols-3 gap-2">
-                  {timeControlOptions
-                    .filter((o) => o.category === "bullet")
-                    .map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectTimeControl(option.id);
-                          onStartOnlineAtTimeControl(option.id);
-                        }}
-                        data-testid={`mobile-online-time-option-${option.id}`}
-                        className={`flex items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
-                          selectedTimeControlId === option.id
-                            ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
-                            : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
-                        }`}
+            {lobbyTab === "quick" ? (
+              /* The measured branch: held whole (pool box and the start button
+                 under it), so the number the other tabs are stretched to covers
+                 everything this one paints. */
+              <div ref={mobileQuickRef} className="space-y-3">
+                <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/55 p-3">
+                  {/* Category: Bullet */}
+                  <div>
+                    <p
+                      className="mb-2 flex items-center gap-2 text-lg font-bold text-cyan-300/80"
+                      dir="ltr"
+                    >
+                      <img
+                        src="/icons/time-controls/bullet.webp"
+                        alt="Bullet"
+                        width={32}
+                        height={32}
+                        className="h-8 w-8"
+                      />
+                      <span>Bullet</span>
+                    </p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {timeControlOptions
+                        .filter((o) => o.category === "bullet")
+                        .map((option) => (
+                          <button
+                            key={option.id}
+                            type="button"
+                            onClick={() => {
+                              setLastMobileTileKind("quick");
+                              setBusyTileId(option.id);
+                              onSelectTimeControl(option.id);
+                              onStartOnlineAtTimeControl(option.id);
+                            }}
+                            data-testid={`mobile-online-time-option-${option.id}`}
+                            className={`flex items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
+                              lastMobileTileKind === "quick" &&
+                              selectedTimeControlId === option.id
+                                ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
+                                : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
+                            }`}
+                          >
+                            {isStartingOnline && busyTileId === option.id ? (
+                              <StartingSpinner />
+                            ) : option.incrementSeconds > 0 ? (
+                              <span className="text-sm font-bold">
+                                <span dir="ltr">
+                                  {option.displayTime}|{option.displayIncrement}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="text-sm font-bold">
+                                <span dir="ltr">{option.displayTime} min</span>
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                  {/* Category: Blitz */}
+                  <div>
+                    <p
+                      className="mb-2 flex items-center gap-2 text-lg font-bold text-cyan-300/80"
+                      dir="ltr"
+                    >
+                      <img
+                        src="/icons/time-controls/blitz.webp"
+                        alt="Blitz"
+                        width={32}
+                        height={32}
+                        className="h-8 w-8"
+                      />
+                      <span>Blitz</span>
+                    </p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {timeControlOptions
+                        .filter((o) => o.category === "blitz")
+                        .map((option) => (
+                          <button
+                            key={option.id}
+                            type="button"
+                            onClick={() => {
+                              setLastMobileTileKind("quick");
+                              setBusyTileId(option.id);
+                              onSelectTimeControl(option.id);
+                              onStartOnlineAtTimeControl(option.id);
+                            }}
+                            data-testid={`mobile-online-time-option-${option.id}`}
+                            className={`flex items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
+                              lastMobileTileKind === "quick" &&
+                              selectedTimeControlId === option.id
+                                ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
+                                : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
+                            }`}
+                          >
+                            {isStartingOnline && busyTileId === option.id ? (
+                              <StartingSpinner />
+                            ) : option.incrementSeconds > 0 ? (
+                              <span className="text-sm font-bold">
+                                <span dir="ltr">
+                                  {option.displayTime}|{option.displayIncrement}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="text-sm font-bold">
+                                <span dir="ltr">{option.displayTime} min</span>
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                  {/* Category: Rapid */}
+                  <div>
+                    <p
+                      className="mb-2 flex items-center gap-2 text-lg font-bold text-cyan-300/80"
+                      dir="ltr"
+                    >
+                      <img
+                        src="/icons/time-controls/rapid.webp"
+                        alt="Rapid"
+                        width={32}
+                        height={32}
+                        className="h-8 w-8"
+                      />
+                      <span>Rapid</span>
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {timeControlOptions
+                        .filter((o) => o.category === "rapid")
+                        .map((option) => (
+                          <button
+                            key={option.id}
+                            type="button"
+                            onClick={() => {
+                              setLastMobileTileKind("quick");
+                              setBusyTileId(option.id);
+                              onSelectTimeControl(option.id);
+                              onStartOnlineAtTimeControl(option.id);
+                            }}
+                            data-testid={`mobile-online-time-option-${option.id}`}
+                            className={`flex items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
+                              lastMobileTileKind === "quick" &&
+                              selectedTimeControlId === option.id
+                                ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
+                                : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
+                            }`}
+                          >
+                            {isStartingOnline && busyTileId === option.id ? (
+                              <StartingSpinner />
+                            ) : option.incrementSeconds > 0 ? (
+                              <span className="text-sm font-bold">
+                                <span dir="ltr">
+                                  {option.displayTime}|{option.displayIncrement}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="text-sm font-bold">
+                                <span dir="ltr">{option.displayTime} min</span>
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                  {/* Category: Daily — chess.com's daily games are its correspondence
+                  clock: the time is per move, not for the whole game, so picking a
+                  tile opens the game with that many days on it — the same start
+                  the correspondence tab's days row makes. The info mark rides
+                  beside the label, as it does on the page they copied. */}
+                  <div>
+                    <p
+                      className="mb-2 flex items-center gap-2 text-lg font-bold text-cyan-300/80"
+                      dir="ltr"
+                    >
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        xmlns="http://www.w3.org/2000/svg"
+                        className="h-7 w-7 shrink-0 text-amber-400"
                       >
-                        {isStartingOnline &&
-                        selectedTimeControlId === option.id ? (
-                          <StartingSpinner />
-                        ) : option.incrementSeconds > 0 ? (
-                          <span className="text-sm font-bold">
-                            <span dir="ltr">
-                              {option.displayTime}|{option.displayIncrement}
+                        <path
+                          fill="currentColor"
+                          d="m.93 11.63c3.3-1.33 3.77-2.83 1.77-5.77l-.93-1.33 1.63.5c3.4 1 4.6.1 4.63-3.43l.03-1.6 1 1.27c2.17 2.8 3.7 2.8 5.87 0l1-1.27.03 1.6c.03 3.53 1.23 4.43 4.63 3.43l1.63-.5-.93 1.33c-2 2.93-1.53 4.43 1.77 5.77l.93.37-.93.37c-3.3 1.33-3.77 2.83-1.77 5.77l.93 1.33-1.63-.5c-3.4-1-4.6-.1-4.63 3.43l-.03 1.6-1-1.27c-2.17-2.8-3.7-2.8-5.87 0l-1 1.27-.03-1.6c-.03-3.53-1.23-4.43-4.63-3.43l-1.63.5.93-1.33c2-2.93 1.53-4.43-1.77-5.77l-.93-.37zm5.07.37c0 3.19 2.86 6 6 6 3.18 0 6-2.82 6-6 0-3.14-2.81-6-6-6-3.15 0-6 2.85-6 6zm2 0c0-2.32 1.68-4 4-4 2.35 0 4 1.68 4 4 0 2.35-1.65 4-4 4-2.32 0-4-1.65-4-4zm0 0"
+                        ></path>
+                      </svg>
+                      <span>Daily</span>
+                    </p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {CORRESPONDENCE_TIME_OPTIONS.filter(
+                        (d) => d.days === 1 || d.days === 3 || d.days === 7,
+                      ).map((option) => (
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() => {
+                            setLastMobileTileKind("daily");
+                            setBusyTileId(option.id);
+                            onSelectCorrespondencePool(option.id);
+                            onStartCorrespondenceGame(
+                              option.days * MINUTES_PER_DAY,
+                            );
+                          }}
+                          disabled={isStartingOnline}
+                          data-testid={`mobile-daily-option-${option.days}d`}
+                          className={`flex items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                            lastMobileTileKind === "daily" &&
+                            selectedCorrespondencePoolId === option.id
+                              ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
+                              : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
+                          }`}
+                        >
+                          {isStartingOnline && busyTileId === option.id ? (
+                            <StartingSpinner />
+                          ) : (
+                            <span className="text-sm font-bold">
+                              <span dir="ltr">
+                                {option.days}{" "}
+                                {option.days === 1 ? "day" : "days"}
+                              </span>
                             </span>
-                          </span>
-                        ) : (
-                          <span className="text-sm font-bold">
-                            <span dir="ltr">{option.displayTime} min</span>
-                          </span>
-                        )}
-                      </button>
-                    ))}
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {/* بیشتر — the phone's Custom: closed, the row is the invitation; open,
+                  the sliders and the build button take its place and the same control
+                  sits under the build button as «بستن». One control, two names, two
+                  positions — the phone keeps the form and the door to it from stacking
+                  a header over the thing it opened. */}
+                  {/* بیشتر — the phone's Custom: closed, the row is the invitation; open,
+                  the sliders and the build button take its place with the same control
+                  beneath the build button as «بستن». One folding form carries both
+                  states, so the open and the close ride the same animation. */}
+                  <FoldPanel open={isCustomGameOpen}>
+                    <CustomGamePanel
+                      minutes={customMinutes}
+                      increment={customIncrement}
+                      onMinutesChange={setCustomMinutes}
+                      onIncrementChange={setCustomIncrement}
+                      onStart={handleStartLobbyGame}
+                      isStarting={isStartingOnline}
+                      testIdPrefix="mobile-"
+                      showPresets={false}
+                      boxed={false}
+                    />
+                    <button
+                      type="button"
+                      onClick={onToggleCustomGame}
+                      aria-expanded={isCustomGameOpen}
+                      data-testid="mobile-custom-toggle"
+                      className="mt-3 flex w-full items-center justify-center rounded-lg border border-slate-600 bg-slate-800/60 px-2.5 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:bg-slate-800"
+                    >
+                      بستن
+                    </button>
+                  </FoldPanel>
+                  {!isCustomGameOpen ? (
+                    <button
+                      type="button"
+                      onClick={onToggleCustomGame}
+                      aria-expanded={isCustomGameOpen}
+                      data-testid="mobile-custom-toggle"
+                      className="flex w-full items-center justify-center rounded-lg border border-slate-600 bg-slate-800/60 px-2.5 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:bg-slate-800"
+                    >
+                      بیشتر
+                    </button>
+                  ) : null}
                 </div>
               </div>
-              {/* Category: Blitz */}
-              <div>
-                <p
-                  className="mb-2 flex items-center gap-2 text-lg font-bold text-cyan-300/80"
-                  dir="ltr"
-                >
-                  <img
-                    src="/icons/time-controls/blitz.webp"
-                    alt="Blitz"
-                    width={32}
-                    height={32}
-                    className="h-8 w-8"
-                  />
-                  <span>Blitz</span>
-                </p>
-                <div className="grid grid-cols-3 gap-2">
-                  {timeControlOptions
-                    .filter((o) => o.category === "blitz")
-                    .map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectTimeControl(option.id);
-                          onStartOnlineAtTimeControl(option.id);
-                        }}
-                        data-testid={`mobile-online-time-option-${option.id}`}
-                        className={`flex items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
-                          selectedTimeControlId === option.id
-                            ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
-                            : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
-                        }`}
-                      >
-                        {isStartingOnline &&
-                        selectedTimeControlId === option.id ? (
-                          <StartingSpinner />
-                        ) : option.incrementSeconds > 0 ? (
-                          <span className="text-sm font-bold">
-                            <span dir="ltr">
-                              {option.displayTime}|{option.displayIncrement}
-                            </span>
-                          </span>
-                        ) : (
-                          <span className="text-sm font-bold">
-                            <span dir="ltr">{option.displayTime} min</span>
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                </div>
+            ) : (
+              /* The door the phone never had: the lobby list and the correspondence
+                 panel live here, under the same tabs the desktop card carries, so
+                 switching tabs leaves the quick pool but keeps the page's other
+                 ways to play within reach below. Stretched to at least the quick
+                 branch's last-measured height — on the box itself, not a wrapper
+                 around it, since a wrapper that grew while its border stayed
+                 message-sized left the matched height standing outside the frame
+                 as bare page. */
+              <div
+                className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/55 p-3"
+                style={
+                  mobileQuickHeight === null
+                    ? undefined
+                    : { minHeight: mobileQuickHeight }
+                }
+              >
+                <LobbyGameList
+                  games={lobbyGames}
+                  isLoading={isLobbyLoading}
+                  isJoiningRoomId={joiningLobbyRoomId}
+                  cancellingRoomId={cancellingLobbyRoomId}
+                  onJoin={handleJoinLobbyGame}
+                  onCancel={handleCancelLobbyGame}
+                  emptyMessage="فعلاً بازی وجود ندارد. از تب «بازی سریع» یک بازی سفارشی بسازید تا اینجا دیده شود."
+                />
               </div>
-              {/* Category: Rapid */}
-              <div>
-                <p
-                  className="mb-2 flex items-center gap-2 text-lg font-bold text-cyan-300/80"
-                  dir="ltr"
-                >
-                  <img
-                    src="/icons/time-controls/rapid.webp"
-                    alt="Rapid"
-                    width={32}
-                    height={32}
-                    className="h-8 w-8"
-                  />
-                  <span>Rapid</span>
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  {timeControlOptions
-                    .filter((o) => o.category === "rapid")
-                    .map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectTimeControl(option.id);
-                          onStartOnlineAtTimeControl(option.id);
-                        }}
-                        data-testid={`mobile-online-time-option-${option.id}`}
-                        className={`flex items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
-                          selectedTimeControlId === option.id
-                            ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
-                            : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
-                        }`}
-                      >
-                        {isStartingOnline &&
-                        selectedTimeControlId === option.id ? (
-                          <StartingSpinner />
-                        ) : option.incrementSeconds > 0 ? (
-                          <span className="text-sm font-bold">
-                            <span dir="ltr">
-                              {option.displayTime}|{option.displayIncrement}
-                            </span>
-                          </span>
-                        ) : (
-                          <span className="text-sm font-bold">
-                            <span dir="ltr">{option.displayTime} min</span>
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onStartOnline}
-              disabled={isStartingOnline}
-              data-testid="online-play-btn"
-              className="w-full rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-4 py-3 text-base font-semibold text-cyan-100 transition hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isStartingOnline ? "در حال ورود..." : "بازی آنلاین"}
-            </button>
+            )}
             <button
               type="button"
               onClick={onOpenFriendPlay}
@@ -1357,6 +1717,10 @@ interface ProfileContentProps {
   onDraftNameChange: (value: string) => void;
   onPasswordChange: (value: string) => void;
   onConfirmPasswordChange: (value: string) => void;
+  /** The register-only live check of the draft name, and the renames it can offer. */
+  usernameCheckStatus: UsernameCheckStatus;
+  usernameSuggestions: string[];
+  onPickSuggestion: (name: string) => void;
   onSubmit: () => void;
   isSubmitting: boolean;
   currentPassword: string;
@@ -1389,34 +1753,36 @@ interface ProfileContentProps {
   onPlayAsGuest: () => void;
   isStartingOnline: boolean;
   friendsLoading: boolean;
+  /** When the signed-in account joined, epoch ms; null while it is not known. */
+  joinedAt: number | null;
+  /** The per-category Elo cards under the identity row; empty while not fetched. */
+  ratingCategories: RatingCategoryStat[];
+  /** How many times other users have viewed this profile, as the store says. */
+  viewsCount: number;
+  /** Another account's profile the reader opened for a look. */
+  peekedUser: string | null;
+  /** The categories of that account, resolved from its payload while it loads. */
+  peekedProfile: { rating: number | null; categories: RatingCategoryStat[] } | null;
+  onOpenUserPeek: (username: string) => void;
+  onCloseUserPeek: () => void;
+  /** The store accepted a rename; the session continues under the new name. */
+  onUsernameChanged: (newName: string) => void;
+  /** Upload counter that busts the avatar URL after a new picture lands. */
+  avatarVersion: number;
+  /** The upload route accepted a new picture; faces everywhere re-read it. */
+  onAvatarUploaded: (version: number) => void;
+  /** This account's own stance on who may see it online, as the store holds it. */
+  presenceVisibility: "everyone" | "friends" | "nobody";
+  /** Writes the presence stance and echoes the stored value back. */
+  onPresenceVisibilityChange: (
+    visibility: "everyone" | "friends" | "nobody",
+  ) => void;
 }
 
 /**
  * The icons on the account rows. Drawn rather than a font's icons so they match
  * the rest of the page's line weight and take the colour of the row they are in.
  */
-function FriendsIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
-      <path
-        d="M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 2c-2.33 0-7 1.17-7 3.5V19h9v-2.5c0-.93.37-1.77 1-2.44-.94-.32-2-.5-3-.5Zm8 0c-.34 0-.72.02-1.13.06.63.66 1.03 1.51 1.03 2.44V19h5v-2.5c0-2.33-4.67-3.5-4.9-3.5Z"
-        fill="currentColor"
-      />
-    </svg>
-  );
-}
-
-function BellIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
-      <path
-        d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6v-5a7 7 0 0 0-5-6.71V3.5a2 2 0 1 0-4 0v.79A7 7 0 0 0 5 11v5l-1.7 1.7a1 1 0 0 0 .7 1.7h16a1 1 0 0 0 .7-1.7L19 16Z"
-        fill="currentColor"
-      />
-    </svg>
-  );
-}
-
 function ControllerIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
@@ -1439,9 +1805,577 @@ function KeyIcon() {
   );
 }
 
-function LogoutIcon() {
+/**
+ * The management view the profile pencil lands on: the account's two changeables
+ * — its name, then its password — stacked in the order a player cares about.
+ * The name is checked live against the same service the registration box asks,
+ * and a taken name comes back with the alternatives the server proposed. Once
+ * the store accepts a rename, the account simply continues under the new name.
+ */
+function AccountManagementPanel({
+  profileName,
+  onPanelChange,
+  onUsernameChanged,
+  avatarVersion,
+  onAvatarUploaded,
+  presenceVisibility,
+  onPresenceVisibilityChange,
+  currentPassword,
+  onCurrentPasswordChange,
+  newPassword,
+  onNewPasswordChange,
+  confirmNewPassword,
+  onConfirmNewPasswordChange,
+  onChangePassword,
+  isSubmitting,
+}: {
+  profileName: string;
+  onPanelChange: (panel: ProfilePanel) => void;
+  onUsernameChanged: (newName: string) => void;
+  avatarVersion: number;
+  onAvatarUploaded: (version: number) => void;
+  presenceVisibility: "everyone" | "friends" | "nobody";
+  onPresenceVisibilityChange: (
+    visibility: "everyone" | "friends" | "nobody",
+  ) => void;
+  currentPassword: string;
+  onCurrentPasswordChange: (value: string) => void;
+  newPassword: string;
+  onNewPasswordChange: (value: string) => void;
+  confirmNewPassword: string;
+  onConfirmNewPasswordChange: (value: string) => void;
+  onChangePassword: () => void;
+  isSubmitting: boolean;
+}) {
+  const [draft, setDraft] = useState("");
+  const [status, setStatus] = useState<UsernameCheckStatus>("idle");
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
+  /** One section open at a time, accordion-style: opening one closes the other. */
+  const [openSection, setOpenSection] = useState<
+    "name" | "password" | "avatar" | "presence" | null
+  >(
+    null,
+  );
+  const toggleSection = (section: "name" | "password" | "avatar" | "presence") =>
+    setOpenSection((current) => (current === section ? null : section));
+  /** The picked file and the square preview a resizer has already drawn from it. */
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [pickedAvatar, setPickedAvatar] = useState<File | null>(null);
+  const [avatarPreviewUrl, setAvatarPreviewUrl] = useState<string | null>(null);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+
+  // The preview's object URL is a browser-owned resource: whenever it is
+  // replaced or the panel unmounts, the old one is returned or it leaks.
+  useEffect(() => {
+    return () => {
+      if (avatarPreviewUrl) {
+        URL.revokeObjectURL(avatarPreviewUrl);
+      }
+    };
+  }, [avatarPreviewUrl]);
+
+  // Same availability question the registration box asks, same 450ms pause so
+  // the typer is not paying for their every keystroke.
+  useEffect(() => {
+    const name = draft.trim().toLowerCase();
+    const current = profileName.trim().toLowerCase();
+    if (name.length < 3 || name === current) {
+      setStatus("idle");
+      setSuggestions([]);
+      return;
+    }
+    setStatus("checking");
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const response = await fetch(
+            `/api/profile?action=checkUsername&username=${encodeURIComponent(name)}`,
+          );
+          const payload = await parseJsonSafe(response);
+          if (!response.ok) {
+            setStatus("idle");
+            return;
+          }
+          setStatus(payload.available ? "available" : "taken");
+          setSuggestions(Array.isArray(payload.suggestions) ? payload.suggestions : []);
+        } catch {
+          setStatus("idle");
+        }
+      })();
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [draft, profileName]);
+
+  const isNameAvailable = status === "available";
+  const isNameSame = draft.trim().toLowerCase() === profileName.trim().toLowerCase();
+
+  const submitRename = async () => {
+    if (!isNameAvailable || isSaving) return;
+    setIsSaving(true);
+    try {
+      const response = await fetch("/api/profile?action=update-username", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentUsername: profileName.trim(),
+          newUsername: draft.trim(),
+        }),
+      });
+      const payload = await parseJsonSafe(response);
+      if (!response.ok || !payload.user?.username) {
+        showAppToast(payload.error?.message ?? "تغییر نام کاربری انجام نشد.");
+        return;
+      }
+      onUsernameChanged(payload.user.username);
+    } catch {
+      showAppToast("خطا در تغییر نام کاربری.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handlePickAvatar = (file: File | null) => {
+    if (!file) {
+      setPickedAvatar(null);
+      setAvatarPreviewUrl(null);
+      return;
+    }
+    if (!file.type.startsWith("image/")) {
+      showAppToast("فقط فایل تصویری قابل پذیرش است.");
+      return;
+    }
+    // The original print may be tens of megabytes; the browser check stops
+    // anything the resizer would take noticeably long to decode.
+    if (file.size > 10 * 1024 * 1024) {
+      showAppToast("حجم فایل نباید از ۱۰ مگابایت بیشتر باشد.");
+      return;
+    }
+    if (avatarPreviewUrl) {
+      URL.revokeObjectURL(avatarPreviewUrl);
+    }
+    setPickedAvatar(file);
+    setAvatarPreviewUrl(URL.createObjectURL(file));
+  };
+
+  /**
+   * The upload itself carries a resized copy, never the original print: the
+   * picked file is drawn onto an offscreen canvas, center-cropped square and
+   * scaled to 512px — the size the face is ever displayed at, with two clarities
+   * of retina to spare — and re-encoded as WebP, falling back to JPEG where
+   * the browser declines to write WebP. A resized, re-encoded payload is also
+   * the first hygiene step server-side: what arrives is a plain raster, nothing
+   * that could smuggle metadata or an exotic container.
+   */
+  const buildAvatarPayload = async (file: File): Promise<Blob> => {
+    const bitmap = await createImageBitmap(file);
+    const side = 512;
+    const canvas = document.createElement("canvas");
+    canvas.width = side;
+    canvas.height = side;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      bitmap.close();
+      throw new Error("canvas");
+    }
+    const cropSide = Math.min(bitmap.width, bitmap.height);
+    context.drawImage(
+      bitmap,
+      (bitmap.width - cropSide) / 2,
+      (bitmap.height - cropSide) / 2,
+      cropSide,
+      cropSide,
+      0,
+      0,
+      side,
+      side,
+    );
+    bitmap.close();
+    const encode = (quality: number) =>
+      new Promise<Blob | null>((resolve) => {
+        canvas.toBlob((blob) => resolve(blob), "image/webp", quality);
+      });
+    let blob = await encode(0.85);
+    if (!blob) {
+      blob = await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob((inner) => resolve(inner), "image/jpeg", 0.85);
+      });
+    }
+    if (!blob) {
+      throw new Error("encode");
+    }
+    // A noisy photo can still clear the server ceiling at 0.85; one quieter
+    // step is enough because the ceiling itself is generous for a 512px face.
+    if (blob.size > 400 * 1024) {
+      const quieter =
+        (await encode(0.6)) ??
+        (await new Promise<Blob | null>((resolve) => {
+          canvas.toBlob((inner) => resolve(inner), "image/jpeg", 0.6);
+        }));
+      if (quieter && quieter.size < blob.size) {
+        blob = quieter;
+      }
+    }
+    return blob;
+  };
+
+  const submitAvatar = async () => {
+    if (!pickedAvatar || isUploadingAvatar) return;
+    setIsUploadingAvatar(true);
+    try {
+      const payload = await buildAvatarPayload(pickedAvatar);
+      const form = new FormData();
+      form.append("username", profileName.trim());
+      form.append("file", payload, "avatar");
+      const response = await fetch("/api/profile/avatar", { method: "POST", body: form });
+      const result = await parseJsonSafe(response);
+      if (!response.ok || !result.ok) {
+        showAppToast(result.error?.message ?? "بارگذاری تصویر انجام نشد.");
+        return;
+      }
+      handlePickAvatar(null);
+      if (avatarInputRef.current) {
+        avatarInputRef.current.value = "";
+      }
+      onAvatarUploaded(result.version ?? Date.now());
+      showAppToast("تصویر پروفایل به‌روزرسانی شد.");
+    } catch {
+      showAppToast("خواندن یا بارگذاری تصویر انجام نشد.");
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-semibold text-slate-200">مدیریت حساب کاربری</p>
+        <button
+          type="button"
+          onClick={() => onPanelChange("overview")}
+          data-testid="profile-account-back"
+          className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+        >
+          بازگشت
+        </button>
+      </div>
+
+      {/* The rename section sits closed like the password one: a row that opens
+          its form on the spot. Opening either section closes the other. */}
+      <button
+        type="button"
+        onClick={() => toggleSection("name")}
+        aria-expanded={openSection === "name"}
+        data-testid="profile-account-rename"
+        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/50 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900"
+      >
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
+            <g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M20 21a8 8 0 0 0-16 0" />
+            </g>
+          </svg>
+        </span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+          تغییر نام کاربری
+        </span>
+      </button>
+
+      {openSection === "name" ? (
+      <div
+        className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/70 p-4"
+        data-testid="profile-account-rename-form"
+      >
+        <p className="text-xs text-slate-400">نام کاربری فعلی</p>
+        <p className="text-lg font-bold text-slate-100" dir="ltr">
+          {profileName}
+        </p>
+        <input
+          dir="ltr"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          data-testid="profile-account-new-username-input"
+          className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-right text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
+          placeholder="نام کاربری جدید"
+        />
+        {status !== "idle" && !isNameSame ? (
+          <div className="space-y-2" data-testid="profile-account-username-status">
+            {status === "checking" ? (
+              <p className="text-xs text-slate-400">در حال بررسی آزاد بودن نام…</p>
+            ) : status === "available" ? (
+              <p className="text-xs text-emerald-300">این نام کاربری آزاد است.</p>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-xs text-rose-300">
+                  این نام کاربری قبلاً ثبت شده است. یکی از این‌ها را انتخاب کنید:
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {suggestions.map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      onClick={() => {
+                        setDraft(suggestion);
+                        setStatus("checking");
+                        setSuggestions([]);
+                      }}
+                      data-testid={`profile-account-suggestion-${suggestion}`}
+                      dir="ltr"
+                      className="rounded-full border border-emerald-300/50 bg-emerald-400/10 px-3 py-1 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-400/20"
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => void submitRename()}
+          disabled={!isNameAvailable || isSaving}
+          data-testid="profile-account-rename-submit"
+          className="w-full rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {isSaving ? "در حال تغییر…" : "ثبت نام کاربری جدید"}
+        </button>
+      </div>
+      ) : null}
+
+      {/* The face section sits between the name and the password, following the
+          order the reader cares about: who I look like, then what I am called,
+          then what keeps the account mine. */}
+      <button
+        type="button"
+        onClick={() => toggleSection("avatar")}
+        aria-expanded={openSection === "avatar"}
+        data-testid="profile-account-avatar"
+        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/50 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900"
+      >
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
+            <g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="13" r="3.2" />
+              <path d="M4 8V6.5A2.5 2.5 0 0 1 6.5 4H8M16 4h1.5A2.5 2.5 0 0 1 20 6.5V8M20 18v1.5a2.5 2.5 0 0 1-2.5 2.5H16M8 22H6.5A2.5 2.5 0 0 1 4 19.5V18" />
+              <path d="M4 8.5h16v9H4z" opacity="0" />
+              <rect x="4" y="8.5" width="16" height="9" rx="1.2" />
+            </g>
+          </svg>
+        </span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+          تصویر پروفایل
+        </span>
+      </button>
+
+      {openSection === "avatar" ? (
+      <div
+        className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/70 p-4"
+        data-testid="profile-account-avatar-form"
+      >
+        <div className="flex items-center gap-3">
+          {/* The preview is what lands on the account: the square re-encode the
+              upload carries, drawn from the picked file the moment it is chosen. */}
+          <span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-lg border border-slate-700 bg-slate-900">
+            {avatarPreviewUrl ? (
+              <img
+                src={avatarPreviewUrl}
+                alt=""
+                className="h-full w-full object-cover"
+                data-testid="profile-account-avatar-preview"
+              />
+            ) : (
+              <ProfileAvatar name={profileName} size={56} version={avatarVersion} />
+            )}
+          </span>
+          <div className="min-w-0 flex-1 space-y-1 text-xs text-slate-400">
+            <p>فقط WebP، JPEG یا PNG؛ تا ۱۰ مگابایت.</p>
+            <p>تصویر به‌صورت خودکار مربع و ۵۱۲×۵۱۲ می‌شود.</p>
+          </div>
+        </div>
+        <input
+          ref={avatarInputRef}
+          type="file"
+          accept="image/webp,image/jpeg,image/png,image/*"
+          onChange={(event) => handlePickAvatar(event.target.files?.[0] ?? null)}
+          data-testid="profile-account-avatar-input"
+          className="w-full cursor-pointer rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-xs text-slate-300 file:me-3 file:rounded-md file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-200"
+        />
+        <button
+          type="button"
+          onClick={() => void submitAvatar()}
+          disabled={!pickedAvatar || isUploadingAvatar}
+          data-testid="profile-account-avatar-submit"
+          className="w-full rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {isUploadingAvatar ? "در حال بارگذاری…" : "بارگذاری تصویر"}
+        </button>
+      </div>
+      ) : null}
+
+      {/* Presence sits with the face and the password: three rows that shape how
+          the same account is seen from the outside. The standard name for this
+          switch is presence, not "online status" — the status is one reading of
+          it and the setting stretches past that one reading. */}
+      <button
+        type="button"
+        onClick={() => toggleSection("presence")}
+        aria-expanded={openSection === "presence"}
+        data-testid="profile-account-presence"
+        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/50 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900"
+      >
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
+            <g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+              <circle cx="12" cy="12" r="3" />
+            </g>
+          </svg>
+        </span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+          وضعیت حضور
+        </span>
+        <span className="shrink-0 text-xs text-slate-400">
+          {presenceVisibility === "everyone"
+            ? "همه"
+            : presenceVisibility === "friends"
+              ? "دوستان"
+              : "هیچکس"}
+        </span>
+      </button>
+
+      {openSection === "presence" ? (
+      <div
+        className="space-y-2 rounded-xl border border-slate-700 bg-slate-950/70 p-4"
+        data-testid="profile-account-presence-form"
+      >
+        {(
+          [
+            { value: "everyone", title: "همه", hint: "همه می‌توانند ببینند که آنلاین هستی." },
+            { value: "friends", title: "دوستان", hint: "فقط دوستانت می‌توانند ببینند آنلاین هستی." },
+            { value: "nobody", title: "هیچکس", hint: "هیچ‌کس نبیند آنلاینم." },
+          ] as const
+        ).map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => onPresenceVisibilityChange(option.value)}
+            aria-pressed={presenceVisibility === option.value}
+            data-testid={`profile-account-presence-${option.value}`}
+            className={`flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-right transition ${
+              presenceVisibility === option.value
+                ? "border-emerald-400/60 bg-emerald-400/10"
+                : "border-slate-700 bg-slate-900 hover:border-slate-600 hover:bg-slate-800"
+            }`}
+          >
+            <span
+              className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border ${
+                presenceVisibility === option.value
+                  ? "border-emerald-400"
+                  : "border-slate-500"
+              }`}
+            >
+              {presenceVisibility === option.value ? (
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+              ) : null}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-slate-100">
+                {option.title}
+              </span>
+              <span className="mt-0.5 block text-xs text-slate-400">
+                {option.hint}
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+      ) : null}
+
+      <button
+        type="button"
+        onClick={() => toggleSection("password")}
+        aria-expanded={openSection === "password"}
+        data-testid="profile-account-password"
+        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/50 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900"
+      >
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
+          <KeyIcon />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+          تغییر رمز عبور
+        </span>
+      </button>
+
+      {/* The form opens on the spot, inside the management view — no panel swap:
+          three password fields and their submit under the row that asked for
+          them. Every password field is marked dir="ltr": a password on a Persian
+          page otherwise inherits the page's direction, which reverses the order
+          the characters are read in and puts the caret at the wrong end of what
+          has been typed. The words around a field are Persian and stay as they
+          are; only the characters being typed are Latin. */}
+      {openSection === "password" ? (
+        <div
+          className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/70 p-4"
+          data-testid="profile-account-password-form"
+        >
+          <label className="block space-y-2">
+            <span className="text-xs text-slate-400">رمز عبور فعلی</span>
+            <input
+              type="password"
+              dir="ltr"
+              value={currentPassword}
+              onChange={(event) => onCurrentPasswordChange(event.target.value)}
+              data-testid="profile-current-password-input"
+              className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
+              placeholder="رمز فعلی"
+            />
+          </label>
+          <label className="block space-y-2">
+            <span className="text-xs text-slate-400">رمز عبور جدید</span>
+            <input
+              type="password"
+              dir="ltr"
+              value={newPassword}
+              onChange={(event) => onNewPasswordChange(event.target.value)}
+              data-testid="profile-new-password-input"
+              className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
+              placeholder="حداقل ۶ کاراکتر"
+            />
+          </label>
+          <label className="block space-y-2">
+            <span className="text-xs text-slate-400">تکرار رمز عبور جدید</span>
+            <input
+              type="password"
+              dir="ltr"
+              value={confirmNewPassword}
+              onChange={(event) =>
+                onConfirmNewPasswordChange(event.target.value)
+              }
+              data-testid="profile-confirm-new-password-input"
+              className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
+              placeholder="دوباره وارد کنید"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={onChangePassword}
+            disabled={isSubmitting}
+            data-testid="profile-change-password-btn"
+            className="w-full rounded-lg bg-sky-400/85 px-4 py-2 text-sm font-bold text-slate-950 transition hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            تغییر رمز عبور
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function LogoutIcon({ small }: { small?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={small ? "h-3.5 w-3.5" : "h-5 w-5"}>
       <path
         d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10v-2H5.5V6H10V4Zm6.2 3.2-1.4 1.4 2 2H9v2h7.8l-2 2 1.4 1.4L21 12l-4.8-4.8Z"
         fill="currentColor"
@@ -1450,56 +2384,385 @@ function LogoutIcon() {
   );
 }
 
-/** One figure with its label, for the row of three under the avatar. */
-function StatTile({
-  label,
-  value,
-  testId,
-}: {
-  label: string;
-  value: number;
-  testId?: string;
-}) {
+/** The time-control categories a game is rated under in the database. */
+type RatingCategory = "bullet" | "blitz" | "rapid" | "daily";
+
+const RATING_CATEGORY_IDS: RatingCategory[] = ["bullet", "blitz", "rapid", "daily"];
+
+/** One per-category Elo series for the profile's rating cards. */
+interface RatingCategoryStat {
+  category: RatingCategory;
+  rating: number;
+  gamesPlayed: number;
+  /** Current rating minus the rating where this month's series began. */
+  change: number;
+  /** This month's rating after each rated game, oldest first. */
+  history: number[];
+  /** When each history point was recorded, ISO; parallel to history. */
+  historyDates: string[];
+}
+
+/** The titles and pool icons the rating cards share with the lobby's pools. */
+const RATING_CATEGORY_META: Record<
+  RatingCategory,
+  { label: string; iconSrc?: string; iconPath?: string }
+> = {
+  bullet: { label: "Bullet", iconSrc: "/icons/time-controls/bullet.webp" },
+  blitz: { label: "Blitz", iconSrc: "/icons/time-controls/blitz.webp" },
+  rapid: { label: "Rapid", iconSrc: "/icons/time-controls/rapid.webp" },
+  daily: {
+    label: "Daily",
+    iconPath: "m.93 11.63c3.3-1.33 3.77-2.83 1.77-5.77l-.93-1.33 1.63.5c3.4 1 4.6.1 4.63-3.43l.03-1.6 1 1.27c2.17 2.8 3.7 2.8 5.87 0l1-1.27.03 1.6c.03 3.53 1.23 4.43 4.63 3.43l1.63-.5-.93 1.33c-2 2.93-1.53 4.43 1.77 5.77l.93.37-.93.37c-3.3 1.33-3.77 2.83-1.77 5.77l.93 1.33-1.63-.5c-3.4-1-4.6-.1-4.63 3.43l-.03 1.6-1-1.27c-2.17-2.8-3.7-2.8-5.87 0l-1 1.27-.03-1.6c-.03-3.53-1.23-4.43-4.63-3.43l-1.63.5.93-1.33c2-2.93 1.53-4.43-1.77-5.77l-.93-.37zm5.07.37c0 3.19 2.86 6 6 6 3.18 0 6-2.82 6-6 0-3.14-2.81-6-6-6-3.15 0-6 2.85-6 6zm2 0c0-2.32 1.68-4 4-4 2.35 0 4 1.68 4 4 0 2.35-1.65 4-4 4-2.32 0-4-1.65-4-4zm0 0",
+  },
+};
+
+/** The chart's chess.com palette — one blue whether the month won or lost. */
+const RATING_CHART_COLORS = {
+  line: "#749bbf",
+  fill: "rgba(116, 155, 191, 0.22)",
+};
+
+/**
+ * The rating wave under the number, chess.com's overview chart at card size: an
+ * area-wave in chess.com's chart blue with the time axis as the hairline beneath
+ * it. Points sit on the calendar, chess.com style — a quiet stretch rides as a
+ * flat run at the last rating from that game to today instead of compressing
+ * the zig-zag — and the vertical span rides a padded domain so the dip only
+ * touches the floor when the rating truly collapsed there, never as a side
+ * effect of a small monthly drift. Hovering rides the wave: a guide line, a dot
+ * on the curve and a small label naming the rating the account had at that
+ * moment. A category without points keeps only the axis; one whose rating has
+ * not moved draws a flat line through the middle.
+ */
+function RatingSparkline({ points, dates }: { points: number[]; dates: string[] }) {
+  const [hover, setHover] = useState<{
+    index: number;
+    leftPx: number;
+    dotTopPx: number;
+  } | null>(null);
+  const width = 100;
+  const height = 24;
+  const n = points.length;
+
+  // Horizontal: the series spans the calendar month, so the newest game sits at
+  // its own date and the line keeps running flat to "today" afterwards.
+  const monthMs = 30 * 24 * 60 * 60 * 1000;
+  const windowStart = Date.now() - monthMs;
+  const timed =
+    n > 0 &&
+    dates.length === n &&
+    dates.every((date) => {
+      const t = new Date(date).getTime();
+      return Number.isFinite(t) && t >= windowStart - 60_000;
+    });
+
+  // Vertical: the wave rides a domain padded 30% of the observed range on both
+  // sides, so contact with the axis means a genuine rating collapse rather than
+  // the chart exaggerating a modest drift to fill the card.
+  const lo = Math.min(...points);
+  const hi = Math.max(...points);
+  const span = hi - lo;
+  const pad = span * 0.3;
+  const y =
+    n > 1
+      ? (rating: number) =>
+          span === 0
+            ? height / 2
+            : height - ((rating - (lo - pad)) / (span + pad * 2)) * height
+      : () => height / 2;
+
+  const coords: { x: number; y: number; rating: number; date: string }[] = [];
+  if (timed) {
+    const raw = points
+      .map((rating, index) => ({
+        rating,
+        date: dates[index] ?? "",
+        t: new Date(dates[index] ?? "").getTime(),
+      }))
+      .sort((a, b) => a.t - b.t);
+    const timeX = (t: number) => ((t - windowStart) / monthMs) * width;
+    const first = raw[0];
+    const last = raw[raw.length - 1];
+    if (first && timeX(first.t) > 0.5) {
+      coords.push({ x: 0, y: y(first.rating), rating: first.rating, date: first.date });
+    }
+    for (const point of raw) {
+      coords.push({ x: timeX(point.t), y: y(point.rating), rating: point.rating, date: point.date });
+    }
+    if (last && timeX(last.t) < width - 0.5) {
+      coords.push({ x: width, y: y(last.rating), rating: last.rating, date: new Date().toISOString() });
+    }
+  } else if (n > 1) {
+    points.forEach((rating, index) => {
+      coords.push({
+        x: (index / (n - 1)) * width,
+        y: y(rating),
+        rating,
+        date: dates[index] ?? "",
+      });
+    });
+  } else if (n === 1) {
+    // One game this month: the rating held from that session to today.
+    coords.push({ x: 0, y: height / 2, rating: points[0] ?? 1200, date: dates[0] ?? "" });
+    coords.push({ x: width, y: height / 2, rating: points[0] ?? 1200, date: new Date().toISOString() });
+  }
+
+  const linePath = coords
+    .map((coord, index) => `${index === 0 ? "M" : "L"} ${coord.x.toFixed(2)} ${coord.y.toFixed(2)}`)
+    .join(" ");
+  const areaPath =
+    coords.length > 0 ? `${linePath} L ${width} ${height} L 0 ${height} Z` : "";
+
+  const handleMove = (event: ReactMouseEvent<SVGSVGElement>) => {
+    if (coords.length === 0) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    const target = fraction * width;
+    let best = 0;
+    for (let i = 1; i < coords.length; i++) {
+      if (Math.abs(coords[i].x - target) < Math.abs(coords[best].x - target)) best = i;
+    }
+    // The label is clamped so it never hangs past the card on the edge points;
+    // the dot and guide line inside the svg stay exactly on the curve.
+    const halfLabel = 30;
+    const rawLeft = coords[best].x * (rect.width / width);
+    setHover({
+      index: best,
+      leftPx: Math.min(Math.max(rawLeft, halfLabel), Math.max(rect.width - halfLabel, halfLabel)),
+      dotTopPx: coords[best].y * (rect.height / height),
+    });
+  };
+
   return (
-    <div className="rounded-xl border border-slate-700/70 bg-slate-950/50 px-2 py-3 text-center">
-      <p className="text-xl font-bold text-slate-100" data-testid={testId}>
-        {toPersianDigits(String(value))}
+    <div className="relative">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
+        aria-hidden="true"
+        className="mt-1.5 block h-8 w-full"
+        onMouseMove={handleMove}
+        onMouseLeave={() => setHover(null)}
+      >
+        {coords.length > 0 ? (
+          <>
+            <path d={areaPath} fill={RATING_CHART_COLORS.fill} />
+            <path
+              d={linePath}
+              fill="none"
+              stroke={RATING_CHART_COLORS.line}
+              strokeWidth="2"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          </>
+        ) : null}
+        {/* The time axis chess.com draws under its wave. */}
+        <line
+          x1="0"
+          y1={height - 1}
+          x2={width}
+          y2={height - 1}
+          stroke="#475569"
+          strokeWidth="1"
+          vectorEffect="non-scaling-stroke"
+        />
+        {hover !== null && coords.length > 0 ? (
+          <>
+            <line
+              x1={coords[hover.index].x}
+              y1={height - 1}
+              x2={coords[hover.index].x}
+              y2={0}
+              stroke={RATING_CHART_COLORS.line}
+              strokeWidth="1"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+            />
+            <circle
+              cx={coords[hover.index].x}
+              cy={coords[hover.index].y}
+              r="2.5"
+              fill={RATING_CHART_COLORS.line}
+              stroke="#0f172a"
+              strokeWidth="1"
+              vectorEffect="non-scaling-stroke"
+            />
+          </>
+        ) : null}
+      </svg>
+      {hover !== null && coords.length > 0 ? (
+        <div
+          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md border border-slate-700 bg-slate-900/95 px-1.5 py-0.5 shadow-md"
+          style={{ left: hover.leftPx, top: hover.dotTopPx - 4 }}
+        >
+          <span className="text-xs font-bold leading-none text-slate-100">
+            {coords[hover.index].rating}
+          </span>
+          <span className="ms-1 text-[9px] leading-none text-slate-400" dir="rtl">
+            {/* Latin digits with the Persian month name, like chess.com's label. */}
+            {new Intl.DateTimeFormat("fa-u-nu-latn", { day: "numeric", month: "short" }).format(
+              new Date(coords[hover.index].date),
+            )}
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** The colors the change number and its arrow share. */
+const RATING_TREND_COLORS = {
+  up: "#34d399",
+  down: "#fb7185",
+};
+
+/**
+ * One card in the profile's Elo row, chess.com's overview cards: the pool icon
+ * names the series, the account's Elo in that category sits beneath it, the
+ * month's rise or fall rides beside the number, and the rating wave runs under
+ * the card on the time axis. The games played count disambiguates a seeded 1200
+ * from an earned one.
+ */
+function ProfileRatingCard({
+  category,
+  rating,
+  gamesPlayed,
+  change,
+  history,
+  historyDates,
+}: {
+  category: RatingCategory;
+  rating: number;
+  gamesPlayed: number;
+  change: number;
+  history: number[];
+  historyDates: string[];
+}) {
+  const meta = RATING_CATEGORY_META[category];
+  const trendColor = change >= 0 ? RATING_TREND_COLORS.up : RATING_TREND_COLORS.down;
+  const changeUp = change > 0;
+  return (
+    <div className="rounded-xl bg-[#302E2B] px-2 py-2.5">
+      <div className="flex items-center gap-2" dir="ltr">
+        {meta.iconSrc ? (
+          <img
+            src={meta.iconSrc}
+            alt={meta.label}
+            width={28}
+            height={28}
+            className="h-7 w-7 shrink-0"
+          />
+        ) : (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className="h-7 w-7 shrink-0 text-amber-400"
+          >
+            <path fill="currentColor" d={meta.iconPath} />
+          </svg>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="text-[10px] font-bold text-slate-400">{meta.label}</p>
+          {/* The number row wraps instead of overflowing: on a narrow phone with a
+              four-digit rating and a three-digit change there is not room in one
+              line, and a nowrap flex would push the chip past the card border. */}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <p
+              className="text-base font-bold leading-tight text-slate-100 lg:text-lg"
+              data-testid={`profile-rating-${category}`}
+            >
+              {String(rating)}
+            </p>
+            {change !== 0 ? (
+              <div
+                className="flex items-center gap-0.5"
+                dir="ltr"
+                data-testid={`profile-rating-change-${category}`}
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3 w-3">
+                  <path
+                    fill={trendColor}
+                    d={
+                      changeUp
+                        ? "m14 20.07c0 1.6-.33 1.93-1.93 1.93h-.13c-1.6 0-1.93-.33-1.93-1.93v-15.57h4zm-11.13-8.14-.07-.07c-1.13-1.13-1.13-1.6 0-2.73l6.37-6.4c1.77-1.73 3.9-1.73 5.67 0l6.37 6.4c1.13 1.13 1.13 1.6 0 2.73l-.07.07c-1.13 1.13-1.6 1.13-2.73 0l-6.4-6.37-6.4 6.37c-1.13 1.13-1.6 1.13-2.73 0zm0 0"
+                        : "m10 3.93c0-1.6.33-1.93 1.93-1.93h.13c1.6 0 1.93.33 1.93 1.93v15.57h-4zm11.13 8.14.07.07c1.13 1.13 1.13 1.6 0 2.73l-6.37 6.4c-1.77 1.73-3.9 1.73-5.67 0l-6.37-6.4c-1.13-1.13-1.13-1.6 0-2.73l.07-.07c1.13-1.13 1.6-1.13 2.73 0l6.4 6.37 6.4-6.37c1.13-1.13 1.6-1.13 2.73 0zm0 0"
+                    }
+                  />
+                </svg>
+                <span
+                  className="text-[10px] font-bold leading-none"
+                  style={{ color: trendColor }}
+                >
+                  {String(Math.abs(change))}
+                </span>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+      <RatingSparkline points={history} dates={historyDates} />
+      <p className="mt-1 text-[10px] text-slate-500">
+        {String(gamesPlayed)} بازی
       </p>
-      <p className="mt-0.5 text-[11px] text-slate-400">{label}</p>
     </div>
   );
 }
 
 /**
- * A profile avatar: the first letter of the name on a plain disc.
+ * A profile avatar: the account's uploaded picture when it has one, otherwise
+ * the site mark on its shaded square.
  *
  * No ring and nothing turning. A gradient ring was tried and taken out again: it
  * drew the eye to the decoration rather than the name inside it, and on a page the
  * player is reading something off, a thing that moves on its own is a thing being
- * missed. The letter is the part that identifies anyone, so it gets the whole disc.
- *
- * The tint is still picked from the name, so two players do not share a colour —
- * it is just still rather than in motion.
+ * missed.
  */
-function ProfileAvatar({ name, size = 64 }: { name: string; size?: number }) {
-  const seed = Array.from(name).reduce(
-    (total, character) => (total * 31 + character.charCodeAt(0)) % 360,
-    0,
-  );
-  const initial = Array.from(name.trim())[0]?.toUpperCase() ?? "?";
-
+function ProfileAvatar({
+  name,
+  size = 64,
+  version,
+}: {
+  name: string;
+  size?: number;
+  /** Upload counter that busts the served copy after a new picture lands. */
+  version?: number;
+}) {
+  // The upload route hands the picture back when the account has one and 404s
+  // when it does not; the miss just falls back to the site mark. The name keys
+  // the retry, so switching whose face is displayed resets it.
+  const avatarSrc =
+    name.trim().length > 0
+      ? `/api/profile/avatar?username=${encodeURIComponent(name.trim())}${
+          version !== undefined ? `&v=${version}` : ""
+        }`
+      : null;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [avatarSrc]);
   return (
     <span
       aria-hidden="true"
-      className="grid shrink-0 place-items-center rounded-full border border-slate-600/60 font-black text-white"
-      style={{
-        width: size,
-        height: size,
-        fontSize: Math.round(size * 0.38),
-        background: `hsl(${seed} 45% 22%)`,
-      }}
+      className="grid shrink-0 place-items-center overflow-hidden rounded-2xl bg-[#3A3A3A]"
+      style={{ width: size, height: size }}
     >
-      {initial}
+      {avatarSrc && !failed ? (
+        <img
+          src={avatarSrc}
+          alt=""
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <img
+          src="/icons/logo/logo.webp"
+          alt=""
+          className="object-contain"
+          style={{ width: Math.round(size * 0.72) }}
+        />
+      )}
     </span>
   );
 }
@@ -1598,6 +2861,9 @@ function ProfileContent(props: ProfileContentProps) {
     onDraftNameChange,
     onPasswordChange,
     onConfirmPasswordChange,
+    usernameCheckStatus,
+    usernameSuggestions,
+    onPickSuggestion,
     onSubmit,
     isSubmitting,
     currentPassword,
@@ -1627,44 +2893,276 @@ function ProfileContent(props: ProfileContentProps) {
     onPlayAsGuest,
     isStartingOnline,
     friendsLoading,
+    joinedAt,
+    ratingCategories,
+    viewsCount,
+    peekedUser,
+    peekedProfile,
+    onOpenUserPeek,
+    onCloseUserPeek,
+    onUsernameChanged,
+    avatarVersion,
+    onAvatarUploaded,
+    presenceVisibility,
+    onPresenceVisibilityChange,
   } = props;
 
   const isRegisterMode = mode === "register";
+  // TypeScript narrows `activePanel` through the tabs' outer ternary; the rows
+  // inside the overview still compare against every panel, so they ask through
+  // this copy, which the narrow cannot see through.
+  const isPanel = (target: ProfilePanel) => activePanel === target;
+  // The tabs swap content of very different heights, so the section jumps.
+  // The standard cure is anchoring the pane's top and animating its bottom:
+  // a wrapper keeps an explicit height measured off the pane (a ResizeObserver
+  // keeps it in step — the history sub-tab's own swaps included), and the
+  // height change itself gets a CSS transition, so every tab swap eases at the
+  // bottom edge instead of snapping. The pane never sits inside a clipped box,
+  // its popups included.
+  // The pane is reached through the wrapper's first child rather than a shared
+  // ref: each branch of the tab ternary owns its own pane div, and one ref
+  // object handed to all of them is nulled by the leaving pane's unmount after
+  // the arriving pane's mount, which pinned the height to the previous tab's
+  // size. The wrapper stands through every swap, so its child is always the
+  // pane that is live.
+  const paneOuterRef = useRef<HTMLDivElement>(null);
+  const paneHeightRef = useRef<number | null>(null);
+  const paneOverflowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [paneHeight, setPaneHeight] = useState<number | null>(null);
+  const [paneOverflow, setPaneOverflow] = useState(false);
+  useEffect(() => {
+    const pane = paneOuterRef.current?.firstElementChild;
+    if (!(pane instanceof HTMLDivElement)) {
+      return;
+    }
+    const measure = () => {
+      const next = pane.offsetHeight;
+      if (paneHeightRef.current === next) {
+        return;
+      }
+      // While the height runs its transition the content may poke out of the
+      // wrapper, so the wrapper clips only for those beats — a parked popup
+      // such as the history filter needs visible overflow afterwards.
+      if (paneHeightRef.current !== null) {
+        setPaneOverflow(true);
+        if (paneOverflowTimer.current) {
+          clearTimeout(paneOverflowTimer.current);
+        }
+        paneOverflowTimer.current = setTimeout(() => setPaneOverflow(false), 280);
+      }
+      paneHeightRef.current = next;
+      setPaneHeight(next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [activePanel]);
 
   if (isAuthenticated) {
     return (
-      <section className="w-full space-y-5 rounded-2xl border border-slate-700 bg-slate-900/70 p-5 shadow-lg">
+      <section className="w-full space-y-5 rounded-2xl bg-[#272522] p-5 shadow-lg">
         {/* The identity, then the numbers, then the things that can be done. In
             that order because it is the order a player arrives with: who am I
             here, how am I doing, what can I change. */}
-        <div className="flex items-center gap-4">
-          <ProfileAvatar name={profileName} />
-          <p
-            className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-200"
-            data-testid="profile-username-value"
-          >
-            {profileName}
-          </p>
+        {/* Identity row mirrored to the page's own reading: the picture at the left
+            edge (flex-row-reverse in a right-to-left row) and the name flowing away
+            from it, the way the other page frames put their picture at the left. */}
+        <div className="flex flex-row-reverse items-center gap-4">
+          <ProfileAvatar name={profileName} version={avatarVersion} />
+          {/* A two-line identity like a chess.com profile: the name on top and
+              the facts — joined, friends, views, online — riding right beneath
+              it, so nothing floats between the image and its account. */}
+          <div className="min-w-0 flex-1">
+            {/* The name's own line: username at the left, the pencil at its end —
+                so the edit pen lives on the same line as the name instead of
+                floating across the identity block. */}
+            <div dir="ltr" className="flex items-center justify-between gap-2">
+              <p
+                className="truncate text-sm font-semibold text-slate-200"
+                data-testid="profile-username-value"
+              >
+                {profileName}
+              </p>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onPanelChange("account")}
+                  data-testid="profile-pencil"
+                  aria-label="مدیریت حساب کاربری"
+                  className="shrink-0 rounded-md p-1 text-slate-300 transition hover:text-slate-100"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5">
+                    <path
+                      d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25ZM20.71 7.04a1 1 0 0 0 0-1.41L18.37 3.3a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.84Z"
+                      fill="currentColor"
+                    ></path>
+                  </svg>
+                </button>
+                {/* The exit rides beside the pencil at the row's far end — in
+                    this right-to-left page the line runs ltr, so after the
+                    pencil is its right side, one glance from the name away. */}
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  data-testid="profile-logout-btn"
+                  aria-label="خروج از حساب"
+                  className="shrink-0"
+                >
+                  <span className="grid h-6 w-6 place-items-center rounded-md bg-rose-500/15 text-rose-300 transition hover:bg-rose-500/25 hover:text-rose-200">
+                    <LogoutIcon small />
+                  </span>
+                </button>
+              </div>
+            </div>
+            {/* The facts strap: the when and how-many of the account in one
+                quiet row, the way a score sheet repeats its facts. Self presence
+                is always online — the reader is the proof. A small top gap —
+                not none — so the strap is its own line, not a shadow of the name. */}
+            {/* The facts strap: the three live figures pinned to the row's right
+                edge — in a right-to-left row justify-start is that edge — and
+                «عضو از» drifting to the row's far left end, the way a score
+                sheet puts the date away from the counts it qualifies. */}
+            <div
+              className="mt-1.5 flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400"
+              data-testid="profile-joined-banner"
+            >
+              <span className="flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 rounded-full bg-[#80B84B]"
+                  aria-hidden="true"
+                />
+                آنلاین
+              </span>
+              <span data-testid="profile-friends-count-banner">
+                <span className="font-semibold text-slate-200">
+                  {friends.length}
+                </span>{" "}
+                دوست
+              </span>
+              <span data-testid="profile-views-count-banner">
+                <span className="font-semibold text-slate-200">
+                  {viewsCount}
+                </span>{" "}
+                بازدید
+              </span>
+              <span className="ms-auto">
+                عضو از{" "}
+                {/* The date keeps the page's own right-to-left flow: a Persian
+                    date loses its day-month-year order inside a forced-left
+                    span. The formatter already spells day, month, year. */}
+                <span className="font-semibold text-slate-200">
+                  {joinedAt
+                    ? new Intl.DateTimeFormat("fa-IR", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      }).format(new Date(joinedAt))
+                    : "—"}
+                </span>
+              </span>
+            </div>
+          </div>
         </div>
 
-        {/* Three numbers rather than a paragraph about them, because each one is a
-            single figure and a sentence makes the reader do the arithmetic. */}
-        <div className="grid grid-cols-3 gap-2">
-          <StatTile
-            label="دوستان"
-            value={friends.length}
-            testId="profile-stat-friends"
-          />
-          <StatTile
-            label="درخواست‌ها"
-            value={incomingRequests.length}
-            testId="profile-stat-requests"
-          />
-          <StatTile
-            label="خوانده‌نشده"
-            value={notificationUnreadCount}
-            testId="profile-stat-notifications"
-          />
+        {/* Four profile tabs, drawn like the lobby's tabs: one full-width
+            rule with a heavy underline sitting on the active one. بازی‌ها is
+            the game history, the chess.com-shaped table of every game read
+            for this account. */}
+        <div
+          className="flex border-b border-[#3f3b38]"
+          role="tablist"
+          aria-label="بخش‌های پروفایل"
+          data-testid="profile-tabs"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePanel === "overview"}
+            onClick={() => onPanelChange("overview")}
+            data-testid="profile-tab-overview"
+            className={
+              activePanel === "overview"
+                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-[#b9b5ae] text-white"
+                : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
+            }
+          >
+            نمای کلی
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePanel === "friends"}
+            onClick={() => onPanelChange("friends")}
+            data-testid="profile-tab-friends"
+            className={
+              activePanel === "friends"
+                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-[#b9b5ae] text-white"
+                : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
+            }
+          >
+            دوستان
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePanel === "games"}
+            onClick={() => onPanelChange("games")}
+            data-testid="profile-tab-games"
+            className={
+              activePanel === "games"
+                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-[#b9b5ae] text-white"
+                : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
+            }
+          >
+            بازی‌ها
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePanel === "notifications"}
+            onClick={() => onPanelChange("notifications")}
+            data-testid="profile-tab-notifications"
+            className={
+              activePanel === "notifications"
+                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-[#b9b5ae] text-white"
+                : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
+            }
+          >
+            نوتیف‌ها
+          </button>
+        </div>
+
+        <div
+          ref={paneOuterRef}
+          className="profile-pane-outer"
+          style={{
+            height: paneHeight !== null ? `${paneHeight}px` : undefined,
+            overflow: paneOverflow ? "hidden" : undefined,
+          }}
+        >
+        {activePanel === "overview" ? (
+        <div className="profile-tab-pane">
+        {/* The Elo cards, chess.com-style: one per time-control category. Two
+            across until the sidebar rail takes over — `lg` is the same
+            breakpoint the mobile tab bar uses, so the cards never sit four across
+            while the phone nav is still on screen. A category without games is
+            still seeded at 1200 with zero played, so cards never blank out. */}
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          {RATING_CATEGORY_IDS.map((category) => {
+            const stat = ratingCategories.find((entry) => entry.category === category);
+            return (
+              <ProfileRatingCard
+                key={category}
+                category={category}
+                rating={stat?.rating ?? 1200}
+                gamesPlayed={stat?.gamesPlayed ?? 0}
+                change={stat?.change ?? 0}
+                history={stat?.history ?? []}
+                historyDates={stat?.historyDates ?? []}
+              />
+            );
+          })}
         </div>
 
         <div className="space-y-2">
@@ -1675,125 +3173,30 @@ function ProfileContent(props: ProfileContentProps) {
               of a phone-width card on a desktop, which left the panel taller than
               anything else on the page for no reason. One below `sm`, because at a
               phone's width a row cut in half has nowhere to put its label. */}
+          {/* The games row still exists because its name and its destination
+              are the same thing as the بازی‌ها tab: same panel value, same
+              view — one entry point from the list, one from the tabs. */}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <ProfileActionRow
-              icon={<FriendsIcon />}
-              label="دوستان"
-              onSelect={() => onPanelChange("friends")}
-              testId="profile-panel-friends"
-              isActive={activePanel === "friends"}
-              badge={incomingRequestCount}
-            />
-            <ProfileActionRow
-              icon={<BellIcon />}
-              label="نوتیف‌ها"
-              onSelect={() => onPanelChange("notifications")}
-              testId="profile-panel-notifications"
-              isActive={activePanel === "notifications"}
-              badge={notificationUnreadCount}
-              badgeTestId="notifications-unread-count"
-            />
             <ProfileActionRow
               icon={<ControllerIcon />}
               label="بازی‌های من"
               onSelect={() => onPanelChange("games")}
               testId="profile-panel-games"
-              isActive={activePanel === "games"}
+              isActive={isPanel("games")}
             />
-            <ProfileActionRow
-              icon={<KeyIcon />}
-              label="تغییر رمز عبور"
-              onSelect={() => onPanelChange("password")}
-              testId="profile-panel-password"
-              isActive={activePanel === "password"}
-            />
-            <button
-              type="button"
-              onClick={onLogout}
-              data-testid="profile-logout-btn"
-              className="flex w-full items-center gap-3 rounded-xl border border-rose-500/30 bg-rose-500/5 px-3 py-3 text-right text-rose-200 transition hover:border-rose-400/50 hover:bg-rose-500/10"
-            >
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-rose-500/15 text-rose-300">
-                <LogoutIcon />
-              </span>
-              <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-                خروج از حساب
-              </span>
-            </button>
           </div>
         </div>
 
-        {/* The password form is a panel like the others rather than a card that was
-            always on screen: it is the one thing here a player opens deliberately,
-            and having three passwords and a submit button sitting under the fold
-            pushed the account list itself off the page. */}
-        {activePanel === "password" ? (
-          <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/70 p-4">
-            <p className="text-sm font-semibold text-slate-200">
-              تغییر رمز عبور
-            </p>
-            {/* Every password field below is marked dir="ltr", not just this one.
-              A password on a Persian page otherwise inherits the page's direction,
-              which reverses the order the characters are read in and puts the caret
-              at the wrong end of what has been typed: "farzad82" comes back as
-              "28dazraf". The words around a field are Persian and stay as they are;
-              only the characters being typed are Latin. */}
-            <label className="block space-y-2">
-              <span className="text-xs text-slate-400">رمز عبور فعلی</span>
-              <input
-                type="password"
-                dir="ltr"
-                value={currentPassword}
-                onChange={(event) =>
-                  onCurrentPasswordChange(event.target.value)
-                }
-                data-testid="profile-current-password-input"
-                className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
-                placeholder="رمز فعلی"
-              />
-            </label>
-            <label className="block space-y-2">
-              <span className="text-xs text-slate-400">رمز عبور جدید</span>
-              <input
-                type="password"
-                dir="ltr"
-                value={newPassword}
-                onChange={(event) => onNewPasswordChange(event.target.value)}
-                data-testid="profile-new-password-input"
-                className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
-                placeholder="حداقل ۶ کاراکتر"
-              />
-            </label>
-            <label className="block space-y-2">
-              <span className="text-xs text-slate-400">
-                تکرار رمز عبور جدید
-              </span>
-              <input
-                type="password"
-                dir="ltr"
-                value={confirmNewPassword}
-                onChange={(event) =>
-                  onConfirmNewPasswordChange(event.target.value)
-                }
-                data-testid="profile-confirm-new-password-input"
-                className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
-                placeholder="دوباره وارد کنید"
-              />
-            </label>
-            <button
-              type="button"
-              onClick={onChangePassword}
-              disabled={isSubmitting}
-              data-testid="profile-change-password-btn"
-              className="w-full rounded-lg bg-sky-400/85 px-4 py-2 text-sm font-bold text-slate-950 transition hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              تغییر رمز عبور
-            </button>
-          </div>
+        {/* Three password fields sitting under the fold pushed the account list
+            itself off the page — the form is the management view's request, so
+            it lives there now and opens inside that view. */}
+        </div>
         ) : null}
 
-        {activePanel === "games" ? <MyGamesPanel /> : null}
-
+        <div
+          className="profile-tab-pane"
+        >
+        {activePanel === "games" ? <GameHistoryPanel /> : null}
         {activePanel === "friends" ? (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
@@ -1839,9 +3242,14 @@ function ProfileContent(props: ProfileContentProps) {
                       className="flex items-center justify-between rounded-md border border-slate-700 px-2 py-1.5"
                       data-testid={`friends-search-row-${result.username}`}
                     >
-                      <p className="text-sm text-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => onOpenUserPeek(result.username)}
+                        data-testid={`friends-search-profile-${result.username}`}
+                        className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm text-slate-100 underline-offset-4 transition hover:text-cyan-200 hover:underline"
+                      >
                         {result.username}
-                      </p>
+                      </button>
                       {result.relation === "none" ? (
                         <button
                           type="button"
@@ -1935,7 +3343,14 @@ function ProfileContent(props: ProfileContentProps) {
                       className="flex items-center justify-between rounded-md border border-slate-700 px-2 py-1.5"
                       data-testid={`friends-list-row-${friend}`}
                     >
-                      <p className="text-sm text-slate-100">{friend}</p>
+                      <button
+                        type="button"
+                        onClick={() => onOpenUserPeek(friend)}
+                        data-testid={`friends-list-profile-${friend}`}
+                        className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm text-slate-100 underline-offset-4 transition hover:text-cyan-200 hover:underline"
+                      >
+                        {friend}
+                      </button>
                       <button
                         type="button"
                         onClick={() => onRemoveFriend(friend)}
@@ -2024,7 +3439,87 @@ function ProfileContent(props: ProfileContentProps) {
                   </button>
                 ))}
               </div>
-            )}
+             )}
+            </div>
+          ) : activePanel === "account" ? (
+            <AccountManagementPanel
+              profileName={profileName}
+              onPanelChange={onPanelChange}
+              onUsernameChanged={onUsernameChanged}
+              avatarVersion={avatarVersion}
+              onAvatarUploaded={onAvatarUploaded}
+              presenceVisibility={presenceVisibility}
+              onPresenceVisibilityChange={onPresenceVisibilityChange}
+              currentPassword={currentPassword}
+              onCurrentPasswordChange={onCurrentPasswordChange}
+              newPassword={newPassword}
+              onNewPasswordChange={onNewPasswordChange}
+              confirmNewPassword={confirmNewPassword}
+              onConfirmNewPasswordChange={onConfirmNewPasswordChange}
+              onChangePassword={onChangePassword}
+              isSubmitting={isSubmitting}
+            />
+           ) : null}
+        </div>
+        </div>
+
+        {/* Another account's profile, chess.com's profile peek: open the name in
+            the friends search or the friends list and this reads out what that
+            player is — identity, Elo cards — overlaying the reader's own. Opening
+            it is the visit the other profile's view counter will remember. */}
+        {peekedUser ? (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
+            onClick={onCloseUserPeek}
+            data-testid="profile-peek-overlay"
+          >
+            <div
+              className="w-full max-w-md space-y-3 rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-3" dir="ltr">
+                  <ProfileAvatar name={peekedUser} />
+                  <p
+                    className="truncate text-sm font-semibold text-slate-200"
+                    data-testid="profile-peek-username"
+                  >
+                    {peekedUser}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onCloseUserPeek}
+                  data-testid="profile-peek-close"
+                  className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+                >
+                  بستن
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {RATING_CATEGORY_IDS.map((category) => {
+                  const stat = peekedProfile?.categories.find(
+                    (entry) => entry.category === category,
+                  );
+                  return (
+                    <ProfileRatingCard
+                      key={category}
+                      category={category}
+                      rating={stat?.rating ?? 1200}
+                      gamesPlayed={stat?.gamesPlayed ?? 0}
+                      change={stat?.change ?? 0}
+                      history={stat?.history ?? []}
+                      historyDates={stat?.historyDates ?? []}
+                    />
+                  );
+                })}
+              </div>
+              {!peekedProfile ? (
+                <p className="text-xs text-slate-400" data-testid="profile-peek-loading">
+                  در حال خواندن پروفایل…
+                </p>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </section>
@@ -2077,6 +3572,37 @@ function ProfileContent(props: ProfileContentProps) {
           placeholder="مثال: ali_chess"
         />
       </label>
+      {isRegisterMode && usernameCheckStatus !== "idle" ? (
+        <div className="space-y-2" data-testid="profile-username-status">
+          {usernameCheckStatus === "checking" ? (
+            <p className="text-xs text-slate-400">
+              در حال بررسی آزاد بودن نام…
+            </p>
+          ) : usernameCheckStatus === "available" ? (
+            <p className="text-xs text-emerald-300">این نام اکانت آزاد است.</p>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-xs text-rose-300">
+                این نام اکانت قبلاً ثبت شده است. یکی از این‌ها را انتخاب کنید:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {usernameSuggestions.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => onPickSuggestion(suggestion)}
+                    data-testid={`profile-username-suggestion-${suggestion}`}
+                    dir="ltr"
+                    className="rounded-full border border-emerald-300/50 bg-emerald-400/10 px-3 py-1 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-400/20"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : null}
       <label className="block space-y-2">
         <span className="text-sm text-slate-200">رمز عبور</span>
         <input
@@ -2163,11 +3689,25 @@ export function HomeShell() {
     SIDEBAR_DESTINATIONS[0].id,
   );
   const [profileMode, setProfileMode] = useState<ProfileMode>("login");
-  const [activePanel, setActivePanel] = useState<ProfilePanel>("friends");
+  const [activePanel, setActivePanel] = useState<ProfilePanel>("overview");
   const [homePanel, setHomePanel] = useState<HomePanel>("menu");
   const [profileName, setProfileName] = useState("");
   // Permanent per-account Elo key. Null for guests, who are keyed by their browser.
   const [ratingKey, setRatingKey] = useState<string | null>(null);
+  // One Elo per time-control category (bullet/blitz/rapid/daily), as chess.com
+  // shows them on the profile; empty until the ratings fetch answers.
+  const [ratingCategories, setRatingCategories] = useState<RatingCategoryStat[]>([]);
+  /** How many times other users have visited the signed-in player's profile. */
+  const [profileViewCount, setProfileViewCount] = useState(0);
+  /** Another account's profile the player opened from the friends surfaces. */
+  const [peekedUser, setPeekedUser] = useState<string | null>(null);
+  // The uploaded-avatar counter. The store keeps the picture behind one
+  // deterministic URL, so only the cache-busting stamp that follows an upload
+  // needs to live here; every face on the page reads the same URL.
+  const [avatarVersion, setAvatarVersion] = useState(0);  const [peekedProfile, setPeekedProfile] = useState<{
+    rating: number | null;
+    categories: RatingCategoryStat[];
+  } | null>(null);
   // The name this browser plays under: the account's own, or the guest name that
   // was generated and persisted the first time it needed one. Read after mount,
   // because a name read during the server render would not match the one the
@@ -2177,12 +3717,31 @@ export function HomeShell() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isGuestMode, setIsGuestMode] = useState(false);
   const [draftName, setDraftName] = useState("");
+  /**
+   * The live answer to "is this name free?", asked for the register tab only.
+   *
+   * Idle until the name clears three characters, because less than that is a length
+   * error the submit handler would raise anyway. Taken carries the three renames the
+   * server proposes, and picking one replaces the draft and re-checks it.
+   */
+  const [usernameCheckStatus, setUsernameCheckStatus] =
+    useState<UsernameCheckStatus>("idle");
+  const [usernameSuggestions, setUsernameSuggestions] = useState<string[]>([]);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [friends, setFriends] = useState<string[]>([]);
+  // When the signed-in account joined. Read with the friends overview, which is the
+  // response already carrying the account's own facts home.
+  const [joinedAt, setJoinedAt] = useState<number | null>(null);
+  // Who may see this account's online dot, as the profile store holds it. The
+  // friends overview carries the stored stance home, so the panel reads what is
+  // saved rather than what this browser last wrote.
+  const [presenceVisibility, setPresenceVisibility] = useState<
+    "everyone" | "friends" | "nobody"
+  >("everyone");
   const [incomingRequests, setIncomingRequests] = useState<string[]>([]);
   const [outgoingRequests, setOutgoingRequests] = useState<string[]>([]);
   const [incomingRequestCount, setIncomingRequestCount] = useState(0);
@@ -2205,13 +3764,19 @@ export function HomeShell() {
     useState("");
   const [selectedInviteTimeControlId, setSelectedInviteTimeControlId] =
     useState<string>(FRIEND_INVITE_TIME_OPTIONS[0]?.id ?? "10-2");
-  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [isStartingOnline, setIsStartingOnline] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [storageReady, setStorageReady] = useState(false);
   const [selectedTimeControlId, setSelectedTimeControlId] = useState<string>(
     ONLINE_TIME_CONTROL_DEFAULT_ID,
   );
+  // Which family of tiles a phone's pool picked last. The pool row holds two
+  // families — the clock pools and the Daily days — and lit tiles from both at
+  // once said nothing; only the one the clicker just picked is alive. (`quick`
+  // also seeds the mount, where the default control starts lit.)
+  const [lastMobileTileKind, setLastMobileTileKind] = useState<
+    "quick" | "daily"
+  >("quick");
   const [isTimeControlOptionsOpen, setIsTimeControlOptionsOpen] =
     useState(false);
   /**
@@ -2255,19 +3820,13 @@ export function HomeShell() {
   const [isCustomGameOpen, setIsCustomGameOpen] = useState(false);
   const [lobbyGames, setLobbyGames] = useState<LobbyGame[]>([]);
   /**
-   * The correspondence list, kept in its own state rather than filtered out of
-   * `lobbyGames`.
-   *
-   * Two arrays rather than one with a flag on the row, because the two are read on
-   * different schedules and a merged array would be re-filtered on every poll for the
-   * tab that is not even on screen — and, worse, would leave the tab you switched away
-   * from showing the other one's games for the length of one render.
+   * One lobby list for everything: the ten-minute games waiting for somebody at a
+   * board tonight and the ten-day games waiting for somebody to come back. The reader
+   * we lost used to split them across two tabs; the reader kept merged them, because
+   * the daily request somebody posts from the quick tab should be findable under the
+   * same tab everything else waits in.
    */
-  const [correspondenceGames, setCorrespondenceGames] = useState<LobbyGame[]>(
-    [],
-  );
   const [isLobbyLoading, setIsLobbyLoading] = useState(false);
-  const [isCorrespondenceLoading, setIsCorrespondenceLoading] = useState(false);
   /**
    * The correspondence pool whose tile is lit. Local, because a pool is only a choice
    * until it is pressed and pressing it creates the game, so there is no moment where
@@ -2291,6 +3850,8 @@ export function HomeShell() {
     setProfileName("");
     setDraftName("");
     setFriends([]);
+    setJoinedAt(null);
+    setPresenceVisibility("everyone");
     setIncomingRequests([]);
     setOutgoingRequests([]);
     setIncomingRequestCount(0);
@@ -2301,12 +3862,12 @@ export function HomeShell() {
     setNotifications([]);
     setNotificationUnreadCount(0);
     setHomePanel("menu");
-    setActivePanel("friends");
+    setActivePanel("overview");
     setFriendSearchQuery("");
     setFriendSearchResults([]);
     setIsGuestMode(false);
     if (message) {
-      setBannerMessage(message);
+      showAppToast(message);
     }
   }, []);
 
@@ -2328,7 +3889,7 @@ export function HomeShell() {
             return false;
           }
           if (!silent) {
-            setBannerMessage(
+            showAppToast(
               payload.error?.message ?? "دریافت لیست دوستان انجام نشد.",
             );
           }
@@ -2345,10 +3906,20 @@ export function HomeShell() {
         setOutgoingRequests(payload.outgoingRequests ?? []);
         setIncomingGameInvites(payload.incomingGameInvites ?? []);
         setIncomingRequestCount(payload.incomingCount ?? 0);
+        setJoinedAt(
+          typeof payload.joinedAt === "number" ? payload.joinedAt : null,
+        );
+        if (
+          payload.presenceVisibility === "everyone" ||
+          payload.presenceVisibility === "friends" ||
+          payload.presenceVisibility === "nobody"
+        ) {
+          setPresenceVisibility(payload.presenceVisibility);
+        }
         return true;
       } catch {
         if (!silent) {
-          setBannerMessage("خطا در دریافت اطلاعات دوستان.");
+          showAppToast("خطا در دریافت اطلاعات دوستان.");
         }
         return false;
       }
@@ -2374,7 +3945,7 @@ export function HomeShell() {
             return false;
           }
           if (!silent) {
-            setBannerMessage(
+            showAppToast(
               payload.error?.message ?? "دریافت نوتیف‌ها انجام نشد.",
             );
           }
@@ -2386,7 +3957,7 @@ export function HomeShell() {
         return true;
       } catch {
         if (!silent) {
-          setBannerMessage("خطا در دریافت نوتیف‌ها.");
+          showAppToast("خطا در دریافت نوتیف‌ها.");
         }
         return false;
       }
@@ -2414,7 +3985,7 @@ export function HomeShell() {
         );
         const payload = await parseJsonSafe(response);
         if (!response.ok) {
-          setBannerMessage(
+          showAppToast(
             payload.error?.message ?? "جستجوی کاربران انجام نشد.",
           );
           return false;
@@ -2449,7 +4020,7 @@ export function HomeShell() {
       setActiveSidebarDestinationId(destination.id);
       setActiveTab(destination.tab);
       if (destination.tab === "profile") {
-        setActivePanel(destination.panel ?? "notifications");
+        setActivePanel(destination.panel ?? "overview");
       }
     }
 
@@ -2484,6 +4055,8 @@ export function HomeShell() {
     const username = profileName.trim();
     if (!isAuthenticated || !username) {
       setRatingKey(null);
+      setRatingCategories([]);
+      setProfileViewCount(0);
       return;
     }
     let cancelled = false;
@@ -2494,8 +4067,17 @@ export function HomeShell() {
         );
         if (!response.ok) return;
         const payload = await response.json();
-        if (!cancelled && payload?.ratingKey) {
+        if (cancelled) return;
+        if (payload?.ratingKey) {
           setRatingKey(payload.ratingKey);
+        }
+        setProfileViewCount(Number(payload?.views) || 0);
+        if (Array.isArray(payload?.categories)) {
+          setRatingCategories(
+            payload.categories.filter((entry: { category?: unknown }) =>
+              RATING_CATEGORY_IDS.includes(entry?.category as RatingCategory),
+            ),
+          );
         }
       } catch {
         // Ratings are optional: without the key the player is simply keyed as a guest.
@@ -2505,6 +4087,120 @@ export function HomeShell() {
       cancelled = true;
     };
   }, [isAuthenticated, profileName]);
+
+  /**
+   * The profile peek, chess.com's visit: reading another account's numbers and
+   * recording the look. The record and the read ride one effect so opening the
+   * modal is the single visit, whatever closing and reopening does on top.
+   */
+  useEffect(() => {
+    if (!peekedUser) {
+      return;
+    }
+    const viewer = profileName.trim();
+    const target = peekedUser.trim();
+    if (!isAuthenticated || !viewer || !target) {
+      return;
+    }
+    let cancelled = false;
+    setPeekedProfile(null);
+    void (async () => {
+      try {
+        const [profileResponse] = await Promise.all([
+          fetch(`/api/profile/rating?username=${encodeURIComponent(target)}`),
+          // The visit is recorded, but not waited for: its failure is the other
+          // player's loss of one count, never an error on this screen.
+          fetch("/api/profile/views", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              profileUsername: target,
+              viewerUsername: viewer,
+            }),
+          }).catch(() => null),
+        ]);
+        if (!profileResponse.ok || cancelled) return;
+        const payload = await profileResponse.json();
+        if (cancelled) return;
+        setPeekedProfile({
+          rating: typeof payload?.rating === "number" ? payload.rating : null,
+          categories: Array.isArray(payload?.categories)
+            ? payload.categories.filter((entry: { category?: unknown }) =>
+                RATING_CATEGORY_IDS.includes(entry?.category as RatingCategory),
+              )
+            : [],
+        });
+      } catch {
+        // A failed peek simply keeps the modal on its loading note.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, peekedUser, profileName]);
+
+  const handleOpenUserPeek = useCallback((username: string) => {
+    setPeekedUser(username);
+  }, []);
+
+  const handleUsernameChanged = useCallback(
+    (newName: string) => {
+      localStorage.setItem(PROFILE_USERNAME_STORAGE_KEY, newName);
+      setProfileName(newName);
+      setDraftName(newName);
+      setActivePanel("overview");
+      void loadFriendsOverview(newName, true);
+      void loadNotifications(newName, true);
+      showAppToast(`نام کاربری به «${newName}» تغییر کرد.`);
+    },
+    [loadFriendsOverview, loadNotifications],
+  );
+
+  /**
+   * Writes the presence stance through the same action-dispatch the rest of the
+   * profile writes use, then keeps the value the server echoed back — the shown
+   * state is what the store holds, not what the click asked for.
+   */
+  const handlePresenceVisibilityChange = useCallback(
+    async (visibility: "everyone" | "friends" | "nobody") => {
+      setPresenceVisibility(visibility);
+      try {
+        const response = await fetch("/api/profile?action=update-presence", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: profileName.trim(),
+            visibility,
+          }),
+        });
+        const payload = await parseJsonSafe(response) as {
+          user?: {
+            username: string;
+            presenceVisibility?: "everyone" | "friends" | "nobody";
+          };
+          error?: { code?: string; message?: string };
+        };
+        if (!response.ok) {
+          showAppToast(payload.error?.message ?? "ثبت وضعیت حضور انجام نشد.");
+          setPresenceVisibility((current) =>
+            current === visibility ? visibility : current,
+          );
+          return;
+        }
+        if (
+          payload.user?.presenceVisibility === "everyone" ||
+          payload.user?.presenceVisibility === "friends" ||
+          payload.user?.presenceVisibility === "nobody"
+        ) {
+          setPresenceVisibility(payload.user.presenceVisibility);
+        }
+        showAppToast("وضعیت حضور به‌روزرسانی شد.");
+      } catch {
+        showAppToast("خطا در ثبت وضعیت حضور.");
+      }
+    },
+    [profileName],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -2627,7 +4323,7 @@ export function HomeShell() {
     // a bare "Guest" that every other guest also shows.
     const preferredName = profileName.trim() || getGuestName();
     setIsStartingOnline(true);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       const response = await createRoom({
         name: preferredName,
@@ -2649,7 +4345,7 @@ export function HomeShell() {
     } catch (error: unknown) {
       const message =
         error instanceof Error ? error.message : "شروع بازی آنلاین ممکن نشد.";
-      setBannerMessage(message);
+      showAppToast(message);
     } finally {
       setIsStartingOnline(false);
     }
@@ -2680,7 +4376,7 @@ export function HomeShell() {
   ) => {
     const preferredName = profileName.trim() || getGuestName();
     setIsStartingOnline(true);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       const response = await createRoom({
         name: preferredName,
@@ -2698,16 +4394,28 @@ export function HomeShell() {
         session: response.session,
       });
       setIsCustomGameOpen(false);
-      setLobbyTab(correspondence ? "correspondence" : "lobby");
+      if (correspondence) {
+        // The game is already in the pool waiting for an opponent, so a quiet
+        // confirmation is what the click earns. Decision comes later — pairing
+        // happens at the moment the opponent accepts — and this result is a
+        // waiting-for-opponent state, not a game in progress.
+        showAppToast(
+          "درخواست شما به لابی اضافه شد و در انتظار تأیید حریفه.",
+        );
+      } else {
+        setLobbyTab("lobby");
+        // The click's answer: the user lands on the lobby tab and the row is at the
+        // top of it, but a confirmation says out loud that the advert posted rather
+        // than leaving them to spot their own name in the list.
+        showAppToast("بازی شما به لابی اضافه شد.");
+      }
       // Read straight away so the new game is on screen without waiting out the
       // refresh interval.
-      await (correspondence
-        ? refreshCorrespondenceGames()
-        : refreshLobbyGames());
+      await refreshLobbyGames();
     } catch (error: unknown) {
       const message =
         error instanceof Error ? error.message : "ساخت بازی لابی ممکن نشد.";
-      setBannerMessage(message);
+      showAppToast(message);
     } finally {
       setIsStartingOnline(false);
     }
@@ -2733,39 +4441,13 @@ export function HomeShell() {
   }, [isAuthenticated, ratingKey]);
 
   /**
-   * The same read for the correspondence lobby.
-   *
-   * Separate from the fast list because it is a different question on the server and a
-   * different set of rows back, and because the two are polled independently — a
-   * correspondence list nobody is waiting for should not be asking for data five times
-   * a minute just because the tab next to it is open.
+   * Re-reads the open-games list after an action whose result belongs to it — a join
+   * that was refused, a withdrawal, the same refresh the tab polls run.
    */
-  const refreshCorrespondenceGames = useCallback(async () => {
-    setIsCorrespondenceLoading(true);
-    try {
-      setCorrespondenceGames(
-        await fetchLobbyGames(isAuthenticated ? ratingKey : null, true),
-      );
-    } catch {
-      // Nothing to do: the previous list stands.
-    } finally {
-      setIsCorrespondenceLoading(false);
-    }
-  }, [isAuthenticated, ratingKey]);
-
-  /**
-   * Re-reads whichever list the reader can actually see.
-   *
-   * Used after an action whose result belongs to the open list — a join that was
-   * refused, a withdrawal. Refreshing both would ask for the other one to no purpose,
-   * and refreshing a fixed one would leave the visible list stale after a click on the
-   * other tab.
-   */
-  const refreshVisibleLobbyGames = useCallback(() => {
-    return lobbyTab === "correspondence"
-      ? refreshCorrespondenceGames()
-      : refreshLobbyGames();
-  }, [lobbyTab, refreshCorrespondenceGames, refreshLobbyGames]);
+  const refreshVisibleLobbyGames = useCallback(
+    () => refreshLobbyGames(),
+    [refreshLobbyGames],
+  );
 
   /**
    * Starts a quick match at the remembered time control.
@@ -2805,18 +4487,12 @@ export function HomeShell() {
   };
 
   /**
-   * Keeps whichever list is on screen current.
+   * Keeps the lobby list current while it is on screen.
    *
-   * Gated on the tab because a lobby list is a polling read of other people's waiting
-   * games: refreshing one while the quick tab is open would ask for data nobody on this
-   * screen can use. The tab is held here rather than inside the panel so that gate is
-   * the same answer the panel is drawing from.
-   *
-   * The correspondence list is polled on a longer interval than the fast one. A
-   * ten-minute game is waiting for somebody who is at a board right now, so a seat can
-   * be taken between one look and the next; a fourteen-day game is waiting for
-   * somebody who may not open the site again until tomorrow, and asking for it four
-   * hundred times an hour would be the same answer every time.
+   * Gated on the tab because the list is a polling read of other people's waiting
+   * games: refreshing while the quick tab is open would ask for data nobody on this
+   * screen can use. The merged list carries the day-long rows too, so the same
+   * five-second interval serves every row on it.
    */
   useEffect(() => {
     if (
@@ -2827,25 +4503,10 @@ export function HomeShell() {
     ) {
       return;
     }
-    const read =
-      lobbyTab === "correspondence"
-        ? refreshCorrespondenceGames
-        : refreshLobbyGames;
-    const interval =
-      lobbyTab === "correspondence"
-        ? CORRESPONDENCE_REFRESH_MS
-        : LOBBY_REFRESH_MS;
-    void read();
-    const timer = setInterval(() => void read(), interval);
+    void refreshLobbyGames();
+    const timer = setInterval(() => void refreshLobbyGames(), LOBBY_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [
-    activeTab,
-    homePanel,
-    isDesktop,
-    lobbyTab,
-    refreshCorrespondenceGames,
-    refreshLobbyGames,
-  ]);
+  }, [activeTab, homePanel, isDesktop, lobbyTab, refreshLobbyGames]);
 
   /**
    * Opens a game the creator chose the clock for, and lists it in the lobby so
@@ -2900,17 +4561,15 @@ export function HomeShell() {
    * the seat rather than about which tab the click was made on.
    */
   const handleJoinLobbyGame = async (roomId: string) => {
-    const isOwn = [...lobbyGames, ...correspondenceGames].find(
-      (game) => game.roomId === roomId,
-    )?.isOwn;
+    const isOwn = lobbyGames.find((game) => game.roomId === roomId)?.isOwn;
     if (isOwn) {
-      setBannerMessage(
+      showAppToast(
         "این بازی را خودتان ساخته‌اید و نمی‌توانید به بازی خودتان بپیوندید.",
       );
       return;
     }
     setJoiningLobbyRoomId(roomId);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       const preferredName = profileName.trim() || getGuestName();
       const response = await joinRoom({
@@ -2921,7 +4580,7 @@ export function HomeShell() {
       writeStoredSession({ roomId, session: response.session });
       router.push(`/online?room=${roomId}`);
     } catch (error: unknown) {
-      setBannerMessage(
+      showAppToast(
         error instanceof Error
           ? error.message
           : "ورود به این بازی ممکن نشد. شاید بازی پر شده باشد.",
@@ -2941,14 +4600,14 @@ export function HomeShell() {
    */
   const handleCancelLobbyGame = async (roomId: string) => {
     setCancellingLobbyRoomId(roomId);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       await cancelLobbyRoom({
         roomId,
         ratingKey: isAuthenticated ? ratingKey : null,
       });
     } catch (error: unknown) {
-      setBannerMessage(
+      showAppToast(
         error instanceof Error ? error.message : "لغو درخواست ممکن نشد.",
       );
     } finally {
@@ -2974,14 +4633,14 @@ export function HomeShell() {
   const handlePlayAsGuest = () => {
     const preferredName = draftName.trim() || getGuestName();
     if (draftName.trim().length > 0 && draftName.trim().length < 3) {
-      setBannerMessage("نام مهمان باید حداقل ۳ کاراکتر باشد.");
+      showAppToast("نام مهمان باید حداقل ۳ کاراکتر باشد.");
       return;
     }
 
     setIsGuestMode(true);
     setProfileName(preferredName);
     setDraftName(preferredName);
-    setBannerMessage("شما به عنوان مهمان وارد شدید.");
+    showAppToast("شما به عنوان مهمان وارد شدید.");
     setActiveTab("home");
     setHomePanel("menu");
     setIsTimeControlOptionsOpen(false);
@@ -3020,7 +4679,7 @@ export function HomeShell() {
 
   const handleStartPersonalGame = () => {
     if (isGuestMode) {
-      setBannerMessage("برای ادامه باید وارد حساب کاربری شوید.");
+      showAppToast("برای ادامه باید وارد حساب کاربری شوید.");
       setProfileMode("login");
       setActiveTab("profile");
       return;
@@ -3031,7 +4690,7 @@ export function HomeShell() {
 
   const handleOpenFriendPlay = () => {
     if (isGuestMode) {
-      setBannerMessage(
+      showAppToast(
         "برای استفاده از بازی با دوست باید وارد حساب کاربری شوید.",
       );
       setProfileMode("login");
@@ -3040,7 +4699,7 @@ export function HomeShell() {
     }
 
     if (!isAuthenticated || !profileName.trim()) {
-      setBannerMessage("برای دیدن لیست دوستان اول وارد حساب کاربری شوید.");
+      showAppToast("برای دیدن لیست دوستان اول وارد حساب کاربری شوید.");
       setActiveTab("profile");
       return;
     }
@@ -3086,12 +4745,12 @@ export function HomeShell() {
         (option) => option.id === selectedInviteTimeControlId,
       ) ?? FRIEND_INVITE_TIME_OPTIONS[0];
     if (!fromUsername || !toUsername || !selectedTimeControl) {
-      setBannerMessage("ارسال دعوت بازی ممکن نیست.");
+      showAppToast("ارسال دعوت بازی ممکن نیست.");
       return;
     }
 
     setIsInviteActionLoading(true);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       const createResponse = await createRoom({
         name: fromUsername,
@@ -3114,7 +4773,7 @@ export function HomeShell() {
       });
       const invitePayload = await parseJsonSafe(inviteResponse);
       if (!inviteResponse.ok) {
-        setBannerMessage(
+        showAppToast(
           invitePayload.error?.message ?? "ارسال دعوت بازی انجام نشد.",
         );
         return;
@@ -3124,12 +4783,12 @@ export function HomeShell() {
       handleCloseInviteModal();
       await loadFriendsOverview(fromUsername, true);
       await loadNotifications(fromUsername, true);
-      setBannerMessage(
+      showAppToast(
         `دعوت بازی ${selectedTimeControl.timeControlMinutes}+${selectedTimeControl.incrementSeconds} برای ${toUsername} ارسال شد.`,
       );
       router.push(`/online?room=${roomId}`);
     } catch {
-      setBannerMessage("خطا در ارسال دعوت بازی.");
+      showAppToast("خطا در ارسال دعوت بازی.");
     } finally {
       setIsInviteActionLoading(false);
     }
@@ -3141,12 +4800,12 @@ export function HomeShell() {
   ) => {
     const username = profileName.trim();
     if (!username) {
-      setBannerMessage("ابتدا وارد حساب کاربری شوید.");
+      showAppToast("ابتدا وارد حساب کاربری شوید.");
       return;
     }
 
     setIsInviteActionLoading(true);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       const response = await fetch("/api/profile?action=gameInviteRespond", {
         method: "POST",
@@ -3159,7 +4818,7 @@ export function HomeShell() {
       });
       const payload = await parseJsonSafe(response);
       if (!response.ok) {
-        setBannerMessage(
+        showAppToast(
           payload.error?.message ?? "پاسخ به دعوت بازی انجام نشد.",
         );
         return;
@@ -3178,15 +4837,15 @@ export function HomeShell() {
           roomId: invite.roomId,
           session: joinResponse.session,
         });
-        setBannerMessage(`دعوت بازی ${invite.fromUsername} را قبول کردی.`);
+        showAppToast(`دعوت بازی ${invite.fromUsername} را قبول کردی.`);
         router.push(`/online?room=${invite.roomId}`);
       } else {
-        setBannerMessage(`دعوت بازی ${invite.fromUsername} رد شد.`);
+        showAppToast(`دعوت بازی ${invite.fromUsername} رد شد.`);
       }
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "خطا در پاسخ به دعوت بازی.";
-      setBannerMessage(message);
+      showAppToast(message);
     } finally {
       setIsInviteActionLoading(false);
     }
@@ -3210,7 +4869,7 @@ export function HomeShell() {
     setSelectedTimeControlId(selectedOption.id);
     localStorage.setItem(ONLINE_TIME_CONTROL_STORAGE_KEY, selectedOption.id);
     setIsTimeControlOptionsOpen(false);
-    setBannerMessage(null);
+    dismissAppToast();
   };
 
   const selectedTimeControlLabel =
@@ -3218,29 +4877,97 @@ export function HomeShell() {
       (option) => option.id === selectedTimeControlId,
     )?.label ?? "Rapid • 10+2";
 
+  /**
+   * Asks the server about one name and records the answer, shared by the debounced
+   * typing check and the register submit's 409 fallback — the latter exists because
+   * a name can be taken in the seconds between "free" and the create click, and the
+   * form should still respond with three alternatives rather than a dead end.
+   */
+  const checkUsernameNow = useCallback(async (name: string) => {
+    const normalized = name.trim();
+    if (normalized.length < 3) {
+      setUsernameCheckStatus("idle");
+      setUsernameSuggestions([]);
+      return;
+    }
+    try {
+      const response = await fetch(
+        `/api/profile?action=checkUsername&username=${encodeURIComponent(
+          normalized,
+        )}`,
+      );
+      const payload = await parseJsonSafe(response);
+      if (!response.ok) {
+        setUsernameCheckStatus("idle");
+        return;
+      }
+      if (payload.available) {
+        setUsernameCheckStatus("available");
+        setUsernameSuggestions([]);
+      } else {
+        setUsernameCheckStatus("taken");
+        setUsernameSuggestions(
+          Array.isArray(payload.suggestions) ? payload.suggestions : [],
+        );
+      }
+    } catch {
+      // A network miss says nothing about the name; the submit handler is the
+      // authority that still runs when the preview failed.
+      setUsernameCheckStatus("idle");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "profile" || profileMode !== "register") {
+      setUsernameCheckStatus("idle");
+      setUsernameSuggestions([]);
+      return;
+    }
+    const name = draftName.trim();
+    if (name.length < 3) {
+      setUsernameCheckStatus("idle");
+      setUsernameSuggestions([]);
+      return;
+    }
+    setUsernameCheckStatus("checking");
+    // Debounced: the pause exists because the question is one per keystroke worth
+    // of work on the shared store, and the typer needs the answer at the word, not
+    // at each of its letters.
+    const timer = setTimeout(() => {
+      void checkUsernameNow(name);
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [activeTab, profileMode, draftName, checkUsernameNow]);
+
+  const handlePickSuggestion = useCallback((name: string) => {
+    setDraftName(name);
+    setUsernameCheckStatus("checking");
+    setUsernameSuggestions([]);
+  }, []);
+
   const handleSubmitAuth = async () => {
     if (!storageReady) {
-      setBannerMessage(
+      showAppToast(
         "ذخیره‌سازی پایدار حساب کاربری روی سرور فعال نیست. لطفاً به ادمین اطلاع دهید.",
       );
       return;
     }
     const normalized = draftName.trim();
     if (normalized.length < 3) {
-      setBannerMessage("نام اکانت باید حداقل ۳ کاراکتر باشد.");
+      showAppToast("نام اکانت باید حداقل ۳ کاراکتر باشد.");
       return;
     }
     if (password.length < 6) {
-      setBannerMessage("رمز عبور باید حداقل ۶ کاراکتر باشد.");
+      showAppToast("رمز عبور باید حداقل ۶ کاراکتر باشد.");
       return;
     }
     if (profileMode === "register" && password !== confirmPassword) {
-      setBannerMessage("تکرار رمز عبور با رمز عبور یکسان نیست.");
+      showAppToast("تکرار رمز عبور با رمز عبور یکسان نیست.");
       return;
     }
 
     setIsSubmitting(true);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       const response = await fetch(
         `/api/profile?action=${profileMode === "register" ? "register" : "login"}`,
@@ -3256,7 +4983,15 @@ export function HomeShell() {
       );
       const payload = await parseJsonSafe(response);
       if (!response.ok) {
-        setBannerMessage(payload.error?.message ?? "عملیات پروفایل انجام نشد.");
+        showAppToast(payload.error?.message ?? "عملیات پروفایل انجام نشد.");
+        if (
+          profileMode === "register" &&
+          payload.error?.code === "USERNAME_TAKEN"
+        ) {
+          // The check that was clean at 450ms may have lost the race by submit.
+          // Re-ask now so the three alternatives arrive with the failure.
+          await checkUsernameNow(normalized);
+        }
         return;
       }
 
@@ -3272,13 +5007,13 @@ export function HomeShell() {
       setFriendSearchQuery("");
       setFriendSearchResults([]);
       await loadFriendsOverview(savedName, true);
-      setBannerMessage(
+      showAppToast(
         profileMode === "register"
           ? "ثبت نام با موفقیت انجام شد."
           : "ورود با موفقیت انجام شد.",
       );
     } catch {
-      setBannerMessage("خطا در ارتباط با سرور پروفایل.");
+      showAppToast("خطا در ارتباط با سرور پروفایل.");
     } finally {
       setIsSubmitting(false);
     }
@@ -3286,24 +5021,24 @@ export function HomeShell() {
 
   const handleChangePassword = async () => {
     if (!profileName.trim()) {
-      setBannerMessage("ابتدا وارد حساب کاربری شوید.");
+      showAppToast("ابتدا وارد حساب کاربری شوید.");
       return;
     }
     if (!currentPassword) {
-      setBannerMessage("رمز عبور فعلی را وارد کنید.");
+      showAppToast("رمز عبور فعلی را وارد کنید.");
       return;
     }
     if (newPassword.length < 6) {
-      setBannerMessage("رمز عبور جدید باید حداقل ۶ کاراکتر باشد.");
+      showAppToast("رمز عبور جدید باید حداقل ۶ کاراکتر باشد.");
       return;
     }
     if (newPassword !== confirmNewPassword) {
-      setBannerMessage("تکرار رمز عبور جدید با هم یکسان نیست.");
+      showAppToast("تکرار رمز عبور جدید با هم یکسان نیست.");
       return;
     }
 
     setIsSubmitting(true);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       const response = await fetch("/api/profile?action=changePassword", {
         method: "POST",
@@ -3317,16 +5052,16 @@ export function HomeShell() {
       });
       const payload = await parseJsonSafe(response);
       if (!response.ok) {
-        setBannerMessage(payload.error?.message ?? "تغییر رمز عبور انجام نشد.");
+        showAppToast(payload.error?.message ?? "تغییر رمز عبور انجام نشد.");
         return;
       }
 
       setCurrentPassword("");
       setNewPassword("");
       setConfirmNewPassword("");
-      setBannerMessage("رمز عبور با موفقیت تغییر کرد.");
+      showAppToast("رمز عبور با موفقیت تغییر کرد.");
     } catch {
-      setBannerMessage("خطا در ارتباط با سرور پروفایل.");
+      showAppToast("خطا در ارتباط با سرور پروفایل.");
     } finally {
       setIsSubmitting(false);
     }
@@ -3335,12 +5070,12 @@ export function HomeShell() {
   const handleSendFriendRequest = async (targetUsername: string) => {
     const fromUsername = profileName.trim();
     if (!fromUsername) {
-      setBannerMessage("ابتدا وارد حساب کاربری شوید.");
+      showAppToast("ابتدا وارد حساب کاربری شوید.");
       return;
     }
 
     setFriendsLoading(true);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       const response = await fetch("/api/profile?action=sendFriendRequest", {
         method: "POST",
@@ -3352,7 +5087,7 @@ export function HomeShell() {
       });
       const payload = await parseJsonSafe(response);
       if (!response.ok) {
-        setBannerMessage(
+        showAppToast(
           payload.error?.message ?? "ارسال درخواست دوستی انجام نشد.",
         );
         return;
@@ -3360,9 +5095,9 @@ export function HomeShell() {
 
       await loadFriendsOverview(fromUsername, true);
       await searchUsers(fromUsername, friendSearchQuery);
-      setBannerMessage(`درخواست دوستی برای ${targetUsername} ارسال شد.`);
+      showAppToast(`درخواست دوستی برای ${targetUsername} ارسال شد.`);
     } catch {
-      setBannerMessage("خطا در ارسال درخواست دوستی.");
+      showAppToast("خطا در ارسال درخواست دوستی.");
     } finally {
       setFriendsLoading(false);
     }
@@ -3374,12 +5109,12 @@ export function HomeShell() {
   ) => {
     const username = profileName.trim();
     if (!username) {
-      setBannerMessage("ابتدا وارد حساب کاربری شوید.");
+      showAppToast("ابتدا وارد حساب کاربری شوید.");
       return;
     }
 
     setFriendsLoading(true);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       const response = await fetch("/api/profile?action=respondFriendRequest", {
         method: "POST",
@@ -3392,7 +5127,7 @@ export function HomeShell() {
       });
       const payload = await parseJsonSafe(response);
       if (!response.ok) {
-        setBannerMessage(
+        showAppToast(
           payload.error?.message ?? "پاسخ به درخواست دوستی انجام نشد.",
         );
         return;
@@ -3400,13 +5135,13 @@ export function HomeShell() {
 
       await loadFriendsOverview(username, true);
       await searchUsers(username, friendSearchQuery);
-      setBannerMessage(
+      showAppToast(
         action === "accept"
           ? `درخواست ${fromUsername} تایید شد.`
           : `درخواست ${fromUsername} رد شد.`,
       );
     } catch {
-      setBannerMessage("خطا در ثبت پاسخ درخواست دوستی.");
+      showAppToast("خطا در ثبت پاسخ درخواست دوستی.");
     } finally {
       setFriendsLoading(false);
     }
@@ -3415,12 +5150,12 @@ export function HomeShell() {
   const handleCancelOutgoingRequest = async (toUsername: string) => {
     const username = profileName.trim();
     if (!username) {
-      setBannerMessage("ابتدا وارد حساب کاربری شوید.");
+      showAppToast("ابتدا وارد حساب کاربری شوید.");
       return;
     }
 
     setFriendsLoading(true);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       const response = await fetch(
         "/api/profile?action=cancelOutgoingRequest",
@@ -3435,7 +5170,7 @@ export function HomeShell() {
       );
       const payload = await parseJsonSafe(response);
       if (!response.ok) {
-        setBannerMessage(
+        showAppToast(
           payload.error?.message ?? "لغو درخواست دوستی انجام نشد.",
         );
         return;
@@ -3443,9 +5178,9 @@ export function HomeShell() {
 
       await loadFriendsOverview(username, true);
       await searchUsers(username, friendSearchQuery);
-      setBannerMessage(`درخواست ارسالی به ${toUsername} لغو شد.`);
+      showAppToast(`درخواست ارسالی به ${toUsername} لغو شد.`);
     } catch {
-      setBannerMessage("خطا در لغو درخواست دوستی.");
+      showAppToast("خطا در لغو درخواست دوستی.");
     } finally {
       setFriendsLoading(false);
     }
@@ -3454,12 +5189,12 @@ export function HomeShell() {
   const handleRemoveFriend = async (friendUsername: string) => {
     const username = profileName.trim();
     if (!username) {
-      setBannerMessage("ابتدا وارد حساب کاربری شوید.");
+      showAppToast("ابتدا وارد حساب کاربری شوید.");
       return;
     }
 
     setFriendsLoading(true);
-    setBannerMessage(null);
+    dismissAppToast();
     try {
       const response = await fetch("/api/profile?action=removeFriend", {
         method: "POST",
@@ -3471,15 +5206,15 @@ export function HomeShell() {
       });
       const payload = await parseJsonSafe(response);
       if (!response.ok) {
-        setBannerMessage(payload.error?.message ?? "حذف دوست انجام نشد.");
+        showAppToast(payload.error?.message ?? "حذف دوست انجام نشد.");
         return;
       }
 
       await loadFriendsOverview(username, true);
       await searchUsers(username, friendSearchQuery);
-      setBannerMessage(`${friendUsername} از لیست دوستان حذف شد.`);
+      showAppToast(`${friendUsername} از لیست دوستان حذف شد.`);
     } catch {
-      setBannerMessage("خطا در حذف دوست.");
+      showAppToast("خطا در حذف دوست.");
     } finally {
       setFriendsLoading(false);
     }
@@ -3506,7 +5241,7 @@ export function HomeShell() {
       );
       const payload = await parseJsonSafe(response);
       if (!response.ok) {
-        setBannerMessage(
+        showAppToast(
           payload.error?.message ?? "به‌روزرسانی نوتیف‌ها انجام نشد.",
         );
         return;
@@ -3517,7 +5252,7 @@ export function HomeShell() {
       }
       await loadNotifications(username, true);
     } catch {
-      setBannerMessage("خطا در به‌روزرسانی نوتیف‌ها.");
+      showAppToast("خطا در به‌روزرسانی نوتیف‌ها.");
     } finally {
       setFriendsLoading(false);
     }
@@ -3562,7 +5297,7 @@ export function HomeShell() {
       // Opening friends from anywhere lands on the friends panel, and opening profile from
       // anywhere lands on the account view rather than on whichever panel was left open.
       if (destination.tab === "profile") {
-        setActivePanel(destination.panel ?? "notifications");
+        setActivePanel(destination.panel ?? "overview");
       }
     },
     [router],
@@ -3587,7 +5322,7 @@ export function HomeShell() {
     setProfileMode(mode);
     setPassword("");
     setConfirmPassword("");
-    setBannerMessage(null);
+    dismissAppToast();
   }, []);
 
   const handleProfilePanelChange = useCallback((panel: ProfilePanel) => {
@@ -3612,18 +5347,13 @@ export function HomeShell() {
 
   return (
     <main
-      className={[
-        "flex min-h-[100dvh] flex-col text-slate-100 lg:flex-row",
-        // Two grounds, and which one is the phone's follows the tab.
-        //
-        // The puzzle tab is the reason there are two at all: a phone gets the near-black
-        // the board is drawn on, so the board is not a bright island in a lit room. No
-        // other tab has a board, and on a phone the near-black only put a navy card on a
-        // black page — so they are the site's navy at every width, which is also what the
-        // mobile tab bar under them has always worn.
-        activeTab === "puzzle" ? "bg-[#1E1E1E] lg:bg-[#0C1226]" : "bg-[#0C1226]",
-      ].join(" ")}
-    >
+    className={[
+      "flex min-h-[100dvh] flex-col text-slate-100 lg:flex-row",
+      // One ground at every width and tab: the near-black charcoal the phone
+      // used to keep behind the board alone, now the page's whole ground.
+      "bg-[#1E1E1E]",
+    ].join(" ")}
+  >
       {/* The rail is on screen from the first paint rather than being mounted once a
           media query has been read after hydration. It used to be decided in JavaScript,
           and the server guessed "phone" because it has no viewport to ask about, so the
@@ -3705,19 +5435,13 @@ export function HomeShell() {
                 }`,
           ].join(" ")}
         >
-          {bannerMessage ? (
-            <p
-              className="rounded-lg bg-cyan-500/10 px-4 py-3 text-center text-sm text-cyan-100"
-              data-testid="home-banner-message"
-            >
-              {bannerMessage}
-            </p>
-          ) : null}
 
           {activeTab === "home" ? (
             <HomeContent
               onStartOnline={handleStartOnline}
               onStartOnlineAtTimeControl={handleStartOnlineAtTimeControl}
+              lastMobileTileKind={lastMobileTileKind}
+              onSelectLastTileKind={setLastMobileTileKind}
               onOpenFriendPlay={handleOpenFriendPlay}
               onOpenBotOpponentPicker={handleOpenBotOpponentPicker}
               onWarmBotModel={warmBotModel}
@@ -3741,8 +5465,6 @@ export function HomeShell() {
               joiningLobbyRoomId={joiningLobbyRoomId}
               cancellingLobbyRoomId={cancellingLobbyRoomId}
               onCancelLobbyGame={handleCancelLobbyGame}
-              correspondenceGames={correspondenceGames}
-              isCorrespondenceLoading={isCorrespondenceLoading}
               selectedCorrespondencePoolId={selectedCorrespondencePoolId}
               onSelectCorrespondencePool={setSelectedCorrespondencePoolId}
               onStartCorrespondenceGame={handleStartCorrespondenceGame}
@@ -3767,6 +5489,9 @@ export function HomeShell() {
               onDraftNameChange={setDraftName}
               onPasswordChange={setPassword}
               onConfirmPasswordChange={setConfirmPassword}
+              usernameCheckStatus={usernameCheckStatus}
+              usernameSuggestions={usernameSuggestions}
+              onPickSuggestion={handlePickSuggestion}
               onSubmit={handleSubmitAuth}
               isSubmitting={isSubmitting}
               currentPassword={currentPassword}
@@ -3796,6 +5521,18 @@ export function HomeShell() {
               onPlayAsGuest={handlePlayAsGuest}
               isStartingOnline={isStartingOnline}
               friendsLoading={friendsLoading}
+              joinedAt={joinedAt}
+              ratingCategories={ratingCategories}
+              viewsCount={profileViewCount}
+              peekedUser={peekedUser}
+              peekedProfile={peekedProfile}
+              onOpenUserPeek={handleOpenUserPeek}
+              onCloseUserPeek={() => setPeekedUser(null)}
+              onUsernameChanged={handleUsernameChanged}
+              avatarVersion={avatarVersion}
+              onAvatarUploaded={setAvatarVersion}
+              presenceVisibility={presenceVisibility}
+              onPresenceVisibilityChange={handlePresenceVisibilityChange}
             />
           ) : null}
 
@@ -3872,11 +5609,11 @@ export function HomeShell() {
           inset, which is every one of them outside a notched one, and the gap read as
           the page ending short of the screen rather than as a margin. The inset is
           still paid on a notched phone, which is what it is for. */}
-      {/* The puzzle is played on a warm grey board, so the bar wears ink there and the
-          navy everywhere else on the home page. */}
+      {/* One bar everywhere, navy gradient included — the puzzle page's warm grey does
+          not get a different bar, because a navigation that changes colour from page to
+          page is a second bar and unread as one thing. */}
       <MobileTabBar
         activeTab={activeTab}
-        tone={activeTab === "puzzle" ? "ink" : "navy"}
         onSelect={(tab) => {
           // The rail's own destination for this tab, by id, and then by the section it
           // belongs to. Matched by id first because a tab and a row with the same name
@@ -3887,9 +5624,9 @@ export function HomeShell() {
           // `href` rows included deliberately: news is a page of its own rather than a
           // section of this one, so `goToDestination` navigates for it, which is the
           // same thing the rail's row does.
-          const destination = SIDEBAR_DESTINATIONS.find(
-            (candidate) => candidate.id === tab,
-          ) ?? SIDEBAR_DESTINATIONS.find((candidate) => candidate.tab === tab);
+          const destination =
+            SIDEBAR_DESTINATIONS.find((candidate) => candidate.id === tab) ??
+            SIDEBAR_DESTINATIONS.find((candidate) => candidate.tab === tab);
           if (destination) goToDestination(destination);
         }}
       />

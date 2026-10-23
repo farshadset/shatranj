@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import localFont from 'next/font/local'
+import { AppToast } from '@/components/ui/app-toast'
 import './globals.css'
 
 /**
@@ -55,6 +56,10 @@ export default function RootLayout({
       </head>
       <body className={`${estedad.variable} antialiased`}>
         {children}
+        {/* The site's one notification outlet, mounted here so every page — board,
+            puzzles, lobby, profile — answers to the same `showAppToast` call
+            instead of growing a strip of its own. */}
+        <AppToast />
       </body>
     </html>
   )

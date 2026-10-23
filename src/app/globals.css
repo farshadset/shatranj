@@ -56,3 +56,112 @@ body {
   -webkit-tap-highlight-color: transparent;
   appearance: none;
 }
+
+/* The fold that carries the custom game form on the phone: opening stretches the
+   row open and fades it in as one timed move, and closing runs the same move
+   backwards. Animations rather than a transition, because a transition needs the
+   collapsed layout to be painted before the expand flips — and when the browser
+   coalesces those commits the form appears at full height in one jump.
+   `both` keeps the end state committed, so no extra class tracks it. */
+@keyframes fold-open {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+
+@keyframes fold-close {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+.fold-open {
+  display: grid;
+  overflow: hidden;
+  animation: fold-open 300ms ease-out both;
+}
+
+.fold-close {
+  display: grid;
+  overflow: hidden;
+  animation: fold-close 300ms ease-in both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fold-open,
+  .fold-close {
+    animation-duration: 1ms;
+  }
+}
+
+/* The home banner rides in as a toast from the top of the screen and leaves with
+   its removal. Slides from above the viewport so the entry and the escape share
+   one direction, which is why the element is removed (not animated out): the
+   disappearance that matters is the timer's, and a toast that lingers longer for
+   its exit than it stayed for its message reads as broken. */
+@keyframes toast-in {
+  from {
+    transform: translateY(-150%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.toast-in {
+  animation: toast-in 180ms ease-out both;
+}
+
+/* A profile tab's pane fades and lifts a few pixels as it mounts, so clicking
+   بين the tabs reads as one screen easing into the next rather than content
+   snapping in. Direction-neutral (vertical lift) because the page is RTL. */
+@keyframes profile-tab-in {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+/* No fill mode on purpose: `both` would leave the final keyframe's transform
+   in place forever, and a live transform turns this pane into the containing
+   block for every `fixed` element inside it — dropdown backdrops would then
+   only stretch across the pane instead of the whole page. */
+.profile-tab-pane {
+  animation: profile-tab-in 220ms ease-out;
+}
+
+/* The profile panes sit in one wrapper whose height is measured and set in
+   pixels, so a tab swap eases along the bottom edge instead of snapping the
+   whole page taller or shorter. */
+.profile-pane-outer {
+  transition: height 240ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-tab-in,
+  .profile-tab-pane {
+    animation-duration: 1ms;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-in {
+    animation-duration: 1ms;
+  }
+}

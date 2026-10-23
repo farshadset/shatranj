@@ -178,17 +178,23 @@ function SkinPreview({ skin }: { skin: BoardSkin }) {
  *
  * A panel that opens over the board and can only be shut by hitting the button that
  * opened it traps the pointer over the thing the player came to look at.
+ *
+ * A picker that is drawn twice for two widths (one copy hidden per breakpoint)
+ * passes its other copy's ref: either copy counts as inside, since only one of
+ * the two is on screen when the click lands.
  */
 export function useDismissOnOutside(
   open: boolean,
-  onDismiss: () => void
+  onDismiss: () => void,
+  extraRefs: Array<React.RefObject<HTMLElement | null>> = []
 ): React.RefObject<HTMLDivElement> {
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: MouseEvent | TouchEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) onDismiss()
+      const target = event.target as Node
+      if (![ref, ...extraRefs].some((r) => r.current?.contains(target))) onDismiss()
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onDismiss()
@@ -201,7 +207,7 @@ export function useDismissOnOutside(
       document.removeEventListener('touchstart', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [open, onDismiss])
+  }, [open, onDismiss, extraRefs])
 
   return ref
 }

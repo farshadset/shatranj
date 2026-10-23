@@ -23,6 +23,9 @@ export interface HistoryEntry {
   opponentUsername: string | null
   opponentRating: number | null
   playerRating: number | null
+  /** What the game did to each side's rating, when the board knows it. */
+  opponentRatingDelta: number | null
+  playerRatingDelta: number | null
   timeClass: TimeClass | null
   timeControl: string | null
   rated: boolean | null

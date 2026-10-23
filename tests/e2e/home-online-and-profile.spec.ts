@@ -26,7 +26,9 @@ const answerLevelPromptIfShown = async (targetPage: Page) => {
 }
 
 const startOnlinePlay = async (targetPage: Page) => {
-  await targetPage.getByTestId('online-play-btn').click()
+  // The tiles start directly now (the old start button is gone), so the helper
+  // presses the default pool to keep its remembered-control meaning.
+  await targetPage.getByTestId('online-time-option-3-2').click()
   await answerLevelPromptIfShown(targetPage)
   await expect(targetPage).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
 }
@@ -231,7 +233,7 @@ const becomeFriends = async (
  */
 const returnHome = async (targetPage: Page) => {
   await targetPage.getByTestId('footer-tab-home').click()
-  await expect(targetPage.getByTestId('online-play-btn')).toBeVisible()
+  await expect(targetPage.getByTestId('online-time-option-3-2')).toBeVisible()
 }
 
 test.describe('Home actions and profile registration', () => {
@@ -260,7 +262,7 @@ test.describe('Home actions and profile registration', () => {
     // Not on page load: a visitor who only wants to look around is not interrogated.
     await expect(page.getByTestId('guest-level-prompt')).toHaveCount(0)
 
-    await page.getByTestId('online-play-btn').click()
+    await page.getByTestId('online-time-option-3-2').click()
     await expect(page.getByTestId('guest-level-prompt')).toBeVisible()
     await expect(page.getByTestId('guest-level-newcomer')).toContainText('800')
     await expect(page.getByTestId('guest-level-strong')).toContainText('2000')
@@ -274,7 +276,7 @@ test.describe('Home actions and profile registration', () => {
     // Asked once only: going back to the menu does not ask again.
     await page.evaluate(() => localStorage.removeItem('realtime-chess-session'))
     await page.goto('/')
-    await page.getByTestId('online-play-btn').click()
+    await page.getByTestId('online-time-option-3-2').click()
     await expect(page.getByTestId('guest-level-prompt')).toHaveCount(0)
     await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
     roomIdOf(page)
@@ -310,7 +312,6 @@ test.describe('Home actions and profile registration', () => {
 
     await registerUser(page, firstUser)
     await page.getByTestId('online-time-option-15-10').click()
-    await page.getByTestId('online-play-btn').click()
     await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
     const firstRoomId = roomIdOf(page)
     expect(firstRoomId).toBeTruthy()
@@ -323,7 +324,6 @@ test.describe('Home actions and profile registration', () => {
     const secondPage = await secondContext.newPage()
     await registerUser(secondPage, secondUser)
     await secondPage.getByTestId('online-time-option-15-10').click()
-    await secondPage.getByTestId('online-play-btn').click()
     await expect(secondPage).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
     const secondRoomId = roomIdOf(secondPage)
     expect(secondRoomId).toBe(firstRoomId)
@@ -366,7 +366,7 @@ test.describe('Home actions and profile registration', () => {
     const secondUser = `tabs-b-${seed}`
 
     await registerUser(page, firstUser)
-    await page.getByTestId('online-play-btn').click()
+    await page.getByTestId('online-time-option-3-2').click()
     await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
 
     const secondContext = await context.browser()?.newContext()
@@ -375,7 +375,7 @@ test.describe('Home actions and profile registration', () => {
     }
     const secondPage = await secondContext.newPage()
     await registerUser(secondPage, secondUser)
-    await secondPage.getByTestId('online-play-btn').click()
+    await secondPage.getByTestId('online-time-option-3-2').click()
     await expect(secondPage).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
 
     // The panel is one space, so it opens on the moves: a game is read by its moves
@@ -398,7 +398,7 @@ test.describe('Home actions and profile registration', () => {
     const secondUser = `chat-b-${seed}`
 
     await registerUser(page, firstUser)
-    await page.getByTestId('online-play-btn').click()
+    await page.getByTestId('online-time-option-3-2').click()
     await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
     const roomId = roomIdOf(page)
     expect(roomId).toBeTruthy()
@@ -409,7 +409,7 @@ test.describe('Home actions and profile registration', () => {
     }
     const secondPage = await secondContext.newPage()
     await registerUser(secondPage, secondUser)
-    await secondPage.getByTestId('online-play-btn').click()
+    await secondPage.getByTestId('online-time-option-3-2').click()
     await expect(secondPage).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
 
     await page.getByTestId('chat-toggle-btn').click()
@@ -903,7 +903,7 @@ test.describe('Home actions and profile registration', () => {
     await page.getByTestId(`friends-send-request-${userB}`).click()
     await expect(page.getByTestId(`friends-outgoing-row-${userB}`)).toBeVisible()
     await page.getByTestId(`friends-cancel-request-${userB}`).click()
-    await expect(page.getByTestId('home-banner-message')).toContainText(`درخواست ارسالی به ${userB} لغو شد.`)
+    await expect(page.getByTestId('app-toast-message')).toContainText(`درخواست ارسالی به ${userB} لغو شد.`)
     await expect(page.getByTestId(`friends-outgoing-row-${userB}`)).toHaveCount(0)
 
     // Send request again and accept it on B.
@@ -999,7 +999,7 @@ test.describe('room layout', () => {
     await page.evaluate(() => localStorage.clear())
     await page.reload()
     await page.getByTestId('online-time-option-30-0').click()
-    await page.getByTestId('online-play-btn').click()
+    await page.getByTestId('online-time-option-3-2').click()
     await page.getByTestId('guest-level-improver').click()
     await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
     await expect(page.getByTestId('chess-square-a1')).toBeVisible({ timeout: 30_000 })

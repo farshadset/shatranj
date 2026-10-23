@@ -53,6 +53,33 @@ export const ENGINE_ELO = 2200
  */
 const TOP_MOVES = 10
 
+/**
+ * Which build of Stockfish this process runs.
+ *
+ * `lite-single` is one and a half megabytes and loads in about a tenth of a second;
+ * `single` is the same engine with the full network, about ninety megabytes, and loads
+ * in seconds. The small one is the default because a deployment pays for that weight
+ * on every cold start and on every function size limit it counts against, and because
+ * the review runs over every move of a game, where load time is paid once against tens
+ * of seconds of search.
+ *
+ * The full network is what you want when the answer has to be the strongest one rather
+ * than a fast one: set `STOCKFISH_VARIANT=single` and the engine loads it instead. The
+ * depth asked for is a separate question, and the review's twelve is the right answer
+ * for a pass over a whole game whether this is the small build or the large one.
+ */
+const ENGINE_VARIANT = process.env.STOCKFISH_VARIANT === 'single' ? 'single' : 'lite-single'
+
+/**
+ * The build's name as it is stored beside a cached answer.
+ *
+ * The name rather than the constant itself, because a stored answer has to say which
+ * build gave it: the same position answered by the small build and by the full one is
+ * two different answers, and a cache that served one for the other would be answering a
+ * question with a different question's answer.
+ */
+export const ENGINE_VARIANT_NAME = ENGINE_VARIANT
+
 /** Bumped whenever the signals or scoring change, so stored scores stay interpretable. */
 export const ANALYZER_VERSION = 'anti-cheat-v1'
 
@@ -95,7 +122,17 @@ let queue: Promise<unknown> = Promise.resolve()
 function withEngine<T>(task: (engine: StockfishHandle) => Promise<T>): Promise<T> {
   const run = queue.then(async () => {
     const engine = await getEngine()
-    return task(engine)
+    try {
+      return await task(engine)
+    } catch (error) {
+      /* The instance is thrown away when a search fails on it. A Stockfish that has
+         failed mid-search — a search that ran past its timeout, a command it did not
+         like — is not an engine that will answer the next question, and reusing it
+         turns one failure into every failure after it. The next search loads a new
+         one, which costs a moment and is worth it. */
+      enginePromise = null
+      throw error
+    }
   })
   // Swallow rejection on the chain itself so one failed search cannot poison
   // every later one, while still returning the rejection to this caller.
@@ -114,27 +151,33 @@ function withEngine<T>(task: (engine: StockfishHandle) => Promise<T>): Promise<T
  * on the bundler rather than on anything this file decides.
  */
 /**
- * Where the engine files live.
+ * Where the engine files live, given the build that was asked for.
  *
- * The copy under `engine/` is what a deployment uses. The node_modules path is kept as
- * a fallback so the engine still runs before the copy step has ever been run locally,
- * because the fallback is what made it possible to work on this at all.
+ * The copy under `engine/` is what a deployment uses, and the node_modules path is kept
+ * as a fallback so the engine still runs before the copy step has ever been run locally.
+ *
+ * Which of the two is used is decided by whether the directory holds the build that was
+ * asked for, not by whether it holds an `index.js`. `engine/` is a copy of one chosen
+ * build, so a directory left behind by a run with the other `STOCKFISH_VARIANT` looks
+ * perfectly valid and then cannot load anything — and an engine that cannot load is
+ * silent: no answer, no error, nothing on the page but a search that never comes back,
+ * which reads as a button that does nothing.
  */
-function engineDirectory(): string {
+function engineDirectory(variant: string): string {
   const candidates = [
     resolve(process.cwd(), 'engine'),
     resolve(process.cwd(), 'node_modules', 'stockfish')
   ]
   for (const candidate of candidates) {
     try {
-      if (existsSync(resolve(candidate, 'index.js'))) return candidate
+      if (existsSync(resolve(candidate, `bin/stockfish-19-${variant}.js`))) return candidate
     } catch {
-      // A missing directory is the expected case for the first candidate on a machine
-      // where the copy has not run; fall through to the next.
+      // An unreadable directory is the expected case for the first candidate on a
+      // machine where the copy has not run; fall through to the next.
     }
   }
   throw new Error(
-    'the chess engine is not present: expected engine/index.js or node_modules/stockfish/index.js'
+    `the chess engine is not present: expected bin/stockfish-19-${variant}.js under engine/ or node_modules/stockfish`
   )
 }
 
@@ -216,9 +259,9 @@ async function getEngine(): Promise<StockfishHandle> {
       // actually loads into `engine/`. The copy exists because a traced deployment does
       // not promise to carry the whole of node_modules, and the files the engine needs
       // are reached through a computed specifier that file tracing cannot follow.
-      const engineDir = engineDirectory()
-      const gluePath = resolve(engineDir, 'bin/stockfish-19-lite-single.js')
-      const wasmPath = resolve(engineDir, 'bin/stockfish-19-lite-single.wasm')
+      const engineDir = engineDirectory(ENGINE_VARIANT)
+      const gluePath = resolve(engineDir, `bin/stockfish-19-${ENGINE_VARIANT}.js`)
+      const wasmPath = resolve(engineDir, `bin/stockfish-19-${ENGINE_VARIANT}.wasm`)
 
       // The glue is called directly instead of through the package's wrapper.
       //
@@ -311,13 +354,30 @@ async function getEngine(): Promise<StockfishHandle> {
 }
 
 /**
+ * How long one search may run before it is given up on.
+ *
+ * Thirty seconds is a ceiling rather than a target. Measured over a real 103-ply game,
+ * a depth-19 search averaged 3.3s a position, so the depth this asks for is reached
+ * several times over inside the ceiling and the timeout only ever fires on a depth that
+ * cannot be reached at all — a search that hits it has produced no answer, which is why
+ * it rejects rather than resolving with whatever it had. That is the right failure: a
+ * review built from searches that all timed out is a review of no moves, and is far
+ * better told apart from a review that measured something.
+ */
+const SEARCH_TIMEOUT_MS = 30_000
+
+
+/**
  * Runs one search and resolves with the best move and the evaluation.
  *
  * Depth is fixed rather than time-limited on purpose: a time-based search
  * returns whatever it happened to finish, which varies with machine load and
  * would make scores incomparable between games.
  */
-export function analysePosition(fen: string, depth = 8): Promise<EngineMove | null> {
+export function analysePosition(
+  fen: string,
+  depth = 8,
+): Promise<EngineMove | null> {
   if (!isSearchable()) return Promise.resolve(null)
 
   return withEngine(async (engine) => {
@@ -337,7 +397,7 @@ export function analysePosition(fen: string, depth = 8): Promise<EngineMove | nu
 export function analysePositions(
   fens: string[],
   depth = 8,
-  width = TOP_MOVES
+  width = TOP_MOVES,
 ): Promise<Array<EngineMove | null>> {
   if (!isSearchable() || fens.length === 0) return Promise.resolve(fens.map(() => null))
 
@@ -368,6 +428,21 @@ interface RankedMove {
 const MATE_CP = 10_000
 
 /**
+ * The lowest number that still means "mate", and so the width of the band mates are
+ * packed into.
+ *
+ * A mate is stored as `MATE_CP - plies`, which is how the engine itself reports one and
+ * what keeps the distance instead of throwing it away: clamped to a single value, a mate
+ * in three and a mate in one arrive at the reader as the same number, and the one thing
+ * worth knowing about a position that is about to end is how long it has to run.
+ * Plies are counted from the mate backwards, so the shortest mate — checkmate itself —
+ * sits exactly on `MATE_CP` and the longest fits just above this floor.
+ */
+const MATE_PLY_SPAN = 999
+
+const MATE_CP_FLOOR = MATE_CP - MATE_PLY_SPAN
+
+/**
  * Whether a score is a forced mate.
  *
  * Every mating move is equally winning, but Stockfish names only the shortest mate
@@ -377,7 +452,28 @@ const MATE_CP = 10_000
  * quality of the decision.
  */
 function isMate(cp: number): boolean {
-  return Math.abs(cp) >= MATE_CP
+  return Math.abs(cp) >= MATE_CP_FLOOR
+}
+
+/**
+ * A mate score, as the engine's `score mate N` is written here.
+ *
+ * `plies` counts from the side to move, so a positive one is that side mating and a
+ * negative one is that side being mated. A mate longer than the band would collide with
+ * an ordinary evaluation, so it is held at the far end of it rather than allowed to.
+ */
+function mateCp(plies: number): number {
+  // The distance is taken from the absolute value because the engine counts both
+  // directions: a positive score is "the side to move mates in N", a negative one is
+  // "the side to move is mated in N". Clamping the signed value instead of its
+  // magnitude flattened every "mated in" score onto the same number, so a mate in one
+  // and a mate in three arrived as the same -10000 — and after the sign flip the review
+  // keeps evaluations in, that made a player delivering mate indistinguishable from a
+  // player facing mate next move, on the single move where the difference decides
+  // whether the game is over.
+  const distance = Math.min(Math.abs(Math.round(plies)), MATE_PLY_SPAN)
+  const magnitude = MATE_CP - distance
+  return plies >= 0 ? magnitude : -magnitude
 }
 
 /**
@@ -392,23 +488,23 @@ function normaliseForComparison(cp: number): number {
 /**
  * Parses one `info` line's principal variation and evaluation.
  *
- * A forced mate is reported as `score mate N` rather than `score cp N`, where N
+* A forced mate is reported as `score mate N` rather than `score cp N`, where N
  * counts plies rather than centipawns. A position decided by mate is the
  * clearest possible signal about move quality, so it is converted rather than
  * dropped: mates for the mover become a large positive score, mates against a
- * large negative one, and both are clamped so a mate cannot dominate a mean of
- * ordinary evaluations.
+ * large negative one, and both keep N so the reader can be told how many moves
+ * are left rather than only that the game is decided.
  */
 function parseInfo(
   line: string
 ): { depth: number; cp: number; multipv: number; uci: string } | null {
-  if (!line.startsWith('info ')) return null
+  if (!line.startsWith('info ')) return null;
   const tokens = line.trim().split(/\s+/)
   const depthIndex = tokens.indexOf('depth')
   const pvIndex = tokens.indexOf('pv')
-  if (depthIndex < 0 || pvIndex < 0) return null
+  if (depthIndex < 0 || pvIndex < 0) return null;
   const uci = tokens[pvIndex + 1]
-  if (!uci) return null
+  if (!uci) return null;
 
   const scoreIndex = tokens.indexOf('score')
   let cp: number | null = null
@@ -416,8 +512,9 @@ function parseInfo(
     const unit = tokens[scoreIndex + 1]
     const value = Number(tokens[scoreIndex + 2])
     if (Number.isFinite(value)) {
-      // Positive mate means the side to move mates in that many plies.
-      if (unit === 'mate') cp = value > 0 ? MATE_CP : -MATE_CP
+      // Positive mate means the side to move mates in that many plies; negative mate
+      // means it is mated in them, and zero is a position that is already mate.
+      if (unit === 'mate') cp = mateCp(value)
       else if (unit === 'cp') cp = value
     }
   }
@@ -452,7 +549,7 @@ function runSearch(
   engine: StockfishHandle,
   fen: string,
   depth: number,
-  width = TOP_MOVES
+  width = TOP_MOVES,
 ): Promise<{ best: RankedMove | null; top: RankedMove[] }> {
   return new Promise((resolve, reject) => {
     const startedAt = Date.now()
@@ -509,7 +606,7 @@ function runSearch(
               : 'The engine is searching but too slowly for the budget.')
         )
       )
-    }, 30_000)
+    }, SEARCH_TIMEOUT_MS)
 
     const settleAndClear = (error?: Error) => {
       // Cleared here rather than inside settle so no exit path can leave a timer

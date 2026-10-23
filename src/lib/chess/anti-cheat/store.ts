@@ -99,7 +99,7 @@ export async function readGameForAnalysis(roomId: string) {
   const { data: game, error: gameError } = await client
     .from('games')
     .select(
-      'room_id, start_fen, white_player_id, black_player_id, white_player, black_player, opponent_is_bot, time_control_ms, increment_ms'
+      'room_id, start_fen, white_player_id, black_player_id, white_player, black_player, opponent_is_bot, bot_rating, time_control_ms, increment_ms'
     )
     .eq('room_id', roomId)
     .maybeSingle()
@@ -122,6 +122,7 @@ export async function readGameForAnalysis(roomId: string) {
     whiteName: (game.white_player as { name?: string } | null)?.name ?? null,
     blackName: (game.black_player as { name?: string } | null)?.name ?? null,
     opponentIsBot: Boolean(game.opponent_is_bot),
+    botRating: game.bot_rating ?? null,
     timeControlMs: game.time_control_ms,
     incrementMs: game.increment_ms,
     moves: moves.map((move) => ({

@@ -116,6 +116,24 @@ export function LearnContent() {
   const [showMarks, setShowMarks] = useState(false)
   const [isPractising, setIsPractising] = useState(false)
   /**
+   * What the reader has typed into the lesson filter.
+   *
+   * Thirteen openings is past the number a reader will scroll and read, and the ones they
+   * want are more likely to be one they half remember than one they are looking at. The
+   * filter matches the Persian name and the algebraic one, because a reader who learned
+   * "Sicilian" from a book will type that and not «سیسیلی».
+   */
+  const [query, setQuery] = useState('')
+
+  const matchingLessons = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    if (!needle) return LESSONS
+    return LESSONS.filter(
+      (entry) =>
+        entry.name.toLowerCase().includes(needle) || entry.nameEn.toLowerCase().includes(needle)
+    )
+  }, [query])
+  /**
    * The colour of the last move the reader made with their own hand.
    *
    * This is what tells the two sides apart, and it is the reader's move that decides it:
@@ -224,6 +242,10 @@ export function LearnContent() {
 
   const chooseLesson = useCallback((id: string) => {
     setLessonId(id)
+    // The filter is about finding a lesson, not about which one is open, so it is let
+    // go of here: a reader who searches, picks, and then opens a neighbouring opening
+    // should not find that most of the list has vanished behind a word still in the box.
+    setQuery('')
     setPly(0)
     setSelectedSquare(null)
     setRejected(null)
@@ -309,6 +331,19 @@ export function LearnContent() {
         ? `نوبت ${sideToMove === 'white' ? 'سیاه' : 'سفید'} است؛ حرکت بعدی خودش بازی می‌شود.`
         : `نوبت شماست: حرکت ${sideToMove === 'white' ? 'سفید' : 'سیاه'} را روی صفحه بازی کنید.`
 
+  /**
+   * What the panel under the board says before a single move has been made.
+   *
+   * The lesson's own introduction is already in the header above the board, so putting
+   * it here as well printed the same paragraph twice on one screen — which reads as the
+   * page having loaded twice rather than as anything useful. What belongs here instead
+   * is the one thing a reader cannot work out on their own: that the board is live and
+   * they can play it, and that they do not have to.
+   */
+  const opening = isPractising
+    ? practicePrompt
+    : 'صفحه زنده است: می‌توانید «حرکت بعد» را بزنید تا خط جلو برود، یا خودتان اولین حرکت را روی صفحه بازی کنید. برای خودتان امتحان کردن، «یاد گرفتم» را بزنید تا توضیح‌ها پنهان شوند و مجبور شوید خودتان بازی کنید.'
+
   // What the sentence under the board is talking about, read out of its notation: the
   // squares it named, and the pieces it named with one. Recomputed per move, because the
   // sentence changes per move and marking the wrong squares would be worse than none.
@@ -335,7 +370,7 @@ export function LearnContent() {
   }, [current, isPractising, marked, position, showMarks])
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#080D1E] text-slate-100 lg:flex-row">
+    <main className="flex min-h-screen flex-col bg-[#080D1E] text-[#f0f0f0] lg:flex-row">
       <PageRail activeDestinationId="learn" />
 
       {/* `font-sans` rather than a style on the page: the Tailwind config already points
@@ -345,18 +380,36 @@ export function LearnContent() {
       <div className="mx-auto w-full max-w-6xl px-4 py-6 font-sans">
         <div className="grid gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
           <aside className="order-2 space-y-3 lg:order-1">
-            <h1 className="px-1 text-sm font-bold text-slate-300">آموزش</h1>
-<ul className="space-y-2" data-testid="learn-lesson-list">
+            <h1 className="px-1 text-sm font-bold text-[#c8c4bd]">آموزش</h1>
+            <div className="relative">
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="جست‌وجوی آغاز..."
+                aria-label="جست‌وجوی آغاز"
+                data-testid="learn-lesson-search"
+                className="w-full rounded-lg border border-[#3a3734] bg-[#262421] px-3 py-2 text-xs text-[#dedad3] placeholder:text-[#6b655d] focus:border-cyan-400/70 focus:outline-none"
+              />
+            </div>
+{/* Capped and scrollable rather than laid out in full: thirteen openings on
+                their own made the page taller than the board by a thousand pixels, so
+                every reader had to scroll past the whole catalogue to reach the lesson
+                they had opened. */}
+            <ul
+              className="max-h-[52vh] space-y-2 overflow-y-auto pe-1 lg:max-h-[58vh]"
+              data-testid="learn-lesson-list"
+            >
               {/* The list in two blocks, because the side a reader plays is the first
                   thing that decides which of these is worth opening: the openings a
                   beginner reaches for with White, then the defences that answer them. */}
               {(['white', 'black'] as const).map((side) => (
                 <li key={side}>
-                  <h2 className="px-1 pb-1.5 pt-2 text-[11px] font-bold text-slate-500">
+                  <h2 className="px-1 pb-1.5 pt-2 text-[11px] font-bold text-[#f0f0f0]0">
                     {side === 'white' ? 'پیشایش‌های سفید' : 'دفاع‌های سیاه'}
                   </h2>
                   <ul className="space-y-2">
-                    {LESSONS.filter((entry) => entry.side === side).map((entry) => {
+                    {matchingLessons.filter((entry) => entry.side === side).map((entry) => {
                       const isActive = entry.id === lesson.id
                       return (
                         <li key={entry.id}>
@@ -366,19 +419,19 @@ export function LearnContent() {
                             aria-current={isActive ? 'true' : undefined}
                             data-testid={`learn-lesson-${entry.id}`}
                             className={[
-                              'w-full rounded-xl border px-3 py-2.5 text-right transition',
+                              'w-full rounded-[6px] border px-3 py-2.5 text-right transition',
                               isActive
-                                ? 'border-cyan-400/70 bg-cyan-500/15'
-                                : 'border-slate-700 bg-slate-900/60 hover:border-slate-500',
+                                ? 'border-[#57544f] bg-gradient-to-b from-[#3a3734] to-[#2c2a27]'
+                                : 'border-[#3a3734] bg-[#262421] hover:border-[#57544f]',
                             ].join(' ')}
                           >
                             <span
-                              className={`block text-sm font-bold ${isActive ? 'text-cyan-100' : 'text-slate-200'}`}
+                              className={`block text-sm font-bold ${isActive ? 'text-cyan-100' : 'text-[#dedad3]'}`}
                             >
                               {entry.name}
                             </span>
                             <span className="mt-0.5 flex items-center justify-between gap-2">
-                              <span dir="ltr" className="text-[11px] text-slate-500">
+                              <span dir="ltr" className="text-[11px] text-[#f0f0f0]0">
                                 {entry.nameEn}
                               </span>
                               {entry.level ? (
@@ -386,8 +439,8 @@ export function LearnContent() {
                                   className={[
                                     'shrink-0 rounded px-1.5 py-px text-[10px] font-bold',
                                     entry.level === 'beginner'
-                                      ? 'bg-emerald-500/15 text-emerald-300'
-                                      : 'bg-violet-500/15 text-violet-300',
+                                      ? 'bg-[#22d3ee]/15 text-[#67e8f9]'
+                                      : 'bg-[#22d3ee]/10 text-[#a5f3fc]',
                                   ].join(' ')}
                                 >
                                   {entry.level === 'beginner' ? 'مبتدی' : 'پیشرفته'}
@@ -403,12 +456,21 @@ export function LearnContent() {
               ))}
             </ul>
 
+            {matchingLessons.length === 0 ? (
+              <p
+                className="rounded-[6px] border border-[#3a3734] bg-[#262421] px-3 py-4 text-center text-xs text-[#a9a49c]"
+                data-testid="learn-lesson-empty"
+              >
+                آغازی با این نام پیدا نشد.
+              </p>
+            ) : null}
+
             <section
-              className="rounded-xl border border-slate-700 bg-slate-900/60 p-4"
+              className="rounded-[6px] border border-[#3a3734] bg-[#262421] p-4"
               data-testid="learn-ideas"
             >
-              <h2 className="text-xs font-bold text-slate-300">ایده‌های کلیدی</h2>
-              <ul className="mt-2 space-y-2 text-xs leading-6 text-slate-400">
+              <h2 className="text-xs font-bold text-[#c8c4bd]">ایده‌های کلیدی</h2>
+              <ul className="mt-2 space-y-2 text-xs leading-6 text-[#a9a49c]">
                 {lesson.ideas.map((idea) => (
                   <li key={idea} className="flex gap-2">
                     <span aria-hidden="true" className="text-cyan-400">
@@ -422,15 +484,15 @@ export function LearnContent() {
 
             {lesson.variations && lesson.variations.length > 0 ? (
               <section
-                className="rounded-xl border border-slate-700 bg-slate-900/60 p-4"
+                className="rounded-[6px] border border-[#3a3734] bg-[#262421] p-4"
                 data-testid="learn-variations"
               >
-                <h2 className="text-xs font-bold text-slate-300">شاخه‌های دیگر این آغاز</h2>
+                <h2 className="text-xs font-bold text-[#c8c4bd]">شاخه‌های دیگر این آغاز</h2>
                 <dl className="mt-2 space-y-3">
                   {lesson.variations.map((variation) => (
                     <div key={variation.name}>
                       <dt className="text-xs font-bold text-cyan-200">{variation.name}</dt>
-                      <dd className="mt-0.5 text-xs leading-6 text-slate-400">
+                      <dd className="mt-0.5 text-xs leading-6 text-[#a9a49c]">
                         {variation.note}
                       </dd>
                     </div>
@@ -441,16 +503,16 @@ export function LearnContent() {
           </aside>
 
           <section className="order-1 min-w-0 space-y-3 lg:order-2">
-            <header className="rounded-2xl border border-slate-700 bg-slate-900/70 p-4">
+            <header className="rounded-[6px] border border-[#3a3734] bg-[#262421] p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-base font-bold text-slate-100" data-testid="learn-title">
+                <h2 className="text-base font-bold text-[#f0f0f0]" data-testid="learn-title">
                   {lesson.name}
                 </h2>
-                <span className="flex items-center gap-2 text-xs text-slate-500">
+                <span className="flex items-center gap-2 text-xs text-[#f0f0f0]0">
                   {lesson.eco ? (
                     <span
                       dir="ltr"
-                      className="rounded-md border border-slate-700 px-1.5 py-0.5 font-mono text-xs"
+                      className="rounded-md border border-[#3a3734] px-1.5 py-0.5 font-mono text-xs"
                     >
                       {lesson.eco}
                     </span>
@@ -460,8 +522,8 @@ export function LearnContent() {
                       className={[
                         'rounded-md px-1.5 py-0.5 text-[11px] font-bold',
                         lesson.level === 'beginner'
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-violet-500/15 text-violet-300',
+                          ? 'bg-[#22d3ee]/15 text-[#67e8f9]'
+                          : 'bg-[#22d3ee]/10 text-[#a5f3fc]',
                       ].join(' ')}
                     >
                       {lesson.level === 'beginner' ? 'مبتدی' : 'پیشرفته'}
@@ -473,21 +535,38 @@ export function LearnContent() {
               {/* The introduction is the lesson too, so it goes when the reader starts playing the
                 line themselves. */}
               {isPractising ? null : (
-                <p className="mt-1 text-xs leading-6 text-slate-400" data-testid="learn-intro">
+                <p className="mt-1 text-xs leading-6 text-[#a9a49c]" data-testid="learn-intro">
                   {lesson.intro}
                 </p>
               )}
-              <p className="mt-2 text-xs font-semibold text-slate-500" data-testid="learn-progress">
+              <p className="mt-2 text-xs font-semibold text-[#f0f0f0]0" data-testid="learn-progress">
                 {isAtEnd
                   ? `${toPersian(plies.length)} حرکت — پایان آموزش`
                   : `حرکت ${toPersian(ply + 1)} از ${toPersian(plies.length)}${
                       firstMoveNumber > 1 ? ` — از حرکت ${toPersian(firstMoveNumber)} بازی` : ''
                     }`}
               </p>
+              {/* The same progress as a bar. The sentence above says how far along the
+                  reader is, but a reader who has just arrived wants to know how much
+                  there is, and reading a number out of a sentence is slower than seeing
+                  a filled bar at the edge of the card. */}
+              <div
+                className="mt-2.5 h-1 overflow-hidden rounded-full bg-[#2f2c29]"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={plies.length}
+                aria-valuenow={ply}
+                aria-label={`پیشرفت در ${lesson.name}`}
+              >
+                <div
+                  className="h-full rounded-full bg-cyan-400 transition-[width] duration-300"
+                  style={{ width: `${plies.length === 0 ? 0 : (ply / plies.length) * 100}%` }}
+                />
+              </div>
             </header>
 
             {brokenAt ? (
-              <p className="rounded-xl bg-red-500/15 px-4 py-3 text-sm text-red-200">
+              <p className="rounded-[6px] bg-red-500/15 px-4 py-3 text-sm text-red-200">
                 این آموزش در حرکت <span dir="ltr">{brokenAt}</span> قانونی نیست.
               </p>
             ) : null}
@@ -497,7 +576,7 @@ export function LearnContent() {
                 which is where a score sheet would sit next to the position. */}
             <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px]">
               <div className="min-w-0 space-y-3">
-            <div className="rounded-2xl border border-slate-700 bg-slate-900/70 p-3">
+            <div className="rounded-[6px] border border-[#3a3734] bg-[#262421] p-3">
               <div style={{ maxWidth: 'min(100%, calc(100dvh - 430px))' }} className="me-auto">
                 <ChessBoard
                   fen={current ? current.fen : startFen}
@@ -514,13 +593,18 @@ export function LearnContent() {
               </div>
             </div>
 
+            {/* The four buttons walk one line and the two boxes change how it is read,
+                so they are separate groups. Run together they wrapped onto two ragged
+                lines on a narrow panel and the eye could not tell which control belonged
+                to which job. */}
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2" role="group" aria-label="حرکت در خط">
               <button
                 type="button"
                 onClick={() => goToPly(ply - 1)}
                 disabled={ply === 0}
                 data-testid="learn-prev"
-                className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-bold text-slate-200 transition hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-40"
+                className={'inline-flex h-[47px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-gradient-to-b from-[#403d39] to-[#2c2a27] px-4 text-sm font-bold text-[#c8c4bd] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)] transition-colors hover:from-[#4a4744] hover:to-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:from-[#38352f] disabled:to-[#2c2a27] disabled:text-[#7e766f] disabled:shadow-none'}
               >
                 حرکت قبل
               </button>
@@ -529,7 +613,7 @@ export function LearnContent() {
                 onClick={() => goToPly(ply + 1)}
                 disabled={isAtEnd || isPractising}
                 data-testid="learn-next"
-                className="rounded-lg bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
+                className={'inline-flex h-[47px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-gradient-to-b from-[#403d39] to-[#2c2a27] px-4 text-sm font-bold text-[#c8c4bd] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)] transition-colors hover:from-[#4a4744] hover:to-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:from-[#38352f] disabled:to-[#2c2a27] disabled:text-[#7e766f] disabled:shadow-none'}
               >
                 حرکت بعد
               </button>
@@ -538,7 +622,7 @@ export function LearnContent() {
                 onClick={() => setIsPlaying((value) => !value)}
                 disabled={isAtEnd || isPractising}
                 data-testid="learn-autoplay"
-                className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-bold text-slate-200 transition hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-40"
+                className={'inline-flex h-[47px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-gradient-to-b from-[#403d39] to-[#2c2a27] px-4 text-sm font-bold text-[#c8c4bd] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)] transition-colors hover:from-[#4a4744] hover:to-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:from-[#38352f] disabled:to-[#2c2a27] disabled:text-[#7e766f] disabled:shadow-none'}
               >
                 {isPlaying ? 'توقف' : 'پخش خودکار'}
               </button>
@@ -547,15 +631,19 @@ export function LearnContent() {
                 onClick={() => goToPly(0)}
                 disabled={ply === 0}
                 data-testid="learn-restart"
-                className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-bold text-slate-200 transition hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-40"
+                className={'inline-flex h-[47px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-gradient-to-b from-[#403d39] to-[#2c2a27] px-4 text-sm font-bold text-[#c8c4bd] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)] transition-colors hover:from-[#4a4744] hover:to-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:from-[#38352f] disabled:to-[#2c2a27] disabled:text-[#7e766f] disabled:shadow-none'}
               >
                 از ابتدا
               </button>
+              </div>
+
+              <span aria-hidden="true" className="hidden h-6 w-px bg-[#3a3734] sm:block" />
+
               {/* Off by default: the text reads on its own, and marking every square it
                   mentions at once turns the board into noise for a reader who has not
                   asked for it. */}
               <label
-                className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-bold text-slate-200 transition hover:border-slate-500"
+                className="flex h-[47px] shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-b from-[#403d39] to-[#2c2a27] px-3 text-sm font-bold text-[#c8c4bd] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)] transition-colors hover:from-[#4a4744] hover:to-[#403d39] hover:text-[#f0f0f0]"
                 htmlFor="learn-mark-squares"
               >
                 <input
@@ -564,7 +652,7 @@ export function LearnContent() {
                   checked={showMarks}
                   onChange={(event) => setShowMarks(event.target.checked)}
                   data-testid="learn-mark-toggle"
-                  className="h-3.5 w-3.5 accent-violet-400"
+                  className="h-3.5 w-3.5 accent-[#22d3ee]"
                 />
                 نمایش خانه‌ها و مهره‌های نام‌برده
               </label>
@@ -574,10 +662,10 @@ export function LearnContent() {
                   piece goes back where it was. */}
               <label
                 className={[
-                  'flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold transition',
+                  'flex h-[47px] shrink-0 cursor-pointer items-center gap-2 rounded-xl px-3 text-sm font-bold transition-colors',
                   isPractising
-                    ? 'border-violet-400/70 bg-violet-500/15 text-violet-100'
-                    : 'border-slate-700 text-slate-200 hover:border-slate-500',
+                    ? 'bg-gradient-to-b from-[#57544f] to-[#403d39] text-[#f0f0f0] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)]'
+                    : 'bg-gradient-to-b from-[#403d39] to-[#2c2a27] text-[#c8c4bd] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)] hover:from-[#4a4744] hover:to-[#403d39] hover:text-[#f0f0f0]',
                 ].join(' ')}
                 htmlFor="learn-practice"
               >
@@ -594,7 +682,7 @@ export function LearnContent() {
                     if (!practising) setAwaitingReply(false)
                   }}
                   data-testid="learn-practice-toggle"
-                  className="h-3.5 w-3.5 accent-violet-400"
+                  className="h-3.5 w-3.5 accent-[#22d3ee]"
                 />
                 یاد گرفتم
               </label>
@@ -611,7 +699,7 @@ export function LearnContent() {
                 last one said, so the page never shows two explanations at once and the
                 reader never has to guess which one belongs to the board above. */}
             <article
-              className="rounded-2xl border border-slate-700 bg-slate-900/70 p-5"
+              className="rounded-[6px] border border-[#3a3734] bg-[#262421] p-5"
               data-testid="learn-description"
             >
               <h3 className="text-xs font-bold text-cyan-300">
@@ -623,7 +711,7 @@ export function LearnContent() {
                     <span
                       dir="ltr"
                       data-marked={showMarks ? 'piece' : undefined}
-                      className={showMarks ? 'text-violet-400' : 'text-slate-100'}
+                      className={showMarks ? 'text-violet-400' : 'text-[#f0f0f0]'}
                     >
                       {current.san}
                     </span>
@@ -632,12 +720,14 @@ export function LearnContent() {
                   'شروع آموزش'
                 )}
               </h3>
-              <p className="mt-2 text-sm leading-7 text-slate-200">
+              <p className="mt-2 text-sm leading-7 text-[#dedad3]">
                 {/* The sentence, cut at every piece and every square it names. Cut only
                     when the reader asks for it, so the words and the squares on the board
                     are marked together or not at all — and neither is shown at all while
                     the reader is playing the line themselves. */}
-                {isPractising ? (
+                {current === null ? (
+                  opening
+                ) : isPractising ? (
                   <span data-testid="learn-practice-prompt">{practicePrompt}</span>
                 ) : showMarks ? (
                   marked.segments.map((segment, index) =>

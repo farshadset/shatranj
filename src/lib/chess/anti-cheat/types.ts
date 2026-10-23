@@ -70,9 +70,18 @@ export interface PlyMeasurement {
    * played rather than the difference between the best move and a proxy for it.
    */
   evalAfterCp: number | null
-  /** Whether the played move was the engine's first choice. */
-  isTopMove: boolean | null
   /**
+   * The engine's second choice, in the same frame as evalBeforeCp.
+   *
+   * This is the value of the second line after it has been played, which is what makes
+   * "the only good move" measurable: how far ahead of the field the engine's first
+   * choice stands is the difference between these two numbers. It needs no second
+   * search, because Stockfish reports the score of each line it returns rather than a
+   * score for the position alone.
+   */
+  secondBestCp: number | null
+  /** Whether the played move was the engine's first choice. */
+  isTopMove: boolean | null  /**
    * The move the engine would have played, in UCI, e.g. "e2e4".
    *
    * Kept as UCI rather than SAN because the measurement is taken from the engine,

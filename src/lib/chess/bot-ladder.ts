@@ -110,6 +110,21 @@ export function botFaceFor(tier: BotTier): string {
 }
 
 /**
+ * A rung's portrait from a rating, or null when the rating is not a rung.
+ *
+ * The null is the point. `getBotTierByRating` falls back to the middle of the ladder
+ * for a rating it does not know, which is right when the caller is about to play the
+ * rung and wrong when the caller is about to draw a face: a bot stored without its
+ * strength would then be drawn as whichever bot happens to be the default, and the
+ * page would be showing a photograph of an opponent nobody played.
+ */
+export function botFaceForRating(rating: number | null): string | null {
+  if (rating === null) return null
+  const tier = BOT_TIERS.find((entry) => entry.rating === rating)
+  return tier && tier.available ? botFaceFor(tier) : null
+}
+
+/**
  * The engine for a rating. See the file header for why the bands are here.
  *
  * The cut-offs are the ones the engines were trained and configured for, not the
@@ -183,11 +198,14 @@ const TIER_SEEDS: TierSeed[] = [
     note: 'رکورد جهانی بازی همزمان با ۵۰۰ حریف',
   },
   {
-    // No `face`: Commons has no freely licensed photograph of Vakhidov, so this
-    // rung is drawn. See public/bot-faces/CREDITS.md.
     rating: 2650,
     label: 'وحیدوف',
     fideRating: 2649,
+    // A generated portrait rather than a photograph of the player. It used to be the one
+    // named rung with no picture at all, and fell through to a drawn face while the five
+    // rungs either side of it wore one — which read as the site not knowing who this was,
+    // rather than as the site choosing not to guess. See public/bot-faces/CREDITS.md.
+    face: '/bot-faces/2650.jpg',
     note: 'ریتینگ رسمی FIDE، رده‌بندی اکتبر ۲۰۲۶',
   },
   {

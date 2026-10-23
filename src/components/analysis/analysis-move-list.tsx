@@ -40,6 +40,7 @@ export function AnalysisMoveList({
   const PIECE_IMAGES = pieceImagesFor(skinId)
 
   const activeRef = useRef<HTMLDivElement | null>(null)
+  const scrollerRef = useRef<HTMLDivElement | null>(null)
   // The first render is the page opening on the last move, and the list has not been
   // scrolled by anyone yet. Scrolling then would slice the top row off for a reader
   // who had done nothing, so the first active ply is skipped and every later one is
@@ -52,7 +53,25 @@ export function AnalysisMoveList({
       hasFollowed.current = true
       return
     }
-    activeRef.current?.scrollIntoView({ block: 'nearest' })
+    // The list's own scroll box and nothing else.
+    //
+    // `scrollIntoView` walks up and scrolls every scrollable ancestor it finds, the
+    // window included, so pressing «next» dragged the whole page: the board slid up or
+    // down under the reader on every move while they were reading the position. A page
+    // that moves on its own while it is being read has to be found again afterwards.
+    // The scroller is moved by the smallest amount that shows the row, by hand, so
+    // nothing above this list moves at all.
+    const scroller = scrollerRef.current
+    const row = activeRef.current
+    if (!scroller || !row) return
+    const box = scroller.getBoundingClientRect()
+    const rowBox = row.getBoundingClientRect()
+    const margin = 8
+    if (rowBox.top < box.top + margin) {
+      scroller.scrollTop -= box.top + margin - rowBox.top
+    } else if (rowBox.bottom > box.bottom - margin) {
+      scroller.scrollTop += rowBox.bottom - (box.bottom - margin)
+    }
   }, [activePly])
 
   if (moves.length === 0) {
@@ -84,23 +103,29 @@ export function AnalysisMoveList({
 
   return (
     <div
-      className="overflow-hidden rounded-[6px] border border-[#3a3734] bg-[#262421]"
+      className="overflow-hidden rounded-[4px] bg-[#262421]"
       data-testid="analysis-move-list"
     >
       {/* Names the two halves before any row is read, which is what the pairing
           otherwise leaves to be inferred from the piece colours. */}
-      <div className="flex items-center gap-1 border-b border-[#3a3734] px-2 py-1.5 text-xs text-[#8f8a84]">
+      <div className="flex items-center gap-1 border-b border-[#3f3b38] px-2 py-1.5 text-xs text-[#8f8a84]">
         <span className="w-[20px] shrink-0 text-right">#</span>
         <span className="min-w-0 flex-1">سفید</span>
-        <span className="min-w-0 flex-1 border-s border-[#3a3734] ps-2">مشکی</span>
+        <span className="min-w-0 flex-1 border-s border-[#3f3b38] ps-2">مشکی</span>
       </div>
 
-      <div className="max-h-[46vh] overflow-y-auto">
+      {/* `relative` so the scroller is the containing block for the text the screen
+         reader reads in each row. Those spans are absolutely positioned and 1px, and an
+         absolutely positioned box is only clipped by an ancestor it is positioned
+         against: with the containing block further up, every one of them reached past
+         the bottom of this scroller and past the bottom of the page, and the review grew
+         a document 450px taller than the window it was supposed to fill. */}
+        <div ref={scrollerRef} className="relative max-h-[46vh] overflow-y-auto">
         {pairs.map((pair, index) => (
           <div
             key={pair.number}
             className={[
-              'flex items-center gap-1 border-b border-[#2c2a27] px-2 py-0.5 last:border-b-0',
+              'flex items-center gap-1 border-b border-[#332f2c] px-2 py-0.5 last:border-b-0',
               // Striped, a shade apart, so a row can be followed across the panel by its
               // own background rather than by a rule under it: two moves of the same
               // colour beside each other are otherwise one grey field. Indexed by pair
@@ -137,7 +162,7 @@ export function AnalysisMoveList({
                   }}
                   className={[
                     cell,
-                    color === 'black' ? 'border-s border-[#2c2a27] ps-2' : '',
+                    color === 'black' ? 'border-s border-[#332f2c] ps-2' : '',
                     isActive ? 'bg-[#403d39] text-[#f0f0f0]' : idle,
                   ].join(' ')}
                 >

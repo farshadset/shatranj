@@ -1,7 +1,12 @@
 import { NextRequest } from 'next/server'
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
 import { asApiError, jsonResponse, normalizeRoomId } from '@/lib/chess/http'
-import { AnalysisError, getGameAnalysis, hasCachedAnalysis } from '@/lib/chess/analysis/review-service'
+import {
+  AnalysisError,
+  getGameAnalysis,
+  hasCachedAnalysis,
+} from '@/lib/chess/analysis/review-service'
+import { effectiveReviewDepth, normalizeReviewDepth } from '@/lib/chess/review-depth'
 
 // A review costs a full engine pass over the game, which is seconds of work. Next
 // would otherwise cache the response on its own terms and serve it from disk after
@@ -9,13 +14,17 @@ import { AnalysisError, getGameAnalysis, hasCachedAnalysis } from '@/lib/chess/a
 export const dynamic = 'force-dynamic'
 
 /**
- * The engine pass runs at depth 12 over the position before and after every move, so its
- * cost scales with the length of the game. Measured on this deployment, that is about
- * 16 seconds for a 40-ply game and grows superlinearly with depth and game length, which
- * is past the default for a serverless function on most hosts. This is what keeps the
- * review from being cut off halfway through a game it was about to finish judging.
+ * The engine pass runs at depth 16 over the position before and after every move, so its
+ * cost scales with the length of the game and with the depth superlinearly: measured on
+ * this deployment, about 143 seconds for a 103-ply game at depth sixteen.
+ *
+ * The budget is 300 seconds because that is the ceiling a Hobby plan puts on a
+ * function, and a value above it is refused by the build rather than clamped. It is
+ * also the budget that lets the review finish judging a game rather than being cut off
+ * halfway through it, and it is why the result is stored — a finished game cannot
+ * change, so this is paid once per game rather than per request.
  */
-export const maxDuration = 120
+export const maxDuration = 300
 
 interface Params {
   params: {
@@ -95,10 +104,21 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
 
     // Read before computing: the flag is about whether the work had already been
     // done, and asking afterwards would always say yes.
-    const cached = await hasCachedAnalysis(roomId)
-    const analysis = await getGameAnalysis(roomId, { snapshot })
+    //
+    // The depth is the reader's choice, not the caller's guess: an unknown or absent
+    // value falls back to the default, and a game longer than the choice can afford
+    // within this deployment's function budget is reviewed a step shallower instead of
+    // being killed mid-search. The depth actually used travels with the answer, so a
+    // reader comparing visits can see which search produced which verdict.
+    const requestedDepth = normalizeReviewDepth(request.nextUrl.searchParams.get('depth'))
+    const reviewDepth = effectiveReviewDepth(requestedDepth, snapshot.moves?.length ?? 0)
+    const cached = await hasCachedAnalysis(roomId, reviewDepth)
+    const analysis = await getGameAnalysis(roomId, {
+      snapshot,
+      engineDepth: reviewDepth,
+    })
 
-    return jsonResponse({ analysis, cached }, 200)
+    return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
   } catch (error: unknown) {
     if (error instanceof AnalysisError) {
       return jsonResponse({ error: { code: error.code, message: error.message } }, error.status)

@@ -35,3 +35,10 @@ comment on table public.game_reviews is
 -- and scores how well each of them moved, so there is no reading of it that a player
 -- should be able to do for somebody else's game.
 alter table public.game_reviews enable row level security;
+
+-- The code reaches this table only through the service role, whose grants do not come
+-- free when the table is created by anything other than the platform's own migration
+-- account: a table created by hand is born without the DML grants, and the first write
+-- fails with a permission error that reads as a missing table. These are the grants
+-- every Supabase-managed public table carries.
+grant all on public.game_reviews to service_role;

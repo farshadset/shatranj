@@ -170,6 +170,7 @@ export type Database = {
           games_played: number
           normalized_username: string
           password_hash: string | null
+          presence_visibility: string | null
           rating: number
           rating_key: string | null
           username: string
@@ -181,6 +182,7 @@ export type Database = {
           last_active_at?: string | null
           normalized_username: string
           password_hash?: string | null
+          presence_visibility?: string | null
           rating?: number
           rating_key?: string | null
           username: string
@@ -193,6 +195,7 @@ export type Database = {
           last_active_at?: string | null
           normalized_username?: string
           password_hash?: string | null
+          presence_visibility?: string | null
           rating?: number
           rating_key?: string | null
           username?: string
@@ -639,6 +642,45 @@ export type Database = {
             referencedColumns: ['room_id']
           }
         ]
+      }
+      engine_answers: {
+        Row: {
+          answer_version: string
+          computed_at: string
+          cp: number
+          engine_depth: number
+          engine_variant: string
+          fen: string
+          position_key: string
+          san: string
+          top_moves: Json
+          uci: string
+        }
+        Insert: {
+          answer_version?: string
+          computed_at?: string
+          cp: number
+          engine_depth: number
+          engine_variant: string
+          fen: string
+          position_key: string
+          san: string
+          top_moves?: Json
+          uci: string
+        }
+        Update: {
+          answer_version?: string
+          computed_at?: string
+          cp?: number
+          engine_depth?: number
+          engine_variant?: string
+          fen?: string
+          position_key?: string
+          san?: string
+          top_moves?: Json
+          uci?: string
+        }
+        Relationships: []
       }
       game_reviews: {
         Row: {
@@ -1237,6 +1279,30 @@ export type Database = {
           games_played: number
           rating: number
         }[]
+      }
+      get_category_ratings: {
+        Args: { p_player_key: string }
+        Returns: {
+          category: string
+          rating: number
+          games_played: number
+        }[]
+      }
+      get_category_rating_history: {
+        Args: { p_player_key: string; p_days?: number }
+        Returns: {
+          category: string
+          rating: number
+          recorded_at: string
+        }[]
+      }
+      record_profile_view: {
+        Args: { p_profile_key: string; p_viewer_key: string }
+        Returns: undefined
+      }
+      get_profile_views: {
+        Args: { p_player_key: string }
+        Returns: number
       }
       seat_rating: {
         Args: { p_color: string; p_room_id: string }

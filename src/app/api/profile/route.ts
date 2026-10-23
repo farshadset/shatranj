@@ -17,9 +17,11 @@ type ProfileAction =
   | 'health'
   | 'register'
   | 'login'
+  | 'check-username'
   | 'friends'
   | 'search-users'
   | 'update-username'
+  | 'update-presence'
   | 'change-password'
   | 'friend-request'
   | 'friend-respond'
@@ -39,9 +41,19 @@ function normalizeAction(action: string): ProfileAction | null {
   if (normalized === 'health') return 'health'
   if (normalized === 'register') return 'register'
   if (normalized === 'login') return 'login'
+  if (normalized === 'check-username' || normalized === 'checkUsername') {
+    return 'check-username'
+  }
   if (normalized === 'friends' || normalized === 'friendsOverview') return 'friends'
   if (normalized === 'search-users' || normalized === 'searchUsers') return 'search-users'
   if (normalized === 'update-username' || normalized === 'updateUsername') return 'update-username'
+  if (
+    normalized === 'update-presence' ||
+    normalized === 'updatePresence' ||
+    normalized === 'setPresence'
+  ) {
+    return 'update-presence'
+  }
   if (normalized === 'change-password' || normalized === 'changePassword') return 'change-password'
   if (normalized === 'friend-request' || normalized === 'friendRequest' || normalized === 'sendFriendRequest') {
     return 'friend-request'
@@ -112,6 +124,15 @@ async function handleGet(action: ProfileAction, searchParams: URLSearchParams): 
     const hydrationError = await hydrateProfileStore()
     if (hydrationError) {
       return hydrationError
+    }
+
+    if (action === 'check-username') {
+      // Read-only: a suggestion being shown is not a claim on the name, so the
+      // store is hydrated but never written.
+      const result = getUserStore().checkUsername({
+        username: searchParams.get('username') ?? '',
+      })
+      return Response.json(result, { status: 200 })
     }
 
     if (action === 'friends') {
@@ -194,6 +215,18 @@ async function handlePost(action: ProfileAction, body: JsonRecord): Promise<Resp
       const result = getUserStore().updateUsername({
         currentUsername: (body.currentUsername as string | undefined) ?? '',
         newUsername: (body.newUsername as string | undefined) ?? '',
+      })
+      const saveError = await saveProfileStore()
+      if (saveError) {
+        return saveError
+      }
+      return Response.json({ user: result }, { status: 200 })
+    }
+
+    if (action === 'update-presence') {
+      const result = getUserStore().setPresenceVisibility({
+        username: (body.username as string | undefined) ?? '',
+        visibility: (body.visibility as string | undefined) ?? '',
       })
       const saveError = await saveProfileStore()
       if (saveError) {

@@ -715,7 +715,6 @@ test.describe("elo ratings end to end", () => {
     // own and stays unmatched. With the default control it would be paired with
     // another suite's leftover room and never see the searching state at all.
     await page.getByTestId("online-time-option-30-0").click();
-    await page.getByTestId("online-play-btn").click();
     await page.getByTestId("guest-level-improver").click();
     await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
     CREATED_ROOMS.add(new URL(page.url()).searchParams.get("room") ?? "");
@@ -736,7 +735,7 @@ test.describe("elo ratings end to end", () => {
     await expect(page.getByTestId("waiting-retry-btn")).toBeVisible();
     await expect(page.getByTestId("waiting-share-btn")).toBeVisible();
     await expect(page.getByTestId("waiting-title-not-found")).toContainText(
-      "هنوز حریفی پیدا نشد",
+      "حریفی پیدا نشد",
     );
     await expect(page.getByTestId("waiting-ad-slot")).toBeVisible();
 
@@ -799,7 +798,6 @@ test.describe("elo ratings end to end", () => {
       }, guestId);
       await guestPage.reload();
       await guestPage.getByTestId("online-time-option-30-0").click();
-      await guestPage.getByTestId("online-play-btn").click();
       await guestPage.getByTestId("guest-level-improver").click();
       await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
       CREATED_ROOMS.add(
@@ -842,7 +840,6 @@ test.describe("elo ratings end to end", () => {
       }, guestId);
       await guestPage.reload();
       await guestPage.getByTestId("online-time-option-30-0").click();
-      await guestPage.getByTestId("online-play-btn").click();
       await guestPage.getByTestId("guest-level-improver").click();
       await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
       CREATED_ROOMS.add(
@@ -904,7 +901,6 @@ test.describe("elo ratings end to end", () => {
       }, guestId);
       await guestPage.reload();
       await guestPage.getByTestId("online-time-option-30-0").click();
-      await guestPage.getByTestId("online-play-btn").click();
       await guestPage.getByTestId("guest-level-improver").click();
       await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
       return guestPage;
@@ -1000,7 +996,6 @@ test.describe("elo ratings end to end", () => {
       }, guestId);
       await guestPage.reload();
       await guestPage.getByTestId("online-time-option-30-0").click();
-      await guestPage.getByTestId("online-play-btn").click();
       await guestPage.getByTestId("guest-level-improver").click();
       await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
       return guestPage;
@@ -1064,7 +1059,6 @@ test.describe("elo ratings end to end", () => {
       }, guestId);
       await guestPage.reload();
       await guestPage.getByTestId("online-time-option-30-0").click();
-      await guestPage.getByTestId("online-play-btn").click();
       await guestPage.getByTestId("guest-level-improver").click();
       await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
       return guestPage;
@@ -1136,7 +1130,6 @@ test.describe("elo ratings end to end", () => {
       }, guestId);
       await guestPage.reload();
       await guestPage.getByTestId("online-time-option-30-0").click();
-      await guestPage.getByTestId("online-play-btn").click();
       await guestPage.getByTestId("guest-level-improver").click();
       await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
       return guestPage;
@@ -1217,7 +1210,6 @@ test.describe("elo ratings end to end", () => {
       }, guestId);
       await page.reload();
       await page.getByTestId("online-time-option-30-0").click();
-      await page.getByTestId("online-play-btn").click();
       await page.getByTestId("guest-level-improver").click();
       await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
       return page;

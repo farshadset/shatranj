@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import type { ArticleBlock } from '@/lib/news/article-scraper'
 import { formatRelativeTime } from '@/lib/news/format'
+import { MobileTabBar } from '@/components/home/mobile-tab-bar'
 
 interface ArticlePayload {
   slug: string
@@ -155,8 +156,8 @@ export function NewsArticle({ slug }: { slug: string }) {
 
   if (!article) {
     return (
-      <main className="min-h-screen bg-[#080D1E] px-4 py-8 text-slate-100" data-testid="news-article-page">
-        <div className="mx-auto max-w-2xl space-y-4">
+      <main className="flex min-h-screen flex-col bg-[#080D1E] text-slate-100" data-testid="news-article-page">
+        <div className="mx-auto w-full max-w-2xl space-y-4 px-4 py-8">
           <Link
             href="/news"
             className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 px-3 py-2 text-xs font-bold text-slate-300 transition hover:border-slate-500"
@@ -190,6 +191,7 @@ export function NewsArticle({ slug }: { slug: string }) {
             )}
           </div>
         </div>
+        <MobileTabBar activeTab="news" />
       </main>
     )
   }
@@ -197,7 +199,7 @@ export function NewsArticle({ slug }: { slug: string }) {
   const hasBody = article.blocks.length > 0
 
   return (
-    <main className="min-h-screen bg-[#080D1E] text-slate-100" data-testid="news-article-page">
+    <main className="flex min-h-screen flex-col bg-[#080D1E] text-slate-100" data-testid="news-article-page">
       <article className="mx-auto w-full max-w-2xl px-4 py-8">
         <div className="flex items-center justify-between gap-3">
           <Link
@@ -323,6 +325,7 @@ export function NewsArticle({ slug }: { slug: string }) {
           </a>
         </footer>
       </article>
+      <MobileTabBar activeTab="news" />
     </main>
   )
 }

@@ -1,5 +1,5 @@
-import { randomUUID } from 'crypto'
-import { Chess, type Move } from 'chess.js'
+import { randomUUID } from "crypto";
+import { Chess, type Move } from "chess.js";
 import {
   RoomFullError,
   StaleGameVersionError,
@@ -27,9 +27,9 @@ import {
   NO_FIRST_MOVE_TIMER,
   type FirstMoveState,
   type GameRow,
-} from './supabase-game-store'
-import { notifyRoomChanged } from '@/lib/chess/realtime-notify'
-import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
+} from "./supabase-game-store";
+import { notifyRoomChanged } from "@/lib/chess/realtime-notify";
+import { getSupabaseAdmin } from "@/lib/profile/supabase-persistence";
 import type {
   ChatMessage,
   ChatMessageType,
@@ -40,10 +40,10 @@ import type {
   RoomSession,
   RoomSnapshot,
   LobbyGame,
-} from './types'
-import { ChessApiError } from './api-error'
-import { getBotDisplayName, getBotTier } from './bot-ladder'
-import { resolveOutcome, type MoveOutcome } from './outcome'
+} from "./types";
+import { ChessApiError } from "./api-error";
+import { getBotDisplayName, getBotTier } from "./bot-ladder";
+import { resolveOutcome, type MoveOutcome } from "./outcome";
 
 /**
  * Stateless room service.
@@ -74,7 +74,7 @@ import { resolveOutcome, type MoveOutcome } from './outcome'
  * leave someone watching a countdown for a queue the site had already given up
  * on for them.
  */
-export const MATCHMAKING_TICKET_SECONDS = 15
+export const MATCHMAKING_TICKET_SECONDS = 15;
 
 /**
  * The instant a matchmaking ticket minted now lapses, as an ISO timestamp.
@@ -85,7 +85,7 @@ export const MATCHMAKING_TICKET_SECONDS = 15
  * of now at the mercy of wherever that request happened to be scheduled.
  */
 function matchmakingTicketDeadline(): string {
-  return new Date(Date.now() + MATCHMAKING_TICKET_SECONDS * 1000).toISOString()
+  return new Date(Date.now() + MATCHMAKING_TICKET_SECONDS * 1000).toISOString();
 }
 
 /**
@@ -97,7 +97,7 @@ function matchmakingTicketDeadline(): string {
  * arriving — and this list is not, so the number is much longer and is still a number:
  * a lobby row with no deadline is a row that is still there next week.
  */
-export const LOBBY_REQUEST_TTL_SECONDS = 180
+export const LOBBY_REQUEST_TTL_SECONDS = 180;
 
 /**
  * How long a correspondence game stays on offer, given how long the game itself is.
@@ -117,8 +117,8 @@ export const LOBBY_REQUEST_TTL_SECONDS = 180
  * under, so a one-day game is not a game that has to be joined the same afternoon, and
  * fourteen over, which is the longest game on offer.
  */
-const CORRESPONDENCE_REQUEST_FLOOR_SECONDS = 3 * 24 * 60 * 60
-const CORRESPONDENCE_REQUEST_CEILING_SECONDS = 14 * 24 * 60 * 60
+const CORRESPONDENCE_REQUEST_FLOOR_SECONDS = 3 * 24 * 60 * 60;
+const CORRESPONDENCE_REQUEST_CEILING_SECONDS = 14 * 24 * 60 * 60;
 
 /**
  * The instant a published correspondence game lapses.
@@ -132,12 +132,12 @@ const CORRESPONDENCE_REQUEST_CEILING_SECONDS = 14 * 24 * 60 * 60
  * the tile.
  */
 function correspondenceRequestDeadline(timeControlMs: number): string {
-  const twiceTheGame = Math.round((timeControlMs / 1000) * 2)
+  const twiceTheGame = Math.round((timeControlMs / 1000) * 2);
   const seconds = Math.min(
     CORRESPONDENCE_REQUEST_CEILING_SECONDS,
     Math.max(CORRESPONDENCE_REQUEST_FLOOR_SECONDS, twiceTheGame),
-  )
-  return new Date(Date.now() + seconds * 1000).toISOString()
+  );
+  return new Date(Date.now() + seconds * 1000).toISOString();
 }
 
 /**
@@ -149,41 +149,41 @@ function correspondenceRequestDeadline(timeControlMs: number): string {
  * not against whichever instance happened to serve the request.
  */
 function lobbyRequestDeadline(): string {
-  return new Date(Date.now() + LOBBY_REQUEST_TTL_SECONDS * 1000).toISOString()
+  return new Date(Date.now() + LOBBY_REQUEST_TTL_SECONDS * 1000).toISOString();
 }
 
 export class SupabaseRoomService {
   async createRoom(input: {
-    name: string
-    timeControlMs: number
-    incrementMs: number
-    clientId?: string
+    name: string;
+    timeControlMs: number;
+    incrementMs: number;
+    clientId?: string;
     /**
      * Invite rooms default to closed. Only a room created because somebody asked
      * to be matched should be offered to the matchmaking queue.
      */
-    matchmakingOpen?: boolean
-/**
-   * Marks the second seat as the Maia bot instead of waiting for a stranger. Bot games
-   * are never rated: the bot's moves are produced in the player's own browser, so
-   * there is no opponent rating that a result could honestly be attributed to.
-   */
-  botLevelId?: string
-  /**
-   * Lists this waiting game publicly, so any visitor may take the second seat from
-   * the lobby tab.
-   *
-   * Not the same as `matchmakingOpen`: a lobby game is entered by a person who picks
-   * it out of a list, so it carries no ticket and no deadline of its own making, and
-   * it is deliberately kept out of the quick-match queue that would seat a stranger
-   * into it without anybody choosing.
-   *
-   * It does carry a window — `LOBBY_REQUEST_TTL_SECONDS`, or one scaled to the length
-   * of the game for one played over days — because a row nobody ever clicks is not
-   * waiting for an opponent, it is just left there. The two never overlap: the queue
-   * scan requires `matchmakingOpen`, which this never sets.
-   */
-  lobbyOpen?: boolean
+    matchmakingOpen?: boolean;
+    /**
+     * Marks the second seat as the Maia bot instead of waiting for a stranger. Bot games
+     * are never rated: the bot's moves are produced in the player's own browser, so
+     * there is no opponent rating that a result could honestly be attributed to.
+     */
+    botLevelId?: string;
+    /**
+     * Lists this waiting game publicly, so any visitor may take the second seat from
+     * the lobby tab.
+     *
+     * Not the same as `matchmakingOpen`: a lobby game is entered by a person who picks
+     * it out of a list, so it carries no ticket and no deadline of its own making, and
+     * it is deliberately kept out of the quick-match queue that would seat a stranger
+     * into it without anybody choosing.
+     *
+     * It does carry a window — `LOBBY_REQUEST_TTL_SECONDS`, or one scaled to the length
+     * of the game for one played over days — because a row nobody ever clicks is not
+     * waiting for an opponent, it is just left there. The two never overlap: the queue
+     * scan requires `matchmakingOpen`, which this never sets.
+     */
+    lobbyOpen?: boolean;
     /**
      * A game played over days rather than minutes.
      *
@@ -193,18 +193,22 @@ export class SupabaseRoomService {
      * `lobbyOpen`: a correspondence game nobody is waiting for is a private room, and a
      * private room has no deadline because it is waiting for whoever follows the link.
      */
-    correspondence?: boolean
+    correspondence?: boolean;
     /**
      * A waiting room this client created and is now giving up, so that switching to
      * the bot does not leave the abandoned search behind in the queue where the same
      * player could be matched into it later. Only honoured before the new room is
      * created, and only for a room the caller actually owns.
      */
-    abandonRoomId?: string
+    abandonRoomId?: string;
   }): Promise<{ snapshot: RoomSnapshot; session: RoomSession }> {
-    const name = input.name.trim()
+    const name = input.name.trim();
     if (name.length < 2) {
-      throw new ChessApiError(400, 'INVALID_NAME', 'Player name must be at least 2 characters.')
+      throw new ChessApiError(
+        400,
+        "INVALID_NAME",
+        "Player name must be at least 2 characters.",
+      );
     }
 
     // Released first: if this fails, the caller is left where they were rather than
@@ -215,13 +219,16 @@ export class SupabaseRoomService {
     // arrived, and starting a bot game on a stale claim would pull the player out
     // of a live game without either of them noticing.
     if (input.abandonRoomId && input.clientId) {
-      const released = await abandonWaitingRoom(input.abandonRoomId, input.clientId)
+      const released = await abandonWaitingRoom(
+        input.abandonRoomId,
+        input.clientId,
+      );
       if (!released) {
         throw new ChessApiError(
           409,
-          'ROOM_NO_LONGER_WAITING',
-          'That search has already ended. Refresh to see the game it became.',
-        )
+          "ROOM_NO_LONGER_WAITING",
+          "That search has already ended. Refresh to see the game it became.",
+        );
       }
     }
 
@@ -235,24 +242,27 @@ export class SupabaseRoomService {
     //
     // Strict on purpose: if a row cannot be withdrawn, creating a new one anyway is the
     // one outcome the player did not ask for, so the failure is surfaced instead.
-    const isCorrespondence = input.correspondence === true
+    const isCorrespondence = input.correspondence === true;
     if (input.lobbyOpen && input.clientId) {
-      for (const roomId of await findClientLobbyRoomIds(input.clientId, isCorrespondence)) {
-        await abandonWaitingRoom(roomId, input.clientId)
+      for (const roomId of await findClientLobbyRoomIds(
+        input.clientId,
+        isCorrespondence,
+      )) {
+        await abandonWaitingRoom(roomId, input.clientId);
       }
     }
 
-    const roomId = randomRoomId()
-    const playerId = randomUUID()
-    const token = randomUUID()
-    const bot = input.botLevelId ? getBotTier(input.botLevelId) : null
+    const roomId = randomRoomId();
+    const playerId = randomUUID();
+    const token = randomUUID();
+    const bot = input.botLevelId ? getBotTier(input.botLevelId) : null;
 
     const row = await createGame({
       roomId,
       fen: new Chess().fen(),
       timeControlMs: input.timeControlMs,
       incrementMs: input.incrementMs,
-      status: 'waiting',
+      status: "waiting",
       matchmakingOpen: input.matchmakingOpen ?? false,
       // Only a queued room carries a ticket, and only a published one carries a
       // window. A private room has no deadline because it was never looking for a
@@ -274,7 +284,7 @@ export class SupabaseRoomService {
       botRating: bot?.rating ?? null,
       lobbyOpen: input.lobbyOpen ?? false,
       correspondence: isCorrespondence,
-    })
+    });
 
     // The creator always takes white, so a room is never published as open while
     // its own session already claims a colour.
@@ -283,31 +293,38 @@ export class SupabaseRoomService {
       playerId,
       playerName: name,
       expectedVersion: row.version,
-    })
-    await insertSession({ token, roomId, playerId, playerName: name, color: 'white', clientId: input.clientId })
+    });
+    await insertSession({
+      token,
+      roomId,
+      playerId,
+      playerName: name,
+      color: "white",
+      clientId: input.clientId,
+    });
 
     if (bot) {
       // The bot takes the black seat through the same guarded path a person would,
       // so the game goes active and starts both clocks exactly as it normally would.
-      const botPlayerId = randomUUID()
+      const botPlayerId = randomUUID();
       await seatPlayer({
         roomId,
         playerId: botPlayerId,
         playerName: getBotDisplayName(bot),
-      })
+      });
       // Choosing an opponent is the answer to "which game am I playing", so the
       // games this browser had open against other bots are now history. Done after
       // the new room exists and with it named, so the room being sent to cannot be
       // the one closed.
       if (input.clientId) {
-        await closePreviousBotGames(input.clientId, roomId)
+        await closePreviousBotGames(input.clientId, roomId);
       }
     }
 
     return {
       snapshot: await this.getRoomSnapshot(roomId),
-      session: { token, playerId, color: 'white', name },
-    }
+      session: { token, playerId, color: "white", name },
+    };
   }
 
   /**
@@ -323,16 +340,46 @@ export class SupabaseRoomService {
    * because the two hold different games and a merged list would offer a three-day game
    * to somebody reading `10080+0` as though it were a bullet game.
    */
-  async listLobbyGames(clientId?: string, correspondence = false): Promise<LobbyGame[]> {
-    const games = await listLobbyGames(50, clientId ?? null, correspondence)
-    return games.map((game) => ({
+  /**
+   * The waiting list of the lobby.
+   *
+   * Called without a flag it returns both lists merged: the ten-minute games
+   * somebody could take this minute and the day-long games somebody will come back
+   * for. One list because the player who posts a daily request expects to find it
+   * under the lobby everything else waits in, and the join and expiry sweep already
+   * answer for both kinds of row.
+   *
+   * `true` keeps the correspondence rows only for callers that still read the split.
+   */
+  /** Dev probe marker 1: merged lobby list reads both fast and day-long rows. */
+  async listLobbyGames(
+    clientId?: string,
+    correspondence?: boolean,
+  ): Promise<LobbyGame[]> {
+    const read = (onlyDays: boolean) =>
+      listLobbyGames(50, clientId ?? null, onlyDays);
+    const rows =
+      correspondence === true
+        ? await read(true)
+        : correspondence === false
+          ? await read(false)
+          : await Promise.all([read(false), read(true)]).then(([fast, days]) =>
+              [...fast, ...days].sort((a, b) =>
+                a.createdAt === b.createdAt
+                  ? 0
+                  : b.createdAt > a.createdAt
+                    ? 1
+                    : -1,
+              ),
+            );
+    return rows.map((game) => ({
       roomId: game.roomId,
       playerName: game.playerName,
       timeControlMs: game.timeControlMs,
       incrementMs: game.incrementMs,
       createdAt: game.createdAt,
       isOwn: game.isOwn,
-    }))
+    }));
   }
 
   /**
@@ -348,35 +395,42 @@ export class SupabaseRoomService {
    * named any room it liked could delete somebody else's advertisement.
    */
   async cancelLobbyRoom(input: {
-    roomId: string
-    clientId?: string
+    roomId: string;
+    clientId?: string;
   }): Promise<{ released: boolean }> {
     if (!input.clientId) {
-      return { released: false }
+      return { released: false };
     }
-    return { released: await abandonWaitingRoom(input.roomId, input.clientId) }
+    return { released: await abandonWaitingRoom(input.roomId, input.clientId) };
   }
 
   async joinRoom(input: {
-    roomId: string
-    name: string
-    clientId?: string
+    roomId: string;
+    name: string;
+    clientId?: string;
   }): Promise<{ snapshot: RoomSnapshot; session: RoomSession }> {
-    const name = input.name.trim()
+    const name = input.name.trim();
     if (name.length < 2) {
-      throw new ChessApiError(400, 'INVALID_NAME', 'Player name must be at least 2 characters.')
+      throw new ChessApiError(
+        400,
+        "INVALID_NAME",
+        "Player name must be at least 2 characters.",
+      );
     }
 
     // A creator cannot sit down at their own table. The lobby row is not clickable and
     // the seat is keyed on a player id minted per call rather than on the browser, so
     // without this a second tab of the same player would take the black seat in the
     // game they are already waiting in.
-    if (input.clientId && (await clientHoldsSeat(input.roomId, input.clientId))) {
+    if (
+      input.clientId &&
+      (await clientHoldsSeat(input.roomId, input.clientId))
+    ) {
       throw new ChessApiError(
         409,
-        'SELF_JOIN_FORBIDDEN',
-        'این بازی را خودتان ساخته‌اید و نمی‌توانید به بازی خودتان بپیوندید.',
-      )
+        "SELF_JOIN_FORBIDDEN",
+        "این بازی را خودتان ساخته‌اید و نمی‌توانید به بازی خودتان بپیوندید.",
+      );
     }
 
     // Sitting down somewhere withdraws whatever this player was advertising in the
@@ -391,27 +445,27 @@ export class SupabaseRoomService {
     if (input.clientId) {
       for (const roomId of await findClientLobbyRoomIds(input.clientId)) {
         try {
-          await abandonWaitingRoom(roomId, input.clientId)
+          await abandonWaitingRoom(roomId, input.clientId);
         } catch {
           // Left standing, and still listed. Nothing else to do about it here.
         }
       }
     }
 
-    const playerId = randomUUID()
-    const token = randomUUID()
-// The ways a row that was on screen a moment ago can be refused are all sentences for
+    const playerId = randomUUID();
+    const token = randomUUID();
+    // The ways a row that was on screen a moment ago can be refused are all sentences for
     // the person who pressed it, so they are said here in their own words rather than
     // surfacing as an internal code. The verdicts themselves are not decided here —
     // the row lock and the deadline in SQL are, which is what makes them hold when two
     // people press the same row at the same instant. This is only the translation.
-    let color: PlayerColor
+    let color: PlayerColor;
     try {
       color = await seatPlayer({
         roomId: input.roomId,
         playerId,
         playerName: name,
-      })
+      });
     } catch (error: unknown) {
       // Two sentences for the player who pressed a row that is no longer open.
       // "Full" and "closed" rather than a reason each: from the list, a request that
@@ -419,15 +473,15 @@ export class SupabaseRoomService {
       // same event — this row is not the way into a game any more — and spelling out
       // which one it was only tells the player something they cannot act on.
       if (error instanceof LobbyRequestExpiredError) {
-        throw new ChessApiError(409, 'LOBBY_REQUEST_EXPIRED', 'اتاق بسته شده')
+        throw new ChessApiError(409, "LOBBY_REQUEST_EXPIRED", "اتاق بسته شده");
       }
       if (error instanceof RoomFullError) {
-        throw new ChessApiError(409, 'ROOM_FULL', 'اتاق پر شد')
+        throw new ChessApiError(409, "ROOM_FULL", "اتاق پر شد");
       }
-      if (error instanceof ChessApiError && error.code === 'ROOM_NOT_FOUND') {
-        throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'اتاق بسته شده')
+      if (error instanceof ChessApiError && error.code === "ROOM_NOT_FOUND") {
+        throw new ChessApiError(404, "ROOM_NOT_FOUND", "اتاق بسته شده");
       }
-      throw error
+      throw error;
     }
 
     await insertSession({
@@ -437,12 +491,12 @@ export class SupabaseRoomService {
       playerName: name,
       color,
       clientId: input.clientId,
-    })
+    });
 
     return {
       snapshot: await this.getRoomSnapshot(input.roomId),
       session: { token, playerId, color, name },
-    }
+    };
   }
 
   /**
@@ -451,20 +505,28 @@ export class SupabaseRoomService {
    * land in different rooms instead of colliding on the same seat.
    */
   async quickMatch(input: {
-    name: string
-    timeControlMs: number
-    incrementMs: number
-    matchAnyTimeControl: boolean
-    excludeRoomId?: string
-    abandonRoomId?: string
-    clientId?: string
-  }): Promise<{ snapshot: RoomSnapshot; session: RoomSession; matchedRoom: boolean }> {
-    const name = input.name.trim()
+    name: string;
+    timeControlMs: number;
+    incrementMs: number;
+    matchAnyTimeControl: boolean;
+    excludeRoomId?: string;
+    abandonRoomId?: string;
+    clientId?: string;
+  }): Promise<{
+    snapshot: RoomSnapshot;
+    session: RoomSession;
+    matchedRoom: boolean;
+  }> {
+    const name = input.name.trim();
     if (name.length < 2) {
-      throw new ChessApiError(400, 'INVALID_NAME', 'Player name must be at least 2 characters.')
+      throw new ChessApiError(
+        400,
+        "INVALID_NAME",
+        "Player name must be at least 2 characters.",
+      );
     }
 
-    const playerId = randomUUID()
+    const playerId = randomUUID();
 
     // Releasing the room the caller is giving up comes first: otherwise a player
     // who retries still owns a waiting seat, and the guard below would keep them
@@ -480,13 +542,16 @@ export class SupabaseRoomService {
     // makes the stale snapshot visible instead: the client reloads the room and
     // finds the game already running.
     if (input.abandonRoomId && input.clientId) {
-      const released = await abandonWaitingRoom(input.abandonRoomId, input.clientId)
+      const released = await abandonWaitingRoom(
+        input.abandonRoomId,
+        input.clientId,
+      );
       if (!released) {
         throw new ChessApiError(
           409,
-          'ROOM_NO_LONGER_WAITING',
-          'That search has already ended. Refresh to see the game it became.',
-        )
+          "ROOM_NO_LONGER_WAITING",
+          "That search has already ended. Refresh to see the game it became.",
+        );
       }
     }
 
@@ -502,7 +567,7 @@ export class SupabaseRoomService {
     if (input.clientId) {
       for (const roomId of await findClientLobbyRoomIds(input.clientId)) {
         try {
-          await abandonWaitingRoom(roomId, input.clientId)
+          await abandonWaitingRoom(roomId, input.clientId);
         } catch {
           // Left standing, and still listed. Nothing else to do about it here.
         }
@@ -513,19 +578,19 @@ export class SupabaseRoomService {
     // claim_waiting_room also refuses the caller's own rooms inside the locked
     // scan, which is what closes the race between two simultaneous retries; this
     // service-level check simply avoids the round trip in the common case.
-    let ownedRoomIds: string[] = []
+    let ownedRoomIds: string[] = [];
     if (input.clientId) {
-      ownedRoomIds = await findClientWaitingRoomIds(input.clientId)
+      ownedRoomIds = await findClientWaitingRoomIds(input.clientId);
     }
 
     // Best effort: without a rating the queue falls back to first-come ordering,
     // which is the behaviour from before ratings existed.
-    let playerRating: number | null = null
+    let playerRating: number | null = null;
     if (input.clientId) {
       try {
-        playerRating = (await readRating(input.clientId))?.rating ?? null
+        playerRating = (await readRating(input.clientId))?.rating ?? null;
       } catch {
-        playerRating = null
+        playerRating = null;
       }
     }
 
@@ -543,7 +608,7 @@ export class SupabaseRoomService {
             clientId: input.clientId,
             playerRating,
           })
-        : null
+        : null;
 
     if (!claimed) {
       const created = await this.createRoom({
@@ -553,11 +618,11 @@ export class SupabaseRoomService {
         clientId: input.clientId,
         // This room exists precisely to be matched, so it joins the queue.
         matchmakingOpen: true,
-      })
-      return { ...created, matchedRoom: false }
+      });
+      return { ...created, matchedRoom: false };
     }
 
-    const token = randomUUID()
+    const token = randomUUID();
     await insertSession({
       token,
       roomId: claimed.roomId,
@@ -565,7 +630,7 @@ export class SupabaseRoomService {
       playerName: name,
       color: claimed.color,
       clientId: input.clientId,
-    })
+    });
 
     // The seat is written and this player's own session now exists, so the snapshot
     // the other side fetches on this knock is fully settled.
@@ -576,13 +641,13 @@ export class SupabaseRoomService {
     // game started from the polling fallback, and a room left waiting long enough to
     // show "no opponent found" has a client that is not on a tight poll. That is how
     // a live game ended up sitting behind the retry / share / play-with-bot panel.
-    notifyRoomChanged(claimed.roomId)
+    notifyRoomChanged(claimed.roomId);
 
     return {
       snapshot: await this.getRoomSnapshot(claimed.roomId),
       session: { token, playerId, color: claimed.color, name },
       matchedRoom: true,
-    }
+    };
   }
 
   /**
@@ -593,8 +658,8 @@ export class SupabaseRoomService {
    * authorised the caller pass nothing and skip that round trip.
    */
   async getRoomSnapshot(roomId: string, token?: string): Promise<RoomSnapshot> {
-    const settled = await this.readSettledRow(roomId, token)
-    return this.hydrate(settled.row, settled.firstMove)
+    const settled = await this.readSettledRow(roomId, token);
+    return this.hydrate(settled.row, settled.firstMove);
   }
 
   /**
@@ -615,13 +680,13 @@ export class SupabaseRoomService {
   async getRoomSnapshotIfChanged(
     roomId: string,
     token: string | undefined,
-    clientVersion: number | undefined
+    clientVersion: number | undefined,
   ): Promise<RoomSnapshot | null> {
-    const settled = await this.readSettledRow(roomId, token)
+    const settled = await this.readSettledRow(roomId, token);
     if (clientVersion !== undefined && settled.row.version === clientVersion) {
-      return null
+      return null;
     }
-    return this.hydrate(settled.row, settled.firstMove)
+    return this.hydrate(settled.row, settled.firstMove);
   }
 
   /**
@@ -634,25 +699,25 @@ export class SupabaseRoomService {
    */
   private async readSettledRow(
     roomId: string,
-    token?: string
+    token?: string,
   ): Promise<{ row: GameRow; firstMove: FirstMoveState | null }> {
     const [sessionOutcome, rowOutcome] = await Promise.allSettled([
       token === undefined
         ? Promise.resolve(null)
         : requireSession(roomId, token),
       readGame(roomId),
-    ])
-    if (sessionOutcome.status === 'rejected') throw sessionOutcome.reason
-    if (rowOutcome.status === 'rejected') throw rowOutcome.reason
-    const row = rowOutcome.value
+    ]);
+    if (sessionOutcome.status === "rejected") throw sessionOutcome.reason;
+    if (rowOutcome.status === "rejected") throw rowOutcome.reason;
+    const row = rowOutcome.value;
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
-    const settled = await this.settleExpiredFirstMove(row)
+    const settled = await this.settleExpiredFirstMove(row);
     return {
       row: await this.settleExpiredTimeout(settled.row),
       firstMove: settled.firstMove,
-    }
+    };
   }
 
   /**
@@ -665,14 +730,17 @@ export class SupabaseRoomService {
    * row is returned instead.
    */
   /**
- * Records a rated result, best effort.
- *
- * A rating write must never cost a player their game: the result is already
- * committed by finishGame before this runs, so a failure here is logged and
- * swallowed. That also covers the window before the migration has been applied,
- * where the RPC does not exist yet.
- */
-private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): Promise<void> {
+   * Records a rated result, best effort.
+   *
+   * A rating write must never cost a player their game: the result is already
+   * committed by finishGame before this runs, so a failure here is logged and
+   * swallowed. That also covers the window before the migration has been applied,
+   * where the RPC does not exist yet.
+   */
+  private async recordRating(
+    roomId: string,
+    result: "white" | "black" | "draw",
+  ): Promise<void> {
     try {
       // A game involving a player who has been warned does not change ratings.
       //
@@ -682,19 +750,20 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
       // response to ban evasion that survives a new account, because it depends on
       // the flagged player being the one already flagged rather than on any identity
       // of their own.
-      const { ratingMayChange } = await import('@/lib/chess/anti-cheat/containment')
-      const seats = await this.ratingSeatKeys(roomId)
+      const { ratingMayChange } =
+        await import("@/lib/chess/anti-cheat/containment");
+      const seats = await this.ratingSeatKeys(roomId);
       if (!(await ratingMayChange(seats.white, seats.black))) {
         console.info(
-          '[ratings] game against a flagged player, no rating change:',
-          roomId
-        )
-        return
+          "[ratings] game against a flagged player, no rating change:",
+          roomId,
+        );
+        return;
       }
 
-      await applyRatedResult(roomId, result)
+      await applyRatedResult(roomId, result);
     } catch (error) {
-      console.warn('[ratings] could not apply result for room', roomId, error)
+      console.warn("[ratings] could not apply result for room", roomId, error);
     }
   }
 
@@ -706,56 +775,65 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
    * the strength profile is keyed by the rating identity that readRating uses.
    */
   private async ratingSeatKeys(
-    roomId: string
+    roomId: string,
   ): Promise<{ white: string | null; black: string | null }> {
-    const admin = getSupabaseAdmin()
-    if (!admin) return { white: null, black: null }
+    const admin = getSupabaseAdmin();
+    if (!admin) return { white: null, black: null };
     const { data } = await admin
-      .from('game_sessions')
-      .select('color, client_id')
-      .eq('room_id', roomId)
-    const rows = (data ?? []) as Array<{ color: string | null; client_id: string | null }>
+      .from("game_sessions")
+      .select("color, client_id")
+      .eq("room_id", roomId);
+    const rows = (data ?? []) as Array<{
+      color: string | null;
+      client_id: string | null;
+    }>;
     const pick = (color: PlayerColor) => {
-      const raw = rows.find((row) => row.color === color)?.client_id?.trim()
-      if (!raw) return null
-      return raw.startsWith('u:') || raw.startsWith('g:') ? raw : `g:${raw}`
-    }
-    return { white: pick('white'), black: pick('black') }
+      const raw = rows.find((row) => row.color === color)?.client_id?.trim();
+      if (!raw) return null;
+      return raw.startsWith("u:") || raw.startsWith("g:") ? raw : `g:${raw}`;
+    };
+    return { white: pick("white"), black: pick("black") };
   }
 
   private async settleExpiredTimeout(row: GameRow): Promise<GameRow> {
-    if (row.status !== 'active' || !row.active_since) return row
+    if (row.status !== "active" || !row.active_since) return row;
 
     // A bot game has no clock, so there is nothing here to run out. The row still
     // carries a time control — the column is not nullable — so this guard is what
     // keeps the stored number from being read as a deadline.
-    if (row.opponent_is_bot) return row
+    if (row.opponent_is_bot) return row;
 
-    const elapsed = Math.max(0, Date.now() - new Date(row.active_since).getTime())
-    const turn = row.turn as PlayerColor
-    const remaining = turn === 'white' ? row.white_time_ms - elapsed : row.black_time_ms - elapsed
-    if (remaining > 0) return row
+    const elapsed = Math.max(
+      0,
+      Date.now() - new Date(row.active_since).getTime(),
+    );
+    const turn = row.turn as PlayerColor;
+    const remaining =
+      turn === "white"
+        ? row.white_time_ms - elapsed
+        : row.black_time_ms - elapsed;
+    if (remaining > 0) return row;
 
     try {
-      const winner = turn === 'white' ? 'black' : 'white'
+      const winner = turn === "white" ? "black" : "white";
       const finished = await applyGameMove({
         roomId: row.room_id,
-        from: '',
-        to: '',
-        san: '',
-        piece: '',
+        from: "",
+        to: "",
+        san: "",
+        piece: "",
         fen: row.fen,
         pgn: row.pgn,
         turn,
-        whiteTimeMs: turn === 'white' ? 0 : row.white_time_ms,
-        blackTimeMs: turn === 'black' ? 0 : row.black_time_ms,
+        whiteTimeMs: turn === "white" ? 0 : row.white_time_ms,
+        blackTimeMs: turn === "black" ? 0 : row.black_time_ms,
         incrementMs: row.increment_ms,
         expectedVersion: row.version,
-        status: 'timeout',
+        status: "timeout",
         winner,
-        drawReason: `${turn === 'white' ? 'White' : 'Black'} ran out of time`,
+        drawReason: `${turn === "white" ? "White" : "Black"} ran out of time`,
         lastMove: null,
-      })
+      });
 
       // The rating, which this path used to skip.
       //
@@ -776,15 +854,15 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
       // the rating moves once. `recordRating` swallows its own failures, which is the
       // other half of it: a rating write must never cost a player their game, and by
       // this point the game is already over whether this line runs or not.
-      await this.recordRating(row.room_id, winner)
+      await this.recordRating(row.room_id, winner);
 
-      return finished
+      return finished;
     } catch (error: unknown) {
       if (error instanceof StaleGameVersionError) {
-        const fresh = await readGame(row.room_id)
-        if (fresh) return fresh
+        const fresh = await readGame(row.room_id);
+        if (fresh) return fresh;
       }
-      throw error
+      throw error;
     }
   }
 
@@ -801,30 +879,34 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
    * an illegal position.
    */
   async makeBotMove(input: {
-    roomId: string
-    token: string
-    from: string
-    to: string
-    promotion?: 'q' | 'r' | 'b' | 'n'
+    roomId: string;
+    token: string;
+    from: string;
+    to: string;
+    promotion?: "q" | "r" | "b" | "n";
   }): Promise<RoomSnapshot> {
-    const session = await requireSession(input.roomId, input.token)
-    const row = await readGame(input.roomId)
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
     if (!row.opponent_is_bot) {
-      throw new ChessApiError(403, 'NOT_A_BOT_GAME', 'This game has no bot opponent.')
+      throw new ChessApiError(
+        403,
+        "NOT_A_BOT_GAME",
+        "This game has no bot opponent.",
+      );
     }
-    if (row.status !== 'active') {
-      return this.hydrate(row)
+    if (row.status !== "active") {
+      return this.hydrate(row);
     }
     const botColor: PlayerColor =
-      row.white_player_id === session.player_id ? 'black' : 'white'
+      row.white_player_id === session.player_id ? "black" : "white";
     if ((row.turn as PlayerColor) !== botColor) {
-      throw new ChessApiError(409, 'NOT_BOT_TURN', "It is not the bot's turn.")
+      throw new ChessApiError(409, "NOT_BOT_TURN", "It is not the bot's turn.");
     }
 
-    return this.makeMove({ ...input, actingColor: botColor })
+    return this.makeMove({ ...input, actingColor: botColor });
   }
 
   /**
@@ -837,44 +919,52 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
    * after.
    */
   async botEngineTurn(input: { roomId: string; token: string }): Promise<{
-    fen: string
-    rating: number
-    color: PlayerColor
+    fen: string;
+    rating: number;
+    color: PlayerColor;
   }> {
-    const session = await requireSession(input.roomId, input.token)
-    const row = await readGame(input.roomId)
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
     if (!row.opponent_is_bot) {
-      throw new ChessApiError(403, 'NOT_A_BOT_GAME', 'This game has no bot opponent.')
+      throw new ChessApiError(
+        403,
+        "NOT_A_BOT_GAME",
+        "This game has no bot opponent.",
+      );
     }
-    if (row.status !== 'active') {
-      throw new ChessApiError(409, 'GAME_OVER', 'This game is not in progress.')
+    if (row.status !== "active") {
+      throw new ChessApiError(
+        409,
+        "GAME_OVER",
+        "This game is not in progress.",
+      );
     }
     const botColor: PlayerColor =
-      row.white_player_id === session.player_id ? 'black' : 'white'
+      row.white_player_id === session.player_id ? "black" : "white";
     if ((row.turn as PlayerColor) !== botColor) {
-      throw new ChessApiError(409, 'NOT_BOT_TURN', "It is not the bot's turn.")
+      throw new ChessApiError(409, "NOT_BOT_TURN", "It is not the bot's turn.");
     }
     if (row.bot_rating === null || row.bot_rating === undefined) {
       throw new ChessApiError(
         409,
-        'NO_BOT_STRENGTH',
-        'This game has no recorded strength for its bot.'
-      )
+        "NO_BOT_STRENGTH",
+        "This game has no recorded strength for its bot.",
+      );
     }
-    return { fen: row.fen, rating: row.bot_rating, color: botColor }
+    return { fen: row.fen, rating: row.bot_rating, color: botColor };
   }
 
   async makeMove(input: {
-    roomId: string
-    token: string
-    from: string
-    to: string
-    promotion?: 'q' | 'r' | 'b' | 'n'
+    roomId: string;
+    token: string;
+    from: string;
+    to: string;
+    promotion?: "q" | "r" | "b" | "n";
     /** Set when a caller has already established which seat it is acting for. */
-    actingColor?: PlayerColor
+    actingColor?: PlayerColor;
   }): Promise<RoomSnapshot> {
     // The instant this move reached the server, taken before anything is awaited.
     //
@@ -884,7 +974,7 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
     // lose a few hundred milliseconds on every move for time they spent thinking
     // rather than waiting. This is the earliest moment the server can honestly say
     // the player had moved.
-    const receivedAt = Date.now()
+    const receivedAt = Date.now();
 
     // Neither read depends on the other, and each costs a Supabase round trip, so
     // they are issued together. `allSettled` keeps the session error authoritative:
@@ -892,87 +982,91 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
     const [sessionOutcome, rowOutcome] = await Promise.allSettled([
       requireSession(input.roomId, input.token),
       readGame(input.roomId),
-    ])
-    if (sessionOutcome.status === 'rejected') throw sessionOutcome.reason
-    if (rowOutcome.status === 'rejected') throw rowOutcome.reason
-    const session = sessionOutcome.value
-    const row = rowOutcome.value
+    ]);
+    if (sessionOutcome.status === "rejected") throw sessionOutcome.reason;
+    if (rowOutcome.status === "rejected") throw rowOutcome.reason;
+    const session = sessionOutcome.value;
+    const row = rowOutcome.value;
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
 
     // The bot acts with the human's token, so its colour comes from the caller rather
     // than from the session, and the seat check is skipped: in that path the session
     // legitimately belongs to the other side. Every rule below still applies.
-    const color = input.actingColor ?? requiredColor(session.color)
+    const color = input.actingColor ?? requiredColor(session.color);
     if (input.actingColor === undefined) {
-      assertPlayerMayAct(row, session.player_id, color)
+      assertPlayerMayAct(row, session.player_id, color);
     }
 
     // The side to move must be the caller, and its clock must still be alive.
     // Both checks were present in the in-memory store and are part of the contract.
     if ((row.turn as PlayerColor) !== color) {
-      throw new ChessApiError(403, 'NOT_YOUR_TURN', 'It is not your turn.')
+      throw new ChessApiError(403, "NOT_YOUR_TURN", "It is not your turn.");
     }
     // A flag runs on until someone acts on it, so the timeout has to be recorded
     // here rather than just reported. Without this write the room would stay
     // `active` forever and the opponent would never be told they won.
-    const preClocks = this.clocksAfterMove(row, color, receivedAt)
+    const preClocks = this.clocksAfterMove(row, color, receivedAt);
     if (preClocks.timedOut) {
-      const winner: PlayerColor = color === 'white' ? 'black' : 'white'
+      const winner: PlayerColor = color === "white" ? "black" : "white";
       const finished = await finishGame({
         roomId: input.roomId,
         winner,
-        status: 'timeout',
-        drawReason: `${color === 'white' ? 'White' : 'Black'} ran out of time`,
-      })
-      await this.recordRating(input.roomId, winner)
+        status: "timeout",
+        drawReason: `${color === "white" ? "White" : "Black"} ran out of time`,
+      });
+      await this.recordRating(input.roomId, winner);
       if (finished) {
         throw new ChessApiError(
           409,
-          'TIMEOUT',
-          `Time is up. ${winner === 'white' ? 'White' : 'Black'} wins.`,
-          { snapshot: await this.hydrate(finished) }
-        )
+          "TIMEOUT",
+          `Time is up. ${winner === "white" ? "White" : "Black"} wins.`,
+          { snapshot: await this.hydrate(finished) },
+        );
       }
-      throw new ChessApiError(409, 'TIMEOUT', 'Current player lost on time.')
+      throw new ChessApiError(409, "TIMEOUT", "Current player lost on time.");
     }
 
     // The opening window closed before anybody played. The game is over as an
     // abort before the move is even considered, so this is checked ahead of the
     // legality work: accepting the move would hand out a game that both sides
     // already agreed, by sitting still, not to play.
-    const aborted = await this.settleExpiredFirstMove(row)
-    if (aborted.row.status !== 'active') {
+    const aborted = await this.settleExpiredFirstMove(row);
+    if (aborted.row.status !== "active") {
       throw new ChessApiError(
         409,
-        'GAME_ABORTED',
-        'The game was abandoned because neither side made the first move.',
-        { snapshot: await this.hydrate(aborted.row, aborted.firstMove) }
-      )
+        "GAME_ABORTED",
+        "The game was abandoned because neither side made the first move.",
+        { snapshot: await this.hydrate(aborted.row, aborted.firstMove) },
+      );
     }
 
-    const chess = new Chess()
+    const chess = new Chess();
     try {
-      chess.load(row.fen)
+      chess.load(row.fen);
     } catch {
-      throw new ChessApiError(500, 'INVALID_STATE', 'Stored position could not be loaded.')
+      throw new ChessApiError(
+        500,
+        "INVALID_STATE",
+        "Stored position could not be loaded.",
+      );
     }
 
-    let move: Move
+    let move: Move;
     try {
       move = chess.move({
         from: input.from,
         to: input.to,
-        promotion: input.promotion ?? 'q',
-      })
+        promotion: input.promotion ?? "q",
+      });
     } catch {
-      throw new ChessApiError(400, 'INVALID_MOVE', 'Illegal move.')
+      throw new ChessApiError(400, "INVALID_MOVE", "Illegal move.");
     }
 
-    const now = receivedAt
-    const clocks = this.clocksAfterMove(row, color, now)
-    const outcome = resolveOutcome(chess)
+    const now = receivedAt;
+    const clocks = this.clocksAfterMove(row, color, now);
+    const outcome = resolveOutcome(chess);
 
     const updated = await applyGameMove({
       roomId: input.roomId,
@@ -993,44 +1087,50 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
       status: outcome.status,
       // A move declines a pending draw offer, matching the in-memory rules.
       clearDrawOffer: true,
-    })
+    });
 
     // A game can also end on the board itself: checkmate, stalemate, insufficient
     // material, threefold repetition or the fifty-move rule. Without this the most
     // ordinary way a game finishes would award nothing to either player, because
     // only the timeout, resignation and agreed-draw paths were rating results.
-    if (outcome.status !== 'active') {
-      const result = outcome.winner ?? 'draw'
-      await this.recordRating(input.roomId, result)
+    if (outcome.status !== "active") {
+      const result = outcome.winner ?? "draw";
+      await this.recordRating(input.roomId, result);
     }
 
-    return this.hydrate(updated)
+    return this.hydrate(updated);
   }
 
-  async abortFirstMove(input: { roomId: string; token: string }): Promise<RoomSnapshot> {
-    const session = await requireSession(input.roomId, input.token)
-    const row = await readGame(input.roomId)
+  async abortFirstMove(input: {
+    roomId: string;
+    token: string;
+  }): Promise<RoomSnapshot> {
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
-    if (row.status !== 'active') {
-      return this.hydrate(row)
+    if (row.status !== "active") {
+      return this.hydrate(row);
     }
-    await abortFirstMoveByPlayer(input.roomId, session.player_id)
-    const finished = await readGame(input.roomId)
-    return this.hydrate(finished ?? row)
+    await abortFirstMoveByPlayer(input.roomId, session.player_id);
+    const finished = await readGame(input.roomId);
+    return this.hydrate(finished ?? row);
   }
 
-  async resign(input: { roomId: string; token: string }): Promise<RoomSnapshot> {
-    const session = await requireSession(input.roomId, input.token)
-    const row = await readGame(input.roomId)
+  async resign(input: {
+    roomId: string;
+    token: string;
+  }): Promise<RoomSnapshot> {
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
-    if (row.status !== 'active') {
-      return this.hydrate(row)
+    if (row.status !== "active") {
+      return this.hydrate(row);
     }
-    const color = requiredColor(session.color)
+    const color = requiredColor(session.color);
 
     // If nobody has made the first move yet (opening not complete), treating a
     // resignation as abandoning the opening keeps the result unrated and avoids
@@ -1039,87 +1139,100 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
     // A bot game is exempt: it has no opening window, so there is nothing to
     // abandon, and resigning from it is an ordinary resignation. Bot games are
     // unrated anyway, so the rating consequence this avoids does not exist.
-    const moves = await readGameMoves(input.roomId)
+    const moves = await readGameMoves(input.roomId);
     if (!row.opponent_is_bot && moves.length < 2) {
-      await abortFirstMoveByPlayer(input.roomId, session.player_id)
-      const finished = await readGame(input.roomId)
-      return this.hydrate(finished ?? row)
+      await abortFirstMoveByPlayer(input.roomId, session.player_id);
+      const finished = await readGame(input.roomId);
+      return this.hydrate(finished ?? row);
     }
 
-    assertPlayerMayAct(row, session.player_id, color)
+    assertPlayerMayAct(row, session.player_id, color);
 
-    const winner: PlayerColor = color === 'white' ? 'black' : 'white'
+    const winner: PlayerColor = color === "white" ? "black" : "white";
     const finished = await finishGame({
       roomId: input.roomId,
       winner,
       // chess-room.tsx renders a checkmate whose drawReason contains "resigned"
       // as a resignation message, so both fields must be set that way.
       drawReason: `${session.player_name} resigned`,
-      status: 'checkmate',
-    })
-    await this.recordRating(input.roomId, winner)
-    return this.hydrate(finished ?? row)
+      status: "checkmate",
+    });
+    await this.recordRating(input.roomId, winner);
+    return this.hydrate(finished ?? row);
   }
 
-  async offerDraw(input: { roomId: string; token: string; accept: boolean }): Promise<RoomSnapshot> {
-    const session = await requireSession(input.roomId, input.token)
-    const row = await readGame(input.roomId)
+  async offerDraw(input: {
+    roomId: string;
+    token: string;
+    accept: boolean;
+  }): Promise<RoomSnapshot> {
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
-    const color = requiredColor(session.color)
-    assertPlayerMayAct(row, session.player_id, color)
+    const color = requiredColor(session.color);
+    assertPlayerMayAct(row, session.player_id, color);
 
     if (!input.accept) {
       const offer = {
         fromPlayerId: session.player_id,
         fromPlayerName: session.player_name,
-      }
+      };
       const updated = await setGameOffer({
         roomId: input.roomId,
-        kind: 'draw',
+        kind: "draw",
         offer,
         expectedVersion: row.version,
-      })
-      return this.hydrate(updated)
+      });
+      return this.hydrate(updated);
     }
 
-    const current = (row.draw_offer ?? null) as { fromPlayerId?: string } | null
+    const current = (row.draw_offer ?? null) as {
+      fromPlayerId?: string;
+    } | null;
     if (!current?.fromPlayerId || current.fromPlayerId === session.player_id) {
-      throw new ChessApiError(400, 'NO_DRAW_OFFER', 'There is no draw offer to accept.')
+      throw new ChessApiError(
+        400,
+        "NO_DRAW_OFFER",
+        "There is no draw offer to accept.",
+      );
     }
 
     const finished = await finishGame({
       roomId: input.roomId,
-      drawReason: 'Draw by agreement',
-      status: 'draw',
-    })
-    await this.recordRating(input.roomId, 'draw')
-    return this.hydrate(finished ?? row)
+      drawReason: "Draw by agreement",
+      status: "draw",
+    });
+    await this.recordRating(input.roomId, "draw");
+    return this.hydrate(finished ?? row);
   }
 
-  async offerRematch(input: { roomId: string; token: string }): Promise<RoomSnapshot> {
-    const session = await requireSession(input.roomId, input.token)
-    const row = await readGame(input.roomId)
+  async offerRematch(input: {
+    roomId: string;
+    token: string;
+  }): Promise<RoomSnapshot> {
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
-    const color = requiredColor(session.color)
-    assertPlayerMayRematch(row, session.player_id, color)
+    const color = requiredColor(session.color);
+    assertPlayerMayRematch(row, session.player_id, color);
 
     const offer = {
       fromPlayerId: session.player_id,
       fromPlayerName: session.player_name,
       timeControlMs: row.time_control_ms,
       incrementMs: row.increment_ms,
-    }
+    };
     const updated = await setGameOffer({
       roomId: input.roomId,
-      kind: 'rematch',
+      kind: "rematch",
       offer,
       expectedVersion: row.version,
-    })
-    return this.hydrate(updated)
+    });
+    return this.hydrate(updated);
   }
 
   /**
@@ -1128,37 +1241,45 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
    * Colours swap: whoever accepted takes white.
    */
   async acceptRematch(input: {
-    roomId: string
-    token: string
+    roomId: string;
+    token: string;
   }): Promise<{ snapshot: RoomSnapshot; session: RoomSession }> {
-    const session = await requireSession(input.roomId, input.token)
-    const row = await readGame(input.roomId)
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
 
     // The accepting side must hold a seat, otherwise a stale token could swap the
     // room out from under two players who are both waiting for their turn.
-    assertPlayerIsSeated(row, session.player_id, requiredColor(session.color))
+    assertPlayerIsSeated(row, session.player_id, requiredColor(session.color));
 
-    const offer = (row.rematch_offer ?? null) as
-      | { fromPlayerId?: string; timeControlMs?: number; incrementMs?: number }
-      | null
+    const offer = (row.rematch_offer ?? null) as {
+      fromPlayerId?: string;
+      timeControlMs?: number;
+      incrementMs?: number;
+    } | null;
     if (!offer?.fromPlayerId || offer.fromPlayerId === session.player_id) {
-      throw new ChessApiError(400, 'NO_REMATCH_OFFER', 'There is no rematch offer to accept.')
+      throw new ChessApiError(
+        400,
+        "NO_REMATCH_OFFER",
+        "There is no rematch offer to accept.",
+      );
     }
 
-    const opponentIsWhite = row.white_player_id === offer.fromPlayerId
-    const opponentSlot = (opponentIsWhite ? row.white_player : row.black_player) as RoomPlayer | null
-    const opponentName = opponentSlot?.name ?? 'Player'
-    const opponentId = offer.fromPlayerId
+    const opponentIsWhite = row.white_player_id === offer.fromPlayerId;
+    const opponentSlot = (
+      opponentIsWhite ? row.white_player : row.black_player
+    ) as RoomPlayer | null;
+    const opponentName = opponentSlot?.name ?? "Player";
+    const opponentId = offer.fromPlayerId;
 
-    const accepterId = session.player_id
-    const accepterName = session.player_name
+    const accepterId = session.player_id;
+    const accepterName = session.player_name;
 
-    const nextRoomId = randomRoomId()
-    const nextTimeControl = offer.timeControlMs ?? row.time_control_ms
-    const nextIncrement = offer.incrementMs ?? row.increment_ms
+    const nextRoomId = randomRoomId();
+    const nextTimeControl = offer.timeControlMs ?? row.time_control_ms;
+    const nextIncrement = offer.incrementMs ?? row.increment_ms;
 
     await acceptRematchRpc({
       oldRoomId: input.roomId,
@@ -1171,23 +1292,29 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
       timeControlMs: nextTimeControl,
       incrementMs: nextIncrement,
       startFen: new Chess().fen(),
-    })
+    });
 
     // Two rooms need telling. The old one still has an opponent polling it who has
     // to be pulled into the new game, and the new one has nobody in it yet, so a
     // subscription started against it would otherwise hear nothing at all until the
     // first move.
-    notifyRoomChanged(input.roomId)
-    notifyRoomChanged(nextRoomId)
+    notifyRoomChanged(input.roomId);
+    notifyRoomChanged(nextRoomId);
 
     // The token is unchanged: SQL re-pointed the existing session row at the new
     // room, so the caller keeps its credential and only the colour swaps.
-    const snapshot = await this.getRoomSnapshot(nextRoomId)
-    const nextColor: PlayerColor = snapshot.players.white?.id === accepterId ? 'white' : 'black'
+    const snapshot = await this.getRoomSnapshot(nextRoomId);
+    const nextColor: PlayerColor =
+      snapshot.players.white?.id === accepterId ? "white" : "black";
     return {
       snapshot,
-      session: { token: input.token, playerId: accepterId, color: nextColor, name: accepterName },
-    }
+      session: {
+        token: input.token,
+        playerId: accepterId,
+        color: nextColor,
+        name: accepterName,
+      },
+    };
   }
 
   /**
@@ -1204,42 +1331,50 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
    * client id that any opponent could avoid reporting by.
    */
   async reportOpponent(input: {
-    roomId: string
-    token: string
-    reason?: string
+    roomId: string;
+    token: string;
+    reason?: string;
   }): Promise<{ reported: boolean }> {
-    const session = await requireSession(input.roomId, input.token)
-    const row = await readGame(input.roomId)
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
     if (!session.color) {
-      throw new ChessApiError(403, 'NOT_A_PLAYER', 'Only a player can report an opponent.')
+      throw new ChessApiError(
+        403,
+        "NOT_A_PLAYER",
+        "Only a player can report an opponent.",
+      );
     }
     if (row.opponent_is_bot) {
       throw new ChessApiError(
         400,
-        'NOT_A_HUMAN_OPPONENT',
-        'There is no opponent to report in a game against the bot.'
-      )
+        "NOT_A_HUMAN_OPPONENT",
+        "There is no opponent to report in a game against the bot.",
+      );
     }
 
-    const reporterColor = requiredColor(session.color)
+    const reporterColor = requiredColor(session.color);
     const reportedKey =
-      reporterColor === 'white' ? row.black_player_id : row.white_player_id
+      reporterColor === "white" ? row.black_player_id : row.white_player_id;
     if (!reportedKey) {
-      throw new ChessApiError(409, 'OPPONENT_LEFT', 'The other player is not in this game.')
+      throw new ChessApiError(
+        409,
+        "OPPONENT_LEFT",
+        "The other player is not in this game.",
+      );
     }
 
-    const { submitReport } = await import('@/lib/chess/anti-cheat/reports')
+    const { submitReport } = await import("@/lib/chess/anti-cheat/reports");
     await submitReport({
       roomId: input.roomId,
       reporterKey: session.player_id,
       reportedKey,
-      reason: input.reason ?? null
-    })
+      reason: input.reason ?? null,
+    });
 
-    return { reported: true }
+    return { reported: true };
   }
 
   /**
@@ -1251,13 +1386,14 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
    * error would make the banner look broken on every room someone watches.
    */
   async readMyWarning(input: { roomId: string; token: string }): Promise<{
-    warned: boolean
-    acknowledged: boolean
+    warned: boolean;
+    acknowledged: boolean;
   }> {
-    const session = await requireSession(input.roomId, input.token)
-    const { readWarningForRoom } = await import('@/lib/chess/anti-cheat/notify')
-    const warning = await readWarningForRoom(session.player_id, input.roomId)
-    return warning ?? { warned: false, acknowledged: true }
+    const session = await requireSession(input.roomId, input.token);
+    const { readWarningForRoom } =
+      await import("@/lib/chess/anti-cheat/notify");
+    const warning = await readWarningForRoom(session.player_id, input.roomId);
+    return warning ?? { warned: false, acknowledged: true };
   }
 
   /**
@@ -1267,34 +1403,42 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
    * than by the page having loaded once, which would hide a warning the player
    * never actually saw.
    */
-  async acknowledgeMyWarning(input: { roomId: string; token: string }): Promise<void> {
-    const session = await requireSession(input.roomId, input.token)
-    const { acknowledgeWarning } = await import('@/lib/chess/anti-cheat/notify')
-    await acknowledgeWarning(session.player_id, input.roomId)
+  async acknowledgeMyWarning(input: {
+    roomId: string;
+    token: string;
+  }): Promise<void> {
+    const session = await requireSession(input.roomId, input.token);
+    const { acknowledgeWarning } =
+      await import("@/lib/chess/anti-cheat/notify");
+    await acknowledgeWarning(session.player_id, input.roomId);
   }
 
   async sendChatMessage(input: {
-    roomId: string
-    token: string
-    kind: ChatMessageType
-    value: string
+    roomId: string;
+    token: string;
+    kind: ChatMessageType;
+    value: string;
   }): Promise<RoomSnapshot> {
-    const session = await requireSession(input.roomId, input.token)
-    const row = await readGame(input.roomId)
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
 
-    const value = input.value.trim().slice(0, 500)
+    const value = input.value.trim().slice(0, 500);
     if (!value) {
-      throw new ChessApiError(400, 'INVALID_MESSAGE', 'Message cannot be empty.')
+      throw new ChessApiError(
+        400,
+        "INVALID_MESSAGE",
+        "Message cannot be empty.",
+      );
     }
 
     // A spectator has `color = null`; the schema column is not nullable, so they are
     // recorded as white (the "from white's side" label in the UI) while every
     // mutation stays blocked by requiredColor.
-    const color = (session.color ?? 'white') as PlayerColor
-    const { addGameChat } = await import('./supabase-game-store')
+    const color = (session.color ?? "white") as PlayerColor;
+    const { addGameChat } = await import("./supabase-game-store");
     await addGameChat({
       roomId: input.roomId,
       id: randomUUID(),
@@ -1302,16 +1446,16 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
       senderName: session.player_name,
       type: input.kind,
       value,
-    })
+    });
 
     // `add_game_chat` does not bump `games.version`, and polling answers 304 when
     // the version is unchanged, so an opponent watching their own version never
     // learns a message arrived. Nudging the version is what makes chat visible to
     // the other player; the CAS keeps concurrent writers from clobbering a move.
-    const { bumpGameVersion } = await import('./supabase-game-store')
-    await bumpGameVersion(input.roomId, row.version)
+    const { bumpGameVersion } = await import("./supabase-game-store");
+    await bumpGameVersion(input.roomId, row.version);
 
-    return this.getRoomSnapshot(input.roomId, input.token)
+    return this.getRoomSnapshot(input.roomId, input.token);
   }
 
   /**
@@ -1322,34 +1466,40 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
    * applyTurnClock in the in-memory store.
    */
   async tickClock(roomId: string): Promise<RoomSnapshot> {
-    const row = await readGame(roomId)
+    const row = await readGame(roomId);
     if (!row) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
-    if (row.status !== 'active' || !row.active_since) {
-      return this.hydrate(row)
+    if (row.status !== "active" || !row.active_since) {
+      return this.hydrate(row);
     }
 
     // Nothing to charge and nothing to declare. A bot game is played without time,
     // so its clock is served as it was stored rather than written back every poll.
     if (row.opponent_is_bot) {
-      return this.hydrate(row)
+      return this.hydrate(row);
     }
 
-    const now = Date.now()
-    const elapsed = Math.max(0, now - new Date(row.active_since).getTime())
-    const turn = row.turn as PlayerColor
+    const now = Date.now();
+    const elapsed = Math.max(0, now - new Date(row.active_since).getTime());
+    const turn = row.turn as PlayerColor;
 
-    const whiteTimeMs = turn === 'white' ? Math.max(0, row.white_time_ms - elapsed) : row.white_time_ms
-    const blackTimeMs = turn === 'black' ? Math.max(0, row.black_time_ms - elapsed) : row.black_time_ms
-    const timedOut = (turn === 'white' ? whiteTimeMs : blackTimeMs) === 0
+    const whiteTimeMs =
+      turn === "white"
+        ? Math.max(0, row.white_time_ms - elapsed)
+        : row.white_time_ms;
+    const blackTimeMs =
+      turn === "black"
+        ? Math.max(0, row.black_time_ms - elapsed)
+        : row.black_time_ms;
+    const timedOut = (turn === "white" ? whiteTimeMs : blackTimeMs) === 0;
 
     const updated = await applyGameMove({
       roomId,
-      from: '',
-      to: '',
-      san: '',
-      piece: '',
+      from: "",
+      to: "",
+      san: "",
+      piece: "",
       fen: row.fen,
       pgn: row.pgn,
       turn,
@@ -1357,13 +1507,13 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
       blackTimeMs,
       incrementMs: row.increment_ms,
       expectedVersion: row.version,
-      status: timedOut ? 'timeout' : 'active',
-      winner: timedOut ? (turn === 'white' ? 'black' : 'white') : null,
+      status: timedOut ? "timeout" : "active",
+      winner: timedOut ? (turn === "white" ? "black" : "white") : null,
       drawReason: null,
       lastMove: null,
-    })
+    });
 
-    return this.hydrate(updated)
+    return this.hydrate(updated);
   }
 
   /**
@@ -1374,33 +1524,42 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
   private clocksAfterMove(
     row: GameRow,
     movedColor: PlayerColor,
-    now: number
+    now: number,
   ): { whiteTimeMs: number; blackTimeMs: number; timedOut: boolean } {
     // A bot game is played without time, so nothing is charged and nothing is
     // granted. The stored numbers are returned untouched so that every reader of
     // them — this room, a later one, the history page — sees the same untouched
     // value rather than a clock that drained to nothing.
     if (row.opponent_is_bot) {
-      return { whiteTimeMs: row.white_time_ms, blackTimeMs: row.black_time_ms, timedOut: false }
+      return {
+        whiteTimeMs: row.white_time_ms,
+        blackTimeMs: row.black_time_ms,
+        timedOut: false,
+      };
     }
 
-    const anchor = row.active_since ? new Date(row.active_since).getTime() : null
-    const elapsed = anchor === null ? 0 : Math.max(0, now - anchor)
+    const anchor = row.active_since
+      ? new Date(row.active_since).getTime()
+      : null;
+    const elapsed = anchor === null ? 0 : Math.max(0, now - anchor);
 
     // The side that was on move burned the time; the waiting side did not.
-    let whiteTimeMs = row.white_time_ms
-    let blackTimeMs = row.black_time_ms
+    let whiteTimeMs = row.white_time_ms;
+    let blackTimeMs = row.black_time_ms;
     if (anchor !== null) {
-      if (row.turn === 'white') whiteTimeMs = Math.max(0, whiteTimeMs - elapsed)
-      else blackTimeMs = Math.max(0, blackTimeMs - elapsed)
+      if (row.turn === "white")
+        whiteTimeMs = Math.max(0, whiteTimeMs - elapsed);
+      else blackTimeMs = Math.max(0, blackTimeMs - elapsed);
     }
 
-    const timedOut = anchor !== null && (row.turn === 'white' ? whiteTimeMs : blackTimeMs) === 0
+    const timedOut =
+      anchor !== null &&
+      (row.turn === "white" ? whiteTimeMs : blackTimeMs) === 0;
 
-    if (movedColor === 'white') whiteTimeMs += row.increment_ms
-    else blackTimeMs += row.increment_ms
+    if (movedColor === "white") whiteTimeMs += row.increment_ms;
+    else blackTimeMs += row.increment_ms;
 
-    return { whiteTimeMs, blackTimeMs, timedOut }
+    return { whiteTimeMs, blackTimeMs, timedOut };
   }
 
   /**
@@ -1413,15 +1572,17 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
    * Returns the finished snapshot when the game was aborted here, null when the
    * window is still open or was already dealt with.
    */
-  private async settleExpiredFirstMove(row: GameRow): Promise<SettledFirstMove> {
-    if (row.status !== 'active') return { row, firstMove: null }
+  private async settleExpiredFirstMove(
+    row: GameRow,
+  ): Promise<SettledFirstMove> {
+    if (row.status !== "active") return { row, firstMove: null };
 
     // A bot game is never abandoned for not moving. The window exists so that two
     // people who both walked away from a table do not sit in it forever, and a bot
     // has no way of walking away from anything.
     if (row.opponent_is_bot) {
-      rememberOpeningWindowOver(row.room_id)
-      return { row, firstMove: null }
+      rememberOpeningWindowOver(row.room_id);
+      return { row, firstMove: null };
     }
 
     // Once the window is known to be over, reading it again cannot change the
@@ -1430,39 +1591,47 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
     // needs no read at all, because the database clears the window in the same
     // transaction that records the move.
     if (row.last_move !== null && row.last_move !== undefined) {
-      rememberOpeningWindowOver(row.room_id)
-      return { row, firstMove: null }
+      rememberOpeningWindowOver(row.room_id);
+      return { row, firstMove: null };
     }
-    if (openingWindowsOver.has(row.room_id)) return { row, firstMove: null }
+    if (openingWindowsOver.has(row.room_id)) return { row, firstMove: null };
 
     try {
-      const opening = await readFirstMoveState(row.room_id)
+      const opening = await readFirstMoveState(row.room_id);
       // Still counting, or never counted: leave the row untouched.
       if (opening.msLeft === null && !opening.aborted) {
         // The window was cleared or never started. Neither can reopen, so the read
         // is skipped from here on — see the note above.
-        rememberOpeningWindowOver(row.room_id)
-        return { row, firstMove: opening }
+        rememberOpeningWindowOver(row.room_id);
+        return { row, firstMove: opening };
       }
-      if (opening.msLeft !== null && opening.msLeft > 0) return { row, firstMove: opening }
+      if (opening.msLeft !== null && opening.msLeft > 0)
+        return { row, firstMove: opening };
 
-      await abortExpiredFirstMoves()
+      await abortExpiredFirstMoves();
       // The sweep aborts whichever rooms had expired, including this one. Ringing
       // only for this room is deliberate: the others are already being served by
       // whoever happened to poll them.
-      notifyRoomChanged(row.room_id)
+      notifyRoomChanged(row.room_id);
       // The room just changed underneath us, so the timer read above no longer
       // describes it. Reported as absent, which makes the caller read it again.
-      return { row: (await readGame(row.room_id)) ?? row, firstMove: null }
+      return { row: (await readGame(row.room_id)) ?? row, firstMove: null };
     } catch (error) {
       // The countdown is a courtesy to the players. A failure to resolve it must
       // not stop the board from loading, so the room is served as it stands.
-      console.warn('[first-move] could not settle opening timer for room', row.room_id, error)
-      return { row, firstMove: null }
+      console.warn(
+        "[first-move] could not settle opening timer for room",
+        row.room_id,
+        error,
+      );
+      return { row, firstMove: null };
     }
   }
 
-  private async hydrate(row: GameRow, preloadedFirstMove?: FirstMoveState | null): Promise<RoomSnapshot> {
+  private async hydrate(
+    row: GameRow,
+    preloadedFirstMove?: FirstMoveState | null,
+  ): Promise<RoomSnapshot> {
     // Read-only here: resolving an expired countdown is the job of
     // settleExpiredFirstMove, which runs before hydrate is reached on the read and
     // move paths. This just reports whatever state the room is in.
@@ -1475,9 +1644,11 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
     const [moves, chat, firstMove] = await Promise.all([
       readGameMoves(row.room_id),
       readGameChat(row.room_id),
-      row.status === 'active' ? this.readOpeningTimer(row, preloadedFirstMove) : NO_FIRST_MOVE_TIMER,
-    ])
-    const parts = gameRowToSnapshotParts(row)
+      row.status === "active"
+        ? this.readOpeningTimer(row, preloadedFirstMove)
+        : NO_FIRST_MOVE_TIMER,
+    ]);
+    const parts = gameRowToSnapshotParts(row);
 
     return {
       roomId: row.room_id,
@@ -1502,7 +1673,7 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
       matchmakingExpiresInMs: remainingTicketMs(row),
       createdAt: new Date(row.created_at).getTime(),
       updatedAt: new Date(row.updated_at).getTime(),
-    }
+    };
   }
 
   /**
@@ -1516,67 +1687,74 @@ private async recordRating(roomId: string, result: 'white' | 'black' | 'draw'): 
    */
   private readOpeningTimer(
     row: GameRow,
-    preloaded?: FirstMoveState | null
+    preloaded?: FirstMoveState | null,
   ): Promise<FirstMoveState> | FirstMoveState {
-    if (preloaded !== undefined && preloaded !== null) return preloaded
-    if (row.opponent_is_bot) return NO_FIRST_MOVE_TIMER
+    if (preloaded !== undefined && preloaded !== null) return preloaded;
+    if (row.opponent_is_bot) return NO_FIRST_MOVE_TIMER;
     if (row.last_move !== null && row.last_move !== undefined) {
-      rememberOpeningWindowOver(row.room_id)
-      return NO_FIRST_MOVE_TIMER
+      rememberOpeningWindowOver(row.room_id);
+      return NO_FIRST_MOVE_TIMER;
     }
-    if (openingWindowsOver.has(row.room_id)) return NO_FIRST_MOVE_TIMER
-    return readFirstMoveState(row.room_id).catch(() => NO_FIRST_MOVE_TIMER)
+    if (openingWindowsOver.has(row.room_id)) return NO_FIRST_MOVE_TIMER;
+    return readFirstMoveState(row.room_id).catch(() => NO_FIRST_MOVE_TIMER);
   }
 }
 
-function normalizeColor(turn: 'w' | 'b'): PlayerColor {
-  return turn === 'w' ? 'white' : 'black'
+function normalizeColor(turn: "w" | "b"): PlayerColor {
+  return turn === "w" ? "white" : "black";
 }
 
 function requireAdmin() {
-  const admin = getSupabaseAdmin()
+  const admin = getSupabaseAdmin();
   if (!admin) {
     throw new ChessApiError(
       503,
-      'PERSISTENCE_UNAVAILABLE',
-      'Game storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.'
-    )
+      "PERSISTENCE_UNAVAILABLE",
+      "Game storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.",
+    );
   }
-  return admin
+  return admin;
 }
 
 async function insertSession(input: {
-  token: string
-  roomId: string
-  playerId: string
-  playerName: string
-  color: PlayerColor
-  clientId?: string
+  token: string;
+  roomId: string;
+  playerId: string;
+  playerName: string;
+  color: PlayerColor;
+  clientId?: string;
 }): Promise<void> {
-  const admin = requireAdmin()
-  const { error } = await admin.rpc('create_game_session', {
+  const admin = requireAdmin();
+  const { error } = await admin.rpc("create_game_session", {
     p_token: input.token,
     p_room_id: input.roomId,
     p_player_id: input.playerId,
     p_player_name: input.playerName,
     p_color: input.color,
-    p_client_id: input.clientId ?? '',
-  })
+    p_client_id: input.clientId ?? "",
+  });
   if (error) {
-    throw new ChessApiError(503, 'SESSION_FAILED', 'Could not start the game session.')
+    throw new ChessApiError(
+      503,
+      "SESSION_FAILED",
+      "Could not start the game session.",
+    );
   }
 }
 
-async function requireSession(roomId: string, token: string): Promise<GameSessionRow> {
-  const admin = requireAdmin()
-  const { data, error } = await admin.rpc('resolve_game_session', {
+async function requireSession(
+  roomId: string,
+  token: string,
+): Promise<GameSessionRow> {
+  const admin = requireAdmin();
+  const { data, error } = await admin.rpc("resolve_game_session", {
     p_room_id: roomId,
     p_token: token,
-  })
+  });
   if (error || !data) {
-    throw new ChessApiError(401, 'UNAUTHORIZED', 'Game session is not valid.')
+    throw new ChessApiError(401, "UNAUTHORIZED", "Game session is not valid.");
   }
-  return data as unknown as GameSessionRow
+  return data as unknown as GameSessionRow;
 }
 
 /**
@@ -1588,8 +1766,8 @@ async function requireSession(roomId: string, token: string): Promise<GameSessio
  * the read and the value is no longer trustworthy.
  */
 interface SettledFirstMove {
-  row: GameRow
-  firstMove: FirstMoveState | null
+  row: GameRow;
+  firstMove: FirstMoveState | null;
 }
 
 /**
@@ -1605,8 +1783,8 @@ interface SettledFirstMove {
  * a cold instance or a full cache just means the read happens again and the same
  * answer comes back.
  */
-const openingWindowsOver = new Set<string>()
-const OPENING_WINDOW_CACHE_LIMIT = 2_000
+const openingWindowsOver = new Set<string>();
+const OPENING_WINDOW_CACHE_LIMIT = 2_000;
 
 /**
  * Records that a room's opening window is closed, keeping the cache bounded.
@@ -1616,32 +1794,44 @@ const OPENING_WINDOW_CACHE_LIMIT = 2_000
  */
 function rememberOpeningWindowOver(roomId: string): void {
   if (openingWindowsOver.size >= OPENING_WINDOW_CACHE_LIMIT) {
-    const oldest = openingWindowsOver.values().next()
-    if (!oldest.done) openingWindowsOver.delete(oldest.value)
+    const oldest = openingWindowsOver.values().next();
+    if (!oldest.done) openingWindowsOver.delete(oldest.value);
   }
-  openingWindowsOver.add(roomId)
+  openingWindowsOver.add(roomId);
 }
 
 interface GameSessionRow {
-  token_hash: string
-  room_id: string
-  player_id: string
-  player_name: string
-  color: PlayerColor | null
-  client_id: string
+  token_hash: string;
+  room_id: string;
+  player_id: string;
+  player_name: string;
+  color: PlayerColor | null;
+  client_id: string;
 }
 
 function requiredColor(color: PlayerColor | null): PlayerColor {
   if (!color) {
-    throw new ChessApiError(403, 'SPECTATOR', 'Spectators cannot act in this room.')
+    throw new ChessApiError(
+      403,
+      "SPECTATOR",
+      "Spectators cannot act in this room.",
+    );
   }
-  return color
+  return color;
 }
 
-function assertPlayerIsSeated(row: GameRow, playerId: string, color: PlayerColor): void {
-  const seated = color === 'white' ? row.white_player_id : row.black_player_id
+function assertPlayerIsSeated(
+  row: GameRow,
+  playerId: string,
+  color: PlayerColor,
+): void {
+  const seated = color === "white" ? row.white_player_id : row.black_player_id;
   if (seated !== playerId) {
-    throw new ChessApiError(403, 'NOT_A_PLAYER', 'You are not a player in this room.')
+    throw new ChessApiError(
+      403,
+      "NOT_A_PLAYER",
+      "You are not a player in this room.",
+    );
   }
 }
 
@@ -1649,13 +1839,21 @@ function assertPlayerIsSeated(row: GameRow, playerId: string, color: PlayerColor
  * Authorises a turn-taking action: the caller must hold the seat and the game must
  * still be running.
  */
-function assertPlayerMayAct(row: GameRow, playerId: string, color: PlayerColor): void {
-  assertPlayerIsSeated(row, playerId, color)
-  if (row.status === 'waiting') {
-    throw new ChessApiError(409, 'ROOM_NOT_ACTIVE', 'The game has not started yet.')
+function assertPlayerMayAct(
+  row: GameRow,
+  playerId: string,
+  color: PlayerColor,
+): void {
+  assertPlayerIsSeated(row, playerId, color);
+  if (row.status === "waiting") {
+    throw new ChessApiError(
+      409,
+      "ROOM_NOT_ACTIVE",
+      "The game has not started yet.",
+    );
   }
-  if (row.status !== 'active') {
-    throw new ChessApiError(409, 'GAME_FINISHED', 'This game is already over.')
+  if (row.status !== "active") {
+    throw new ChessApiError(409, "GAME_FINISHED", "This game is already over.");
   }
 }
 
@@ -1665,10 +1863,22 @@ function assertPlayerMayAct(row: GameRow, playerId: string, color: PlayerColor):
  * This is deliberately not `assertPlayerMayAct`: that guard rejects terminal states,
  * which would make rematch impossible exactly when it is wanted.
  */
-function assertPlayerMayRematch(row: GameRow, playerId: string, color: PlayerColor): void {
-  assertPlayerIsSeated(row, playerId, color)
-  if (row.status !== 'checkmate' && row.status !== 'draw' && row.status !== 'timeout') {
-    throw new ChessApiError(409, 'GAME_NOT_FINISHED', 'A rematch can only be offered after the game ends.')
+function assertPlayerMayRematch(
+  row: GameRow,
+  playerId: string,
+  color: PlayerColor,
+): void {
+  assertPlayerIsSeated(row, playerId, color);
+  if (
+    row.status !== "checkmate" &&
+    row.status !== "draw" &&
+    row.status !== "timeout"
+  ) {
+    throw new ChessApiError(
+      409,
+      "GAME_NOT_FINISHED",
+      "A rematch can only be offered after the game ends.",
+    );
   }
 }
 
@@ -1681,89 +1891,90 @@ function assertPlayerMayRematch(row: GameRow, playerId: string, color: PlayerCol
  * version-guarded in SQL, so a retry can never double-seat the same player.
  */
 async function seatPlayer(input: {
-  roomId: string
-  playerId: string
-  playerName: string
-  attempts?: number
+  roomId: string;
+  playerId: string;
+  playerName: string;
+  attempts?: number;
 }): Promise<PlayerColor> {
-  const attempts = input.attempts ?? 3
+  const attempts = input.attempts ?? 3;
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const current = await readGame(input.roomId)
+    const current = await readGame(input.roomId);
     if (!current) {
-      throw new ChessApiError(404, 'ROOM_NOT_FOUND', 'Room not found.')
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
-    if (current.status !== 'waiting') {
-      throw new RoomFullError()
+    if (current.status !== "waiting") {
+      throw new RoomFullError();
     }
-    if (current.white_player_id === input.playerId) return 'white'
-    if (current.black_player_id === input.playerId) return 'black'
+    if (current.white_player_id === input.playerId) return "white";
+    if (current.black_player_id === input.playerId) return "black";
     if (current.white_player_id !== null && current.black_player_id !== null) {
-      throw new RoomFullError()
+      throw new RoomFullError();
     }
 
-    const color: PlayerColor = current.white_player_id === null ? 'white' : 'black'
+    const color: PlayerColor =
+      current.white_player_id === null ? "white" : "black";
     try {
       await joinGame({
         roomId: input.roomId,
         playerId: input.playerId,
         playerName: input.playerName,
         expectedVersion: current.version,
-      })
-      return color
+      });
+      return color;
     } catch (error) {
       // Someone else committed first: re-read and try again.
       if (error instanceof StaleGameVersionError && attempt < attempts - 1) {
-        continue
+        continue;
       }
-      throw error
+      throw error;
     }
   }
 
-  throw new RoomFullError()
+  throw new RoomFullError();
 }
 
 function toMoveEntry(row: {
-  from_square: string
-  to_square: string
-  san: string
-  piece: string | null
-  created_at: string
-  white_time_ms: number
-  black_time_ms: number
-  ply: number
+  from_square: string;
+  to_square: string;
+  san: string;
+  piece: string | null;
+  created_at: string;
+  white_time_ms: number;
+  black_time_ms: number;
+  ply: number;
 }): MoveHistoryEntry {
   return {
     from: row.from_square,
     to: row.to_square,
     san: row.san,
-    piece: (row.piece ?? 'wp') as PieceCode,
+    piece: (row.piece ?? "wp") as PieceCode,
     createdAt: new Date(row.created_at).getTime(),
     whiteTimeMs: row.white_time_ms,
     blackTimeMs: row.black_time_ms,
-  }
+  };
 }
 
 function toChatMessage(row: {
-  id: string
-  sender_color: string
-  sender_name: string
-  type: string
-  value: string
-  created_at: string
+  id: string;
+  sender_color: string;
+  sender_name: string;
+  type: string;
+  value: string;
+  created_at: string;
 }): ChatMessage {
   return {
     id: row.id,
     senderColor: row.sender_color as PlayerColor,
     senderName: row.sender_name,
-    type: (row.type as ChatMessageType) ?? 'text',
+    type: (row.type as ChatMessageType) ?? "text",
     value: row.value,
     createdAt: new Date(row.created_at).getTime(),
-  }
+  };
 }
 
 function randomRoomId(): string {
-  return randomUUID().replace(/-/g, '').slice(0, 10)
+  return randomUUID().replace(/-/g, "").slice(0, 10);
 }
 
 /**
@@ -1775,10 +1986,10 @@ function randomRoomId(): string {
  * distinguish a player who has run out of time from one who was never queued.
  */
 function remainingTicketMs(row: GameRow): number | null {
-  if (!row.matchmaking_open || row.matchmaking_expires_at === null) return null
-  const expiresAt = new Date(row.matchmaking_expires_at).getTime()
-  if (Number.isNaN(expiresAt)) return null
-  return Math.max(0, expiresAt - Date.now())
+  if (!row.matchmaking_open || row.matchmaking_expires_at === null) return null;
+  const expiresAt = new Date(row.matchmaking_expires_at).getTime();
+  if (Number.isNaN(expiresAt)) return null;
+  return Math.max(0, expiresAt - Date.now());
 }
 
 /**
@@ -1786,17 +1997,17 @@ function remainingTicketMs(row: GameRow): number | null {
  * function is what stops two seekers from both reading the same waiting room.
  */
 async function claimWaitingRoom(input: {
-  playerId: string
-  playerName: string
-  timeControlMs: number
-  incrementMs: number
-  matchAnyTimeControl: boolean
-  excludeRoomId?: string
-  clientId?: string
-  playerRating?: number | null
+  playerId: string;
+  playerName: string;
+  timeControlMs: number;
+  incrementMs: number;
+  matchAnyTimeControl: boolean;
+  excludeRoomId?: string;
+  clientId?: string;
+  playerRating?: number | null;
 }): Promise<{ roomId: string; color: PlayerColor } | null> {
-  const admin = requireAdmin()
-  const { data, error } = await admin.rpc('claim_waiting_room', {
+  const admin = requireAdmin();
+  const { data, error } = await admin.rpc("claim_waiting_room", {
     p_player_id: input.playerId,
     p_player_name: input.playerName,
     p_time_control_ms: input.timeControlMs,
@@ -1809,19 +2020,23 @@ async function claimWaitingRoom(input: {
     // Lets the queue prefer an opponent of similar strength instead of whoever
     // happened to queue first.
     p_player_rating: input.playerRating ?? null,
-  })
+  });
   if (error) {
-    throw new ChessApiError(503, 'MATCH_FAILED', 'Could not join the matchmaking queue.')
+    throw new ChessApiError(
+      503,
+      "MATCH_FAILED",
+      "Could not join the matchmaking queue.",
+    );
   }
   const row = (data ?? []) as unknown as {
-    out_room_id: string
-    out_version: number
-    out_color: PlayerColor
-    out_status: string
-  }[]
-  const claim = row[0]
-  if (!claim) return null
-  return { roomId: claim.out_room_id, color: claim.out_color }
+    out_room_id: string;
+    out_version: number;
+    out_color: PlayerColor;
+    out_status: string;
+  }[];
+  const claim = row[0];
+  if (!claim) return null;
+  return { roomId: claim.out_room_id, color: claim.out_color };
 }
 
 /**
@@ -1830,18 +2045,18 @@ async function claimWaitingRoom(input: {
  * room where the other player is not yet seated.
  */
 async function acceptRematchRpc(input: {
-  oldRoomId: string
-  newRoomId: string
-  whitePlayerId: string
-  whitePlayerName: string
-  blackPlayerId: string
-  blackPlayerName: string
-  timeControlMs: number
-  incrementMs: number
-  startFen: string
+  oldRoomId: string;
+  newRoomId: string;
+  whitePlayerId: string;
+  whitePlayerName: string;
+  blackPlayerId: string;
+  blackPlayerName: string;
+  timeControlMs: number;
+  incrementMs: number;
+  startFen: string;
 }): Promise<void> {
-  const admin = requireAdmin()
-  const { error } = await admin.rpc('accept_rematch', {
+  const admin = requireAdmin();
+  const { error } = await admin.rpc("accept_rematch", {
     p_old_room_id: input.oldRoomId,
     p_new_room_id: input.newRoomId,
     p_white_player_id: input.whitePlayerId,
@@ -1851,16 +2066,22 @@ async function acceptRematchRpc(input: {
     p_time_control_ms: input.timeControlMs,
     p_increment_ms: input.incrementMs,
     p_start_fen: input.startFen,
-  })
+  });
   if (error) {
-    throw new ChessApiError(503, 'REMATCH_FAILED', 'Could not start the rematch.')
+    throw new ChessApiError(
+      503,
+      "REMATCH_FAILED",
+      "Could not start the rematch.",
+    );
   }
 }
 
 export function getSupabaseRoomService(): SupabaseRoomService {
-  const globalForService = globalThis as unknown as { supabaseRoomService?: SupabaseRoomService }
-  globalForService.supabaseRoomService ??= new SupabaseRoomService()
-  return globalForService.supabaseRoomService
+  const globalForService = globalThis as unknown as {
+    supabaseRoomService?: SupabaseRoomService;
+  };
+  globalForService.supabaseRoomService ??= new SupabaseRoomService();
+  return globalForService.supabaseRoomService;
 }
 
-export { StaleGameVersionError, RoomFullError }
+export { StaleGameVersionError, RoomFullError };

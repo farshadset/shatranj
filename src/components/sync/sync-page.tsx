@@ -862,7 +862,7 @@ const links = overview?.links ?? []
           </section>
         ) : null}
       </div>
-      <MobileTabBar />
+      <MobileTabBar activeTab="home" />
     </main>
   )
 }

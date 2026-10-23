@@ -49,20 +49,41 @@ function toTimeClass(timeControlMs: number): TimeClass {
 }
 
 /** The names of a game's two players, as the seat columns hold them. */
-function readSeat(seat: unknown): { id: string | null; name: string | null } {
-  if (!seat || typeof seat !== 'object') return { id: null, name: null }
-  const value = seat as { id?: unknown; name?: unknown }
+function readSeat(seat: unknown): {
+  id: string | null
+  name: string | null
+  rating: number | null
+} {
+  if (!seat || typeof seat !== 'object') return { id: null, name: null, rating: null }
+  const value = seat as { id?: unknown; name?: unknown; rating?: unknown }
   return {
     id: typeof value.id === 'string' ? value.id : null,
     name: typeof value.name === 'string' ? value.name : null,
+    rating: deltaOf(value.rating),
   }
 }
 
-/** The `10+5` form, which is how every ladder on both providers writes a clock. */
+/** The `2|1` form, which is how chess.com writes a clock: minutes, a pipe, increments. */
 export function formatTimeControl(minutesMs: number, incrementMs: number): string {
   const minutes = Math.round(minutesMs / 60_000)
   const seconds = Math.round(incrementMs / 1000)
-  return `${minutes}+${seconds}`
+  return `${minutes}|${seconds}`
+}
+
+/** The seats carry the number somewhere; a null column is no change to report. */
+function deltaOf(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+/** The ladder says what a seat rated before this room opened: after minus the change. */
+function ratingBeforeFromRatings(
+  afterRatings: Record<string, number | unknown>,
+  key: unknown,
+  seatDelta: unknown
+): number | null {
+  const after = afterRatings[String(key)]
+  if (typeof after !== 'number') return null
+  return after - (deltaOf(seatDelta) ?? 0)
 }
 
 /**
@@ -73,10 +94,27 @@ export function formatTimeControl(minutesMs: number, incrementMs: number): strin
  * reader cares about — it would otherwise sit at the top of a history as a draw against
  * an opponent who never moved. The count is maintained by a trigger on `game_moves`, so
  * this is an indexable comparison rather than a join.
+ *
+ * `afterRatings` is the room's own ladder rows, keyed by seat id: the history records
+ * each rated game's post-game rating, so the seat's rating when the game began is that
+ * number minus the recorded change — the "(810)" chess.com prints before its diff.
  */
-function toEntry(row: Record<string, unknown>, wanted: string): HistoryEntry {
+function toEntry(
+  row: Record<string, unknown>,
+  wanted: string,
+  afterRatings: Record<string, number | unknown> = {}
+): HistoryEntry {
   const isWhite = row.white_player_id === wanted
   const opponentSeat = readSeat(isWhite ? row.black_player : row.white_player)
+  const whiteSeat = readSeat(row.white_player)
+  const blackSeat = readSeat(row.black_player)
+
+  const ratingBefore = (key: unknown, seatDelta: unknown, seatRating: number | null): number | null => {
+    const fromLadder = ratingBeforeFromRatings(afterRatings, key, seatDelta)
+    return fromLadder ?? seatRating
+  }
+  const whiteBefore = ratingBefore(row.white_player_id, row.rating_white_delta, whiteSeat.rating)
+  const blackBefore = ratingBefore(row.black_player_id, row.rating_black_delta, blackSeat.rating)
 
   return {
     id: String(row.room_id),
@@ -92,8 +130,16 @@ function toEntry(row: Record<string, unknown>, wanted: string): HistoryEntry {
     ),
     playerColor: isWhite ? 'white' : 'black',
     opponentUsername: opponentSeat.name,
-    opponentRating: null,
-    playerRating: null,
+    opponentRating: isWhite ? blackBefore : whiteBefore,
+    playerRating: isWhite ? whiteBefore : blackBefore,
+    // Each seat's own rating change, from wherever the row records it; the seat
+    // that is not the reader's gets the number on their side of the board.
+    opponentRatingDelta: isWhite
+      ? deltaOf(row.rating_black_delta)
+      : deltaOf(row.rating_white_delta),
+    playerRatingDelta: isWhite
+      ? deltaOf(row.rating_white_delta)
+      : deltaOf(row.rating_black_delta),
     timeClass: toTimeClass(Number(row.time_control_ms ?? 0)),
     timeControl: formatTimeControl(
       Number(row.time_control_ms ?? 0),
@@ -157,7 +203,7 @@ export async function resolveSiteIdentity(owner: SyncOwner): Promise<string | nu
 }
 
 const HISTORY_COLUMNS =
-  'room_id, created_at, ended_at, status, winner, move_count, white_player_id, black_player_id, white_player, black_player, time_control_ms, increment_ms, rated_applied'
+  'room_id, created_at, ended_at, status, winner, move_count, white_player_id, black_player_id, white_player, black_player, time_control_ms, increment_ms, rated_applied, rating_white_delta, rating_black_delta'
 
 /** The scoped query, so the count and the page agree on what "this player" means. */
 export async function listSiteHistory(
@@ -187,14 +233,39 @@ export async function listSiteHistory(
   }
 
   const rows = (data ?? []) as Array<Record<string, unknown>>
+
+  // The ladder's own history holds each rated game's post-game rating per seat key,
+  // so the "(810)" each tagline prints — the rating when play began — comes from
+  // these rows rather than from another column the games table does not carry.
+  const roomIds = rows.map((row) => String(row.room_id))
+   const ratingsByRoom = new Map<string, Record<string, number>>()
+  if (roomIds.length > 0) {
+    // The generated client's table union does not list the ladder's history table,
+    // so this read is typed through unknown; the columns it selects are the truth.
+    const { data: ladder } = await admin
+      .from('player_category_rating_history' as never)
+      .select('player_key, rating, room_id')
+      .in('room_id', roomIds)
+    for (const row of ((ladder ?? []) as unknown) as Array<{
+      player_key: string
+      rating: number
+      room_id: string
+    }>) {
+      const perRoom = ratingsByRoom.get(row.room_id) ?? {}
+      perRoom[row.player_key] = row.rating
+      ratingsByRoom.set(row.room_id, perRoom)
+    }
+  }
+
   return {
-    entries: rows.map((row) => toEntry(row, identity.playerId)),
+    entries: rows.map((row) =>
+      toEntry(row, identity.playerId, ratingsByRoom.get(String(row.room_id)) ?? {})
+    ),
     total: count ?? rows.length,
   }
 }
 
-/** One finished game of ours, for the viewer, or null when it is not this player's. */
-export async function findSiteGame(
+/** One finished game of ours, for the viewer, or null when it is not this player's. */export async function findSiteGame(
   identity: SitePlayerIdentity,
   roomId: string
 ): Promise<HistoryEntry | null> {
@@ -209,5 +280,75 @@ export async function findSiteGame(
   if (error) {
     throw new ChessApiError(500, 'HISTORY_FAILED', error.message)
   }
-  return data ? toEntry(data as Record<string, unknown>, identity.playerId) : null
+  return data ? toEntry(data as Record<string, unknown>, identity.playerId, {}) : null
+}
+
+/** What one opponent is worth to this player, on one clock. */
+export interface SiteHeadToHeadEntry {
+  /** The other seat's name, the key everything hangs from. */
+  opponent: string
+  timeClass: string
+  /** Points on the match scale: a win 1, a draw ½, a loss 0. */
+  playerPoints: number
+  opponentPoints: number
+  games: number
+}
+
+/**
+ * The lifetime score against every opponent, per clock.
+ *
+ * chess.com keeps a match score between two players and shows it beside the name,
+ * and the honest basis is every finished game these two played together, not just
+ * the page on screen: a rematch last night completes the record the row belongs to.
+ * Games with no scoreable result (a timeout nobody won) count as played but award
+ * neither side anything.
+ */
+export async function listSiteHeadToHead(
+  identity: SitePlayerIdentity
+): Promise<SiteHeadToHeadEntry[]> {
+  const admin = getSupabaseAdmin()
+  if (!admin) return []
+
+  const { data } = await admin
+    .from('games')
+    .select(HISTORY_COLUMNS)
+    .in('status', [...FINISHED_STATUSES])
+    .gt('move_count', 0)
+    .or(`white_player_id.eq.${identity.playerId},black_player_id.eq.${identity.playerId}`)
+    .range(0, 999)
+
+  const rows = (data ?? []) as Array<Record<string, unknown>>
+  const groups = new Map<string, SiteHeadToHeadEntry>()
+  for (const row of rows) {
+    const isWhite = row.white_player_id === identity.playerId
+    const otherSeat = readSeat(isWhite ? row.black_player : row.white_player)
+    if (!otherSeat.name) continue
+
+    const result = toResult(
+      String(row.status ?? ''),
+      (row.winner as string | null) ?? null,
+      isWhite ? 'white' : 'black'
+    )
+    const points = result === 'win' ? 1 : result === 'draw' ? 0.5 : 0
+
+    const timeClass = toTimeClass(Number(row.time_control_ms ?? 0))
+    const key = `${otherSeat.name}|${timeClass}`
+    const entry =
+      groups.get(key) ??
+      ({
+        opponent: otherSeat.name,
+        timeClass,
+        playerPoints: 0,
+        opponentPoints: 0,
+        games: 0,
+      } satisfies SiteHeadToHeadEntry)
+    groups.set(key, entry)
+    entry.games += 1
+    entry.playerPoints += points
+    entry.opponentPoints += result === 'unknown' ? 0 : 1 - points
+  }
+
+  return Array.from(groups.values()).sort(
+    (a, b) => b.games - a.games || a.opponent.localeCompare(b.opponent)
+  )
 }

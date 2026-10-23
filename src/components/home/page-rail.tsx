@@ -92,13 +92,6 @@ export function PageRail({
   const activeTabForDestination =
     SIDEBAR_DESTINATIONS.find((item) => item.id === activeDestinationId)?.tab ?? "";
 
-  /* The pages a game is played on — the room, and the bot section that leads into it —
-   * are the warm grey ones, and they want the bar in ink rather than in the navy the
-   * gradient is made of. Decided from the destination rather than passed down, so a page
-   * cannot get this wrong by forgetting. */
-  const barTone =
-    activeDestinationId === "game" || activeDestinationId === "bot" ? "ink" : "navy";
-
   const signOut = useCallback(() => {
     localStorage.removeItem(PROFILE_USERNAME_STORAGE_KEY);
     clearAllStoredSessions();
@@ -121,7 +114,7 @@ export function PageRail({
           onSelect={goToHome}
         />
       </div>
-      <MobileTabBar activeTab={activeTabForDestination} tone={barTone} />
+      <MobileTabBar activeTab={activeTabForDestination} />
     </>
   );
 }

@@ -84,8 +84,7 @@ async function runGame(
     analysis,
     game.startFen,
     game.moves,
-    { white: 'علی', black: 'سارا' },
-    { skipOpeningPlies: 6 }
+    { white: 'علی', black: 'سارا' }
   )
 
   console.log(`=== ${label} ===`)

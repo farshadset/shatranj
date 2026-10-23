@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import { BoardSkinPicker } from '@/components/chess/board-skin-picker'
 import { PieceSkinPicker } from '@/components/chess/piece-skin-picker'
 import {
@@ -8,6 +9,7 @@ import {
 } from '@/lib/chess/voice-command'
 import type { SpeechLanguage } from '@/lib/chess/speech-language'
 import { isSpeechSynthesisSupported } from '@/lib/chess/speech-synthesis'
+import { REVIEW_DEPTHS, type ReviewDepth } from '@/lib/chess/review-depth'
 
 /**
  * What the cog icon opens.
@@ -42,6 +44,8 @@ export function GameSettingsPanel({
   onSelectPieceSkin,
   boardLight,
   boardDark,
+  reviewDepth,
+  onReviewDepthChange,
 }: {
   premoveEnabled: boolean
   onPremoveChange: (enabled: boolean) => void
@@ -64,7 +68,14 @@ export function GameSettingsPanel({
   /** The board's two square colours, so the piece previews show the real pairing. */
   boardLight: string
   boardDark: string
+  /** How deep the review of a finished game searches, as this browser asked last. */
+  reviewDepth: ReviewDepth
+  onReviewDepthChange: (depth: ReviewDepth) => void
 }) {
+  // Collapsed unless the reader asks, the way the two pickers below run themselves:
+  // the panel carries the whole game's settings, and depth is not a control anyone
+  // reaches for during a game.
+  const [depthOpen, setDepthOpen] = useState(false)
   return (
     <div
       className="max-h-[70vh] overflow-y-auto p-3"
@@ -211,6 +222,72 @@ export function GameSettingsPanel({
           </span>
         </label>
       ) : null}
+
+      <hr className="my-3 border-[#3f3b38]" />
+
+      {/* The review's own depth, in the four steps the engine's cost actually moves in.
+          A free number field would invite a depth whose cost nobody can predict, and a
+          review that outlives the function serving it only answers with an error, so
+          the steps are the whole surface. Collapsed like the pickers below it: the
+          panel grows, and a reader who does not touch the review should not have to
+          walk past its whole control to find the board's settings. The choice is
+          stored by the reader's browser and read again by the analysis page, wherever
+          it is opened from. */}
+      <div className="rounded-[4px] p-1.5" data-testid="review-depth-group">
+        <button
+          type="button"
+          onClick={() => setDepthOpen((prev) => !prev)}
+          aria-expanded={depthOpen}
+          data-testid="review-depth-toggle"
+          className="flex w-full items-center justify-between gap-2 rounded-[4px] p-1.5 text-right transition hover:bg-[#403d39]"
+        >
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold text-[#ffffff]">دقت تحلیل بازی</span>
+          </span>
+          <span
+            aria-hidden="true"
+            className={`shrink-0 text-[#ffffff] transition-transform duration-200 ${
+              depthOpen ? 'rotate-180' : ''
+            }`}
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-4 w-4"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </span>
+        </button>
+        {depthOpen ? (
+          <div className="mt-1 flex gap-1.5" role="radiogroup" aria-label="دقت تحلیل بازی">
+            {REVIEW_DEPTHS.map((step) => (
+              <button
+                key={step.depth}
+                type="button"
+                role="radio"
+                aria-checked={reviewDepth === step.depth}
+                onClick={() => onReviewDepthChange(step.depth)}
+                data-testid={`review-depth-${step.depth}`}
+                className={[
+                  'flex-1 rounded-[4px] px-1 py-1.5 text-center transition-colors',
+                  reviewDepth === step.depth
+                    ? 'bg-[#81b64c] text-[#1f1d1a]'
+                    : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
+                ].join(' ')}
+              >
+                <span className="block text-xs font-semibold">{step.label}</span>
+                <span className="block text-[10px] leading-4 opacity-70">عمق {step.depth}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
 
       <hr className="my-3 border-[#3f3b38]" />
 

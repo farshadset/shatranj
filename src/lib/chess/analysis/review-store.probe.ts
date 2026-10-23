@@ -1,9 +1,10 @@
-import { analyseGame, DEFAULT_ENGINE_DEPTH } from '@/lib/chess/anti-cheat/replay'
+import { analyseGame } from '@/lib/chess/anti-cheat/replay'
 import {
   dropCachedReview,
   hasCachedReview,
   readCachedReview,
   writeCachedReview,
+  REVIEW_ENGINE_DEPTH,
   REVIEW_VERSION,
   type ReviewIdentity,
 } from './review-store'
@@ -32,7 +33,7 @@ function check(name: string, condition: boolean, detail = '') {
 }
 
 const IDENTITY: ReviewIdentity = {
-  engineDepth: DEFAULT_ENGINE_DEPTH,
+  engineDepth: REVIEW_ENGINE_DEPTH,
   reviewVersion: REVIEW_VERSION,
 }
 
@@ -164,6 +165,7 @@ function placeholder(roomId: string): GameAnalysis {
       },
       rating: 1500,
       isBot: false,
+      botRating: null,
       playerId: 'white-seat',
     },
     black: {
@@ -185,6 +187,7 @@ function placeholder(roomId: string): GameAnalysis {
       },
       rating: 1500,
       isBot: false,
+      botRating: null,
       playerId: 'black-seat',
     },
     result: { score: 1, label: 'برد سفید' },
@@ -230,15 +233,11 @@ async function main(): Promise<void> {
   console.log('\n=== a row that does not match what would be produced now ===\n')
   check(
     'a different engine depth is not served',
-    (await readCachedReview(ROOM, { ...IDENTITY, engineDepth: DEFAULT_ENGINE_DEPTH + 1 })) === null
+    (await readCachedReview(ROOM, { ...IDENTITY, engineDepth: REVIEW_ENGINE_DEPTH + 1 })) === null
   )
   check(
     'a different review version is not served',
     (await readCachedReview(ROOM, { ...IDENTITY, reviewVersion: 'review-v0' })) === null
-  )
-  check(
-    'a shorter time to live expires it',
-    (await readCachedReview(ROOM, { ...IDENTITY, ttlMs: -1 })) === null
   )
   check('the matching identity is still served', (await readCachedReview(ROOM, IDENTITY)) !== null)
 
@@ -287,8 +286,7 @@ async function main(): Promise<void> {
       fromSquare: move.fromSquare,
       toSquare: move.toSquare,
     })),
-    { white: game.whiteName, black: game.blackName },
-    { skipOpeningPlies: 8 }
+    { white: game.whiteName, black: game.blackName }
   )
   const real: GameAnalysis = {
     roomId: room,
@@ -298,6 +296,7 @@ async function main(): Promise<void> {
       name: game.whiteName ?? review.white.name,
       rating: null,
       isBot: false,
+      botRating: null,
       playerId: game.whiteKey,
     },
     black: {
@@ -305,6 +304,7 @@ async function main(): Promise<void> {
       name: game.blackName ?? review.black.name,
       rating: null,
       isBot: false,
+      botRating: null,
       playerId: game.blackKey,
     },
     result: { score: 1, label: 'برد سفید' },

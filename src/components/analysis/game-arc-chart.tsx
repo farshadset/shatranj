@@ -40,8 +40,26 @@ const PLOT_INSET = 6
 const PLOT_TOP = PLOT_INSET
 const PLOT_BOTTOM = HEIGHT - PLOT_INSET
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP
-/** Space on the left for the scale, so the labels sit outside the plot. */
-const PLOT_LEFT = 30
+/**
+ * The gutter the plot keeps on the left of the drawing.
+ *
+ * Thirty of these were the room the scale's numbers sat in, printed outside the plot
+ * and told apart from the marks by being words. With the scale gone they would be thirty
+ * pixels of nothing, so the plot is handed them: what is left is barely enough for the
+ * ground's own rounded corner to read as a corner rather than as an edge cut off.
+ */
+const PLOT_LEFT = 4
+/** The radius of a mark on the curve. */
+const DOT_RADIUS = 4
+/**
+ * The corner the ground and the filled area are both cut to.
+ *
+ * They are the same rectangle: the white area is the plot filled from the curve down,
+ * so its bottom corners are the ground's bottom corners. Two pixels was small enough
+ * that the rounded one and the square one read as the same corner at the size this is
+ * drawn, which is the whole problem with a radius nobody can see.
+ */
+const GROUND_RADIUS = 4
 /** The range of the scale, in centipawns either side of equal. */
 const SCALE_CP = 1000
 /**
@@ -70,11 +88,18 @@ const FILL = '#FFFFFF'
  * a different colour from every other mark.
  */
 const GROUND = '#3F3D39'
-/** The line at equal, which is the only one a reader measures against. */
-const ZERO = '#8c8a88'
+/**
+ * The line at equal, which is the only one a reader measures against.
+ *
+ * Drawn last of the chart's own layers, over the filled area and the marks rather than
+ * under them: the area is filled from the curve down to the bottom of the plot, so
+ * whenever the game is a pawn up the fill lies across the zero line and paints it out.
+ * The one rule that decides what the curve means is the one rule that was disappearing
+ * for most of a won game.
+ */
+const ZERO = '#C4C4C3'
 const GRID = '#3f3b38'
 const AXIS = '#5c6666'
-const LABEL = '#8b8781'
 
 /**
  * The classes in the order they are spent on when the marks have to be divided.
@@ -164,15 +189,41 @@ export interface ArcDatum {
   cp: number
   /** Null for a point where the engine had no verdict to plot. */
   moveClass: string | null
+  /**
+   * True for a move the reader played on the board rather than one of the game's.
+   *
+   * Drawn on the same scale and in the same colours, because a move the reader tried is
+   * judged by the same bands as a move that was played — but separated from the game by
+   * a rule, so the chart never reads as though the game itself went that way.
+   */
+  free?: boolean
+}
+
+/**
+ * A move the reader has played on the board, as the chart is told about it.
+ *
+ * Plotted where it branches off the game rather than at the end of it: the reader made
+ * that move from a position in the middle of the game, and drawing it after the last
+ * move would be the chart saying they played it at the end.
+ */
+export interface FreeArcMove {
+  evaluationCp: number | null
+  moveClass: string | null
 }
 
 export function GameArcChart({
   data,
+  freeMoves = [],
+  branchPly = 0,
   totalPlies,
   activePly,
   onSelectPly,
 }: {
   data: ArcDatum[]
+  /** The reader's own moves, plotted from where the reader left the game. */
+  freeMoves?: FreeArcMove[]
+  /** The ply the reader branched from, which is where their first move sits. */
+  branchPly?: number
   /** Plies played, which is the width the axis runs to. */
   totalPlies: number
   /** The ply the board is showing, or null for the starting position. */
@@ -201,9 +252,44 @@ export function GameArcChart({
   // times depending on the props, which is what React's rules of hooks exist to stop.
   const marked = useMemo(() => pliesToMark(data), [data])
 
+  /**
+   * The reader's moves, appended to the game's own points.
+   *
+   * They extend the plot rather than replace any of it: the chart is the game's shape,
+   * and a line the reader chose to walk is drawn on after it rather than over it. Only
+   * moves the engine has judged are plotted, because a point drawn at zero for a move
+   * nobody measured would be the chart claiming a position that was never read.
+   */
+  /**
+   * The reader's own line, plotted on its own path rather than added to the game's.
+   *
+   * The two share the axis, which is the point: a move the reader tried from the fourth
+   * ply sits at the fifth ply on this scale, which is exactly where a second move played
+   * there would sit. Adding them to the game's points instead would put two points on
+   * one ply and draw a spike between a position the game reached and one the reader
+   * tried from the same place — a chart saying the game did both.
+   */
+  const freePoints = useMemo<ArcDatum[]>(() => {
+    const branch = data.find((point) => point.ply === branchPly)
+    const rest = freeMoves
+      .map((move, index) => ({
+        ply: branchPly + index + 1,
+        cp: move.evaluationCp,
+        moveClass: move.moveClass,
+        free: true,
+      }))
+      .filter((point) => point.cp !== null) as ArcDatum[]
+    // Anchored at the position the reader branched from, so their line starts where the
+    // game's does rather than floating above the middle of it.
+    return branch && rest.length > 0 ? [{ ...branch, free: false }, ...rest] : rest
+  }, [branchPly, data, freeMoves])
+
+  /** The axis runs to the game, which is the longer of the two and the one it measures. */
+  const spanPlies = totalPlies
+
   const geometry = useMemo(() => {
     const plotWidth = Math.max(1, width - PLOT_LEFT)
-    const span = Math.max(1, totalPlies)
+    const span = Math.max(1, spanPlies)
     return {
       plotWidth,
       span,
@@ -213,7 +299,7 @@ export function GameArcChart({
         return PLOT_TOP + PLOT_HEIGHT / 2 - (clamped / SCALE_CP) * (PLOT_HEIGHT / 2)
       },
     }
-  }, [width, totalPlies])
+  }, [width, spanPlies])
 
   /**
    * Which move a click at a client position landed on.
@@ -277,67 +363,67 @@ export function GameArcChart({
             if (ply !== null) onSelectPly(ply)
           }}
         >
-          {/* Cut to the plot itself on the bottom and the right — the same two edges the white
-              area is closed on — so the ground and the filled area are one rectangle and
-              the margin left of the scale, below the plot and past the last move stays
-              the panel's own surface. */}
+          {/* The ground is the plot and nothing else: the same rectangle the clip is cut
+              to, from the axis to the last move and no further. It is the one place on
+              this panel that is a different colour from the surface around it, and a
+              ground carried past the plot turns that one surface into a frame drawn
+              round a picture of a chart — which is the frame this drawing does not have
+              anywhere else.
+
+              The curve and the area are clipped to the plot so the spline's overshoot at
+              the first segment cannot paint over the margin either: the line is started
+              at equal and its neighbour is a whole move away, which is enough for the
+              curve to bow left of the axis by a pixel and a half.
+
+              The clip's corners are rounded with the ground's own radius, because the
+              white area's bottom corners are the same two corners of the same rectangle:
+              left square and the ground right beside them, and the two disagreed. */}
+          <defs>
+            <clipPath id="arc-plot">
+              <rect
+                x={PLOT_LEFT}
+                y={0}
+                width={plotRight - PLOT_LEFT}
+                height={PLOT_BOTTOM}
+                rx={GROUND_RADIUS}
+                ry={GROUND_RADIUS}
+              />
+            </clipPath>
+          </defs>
           <rect
             x={PLOT_LEFT}
             y={0}
             width={plotRight - PLOT_LEFT}
             height={PLOT_BOTTOM}
-            rx={2}
-            ry={2}
+            rx={GROUND_RADIUS}
+            ry={GROUND_RADIUS}
             fill={GROUND}
           />
 
-          {/* The grid, then the two lines that mean something: the one at equal, and
-              the two verticals a reader uses to place themselves in a chart with no
-              numbered axis. Every one of them is cropped to the ground above — a rule
-              that runs on past the edge of the panel it belongs to is a line drawn over
-              nothing, and it makes the plot look wider than the game is. The centre
-              vertical is the exception that has to be dropped rather than cropped: on a
-              game that stops short of the middle it would fall outside the ground
-              entirely. */}
+          {/* The grid, minus its frame.
+              The four rules at the top, the bottom and the two scales were the outline of
+              the plot: with the ground behind them in the panel's own colour they read as
+              a box drawn around the drawing, and a chart with a box around it is a
+              picture of a chart rather than a chart. The two rules inside it are left —
+              they are what a reader measures the area against — and so is the one at
+              equal. */}
           <g stroke={GRID} strokeWidth="1" fill="none">
-            <line x1={PLOT_LEFT} y1={PLOT_TOP} x2={plotRight} y2={PLOT_TOP} />
             <line x1={PLOT_LEFT} y1={PLOT_TOP + quarter} x2={plotRight} y2={PLOT_TOP + quarter} />
             <line x1={PLOT_LEFT} y1={PLOT_BOTTOM - quarter} x2={plotRight} y2={PLOT_BOTTOM - quarter} />
-            <line x1={PLOT_LEFT} y1={PLOT_BOTTOM} x2={plotRight} y2={PLOT_BOTTOM} />
             {midX <= plotRight ? (
               <line x1={midX} y1={PLOT_TOP} x2={midX} y2={PLOT_BOTTOM} />
             ) : null}
           </g>
-          <line
-            x1={PLOT_LEFT}
-            y1={middle}
-            x2={plotRight}
-            y2={middle}
-            stroke={ZERO}
-            strokeWidth="2"
-          />
           <line x1={PLOT_LEFT} y1={PLOT_TOP} x2={PLOT_LEFT} y2={PLOT_BOTTOM} stroke={AXIS} strokeWidth="1" />
 
-          {/* The scale, in pawns, sitting just below the line each number belongs to. */}
-          <g fill={LABEL} fontSize="11" textAnchor="end">
-            <text x={PLOT_LEFT - 6} y={PLOT_TOP + 4}>
-              10
-            </text>
-            <text x={PLOT_LEFT - 6} y={PLOT_TOP + quarter + 4}>
-              5
-            </text>
-            <text x={PLOT_LEFT - 6} y={middle + 4}>
-              0
-            </text>
-            <text x={PLOT_LEFT - 6} y={PLOT_BOTTOM - quarter + 4}>
-              −5
-            </text>
-            <text x={PLOT_LEFT - 6} y={PLOT_BOTTOM + 4}>
-              −10
-            </text>
-          </g>
+          {/* No scale. The numbers were the one thing in the drawing that could not be read as
+              the chart: a pawn is not a unit a reader measures a line with, five of them
+              is not half of what the plot has to offer, and the labels had to be told
+              apart from the marks because they said something the shape already says.
+              What is left is the area, which is measured against the line at equal and
+              needs nothing else to say what it means. */}
 
-          <path d={area} fill={FILL} />
+          <path d={area} fill={FILL} clipPath="url(#arc-plot)" />
           <path
             d={line}
             fill="none"
@@ -345,7 +431,40 @@ export function GameArcChart({
             strokeWidth="2"
             strokeLinejoin="round"
             strokeLinecap="round"
+            clipPath="url(#arc-plot)"
           />
+
+          {/* The reader's own moves are separated from the game by a rule on the zero
+              line rather than by a different colour: everything here is the same
+              judgement on the same scale, and the line is what says which side of it a
+              move was made on. */}
+          {freeMoves.length > 0 && branchPly > 0 ? (
+            <line
+              x1={geometry.xFor(branchPly + 0.5)}
+              y1={PLOT_TOP}
+              x2={geometry.xFor(branchPly + 0.5)}
+              y2={PLOT_BOTTOM}
+              stroke={ZERO}
+              strokeWidth="1"
+              strokeDasharray="3 3"
+            />
+          ) : null}
+
+          {/* The reader's line, over the game's and never mixed into it: a thinner dashed
+              stroke from the position they left the game at, with the class of each of
+              their moves on it. A game and a reader's try-out are two games from one
+              position and the chart has to be able to say so. */}
+          {freePoints.length > 1 ? (
+            <path
+              d={spline(freePoints.map((point) => ({ x: geometry.xFor(point.ply), y: geometry.yFor(point.cp) })))}
+              fill="none"
+              stroke={LINE}
+              strokeWidth="1.5"
+              strokeDasharray="4 3"
+              strokeLinecap="round"
+              opacity="0.85"
+            />
+          ) : null}
 
           {data.map((point) => {
             const x = geometry.xFor(point.ply)
@@ -353,7 +472,13 @@ export function GameArcChart({
             return (
               <g key={point.ply}>
                 {marked.has(point.ply) ? (
-                  <circle cx={x} cy={y} r={4} fill={classColor(point.moveClass ?? 'best')} />
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r={DOT_RADIUS}
+                    fill={classColor(point.moveClass ?? 'best')}
+                    {...(point.free ? { stroke: '#262421', strokeWidth: 2 } : {})}
+                  />
                 ) : null}
                 {/* A hit target far larger than the dot. A 4px circle is not something
                     a finger or a mouse can reliably land on. */}
@@ -370,6 +495,21 @@ export function GameArcChart({
             )
           })}
 
+          {/* The line at equal, over the area and the marks rather than under them: the
+              white area is filled from the curve down to the bottom of the plot, so
+              wherever the game is a pawn up the fill lies straight across this line and
+              hides it. It is the rule the whole drawing is measured against, so it is
+              drawn where nothing in the chart can be painted over it — and still only
+              across the plot, never into the margin past the last move. */}
+          <line
+            x1={PLOT_LEFT}
+            y1={middle}
+            x2={plotRight}
+            y2={middle}
+            stroke={ZERO}
+            strokeWidth="2"
+          />
+
           {/* The move being looked at, drawn over the marks rather than under them: at
               three pixels wide it is wide enough that a neighbouring dot, which is eight
               across and seven pixels away, would otherwise clip a piece off it. It runs
@@ -385,6 +525,21 @@ export function GameArcChart({
               strokeWidth="3"
             />
           )}
+
+          {/* The reader's own moves, marked where their line runs. Outlined in the
+              chart's own ground so a dot shared with a game point reads as two things on
+              one ply rather than one thing drawn twice. */}
+          {freePoints.slice(1).map((point) => (
+            <circle
+              key={`free-${point.ply}`}
+              cx={geometry.xFor(point.ply)}
+              cy={geometry.yFor(point.cp)}
+              r={DOT_RADIUS}
+              fill={classColor(point.moveClass ?? 'best')}
+              stroke={GROUND}
+              strokeWidth="2"
+            />
+          ))}
 
           {/* The end of the game, drawn on top of everything else so it is the last
               thing the eye lands on. It closes the plot, so it stands on the edge of the

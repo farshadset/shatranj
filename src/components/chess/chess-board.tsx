@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, memo, useMemo } from 'react'
+import { Fragment, memo, useEffect, useMemo, useState } from 'react'
 import { Chess, Square } from 'chess.js'
 
 import { pieceImagesFor } from '@/lib/chess/piece-skins'
@@ -8,6 +8,8 @@ import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
 import { findBoardSkin, type BoardSkin } from '@/lib/chess/board-skins'
 import type { MatedKing } from '@/lib/chess/check-square'
 import { badgeCornerFor, type BadgeCorner } from '@/lib/chess/king-badge-corner'
+import { MoveClassIcon } from '@/components/analysis/move-class-icon'
+import type { MoveClass } from '@/lib/chess/anti-cheat/review'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { PlayerColor, RoomSnapshot } from '../../lib/chess/types'
 
@@ -79,6 +81,45 @@ interface ChessBoardProps {
    */
   solvedSquare?: Square | null
   /**
+   * The move a review is looking at, and the class the engine gave it, badged above the
+   * piece it landed on.
+   *
+   * The badge is on the piece's own square rather than beside the board because the
+   * question it answers — "how good was that one" — is about the piece the reader is
+   * looking at, and a mark about a piece drawn away from it is a mark about something
+   * else. Null on every board that is not showing a review, which is every other use of
+   * this board.
+   */
+  moveClassBadge?: { square: Square; moveClass: MoveClass } | null
+  /**
+   * The engine's move for the reader's own side, drawn in green.
+   *
+   * Not "the best move" and not "the threat": the two engine arrows are coloured by
+   * whose move each one is, so that a reader who is looking at their own game can read
+   * the board without working out which side a mark belongs to. Green is always the move
+   * the seat at the bottom of the board would make, red always the move the other seat
+   * makes, and which of the two is the engine's first answer and which is the reply to it
+   * changes with whose turn it happens to be.
+   */
+  greenArrow?: { from: Square; to: Square } | null
+  /**
+   * The engine's move for the other side, drawn in red, for the same reason.
+   *
+   * Where the two arrows meet — a capture answered by a recapture — the reader's own is
+   * on top, because the question being asked is their own move.
+   */
+  redArrow?: { from: Square; to: Square } | null
+  /**
+   * The move being drawn as a piece in flight, rather than one already standing.
+   *
+   * Given whole — from, to and the piece that made it — because the board is not a
+   * room and keeps no moves of its own. Null on every board that is not animating a
+   * move, which is every board whose reader does not benefit from watching one land:
+   * a review, a spectator's pane. The object's identity is what starts a slide, so a
+   * caller hands a single memoised value and the board replays nothing twice.
+   */
+  animatedMove?: { from: Square; to: Square; piece: PieceCode } | null
+  /**
    * Squares the text beside the board has just named, washed in the colour the sentence
    * marks a square in.
    *
@@ -129,6 +170,7 @@ interface ChessBoardProps {
 }
 
 type PieceCode = 'wp' | 'wn' | 'wb' | 'wr' | 'wq' | 'wk' | 'bp' | 'bn' | 'bb' | 'br' | 'bq' | 'bk'
+export type { PieceCode }
 
 /**
  * How a square the text beside the board has named is marked, and how a piece it named
@@ -206,6 +248,10 @@ function ChessBoardComponent({
   winningKing = null,
   drawKings = null,
   solvedSquare = null,
+  moveClassBadge = null,
+  greenArrow = null,
+  redArrow = null,
+  animatedMove = null,
   markedSquares,
   namedPieceSquares,
   premoveSquares,
@@ -215,6 +261,23 @@ function ChessBoardComponent({
 }: ChessBoardProps) {
   const orientedFiles = perspective === 'white' ? FILES : [...FILES].reverse()
   const orientedRanks = perspective === 'white' ? RANKS : [...RANKS].reverse()
+
+  /* The slide that is running, keyed to the move that started it: while it runs the
+     arriving piece is drawn by the slider and not by its square, or the piece would
+     be in two places at once for the length of the slide. Keyed on the move rather
+     than on the object, so a parent's unrelated re-render neither restarts a slide
+     in progress nor holds one that has already been seen. */
+  const animationKey = animatedMove
+    ? `${animatedMove.from}${animatedMove.to}${animatedMove.piece}`
+    : ''
+  const [isAnimationRunning, setIsAnimationRunning] = useState(false)
+  useEffect(() => {
+    if (!animatedMove) return
+    setIsAnimationRunning(true)
+    const timer = setTimeout(() => setIsAnimationRunning(false), MOVE_ANIMATION_MS)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [animationKey])
 
   const { skinId: savedSkinId } = useBoardSkin()
   // The saved choice, unless this board was given one to show something other than the
@@ -258,6 +321,44 @@ function ChessBoardComponent({
     // (files a..h over ranks 1..8). Pinning the board to LTR keeps the perspective
     // logic the single source of truth regardless of the page's text direction.
     <div dir="ltr" className="relative w-full">
+      {/* Under the squares rather than over them: an arrow is about a move, and a piece
+          standing on the square the move should have reached is the piece the reader is
+          being asked to look at. */}
+      {redArrow ? (
+        <EngineArrow
+          from={redArrow.from}
+          to={redArrow.to}
+          files={orientedFiles}
+          ranks={orientedRanks}
+          testId="chess-red-arrow"
+          fill="rgba(196,72,58,0.62)"
+        />
+      ) : null}
+      {greenArrow ? (
+        <EngineArrow
+          from={greenArrow.from}
+          to={greenArrow.to}
+          files={orientedFiles}
+          ranks={orientedRanks}
+          testId="chess-green-arrow"
+          fill="rgba(139,198,63,0.66)"
+        />
+      ) : null}
+      {/* Over the pieces and the arrows: a piece in flight is the one thing on the
+          board that is both a drawing of a piece and exactly where it is going, and
+          an arrow the slide crosses belongs to somebody else's answer. */}
+      {isAnimationRunning && animatedMove ? (
+        <MovingPieceOverlay
+          key={`${animationKey}-${fen}`}
+          from={animatedMove.from}
+          to={animatedMove.to}
+          piece={animatedMove.piece}
+          images={PIECE_IMAGES}
+          files={orientedFiles}
+          ranks={orientedRanks}
+          mirrorPieces={mirrorPieces}
+        />
+      ) : null}
       <div className="grid grid-cols-8 overflow-hidden">
         {orientedRanks.map((rank, rowIndex) => (
           <FragmentRow
@@ -272,12 +373,17 @@ function ChessBoardComponent({
             lastMove={lastMove}
             pieceBySquare={pieceBySquare}
             mirrorPieces={mirrorPieces}
+            /* The square the slide is landing on holds its piece back out of the grid
+               for the length of the flight, or the board would show the piece standing
+               on its destination while a copy of it is still walking there. */
+            suppressPieceSquare={isAnimationRunning && animatedMove ? animatedMove.to : null}
             incorrectMove={incorrectMove}
             checkSquare={checkSquare}
             checkmate={checkmate}
             winningKing={winningKing}
             drawKings={drawKings}
             solvedSquare={solvedSquare}
+            moveClassBadge={moveClassBadge}
             markedSet={markedSet}
             namedPieceSet={namedPieceSet}
             premoveSet={premoveSet}
@@ -312,6 +418,12 @@ interface FragmentRowProps {
   lastMove: RoomSnapshot['lastMove']
   pieceBySquare: Map<Square, PieceCode>
   mirrorPieces: boolean
+  /**
+   * The square whose piece is being drawn in flight and so stays out of the grid,
+   * or null. Held for the flight's length only: the arriving piece must not stand
+   * on its destination while a copy of it is walking there.
+   */
+  suppressPieceSquare?: Square | null
   incorrectMove: { from: Square; to: Square } | null
   /** The square the checked king stands on, or null. */
   checkSquare: Square | null
@@ -319,6 +431,8 @@ interface FragmentRowProps {
   winningKing: Square | null
   drawKings: Square[] | null
   solvedSquare: Square | null
+  /** The review's move and its class, or null when this board is not showing a review. */
+  moveClassBadge: { square: Square; moveClass: MoveClass } | null
   /** The squares the describing text names, if the caller is describing. */
   markedSet: Set<Square>
   /** The squares of the pieces the describing text is talking about. */
@@ -348,12 +462,14 @@ function FragmentRow({
   lastMove,
   pieceBySquare,
   mirrorPieces,
+  suppressPieceSquare = null,
   incorrectMove,
   checkSquare,
   checkmate,
   winningKing,
   drawKings,
   solvedSquare,
+  moveClassBadge,
   markedSet,
   namedPieceSet,
   premoveSet,
@@ -553,28 +669,58 @@ function FragmentRow({
             {/* Coordinates only run down the near edge of the board, the way
                 chess.com prints them: the file under its own square on the bottom
                 rank, the rank on the left of its own row. Printing all 64 would
-                bury the pieces. */}
+                bury the pieces.
+
+                Both lean off the rim their square touches, so a label never sits
+                against the board's own edge: the letter defaults to the square's
+                top right, steps to the top left when its square commands the right
+                rim, drops to the bottom right when the row is the far end (the
+                eighth, whose row is the board's floor under the other seat), and
+                walks to the bottom left when both rims are its own. The number
+                reads the same map from the other column: bottom-left on the top
+                rim, top-left everywhere else. */}
             {colIndex === 0 ? (
               <span
-                className={`pointer-events-none absolute left-[6%] top-[3%] font-mono text-[min(3.4vw,16px)] font-bold leading-none ${coordinateTone}`}
+                className={[
+                  'pointer-events-none absolute font-mono text-[min(3.4vw,16px)] font-bold leading-none',
+                  coordinateTone,
+                  rowIndex === 0 ? 'bottom-[3%] left-[6%]' : 'left-[6%] top-[3%]',
+                ].join(' ')}
               >
                 {rank}
               </span>
             ) : null}
             {rowIndex === 7 ? (
               <span
-                className={`pointer-events-none absolute bottom-[3%] right-[6%] font-mono text-[min(3.4vw,16px)] font-bold leading-none ${coordinateTone}`}
+                className={[
+                  'pointer-events-none absolute font-mono text-[min(3.4vw,16px)] font-bold leading-none',
+                  coordinateTone,
+                  /* The rim the square touches, read off the board the reader is
+                     looking at rather than off its letter: the rightmost file on
+                     a board seen from the black seat is the a-file, and a mark
+                     that names the square should not fight the seat it is drawn
+                     for. */
+                  colIndex === fileOrder.length - 1 && rank === '8'
+                    ? 'bottom-[3%] left-[6%]'
+                    : colIndex === fileOrder.length - 1
+                      ? 'top-[3%] left-[6%]'
+                      : rank === '8'
+                        ? 'bottom-[3%] right-[6%]'
+                        : 'top-[3%] right-[6%]',
+                ].join(' ')}
               >
                 {file}
               </span>
             ) : null}
-            {piece ? (
+            {piece && square !== suppressPieceSquare ? (
               // Isolated so that the violet layer below mixes with the piece and not with
               // the board: blending is limited to an element's own backdrop inside the
               // group it isolates, which is why the piece changes colour and the square
               // under it does not.
 <span
-                  className="pointer-events-none absolute inset-0"
+                  /* Under the best-move arrow, which is drawn over everything below the
+                     badges: the arrow has to cross a piece to say what it says. */
+                  className="pointer-events-none absolute inset-0 z-[3]"
                   aria-hidden="true"
                   data-piece={piece}
                 >
@@ -628,7 +774,53 @@ function FragmentRow({
             {/* On the piece rather than on the board, for the same reason the
                 crown is: the thing being marked is the move that finished it,
                 and that move is a piece. */}
-            {isSolved ? <SolvedBadge /> : null}
+            {isSolved ? <SolvedBadge corner={badgeCorner} /> : null}
+
+            {/* The review's mark for the move being looked at, hung on the piece's shoulder: half
+                over this square and half over the two beside it, on the one place on a
+                board that is on nobody's piece. Placed where the board already hangs a
+                king's badge, because that is where a mark on a piece is read from.
+
+                The corner is not fixed, and is worked out by the same `badgeCornerFor` a
+                king's badge uses: a badge centred on the top-right corner is half outside
+                the board when the piece stands on the h-file or on the eighth rank, and
+                the board clips at its edges, so half a badge there is half a badge
+                missing. It turns to face inward at those edges instead, which is why the
+                mark on a5 and the mark on e4 sit in different corners.
+
+                No animation, unlike the crowns: the crowns announce a result that has
+                just happened, and this one describes a move the reader has already
+                chosen. */}
+            {moveClassBadge?.square === square ? (
+              <span
+                aria-hidden="true"
+                data-testid="chess-move-class-badge"
+                data-move-class={moveClassBadge.moveClass}
+                data-badge-corner={badgeCorner}
+                className={[
+                  'pointer-events-none absolute z-10 aspect-square w-[44%]',
+                  /* The icon is handed a size in pixels, which is the wrong unit here:
+                     the square it sits on is a fraction of a board that is itself sized
+                     by the window. Without this the SVG's own width and height win and
+                     the badge is drawn at its pixel size over four squares. */
+                  '[&_svg]:h-full [&_svg]:w-full',
+                  badgeCorner === 'tr' || badgeCorner === 'br' ? 'right-0' : 'left-0',
+                  badgeCorner === 'tr' || badgeCorner === 'tl' ? 'top-0' : 'bottom-0',
+                  /* Half a badge out of the square, in the direction of the edge it is
+                     pinned to: `right-0` already puts its right edge on the square's, so
+                     it has to step right to land its middle on the corner. The two
+                     translate pairs go with the two pinned edges — a badge on the right or
+                     the top steps out to the right or up, and pairing them the other way
+                     round walks the badge into the middle of the square instead of onto
+                     its corner, which is where a mark about a piece has no business
+                     being. */
+                  badgeCorner === 'br' || badgeCorner === 'bl' ? 'translate-y-1/2' : '-translate-y-1/2',
+                  badgeCorner === 'tr' || badgeCorner === 'br' ? 'translate-x-1/2' : '-translate-x-1/2',
+                ].join(' ')}
+              >
+                <MoveClassIcon moveClass={moveClassBadge.moveClass} size={256} />
+              </span>
+            ) : null}
           </button>
         )
       })}
@@ -637,24 +829,249 @@ function FragmentRow({
 }
 
 /**
- * The tick on the square the puzzle's last move ended on.
+ * The move the engine would have played, as the arrow a review draws it.
  *
- * A brighter green than the site's own and a little smaller than the crown's badge,
- * because it is an aside rather than the end of a game: it should say the puzzle was
- * solved without covering the piece that solved it, and it still sits in the same
- * corner so the two marks never argue with each other on one square. Sized off the
- * square so it reads the same on a 320px board as on a 90px one.
+ * Drawn over the whole board in an eight-by-eight viewBox rather than inside one square,
+ * because an arrow between two squares is not a thing a square can draw: the piece it
+ * starts on is in one corner and the piece it should have reached is in another, and
+ * the line between them has to cross whatever is in between. The board is square and the
+ * viewBox is square, so the scale is the same in both directions and the arrow is not
+ * sheared whichever way the board is turned.
+ *
+ * The head is a separate triangle rather than a stroke end: an arrow whose head is drawn
+ * as two lines is thin where it needs to read, and the head is the part that says where
+ * the move was going.
  */
-function SolvedBadge() {
+function EngineArrow({
+  from,
+  to,
+  files,
+  ranks,
+  testId,
+  fill,
+}: {
+  from: Square
+  to: Square
+  files: readonly string[]
+  ranks: readonly string[]
+  testId: string
+  fill: string
+}) {
+  const start = arrowPoint(from, files, ranks)
+  const end = arrowPoint(to, files, ranks)
+  // Nothing to point at when both ends land on the same square, which a corrupt review
+  // could say and a board cannot draw.
+  if (start.x === end.x && start.y === end.y) return null
+
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const length = Math.sqrt(dx * dx + dy * dy) || 1
+  const ux = dx / length
+  const uy = dy / length
+  /* The head is a triangle a square wide and half a square long, sitting on the square
+     the move should have reached, and the shaft stops where the head begins rather than
+     running under it. Both are in squares: this is a board, and a head that is a fixed
+     number of pixels is a head that is too small on a phone. */
+  const HEAD = 0.5
+  const HALF_WIDTH = 0.32
+  /* One outline rather than a line under a triangle. Drawn as two shapes, the shaft and
+     the head meet at a seam that shows as a line across the arrow where the two alphas
+     overlap, and a head sitting on top of a shaft is two objects pretending to be one.
+     Walking the outline once — tail, along one side, out to the head's width, to the
+     point, back out, and home along the other side — gives one flat shape with no seam
+     anywhere, which is what an arrow is. */
+  const along = (distance: number, across: number) => ({
+    x: end.x - ux * distance + -uy * across,
+    y: end.y - uy * distance + ux * across,
+  })
+  const shaftHalf = 0.095
+  const outline = [
+    { ...start, x: start.x - uy * shaftHalf, y: start.y + ux * shaftHalf },
+    along(HEAD, shaftHalf),
+    along(HEAD, HALF_WIDTH),
+    { x: end.x, y: end.y },
+    along(HEAD, -HALF_WIDTH),
+    along(HEAD, -shaftHalf),
+    { x: start.x + uy * shaftHalf, y: start.y - ux * shaftHalf },
+  ]
+  const d =
+    outline.map((point, index) => `${index === 0 ? 'M' : 'L'}${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(' ') +
+    ' Z'
+
+  return (
+    <svg
+      viewBox="0 0 8 8"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      data-testid={testId}
+      className={[
+        /* Over the squares, which are opaque and would hide it entirely, and over the
+           pieces too: an arrow that vanishes under a pawn is an arrow the reader has to
+           guess at, and the one thing this mark has to say is where a piece should have
+           gone. It is still under the badges on the pieces' own squares — a disc the size
+           of a pawn's shoulder is the one thing on the board a stripe across the middle
+           of it would ruin. Where the answer and its reply cross, the answer is drawn
+           last and on top: it is the move being proposed, and the reply is what would
+           happen to it. */
+        'pointer-events-none absolute inset-0 z-[4] h-full w-full',
+      ].join(' ')}
+    >
+      <path d={d} fill={fill} />
+    </svg>
+  )
+}
+
+/**
+ * The middle of a square, in the board's own eight-by-eight drawing units.
+ *
+ * Read off the oriented order rather than off the letters, so the arrow points at the
+ * square the reader can see when the board is turned round: the same rule the squares
+ * themselves are laid out by.
+ */
+function arrowPoint(
+  square: Square,
+  files: readonly string[],
+  ranks: readonly string[]
+): { x: number; y: number } {
+  const file = square[0]
+  const rank = square[1]
+  const col = files.indexOf(file)
+  const row = ranks.indexOf(rank)
+  return { x: col + 0.5, y: row + 0.5 }
+}
+
+/** How long a piece stays in flight, in milliseconds. The room's reply timer waits
+ *  520ms and autoplay walks every 650ms, so a slide shorter than both is one that
+ *  never overlaps the next one waiting. */
+const MOVE_ANIMATION_MS = 260
+
+/**
+ * A copy of the piece that made the move, walking its own flight.
+ *
+ * Painted over the board that already shows the position the move ended in: the piece
+ * at the destination square is held out of the grid while this runs, everything else
+ * stands where the move finally put it, and the landing clears both — the board never
+ * shows a position the move did not end in, only the arriving piece twice.
+ *
+ * The movement is a two-frame flip, not a keyframe run: the copy mounts at the square
+ * it left, one paint later it is told where it ends, and the CSS transition carries
+ * it. Held under `motion-reduce`, where the flight is dropped entirely and the piece
+ * its square had hidden holds its place — the reduced reader gets a board that only
+ * ever changes state, never moves.
+ */
+function MovingPieceOverlay({
+  from,
+  to,
+  piece,
+  images,
+  files,
+  ranks,
+  mirrorPieces,
+}: {
+  from: Square
+  to: Square
+  piece: PieceCode
+  images: Record<PieceCode, string>
+  files: readonly string[]
+  ranks: readonly string[]
+  mirrorPieces: boolean
+}) {
+  const [isUnderway, setIsUnderway] = useState(false)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setIsUnderway(true))
+    return () => cancelAnimationFrame(frame)
+  }, [])
+
+  const start = arrowPoint(from, files, ranks)
+  const end = arrowPoint(to, files, ranks)
+  /* A square's slide, in its own drawing units: the copy is one square tall and wide,
+     so translate percentages are square units and its centre travels between the two
+     square centres `arrowPoint` reads — remembering that its own left edge starts one
+     half-square behind its centre. */
+  const x = (isUnderway ? end.x : start.x) - 0.5
+  const y = (isUnderway ? end.y : start.y) - 0.5
+
+  return (
+    // A span, not the img itself: the piece's mirrors live on the img, and a turn and
+    // a translation are both `transform` — an outer runner keeps the two apart.
+    <span
+      aria-hidden="true"
+      data-testid="chess-move-animation"
+      className="pointer-events-none absolute inset-0 z-[5] motion-reduce:hidden"
+    >
+      <span
+        className="absolute left-0 top-0 will-change-transform"
+        style={{
+          width: '12.5%',
+          height: '12.5%',
+          transform: `translate(${x * 100}%, ${y * 100}%)`,
+          transition: isUnderway
+            ? `transform ${MOVE_ANIMATION_MS}ms cubic-bezier(0.25, 0.75, 0.35, 1)`
+            : 'none',
+        }}
+      >
+        <img
+          src={images[piece]}
+          alt=""
+          draggable={false}
+          className={`absolute h-full w-full ${mirrorPieces ? 'scale-x-[-1]' : ''}`}
+        />
+      </span>
+    </span>
+  )
+}
+
+/** The corner pinning and the half-step onto it, shared by every badge on this board. */
+const badgeCornerClasses = (corner: BadgeCorner): string[] => [
+  /* The corner decides which edge the badge is pinned to and which way it steps
+     off it: with `right-0` its right edge is already the square's right edge, so
+     the middle is half a badge inside and has to be pushed out to land on the
+     corner. Pinned bottom the other way round — `bottom-0` leaves the middle
+     half a badge below, so it moves up. Either way the badge's centre ends on
+     the point where four squares meet, which is the one place on a board that is
+     on nobody's piece. */
+  corner === 'tr' || corner === 'br' ? 'right-0' : 'left-0',
+  corner === 'tr' || corner === 'tl' ? 'top-0' : 'bottom-0',
+  corner === 'br' || corner === 'bl' ? 'translate-y-1/2 motion-reduce:translate-y-0' : '-translate-y-1/2',
+  corner === 'tr' || corner === 'br' ? 'translate-x-1/2 motion-reduce:translate-x-0' : '-translate-x-1/2 motion-reduce:translate-x-0',
+]
+
+/** The tick on the square the puzzle's last move ended on.
+ *
+ *  A brighter green than the site's own and a little smaller than the crown's badge,
+ *  because it is an aside rather than the end of a game: it should say the puzzle was
+ *  solved without covering the piece that solved it — and it lands on the same point
+ *  where four squares meet that every other badge on the board does, so the two never
+ *  argue with each other on one square and never hang differently by which rim the
+ *  solved square touches. Sized off the square so it reads the same on a 320px board
+ *  as on a 90px one. */
+function SolvedBadge({ corner }: { corner: BadgeCorner }) {
   return (
     <span
       aria-hidden="true"
       data-testid="chess-solved-badge"
-      className="pointer-events-none absolute right-[5%] top-[5%] flex aspect-square w-[30%] animate-solved-tick items-center justify-center rounded-full bg-[#80B74B] motion-reduce:animate-none shadow-[0_1px_3px_rgba(0,0,0,0.55)]"
+      className={[
+        'pointer-events-none absolute z-10 aspect-square w-[30%] rounded-full',
+        ...badgeCornerClasses(corner),
+      ].join(' ')}
+      style={{
+        /* Soft and tight, close under the rim: this is an aside, not an end — a
+           gentle contact shadow, smaller than the crown's two-layer throw. */
+        boxShadow: '0 1px 3px rgba(0,0,0,0.55)',
+      }}
     >
-      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" className="h-[62%] w-[62%]" aria-hidden="true">
-        <path d="M20 6 9 17l-5-5" />
-      </svg>
+      {/* Three nested pieces on purpose, as the crown's badge does: the outer span
+          holds the position and the shadow, the middle one does the tick's arrival —
+          because `solvedTick` animates `transform`, and an animation and a translate
+          utility are the same property, so on one element the animation would win
+          and carry the badge back into the corner it was pinned to. The rounding
+          rides with the disc: the outer span only pins a square, the disc inside is
+          what can be seen. */}
+      <span className="flex h-full w-full animate-solved-tick items-center justify-center rounded-full bg-[#80B74B] motion-reduce:animate-none">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" className="h-[62%] w-[62%]" aria-hidden="true">
+          <path d="M20 6 9 17l-5-5" />
+        </svg>
+      </span>
     </span>
   )
 }
@@ -707,17 +1124,7 @@ function KingBadge({
          just the one it belongs to. */
       className={[
         'pointer-events-none absolute z-10 aspect-square w-[44%] rounded-full',
-        /* The corner decides which edge the badge is pinned to and which way it
-           steps off it: with `right-0` its right edge is already the square's
-           right edge, so the middle is half a badge inside and has to be pushed out
-           to land on the corner. Pinned bottom the other way round — `bottom-0`
-           leaves the middle half a badge below, so it moves up. Either way the
-           badge's centre ends on the point where four squares meet, which is the
-           one place on a board that is on nobody's piece. */
-        corner === 'tr' || corner === 'br' ? 'right-0' : 'left-0',
-        corner === 'tr' || corner === 'tl' ? 'top-0' : 'bottom-0',
-        corner === 'br' || corner === 'bl' ? 'translate-y-1/2 motion-reduce:translate-y-0' : '-translate-y-1/2',
-        corner === 'tr' || corner === 'br' ? 'translate-x-1/2 motion-reduce:translate-x-0' : '-translate-x-1/2 motion-reduce:translate-x-0',
+        ...badgeCornerClasses(corner),
       ].join(' ')}
       style={{
         /* A dome rather than a disc: the light on it comes from the top right, and

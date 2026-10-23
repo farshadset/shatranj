@@ -35,19 +35,11 @@ import type { FooterTab } from "@/components/home/footer-items";
  */
 export function MobileTabBar({
   activeTab,
-  tone = "navy",
   onSelect,
 }: {
   /** Which tab is lit. A string rather than the union so a page can pass what it was
    *  handed, and optional so a page with no tab of its own can pass nothing. */
   activeTab?: FooterTab | string;
-  /** Which background the bar wears.
-   *
-   *  `ink` is for the pages a game is actually played on — the bot, the room, the puzzle,
-   *  a game with a friend, a game on your own. Those are warm greys, and the navy the
-   *  gradient is made of sat on them as a bright blue smear. A flat near-black reads as
-   *  the same chrome while staying out of the way of the board. */
-  tone?: "navy" | "ink";
   /**
    * Where a chosen tab goes, for a page that is already mounted and holds the state
    * itself.
@@ -75,15 +67,16 @@ export function MobileTabBar({
     <footer className="sticky bottom-0 z-20 order-last mt-auto w-full pb-[env(safe-area-inset-bottom)] pt-0 lg:hidden">
       <div
         className={[
+          // One background everywhere, as the bar itself asked for: a component that
+          // looks different from page to page is not chrome but a different bar, and
+          // the reader learns the navigation by its colour.
           "rounded-t-[26px] border-x border-t border-white/[0.07] px-3 pb-2.5 pt-2.5",
           // No cast shadow. The bar sits against the page rather than floating over it,
           // and the dark blur that used to sit above it read on a dark game page as a
           // band of black rather than as depth. The 1px inset line stays: that is the
           // top edge catching the light, not a shadow.
           "shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl",
-          tone === "ink"
-            ? "bg-[#101831]"
-            : "bg-gradient-to-b from-[#0f1528] via-[#0c1120] to-[#0a0e1b]",
+          "bg-[#141414]",
         ].join(" ")}
       >
 {/* A row rather than a grid: only the chosen tab widens, and four equal columns
@@ -131,15 +124,14 @@ export function MobileTabBar({
                   // back, which is what makes the row feel like it has weight rather
                   // than sliding on a rail.
                   "duration-[450ms] ease-[cubic-bezier(0.34,1.36,0.64,1)]",
-                  // The chosen tab is a soft blue rather than the flat cyan it used to
-                  // be. A full-brightness fill on a pill this small is the loudest
-                  // thing on a phone screen and pulls the eye off the board behind it;
-                  // the same blue at a fifth of the strength, with the pale drawing left
-                  // alone instead of turned black to survive it, reads as chosen
-                  // without shouting. Both states carry a border so that choosing a tab
-                  // does not change the pill's size.
+                  // The chosen tab keeps its steel-blue base (#364B55) across the top
+                  // and melts into the site's own sky blue at the bottom, with the
+                  // sky border and the sky glow that the bar first shipped with —
+                  // blue enough to carry the site's accent, and grounded enough to
+                  // read as the same chrome. Both states carry a border so that
+                  // choosing a tab does not change the pill's size.
                   isActive
-                    ? "border border-sky-300/25 bg-sky-400/20 px-3.5 text-sky-50 shadow-[0_2px_12px_-6px_rgba(56,189,248,0.35)]"
+                    ? "border border-sky-300/25 bg-gradient-to-b from-[#364B55] to-sky-400/25 px-3.5 text-sky-50 shadow-[0_2px_12px_-6px_rgba(56,189,248,0.35)]"
                     : "border border-white/10 bg-white/[0.07] px-2.5 text-slate-200 hover:bg-white/[0.13]",
                 ].join(" ")}
               >

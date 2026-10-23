@@ -161,7 +161,6 @@ test.describe('guest identity', () => {
       await page.evaluate(() => localStorage.clear())
       await page.reload()
       await page.getByTestId(`online-time-option-${control}`).click()
-      await page.getByTestId('online-play-btn').click()
       await page.getByTestId('guest-level-improver').click()
       await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
       CREATED_ROOMS.add(new URL(page.url()).searchParams.get('room') ?? '')

@@ -150,8 +150,7 @@ async function main(): Promise<void> {
       fromSquare: move.fromSquare,
       toSquare: move.toSquare
     })),
-    { white: going.whiteName, black: going.blackName },
-    { skipOpeningPlies: 8 }
+    { white: going.whiteName, black: going.blackName }
   )
   const listed = [...review.white.moves, ...review.black.moves]
   check(

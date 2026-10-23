@@ -1,13 +1,15 @@
-'use client'
+"use client";
 
-import type { ReactNode } from 'react'
-import { Bot, User } from 'lucide-react'
+import { useEffect, useRef, type ReactNode } from "react";
+import Image from "next/image";
+import { Bot, User } from "lucide-react";
 
-import { CapturedPieces } from './captured-pieces'
-import { LiveClock } from './live-clock'
-import { RatingSuspicionMark } from './rating-suspicion-mark'
-import type { PlayerColor } from '@/lib/chess/types'
-import type { PromotionSource } from '@/lib/chess/captured'
+import { CapturedPieces } from "./captured-pieces";
+import { LiveClock } from "./live-clock";
+import { RatingSuspicionMark } from "./rating-suspicion-mark";
+import { botFaceForRating } from "@/lib/chess/bot-ladder";
+import type { PlayerColor } from "@/lib/chess/types";
+import type { PromotionSource } from "@/lib/chess/captured";
 
 /**
  * One seat's tag, above or below the board, drawn the way chess.com draws it:
@@ -33,9 +35,9 @@ import type { PromotionSource } from '@/lib/chess/captured'
  */
 
 export type PlayerStripResult = {
-  label: string
-  tone: 'win' | 'loss' | 'draw'
-}
+  label: string;
+  tone: "win" | "loss" | "draw";
+};
 
 export function PlayerStrip({
   color,
@@ -51,40 +53,75 @@ export function PlayerStrip({
   activeSince,
   running,
   result,
+  botRating = null,
   testIdPrefix,
+  variationToggle = null,
   showClock = true,
 }: {
   /** The seat this tag describes. */
-  color: PlayerColor
-  name: string
+  color: PlayerColor;
+  name: string;
   /** Null while the seat is empty; also what keeps the generated avatar stable. */
-  playerId: string | null
-  rating: number | null
+  playerId: string | null;
+  rating: number | null;
   /** Departure from this seat's own history in standard deviations, null when unjudged. */
-  deviation: number | null
-  isBot: boolean
+  deviation: number | null;
+  isBot: boolean;
   /** The current position, for the material this seat has taken. */
-  fen: string
+  fen: string;
   /**
    * The game's moves.
    *
    * The position alone cannot tell a captured pawn from a promoted one, and without this
    * a player who has crowned three pawns is credited with having captured three.
    */
-  moves?: PromotionSource[]
+  moves?: PromotionSource[];
   /**
    * How far this seat is ahead on material. Signed from this seat's point of view, so
    * the same number is negative on the other bar; the component draws nothing unless it
    * is positive, which is what keeps a single figure on the board.
    */
-  lead?: number
-  remainingMs: number
-  activeSince: number | null
+  lead?: number;
+  remainingMs: number;
+  activeSince: number | null;
   /** True while this seat is the side to move. */
-  running: boolean
+  running: boolean;
   /** Rating change or result word once the game is over, null while it runs. */
-  result: PlayerStripResult | null
-  testIdPrefix: 'own' | 'opponent'
+  result: PlayerStripResult | null;
+  /**
+   * The strength a bot seat played at, which is which rung's photograph it wears.
+   *
+   * Separate from `rating` because the two come from different places and only one of
+   * them exists on a bot game: `rating` is read off the ratings table, and a bot game is
+   * unrated and has no row there at all. The room already puts the rung's own number in
+   * `rating` for the bot seat; the analysis page cannot, which is what this is for.
+   */
+  botRating?: number | null;
+  testIdPrefix: "own" | "opponent";
+  /**
+   * A key beside the name that swaps the board between the game that was played and the
+   * line the engine would have played instead.
+   *
+   * Passed as state and a callback rather than drawn here, because the strip is a
+   * renderer over a seat and this is a question about the game: the room has no such
+   * question and passes nothing, and the review page passes the same two things the
+   * board is already reading.
+   */
+  variationToggle?: {
+    active: boolean;
+    onToggle: () => void;
+    /** The engine's moves from this one on, as notation, to be written beside the key. */
+    line?: string[];
+    /** True while the first of those moves is being searched for. */
+    pending?: boolean;
+    /** How many moves the answer runs to at most. */
+    maxMoves?: number;
+    /** The engine's other answers for the position being shown, best first. */
+    topMoves?: Array<{ san: string; cp: number }>;
+    /** The ply of the position the answer is about: the game's plies played before the
+     *  answer's first move. Numbers the answer's plies with the game's own numbering. */
+    startPly?: number;
+  } | null;
   /**
    * False for a game that is played without a clock, which is every bot game.
    *
@@ -92,8 +129,19 @@ export function PlayerStrip({
    * that has run out, so a game with no clock draws no clock at all and the seat
    * takes the room the clock would have occupied.
    */
-  showClock?: boolean
+  showClock?: boolean;
 }) {
+  /* The scroll box the history runs in, so the reader can be kept at the freshest
+     move: the answer grows one ply at a time and the newest move is the one they are
+     reading. Anchored left once per growth so a reader who has scrolled back to study
+     an earlier move is not dragged forward every render. */
+  const historyRef = useRef<HTMLSpanElement | null>(null);
+  const lineLength = variationToggle?.line?.length ?? 0;
+  useEffect(() => {
+    const node = historyRef.current;
+    if (!node) return;
+    node.scrollLeft = node.scrollWidth;
+  }, [lineLength]);
   return (
     <div
       className="relative flex h-[58px] items-center gap-3 bg-[#1e1e1e] px-3"
@@ -103,6 +151,120 @@ export function PlayerStrip({
           right-to-left row: a number that changes every second belongs where the eye
           lands first when reading, and the identity of the player reads after it. The
           row is a flex line, so this is decided by order alone, not by direction. */}
+      {/* The better-moves key sits at the strip's right-hand end, on its own: inside
+          the name's row it read as part of the name, so the eye took it for a rating or
+          an avatar and walked on. At the edge it is a control again — the first thing
+          the row meets in a right-to-left strip and far from any text it could be
+          mistaken for. */}
+      {variationToggle ? (
+        <button
+          type="button"
+          onClick={variationToggle.onToggle}
+          aria-pressed={variationToggle.active}
+          title={
+            variationToggle.active
+              ? "بازگشت به بازی بازی‌شده"
+              : "نمایش حرکت‌های بهتر"
+          }
+          aria-label={
+            variationToggle.active
+              ? "بازگشت به بازی بازی‌شده"
+              : "نمایش حرکت‌های بهتر"
+          }
+          data-testid={`${testIdPrefix}-variation-toggle`}
+          className={[
+            "relative flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] transition-colors",
+            variationToggle.pending
+              ? "cursor-progress bg-[#4a4744] text-[#f0f0f0]"
+              : variationToggle.active
+                ? "bg-[#4a4744] text-[#f0f0f0]"
+                : "text-[#7e766f] hover:bg-[#403d39] hover:text-[#f0f0f0]",
+          ].join(" ")}
+        >
+          {/* The toggle's face is the artwork shipped in the project, not a drawn
+            glyph: the picture is the fastest way for a returning player to spot the
+            button, so it replaces the old stroke icon one-for-one. It fills the key
+            and the crop is to the artwork's drawn content, so the picture's own edge
+            is the glyph's edge at the right of the key. */}
+          <img
+            src="/icons/klid.png"
+            alt=""
+            width={28}
+            height={28}
+            className="pointer-events-none h-7 w-7 rotate-90 object-contain"
+            aria-hidden="true"
+            draggable={false}
+          />
+        </button>
+      ) : null}
+      {/* The answer stands at the key: the reader asked the question with the key and
+        reads the answer where the key is, rather than across the strip under the name.
+        It shrinks to the answer's own length — a capped share of the strip — and
+        scrolls inside that when a longer answer outruns its share. */}
+      {variationToggle?.pending ? (
+        <span
+          className="flex min-w-0 shrink overflow-hidden whitespace-nowrap text-xs text-[#b9b5ae]"
+          data-testid={`${testIdPrefix}-variation-line`}
+          data-pending="true"
+        >
+          در حال محاسبه بهترین حرکات
+        </span>
+      ) : variationToggle?.line?.length ? (
+        <span
+          ref={historyRef}
+          className="flex min-w-0 shrink items-center gap-x-1.5 overflow-x-auto whitespace-nowrap font-mono text-xs text-[#b9b5ae] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#4a4744] [&::-webkit-scrollbar-track]:bg-transparent"
+          data-testid={`${testIdPrefix}-variation-line`}
+          dir="ltr"
+        >
+          {(() => {
+            const rows: Array<{
+              no: number;
+              white?: string;
+              black?: string;
+            }> = [];
+            for (
+              let index = 0;
+              index < variationToggle.line.length;
+              index += 1
+            ) {
+              const ply = (variationToggle.startPly ?? 0) + index;
+              const no = Math.floor(ply / 2) + 1;
+              const san = variationToggle.line[index];
+              const row = rows.find((entry) => entry.no === no);
+              if (row) {
+                if (ply % 2 === 0) row.white = san;
+                else row.black = san;
+              } else {
+                rows.push({
+                  no,
+                  ...(ply % 2 === 0 ? { white: san } : { black: san }),
+                });
+              }
+            }
+            /* No slot filler: a pair draws only the moves it has, so a complete
+              answer ends on its last move and not on a placeholder. */
+            return rows.map((row) =>
+              row.white && row.black ? (
+                <span key={row.no} className="contents">
+                  <span className="shrink-0 text-[#7e766f]" dir="ltr">
+                    {row.no + "."}
+                  </span>
+                  <span className="shrink-0">{row.white}</span>
+                  <span className="shrink-0">{row.black}</span>
+                </span>
+              ) : (
+                <span key={row.no} className="contents">
+                  <span className="shrink-0 text-[#7e766f]" dir="ltr">
+                    {row.no + "."}
+                  </span>
+                  <span className="shrink-0">{row.white ?? ""}</span>
+                  <span className="shrink-0">{row.black ?? ""}</span>
+                </span>
+              ),
+            );
+          })()}
+        </span>
+      ) : null}
       {showClock ? (
         <LiveClock
           remainingMs={remainingMs}
@@ -117,38 +279,47 @@ export function PlayerStrip({
           strip empty. `justify-end` moves them to the other end, so the clock sits at one
           edge and the player at the other. */}
       <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
-{/* A column rather than a row, so the material a seat has taken sits under the
+        {/* A column rather than a row, so the material a seat has taken sits under the
           name instead of trailing after it. Beside the name it was the longest thing in
           the bar: a late middlegame runs to eight pawns and a queen, and at that length
           it pushed the rating and the name along with it and shortened the name to
           whatever was left. Underneath, the name gets the width of the bar and the
           material gets a line of its own, and the two no longer compete for either. */}
-      <div dir="ltr" className="flex min-w-0 flex-col items-start gap-0.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            className="truncate text-base font-semibold leading-tight text-[#f0f0f0]"
-            data-testid={`${testIdPrefix}-name`}
-          >
-            {name}
-          </span>
-          {rating === null ? null : (
-            // The parentheses belong to the label, not to the number: the number is
-            // read on its own by the rating tests and by anything comparing numbers.
-            <span className="shrink-0 text-sm text-[#b9b5ae]">
-              (<span data-testid={`${testIdPrefix}-rating`}>{rating}</span>)
+        <div dir="ltr" className="flex min-w-0 flex-col items-start gap-0.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="truncate text-base font-semibold leading-tight text-[#f0f0f0]"
+              data-testid={`${testIdPrefix}-name`}
+            >
+              {name}
             </span>
-          )}
-          <RatingSuspicionMark deviation={deviation} ownRating={testIdPrefix === 'own'} />
-          {result ? <ResultLabel result={result} testIdPrefix={testIdPrefix} /> : null}
+            {rating === null ? null : (
+              // The parentheses belong to the label, not to the number: the number is
+              // read on its own by the rating tests and by anything comparing numbers.
+              <span className="shrink-0 text-sm text-[#b9b5ae]">
+                (<span data-testid={`${testIdPrefix}-rating`}>{rating}</span>)
+              </span>
+            )}
+            <RatingSuspicionMark
+              deviation={deviation}
+              ownRating={testIdPrefix === "own"}
+            />
+            {result ? (
+              <ResultLabel result={result} testIdPrefix={testIdPrefix} />
+            ) : null}
+            {/* A keycap, because that is what it is: the same shape as the key that plays
+              the line, pressed when the line is what the board is showing. Beside the
+              name rather than after the material, so a late middlegame's row of captured
+              pieces cannot push it out of the strip. */}
+          </div>
+          <CapturedPieces
+            fen={fen}
+            capturer={color}
+            testId={`${testIdPrefix}-captured`}
+            moves={moves}
+            lead={lead}
+          />
         </div>
-        <CapturedPieces
-          fen={fen}
-          capturer={color}
-          testId={`${testIdPrefix}-captured`}
-          moves={moves}
-          lead={lead}
-        />
-      </div>
         {/* After the name in the source, which is what puts it on the left of a
             right-to-left row: the picture then reads as the outermost thing at the left
             edge of the strip, with the name, the rating and the captured pieces running
@@ -157,6 +328,7 @@ export function PlayerStrip({
           name={name}
           playerId={playerId}
           isBot={isBot}
+          botRating={botRating ?? (isBot ? rating : null)}
           testId={`${testIdPrefix}-avatar`}
         />
       </div>
@@ -170,7 +342,7 @@ export function PlayerStrip({
         className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-[linear-gradient(to_bottom,transparent_0%,#232120_38%,#2e2b28_72%,#332f2c_88%,#211f1e_100%)]"
       />
     </div>
-  )
+  );
 }
 
 /**
@@ -189,44 +361,44 @@ export function PlayerIdentityBar({
   provisional = false,
   provisionalTestId,
   start,
-  surface = '#262421',
-  testId = 'player-identity-bar',
-  edge = 'bottom',
-  className = '',
+  surface = "#262421",
+  testId = "player-identity-bar",
+  edge = "bottom",
+  className = "",
 }: {
-  name: string
+  name: string;
   /** Null while there is nobody to draw; also what keeps the generated avatar stable. */
-  playerId: string | null
-  rating: number | null
+  playerId: string | null;
+  rating: number | null;
   /** Where the rating number goes for whoever is reading the page's markup. */
-  ratingTestId?: string
+  ratingTestId?: string;
   /** True while the rating has too few results behind it to be trusted. */
-  provisional?: boolean
-  provisionalTestId?: string
+  provisional?: boolean;
+  provisionalTestId?: string;
   /**
    * Something to put at the reading end of the row, before the name — a control
    * belonging to the same subject as the identity rather than to the board.
    */
-  start?: ReactNode
+  start?: ReactNode;
   /** The bar's own colour, so two bars either side of one board can match. */
-  surface?: string
-  testId?: string
+  surface?: string;
+  testId?: string;
   /** Which end of a board this row sits against, or 'none' for a free-standing bar. */
-  edge?: 'top' | 'bottom' | 'none'
-  className?: string
+  edge?: "top" | "bottom" | "none";
+  className?: string;
 }) {
   return (
     <div
       className={[
-        'flex h-[58px] items-center gap-3 px-3',
-        edge === 'top'
-          ? 'rounded-t-[4px]'
-          : edge === 'bottom'
-            ? 'rounded-b-[4px]'
-            : 'rounded-[4px]',
-        surface === '#262421' ? 'bg-[#262421]' : `bg-[${surface}]`,
+        "flex h-[58px] items-center gap-3 px-3",
+        edge === "top"
+          ? "rounded-t-[4px]"
+          : edge === "bottom"
+            ? "rounded-b-[4px]"
+            : "rounded-[4px]",
+        surface === "#262421" ? "bg-[#262421]" : `bg-[${surface}]`,
         className,
-      ].join(' ')}
+      ].join(" ")}
       data-testid={testId}
     >
       {start}
@@ -255,38 +427,40 @@ export function PlayerIdentityBar({
           data-testid={provisionalTestId ?? `${testId}-provisional`}
           className="sr-only"
         >
-          {provisional ? 'مقدم' : ''}
+          {provisional ? "مقدم" : ""}
         </span>
       </div>
       <PlayerAvatar name={name} playerId={playerId} isBot={false} />
     </div>
-  )
+  );
 }
 
 function ResultLabel({
   result,
   testIdPrefix,
 }: {
-  result: PlayerStripResult
-  testIdPrefix: 'own' | 'opponent'
+  result: PlayerStripResult;
+  testIdPrefix: "own" | "opponent";
 }) {
-  if (result.tone === 'draw') {
+  if (result.tone === "draw") {
     // A draw has no change to report, so it gets no delta test id: the delta is where
     // a rating change belongs, and a "+0" would read as one.
-    return <span className="shrink-0 text-xs text-yellow-400">{result.label}</span>
+    return (
+      <span className="shrink-0 text-xs text-yellow-400">{result.label}</span>
+    );
   }
   return (
     <span
       className={[
-        'shrink-0 text-xs font-bold',
-        result.tone === 'win' ? 'text-green-400' : 'text-red-400',
-      ].join(' ')}
+        "shrink-0 text-xs font-bold",
+        result.tone === "win" ? "text-green-400" : "text-red-400",
+      ].join(" ")}
       dir="ltr"
       data-testid={`${testIdPrefix}-result-delta`}
     >
       {result.label}
     </span>
-  )
+  );
 }
 
 /**
@@ -306,13 +480,16 @@ export function PlayerAvatar({
   name,
   playerId,
   isBot,
+  botRating = null,
   testId,
-  size = 'md',
+  size = "md",
 }: {
-  name: string
-  playerId: string | null
-  isBot: boolean
-  testId?: string
+  name: string;
+  playerId: string | null;
+  isBot: boolean;
+  /** The strength the bot plays at, which is which rung's photograph it wears. */
+  botRating?: number | null;
+  testId?: string;
   /**
    * `md` is the room's own size, for a row the avatar heads.
    *
@@ -320,14 +497,37 @@ export function PlayerAvatar({
    * number room, and a portrait that heads a column of two players has to be big enough
    * to be recognised as a person rather than as a token.
    */
-  size?: 'sm' | 'md' | 'lg'
+  size?: "sm" | "md" | "lg";
 }) {
   const box =
-    size === 'lg' ? 'h-16 w-16 text-lg' : size === 'sm' ? 'h-8 w-8 text-xs' : 'h-10 w-10 text-sm'
-  const glyph = size === 'lg' ? 'h-7 w-7' : size === 'sm' ? 'h-4 w-4' : 'h-5 w-5'
-  const base = `flex ${box} shrink-0 items-center justify-center overflow-hidden rounded-[4px] font-bold`
+    size === "lg"
+      ? "h-16 w-16 text-lg"
+      : size === "sm"
+        ? "h-8 w-8 text-xs"
+        : "h-10 w-10 text-sm";
+  const glyph =
+    size === "lg" ? "h-7 w-7" : size === "sm" ? "h-4 w-4" : "h-5 w-5";
+  const base = `flex ${box} shrink-0 items-center justify-center overflow-hidden rounded-[4px] font-bold`;
 
   if (isBot) {
+    // The rung's own photograph where the seat recorded the strength it played at, so
+    // the same bot is the same face in the picker, in the room and on the analysis page.
+    // The drawn robot stays as the fallback for a game stored before the strength was:
+    // better a robot than a photograph of a bot nobody played.
+    const face = botFaceForRating(botRating);
+    if (face !== null) {
+      return (
+        <span
+          className={`${base} relative`}
+          data-testid={testId ? `${testId}-bot` : undefined}
+          title="این حریف یک ربات است، نه یک بازیکن"
+          aria-hidden
+        >
+          <Image src={face} alt="" fill sizes="64px" className="object-cover" />
+        </span>
+      );
+    }
+
     // The picture, not a word, is what says this seat is a bot. The name beside it
     // is the rung the player chose, and a badge reading "ربات" on top of that said
     // the same thing a third time.
@@ -340,7 +540,7 @@ export function PlayerAvatar({
       >
         <Bot className={glyph} />
       </span>
-    )
+    );
   }
   if (playerId === null) {
     return (
@@ -351,34 +551,37 @@ export function PlayerAvatar({
       >
         <User className={glyph} />
       </span>
-    )
+    );
   }
 
-  const hue = hashHue(playerId)
+  const hue = hashHue(playerId);
   return (
     <span
       className={`${base} uppercase`}
-      style={{ backgroundColor: `hsl(${hue} 42% 30%)`, color: `hsl(${hue} 70% 88%)` }}
+      style={{
+        backgroundColor: `hsl(${hue} 42% 30%)`,
+        color: `hsl(${hue} 70% 88%)`,
+      }}
       data-testid={testId}
       aria-hidden
     >
       {initialsOf(name)}
     </span>
-  )
+  );
 }
 
 /** A stable hue per seat, so the same player keeps the same colour all game. */
 function hashHue(seed: string): number {
-  let hash = 0
+  let hash = 0;
   for (let index = 0; index < seed.length; index += 1) {
-    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0
+    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
   }
-  return hash % 360
+  return hash % 360;
 }
 
 function initialsOf(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean)
-  if (words.length === 0) return '?'
-  if (words.length === 1) return words[0].slice(0, 2)
-  return words[0][0] + words[1][0]
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "?";
+  if (words.length === 1) return words[0].slice(0, 2);
+  return words[0][0] + words[1][0];
 }

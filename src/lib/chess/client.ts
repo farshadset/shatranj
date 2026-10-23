@@ -1,4 +1,6 @@
 import { ChessApiError } from './api-error'
+import type { EngineOpinion } from '@/lib/chess/analysis/engine-opinion'
+import type { FreeMove } from '@/lib/chess/free-moves'
 import { isCorrespondenceTimeControlMs } from './time-control'
 import { LobbyGame, RoomSession, RoomSnapshot } from './types'
 import type { GameAnalysis } from './analysis/types'
@@ -355,6 +357,8 @@ export interface GameAnalysisResponse {
   analysis: GameAnalysis
   /** Whether the server already held the review, so this was a cache hit. */
   cached: boolean
+  /** The depth the review actually ran at, after the server's own budget check. */
+  depth?: number
 }
 
 /**
@@ -367,13 +371,97 @@ export interface GameAnalysisResponse {
 export async function fetchGameAnalysis(input: {
   roomId: string
   token: string
+  /** The depth the review should run at, as the reader chose in the settings. */
+  depth?: number
 }): Promise<GameAnalysisResponse> {
-  const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/analysis`), {
+  const depth = input.depth ? `?depth=${encodeURIComponent(String(input.depth))}` : ''
+  const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/analysis${depth}`), {
     method: 'GET',
     cache: 'no-store',
     headers: input.token ? tokenHeader(input.token) : undefined,
   })
   return parseApiResponse<GameAnalysisResponse>(response)
+}
+
+/**
+/**
+ * The engine answers this browser has already been given, keyed by what was asked.
+ *
+ * The server keeps every answer for good, so the same question asked twice returns the
+ * same thing; holding it here turns the second asking into no request at all. Walking
+ * a game back and forth asks about the same positions over and over, and each asking
+ * costs a round trip even when the server already holds the answer in hand. Bounded,
+ * because a reader who stood on hundreds of positions has no use for all of them.
+ */
+const ENGINE_ANSWER_CACHE_LIMIT = 160
+const engineAnswerCache = new Map<
+  string,
+  EngineOpinion & { cached: boolean; played: FreeMove | null }
+>()
+const engineAnswerKey = (input: {
+  fen: string
+  depth?: number
+  played?: { from: string; to: string; promotion?: 'q' | 'r' | 'b' | 'n' }
+}) =>
+  [
+    input.fen,
+    input.depth ?? 0,
+    input.played ? `${input.played.from}${input.played.to}${input.played.promotion ?? ''}` : '-',
+  ].join('|')
+
+/**
+ * Asks the engine what it would play in this position, and answers in the same notation
+ * the page reads moves in.
+ *
+ * One position, one search. The server keeps every answer, so an answer already seen in
+ * this browser is served from memory rather than fetched again — the search that produced
+ * it ran once, and the answer it gave about a position does not change because the
+ * reader came back to the position. The depth is the review's own, so an arrow drawn
+ * from this and a classification in the review are two answers to the same question at
+ * the same depth rather than two different questions.
+ */
+export async function fetchBestMove(input: {
+  fen: string
+  depth?: number
+  /**
+   * A move the reader has just made on the board.
+   *
+   * Sent when there is one so the server can judge it on the review's own bands and
+   * return its evaluation, which is what puts a mark on the chart beside the game.
+   */
+  played?: { from: string; to: string; promotion?: 'q' | 'r' | 'b' | 'n' }
+}): Promise<(EngineOpinion & { cached: boolean; played: FreeMove | null }) | null> {
+  const key = engineAnswerKey(input)
+  const held = engineAnswerCache.get(key)
+  if (held) return held
+
+  const response = await fetch(apiUrl('/api/chess/best-move'), {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fen: input.fen,
+      depth: input.depth,
+      played: input.played,
+    }),
+  })
+  const payload = await parseApiResponse<{
+    opinion: EngineOpinion | null
+    played?: FreeMove | null
+    cached?: boolean
+  }>(response)
+  if (!payload.opinion) return null
+  const answer = {
+    ...payload.opinion,
+    played: payload.played ?? null,
+    cached: payload.cached === true,
+  }
+  engineAnswerCache.set(key, answer)
+  if (engineAnswerCache.size > ENGINE_ANSWER_CACHE_LIMIT) {
+    const oldest = engineAnswerCache.keys().next()
+    if (!oldest.done) engineAnswerCache.delete(oldest.value)
+  }
+  return answer
 }
 
 /**

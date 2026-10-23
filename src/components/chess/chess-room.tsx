@@ -18,6 +18,7 @@ import { GameSettingsPanel } from "@/components/chess/game-settings-panel";
 import { WaitingPanel } from "@/components/chess/waiting-panel";
 import { useBoardSkin } from "@/lib/chess/board-skin-preference";
 import { usePieceSkin } from "@/lib/chess/piece-skin-preference";
+import { useReviewDepth } from "@/hooks/use-review-depth";
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from "@/lib/chess/board-skins";
 import { usePremovePreference } from "@/lib/chess/premove-preference";
 import { useVoicePreference } from "@/lib/chess/voice-preference";
@@ -689,6 +690,9 @@ export function ChessRoom() {
   // The piece set, chosen the same way and remembered the same way: the board skin is
   // about how this browser draws a game, and the pieces are part of that.
   const { skinId: pieceSkinId, setSkinId: setPieceSkinId } = usePieceSkin()
+  // How deep the review of a finished game searches, read from and written to the
+  // same browser-wide preference the analysis page serves the review from.
+  const { depth: reviewDepth, setDepth: setReviewDepth } = useReviewDepth()
   // The same scheme the board is being drawn with, resolved here so the piece previews
   // can sit on its real squares. Falls back rather than throwing: an id nothing matches
   // should still produce a panel, and the board below already has its own fallback.
@@ -4245,6 +4249,8 @@ export function ChessRoom() {
                   onSelectPieceSkin={setPieceSkinId}
                   boardLight={activeBoardSkin.light}
                   boardDark={activeBoardSkin.dark}
+                  reviewDepth={reviewDepth}
+                  onReviewDepthChange={setReviewDepth}
                 />
               </div>
             ) : null}

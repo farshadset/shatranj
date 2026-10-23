@@ -40,14 +40,28 @@ export function LessonHistory({ plies, furthest, activePly, onSelect }: LessonHi
 
   return (
     <section
-      className="w-full overflow-hidden rounded-2xl border border-slate-700 bg-slate-900/70"
+      className="w-full overflow-hidden rounded-[6px] border border-[#3a3734] bg-[#262421]"
       data-testid="learn-history"
     >
-      <h2 className="border-b border-slate-700 px-3 py-2.5 text-xs font-bold text-slate-300">
+      <h2 className="border-b border-[#3a3734] px-3 py-2.5 text-xs font-bold text-[#c8c4bd]">
         تاریخچه‌ی بازی
       </h2>
 
       <div className="max-h-[52vh] overflow-y-auto" data-testid="learn-history-rows">
+        {reached.length === 0 ? (
+          /* A panel whose whole contents are one row reading "۰. شروع آموزش" above a
+             count of zero reads as something that failed to load. Said plainly instead,
+             so a panel that is empty looks empty on purpose. */
+          <p
+            className="px-3 py-6 text-center text-xs leading-6 text-[#f0f0f0]0"
+            data-testid="learn-history-empty"
+          >
+            هنوز حرکتی بازی نشده.
+            <br />
+            با «حرکت بعد» یا با بازی‌کردن روی صفحه شروع کنید.
+          </p>
+        ) : null}
+
         <button
           type="button"
           onClick={() => onSelect(0)}
@@ -55,11 +69,11 @@ export function LessonHistory({ plies, furthest, activePly, onSelect }: LessonHi
           data-testid="learn-history-row-0"
           className={[
             'flex w-full items-center gap-2 px-3 py-[3px] text-right text-sm leading-6 transition-colors',
-            activePly === 0 ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:bg-slate-800',
+            activePly === 0 ? 'bg-[#2f2c29] text-[#f0f0f0]' : 'text-[#a9a49c] hover:bg-[#2f2c29]',
           ].join(' ')}
         >
-          <span className="w-[22px] shrink-0 text-right text-xs text-slate-500">۰.</span>
-          <span className="ms-auto shrink-0 text-xs text-slate-500">شروع آموزش</span>
+          <span className="w-[22px] shrink-0 text-right text-xs text-[#f0f0f0]0">۰.</span>
+          <span className="ms-auto shrink-0 text-xs text-[#f0f0f0]0">شروع آموزش</span>
         </button>
 
         {reached.map((ply, index) => {
@@ -74,11 +88,11 @@ export function LessonHistory({ plies, furthest, activePly, onSelect }: LessonHi
               className={[
                 'flex w-full items-center gap-2 px-3 py-[3px] text-right text-sm leading-6 transition-colors',
                 isActive
-                  ? 'bg-slate-800 text-slate-100'
-                  : 'text-slate-400 hover:bg-slate-800',
+                  ? 'bg-[#2f2c29] text-[#f0f0f0]'
+                  : 'text-[#a9a49c] hover:bg-[#2f2c29]',
               ].join(' ')}
             >
-              <span className="w-[22px] shrink-0 text-right text-xs text-slate-500">
+              <span className="w-[22px] shrink-0 text-right text-xs text-[#f0f0f0]0">
                 {Math.floor(index / 2) + 1}.
               </span>
               <img
@@ -90,7 +104,7 @@ export function LessonHistory({ plies, furthest, activePly, onSelect }: LessonHi
               <span dir="ltr" className="font-semibold">
                 {ply.san}
               </span>
-              <span className="ms-auto shrink-0 text-xs text-slate-500">
+              <span className="ms-auto shrink-0 text-xs text-[#f0f0f0]0">
                 {ply.color === 'white' ? 'سفید' : 'سیاه'}
               </span>
             </button>

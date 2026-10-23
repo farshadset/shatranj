@@ -16,24 +16,58 @@ import type { GameAnalysis } from './types'
  * table and a read error are all reported as a miss and the caller recomputes.
  */
 
-/** How long a stored review is served before the game is analysed again. */
-const REVIEW_TTL_MS = 30 * 60_000
-
 /**
  * Bumped when the review's own shape or the way it is built changes.
  *
  * The stored version is compared on read, so a review produced by older code stops
- * being served the moment this changes rather than lingering until its row expires.
+ * being served the moment this changes rather than lingering beside a row the current
+ * code would not produce.
  * Depth is stored separately for the same reason: it is a number that gets tuned, and a
  * change to it should not leave old rows describing what the engine used to say.
  */
-export const REVIEW_VERSION = 'review-v3'
+export const REVIEW_VERSION = 'review-v7'
+
+/**
+ * The depth the review's own engine pass runs at, and the second half of what a stored
+ * review has to match to be served.
+ *
+ * Nineteen, and not the twelve the anti-cheat analyser uses, because a classification
+ * is only as good as the search behind it. Measured on real positions: depth twelve
+ * disagrees with sixteen on four moves out of five, and sixteen agrees with eighteen on
+ * all five. At twelve, moves the engine would change its mind about were being reported
+ * as its own choice, which put a block of wrong Best moves on the review — the classes
+ * that looked wrong on screen were the depth, not the bands.
+ *
+ * Nineteen is where this was set by measurement against Chess.com rather than by taste.
+ * Running one real 103-ply game through both: at depth sixteen this review called three
+ * more moves Best and Excellent than Chess.com did and reported no Miss at all where
+ * Chess.com reported five, and Chess.com's own analysis board was reading that game at
+ * "depth=19/21 Stockfish 19 Lite". The classes that were wrong were the ones that
+ * depend on seeing a move the shallower search had not found yet.
+ *
+ * It costs seconds per position rather than fractions, paid once per game in the
+ * background and then kept, which is the trade Chess.com describes for its own review.
+ * Measured here, the whole pass over that 103-ply game took 143 seconds at sixteen and
+ * 340 at nineteen, and the route that serves it has a budget of 300 seconds — the
+ * ceiling a Hobby plan allows a function to run for, and this project is on one.
+ *
+ * Sixteen is therefore the depth that always finishes. Nineteen at 340 seconds for that
+ * game does not, and a game that runs long is not a game that arrives quickly: the pass
+ * is proportional to the number of plies, so a hundred-and-forty ply game at sixteen
+ * costs 195 seconds and the same game at nineteen costs 464. A review that answers with
+ * a timeout is worse than a slightly shallower one that always completes, and the
+ * difference between sixteen and nineteen is a difference in how often a move is called
+ * Best rather than Excellent — not a difference between an answer and no answer.
+ *
+ * Raising this back to nineteen needs a plan whose functions may run longer than 300
+ * seconds, and nothing else: the measurement above already says what it costs.
+ */
+export const REVIEW_ENGINE_DEPTH = 16
 
 /** What a stored review has to match to be served. */
 export interface ReviewIdentity {
   engineDepth: number
   reviewVersion: string
-  ttlMs?: number
 }
 
 function admin() {
@@ -56,7 +90,6 @@ export async function readCachedReview(
   const client = admin()
   if (!client) return null
 
-  const cutoff = new Date(Date.now() - (identity.ttlMs ?? REVIEW_TTL_MS)).toISOString()
   try {
     const { data, error } = await client
       .from('game_reviews')
@@ -64,7 +97,6 @@ export async function readCachedReview(
       .eq('room_id', roomId)
       .eq('engine_depth', identity.engineDepth)
       .eq('review_version', identity.reviewVersion)
-      .gt('computed_at', cutoff)
       .maybeSingle()
     if (error || !data) return null
     // The column is jsonb and the payload is written only by this module, from a value
@@ -118,8 +150,8 @@ export async function dropCachedReview(roomId: string): Promise<void> {
   try {
     await client.from('game_reviews').delete().eq('room_id', roomId)
   } catch {
-    // As above: nothing here is worth failing a request over. The row expires on its
-    // own within the TTL even if this does not delete it.
+    // As above: nothing here is worth failing a request over. The row leaves with its
+    // game anyway, by the foreign key.
   }
 }
 
@@ -136,5 +168,3 @@ export async function hasCachedReview(
 ): Promise<boolean> {
   return (await readCachedReview(roomId, identity)) !== null
 }
-
-export { REVIEW_TTL_MS }

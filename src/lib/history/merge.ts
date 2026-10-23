@@ -2,7 +2,7 @@ import { ChessApiError } from '@/lib/chess/http'
 import { listImportedGames, listLinkedAccounts } from '@/lib/sync/link-store'
 import type { SyncOwner } from '@/lib/sync/owner'
 import type { ImportedGame } from '@/lib/sync/types'
-import { listSiteHistory, resolveSiteIdentity } from './site-games'
+import { listSiteHeadToHead, listSiteHistory, resolveSiteIdentity } from './site-games'
 import { isStale, mergeHistory, type HistoryEntry, type HistoryTotals } from './types'
 
 /**
@@ -27,6 +27,9 @@ function toEntry(game: ImportedGame): HistoryEntry {
     opponentUsername: game.opponentUsername,
     opponentRating: game.opponentRating,
     playerRating: game.ownerRating,
+    // The providers' archives do not carry per-game rating changes.
+    opponentRatingDelta: null,
+    playerRatingDelta: null,
     timeClass: game.timeClass,
     timeControl: game.timeControl,
     rated: game.rated,
@@ -52,6 +55,18 @@ type SyncProviderFilter = 'lichess' | 'chesscom'
 export interface HistoryResult {
   entries: HistoryEntry[]
   totals: HistoryTotals
+  /**
+   * The life score against each opponent per clock, from our board's own games.
+   * Providers keep no such scoreboard, so this is a site-only record; the
+   * interface hides a pair whose two sides never met more than once.
+   */
+  headToHead: Array<{
+    opponent: string
+    timeClass: string
+    playerPoints: number
+    opponentPoints: number
+    games: number
+  }>
   /**
    * Which links could be brought further up to date, and when they were last read.
    *
@@ -82,6 +97,10 @@ export async function readHistory(query: HistoryQuery): Promise<HistoryResult> {
       ? listSiteHistory({ playerId: siteIdentity }, perSource, 0)
       : Promise.resolve({ entries: [] as HistoryEntry[], total: 0 })
 
+  const headPromise = siteIdentity
+    ? listSiteHeadToHead({ playerId: siteIdentity })
+    : Promise.resolve([])
+
   // Every linked platform is counted whatever `source` says. The tiles above the list say
   // how much is on each board, and a tile that changed its number because it had just been
   // clicked would be a tile reporting on the filter rather than on the history.
@@ -97,7 +116,11 @@ export async function readHistory(query: HistoryQuery): Promise<HistoryResult> {
     }),
   }))
 
-  const [site, providers] = await Promise.all([sitePromise, Promise.all(providerReads)])
+  const [site, providers, headToHead] = await Promise.all([
+    sitePromise,
+    Promise.all(providerReads),
+    headPromise,
+  ])
 
   const visible = (source: HistoryEntry['source']) => !query.source || query.source === source
 
@@ -116,6 +139,7 @@ export async function readHistory(query: HistoryQuery): Promise<HistoryResult> {
       site: site.total,
       ...Object.fromEntries(providers.map((p) => [p.provider, p.read.total])),
     }),
+    headToHead,
     staleness: providers.map((provider) => ({
       provider: provider.provider,
       lastImportedAt: provider.lastImportedAt,

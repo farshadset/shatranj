@@ -113,6 +113,7 @@ function build(rows: Row[]): Seat[] {
       evalAfterCp: null,
       moveRank: top !== null && top === row.move_player ? 1 : null,
       cpLoss: row.centipawn_loss,
+      secondBestCp: null,
       isTopMove: top !== null ? top === row.move_player : null,
       bestMoveUci: top,
       plyElo: plyElo(row.centipawn_loss)

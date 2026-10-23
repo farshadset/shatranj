@@ -144,14 +144,16 @@ function TierCard({
             Persian name sets the flex item's min-content width and pushes the card
             wider than its grid track, which is what made the ladder scroll sideways
             on a phone. Inside the min-w-0 box `truncate` has something to truncate
-            against, so a name that does not fit shortens instead of stretching. */}
+            against, so a name that does not fit shortens instead of stretching.
+
+            One colour for every name. It used to be amber for the rungs that name a
+            player and grey for the rest, which read as a rating rather than as a style:
+            the ladder's strongest seven rungs wore a colour nobody could name, and a
+            player choosing an opponent was being shown a distinction they had not
+            asked for. The rating underneath is already the number that says which rung
+            this is. */}
         <span className="min-w-0 w-full">
-          <span
-            className={[
-              'block truncate text-xs font-bold leading-tight',
-              tier.fideRating ? 'text-amber-200' : 'text-slate-200',
-            ].join(' ')}
-          >
+          <span className="block truncate text-xs font-bold leading-tight text-white">
             {tier.label}
           </span>
           <span

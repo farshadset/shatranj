@@ -274,7 +274,7 @@ export function PersonalChessRoom() {
           </aside>
         </section>
       </div>
-      <MobileTabBar tone="ink" />
+      <MobileTabBar />
     </main>
   )
 }

@@ -21,9 +21,11 @@ const source = resolve(projectRoot, 'node_modules', 'stockfish')
 const destination = resolve(projectRoot, 'engine')
 
 // Only what is actually loaded. The wrapper resolves a variant name to a file, and this
-// application only ever asks for `lite-single`, so the full, lite and single-threaded
-// builds come to roughly three hundred megabytes that would be traced, uploaded and
-// stored for nothing. The two files below are the whole engine as used.
+// application asks for one build — `lite-single` by default, or `single` when
+// STOCKFISH_VARIANT=single — so the other two builds come to roughly three hundred
+// megabytes that would be traced, uploaded and stored for nothing. The two files below
+// are the whole engine as used, and which two they are follows the engine's own choice
+// so that the copy and the loader cannot disagree about it.
 const needed = ['index.js']
 
 // Copied individually rather than as a directory, so a new variant cannot quietly add
@@ -33,7 +35,8 @@ const needed = ['index.js']
 // into a filename, but file tracing does not carry a `package.json` that nothing imports,
 // so a copied one would arrive half-used and still fail. The caller names the file
 // directly instead and never asks.
-const binFiles = ['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm']
+const variant = process.env.STOCKFISH_VARIANT === 'single' ? 'single' : 'lite-single'
+const binFiles = [`stockfish-19-${variant}.js`, `stockfish-19-${variant}.wasm`]
 
 async function exists(path) {
   try {

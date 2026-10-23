@@ -1,12 +1,13 @@
 import { buildReview } from '@/lib/chess/anti-cheat/review'
 import type { ClassifiedMove, GameReview, PlayerReview } from '@/lib/chess/anti-cheat/review'
-import { analyseGame, DEFAULT_ENGINE_DEPTH } from '@/lib/chess/anti-cheat/replay'
+import { analyseGame } from '@/lib/chess/anti-cheat/replay'
 import { readGameForAnalysis } from '@/lib/chess/anti-cheat/store'
 import { readRating } from '@/lib/chess/supabase-game-store'
 import { MAIA_OPPONENT_NAME } from '@/lib/chess/maia/levels'
 import type { RoomSnapshot } from '@/lib/chess/types'
 import {
   dropCachedReview,
+  REVIEW_ENGINE_DEPTH,
   hasCachedReview,
   readCachedReview,
   writeCachedReview,
@@ -24,10 +25,31 @@ import type { AnalysisMove, AnalysisPlayer, GameAnalysis } from './types'
  * worth keeping if it is the answer the page would give now, and a row that outlives a
  * change to the thing that produced it is a row quietly lying.
  */
-const IDENTITY: ReviewIdentity = {
-  engineDepth: DEFAULT_ENGINE_DEPTH,
+/**
+ * The identity a review is stored and served under when no depth was named.
+ *
+ * The depth is read from the analyser rather than repeated here, so that tuning it
+ * invalidates every stored review on its own. That is the point: a review is only
+ * worth keeping if it is the answer the page would give now, and a row that outlives a
+ * change to the thing that produced it is a row quietly lying.
+ */
+const DEFAULT_IDENTITY: ReviewIdentity = {
+  engineDepth: REVIEW_ENGINE_DEPTH,
   reviewVersion: REVIEW_VERSION,
 }
+
+/**
+ * The identity of a review at the depth the reader asked for.
+ *
+ * Two depths are two answers to the same question, so the depth is carried in the key
+ * rather than the argument being thrown away: a review asked at twelve does not serve
+ * one previously stored at sixteen, and a stored review is only ever the answer at the
+ * depth it was computed at.
+ */
+const identityAt = (engineDepth: number): ReviewIdentity => ({
+  engineDepth,
+  reviewVersion: REVIEW_VERSION,
+})
 
 /**
  * Turns a finished game into the review the analysis page draws.
@@ -45,8 +67,7 @@ const IDENTITY: ReviewIdentity = {
  * paying for it again.
  */
 
-/** Opening plies treated as theory and labelled Book. */
-export const SKIP_OPENING_PLIES = 8
+
 
 
 /**
@@ -77,35 +98,40 @@ export class AnalysisError extends Error {
  */
 export async function getGameAnalysis(
   roomId: string,
-  options: { snapshot: RoomSnapshot; force?: boolean }
+  options: { snapshot: RoomSnapshot; engineDepth?: number; force?: boolean }
 ): Promise<GameAnalysis> {
   const { snapshot } = options
+  const identity = options.engineDepth ? identityAt(options.engineDepth) : DEFAULT_IDENTITY
 
   if (options.force) {
     await dropCachedReview(roomId)
   } else {
-    const stored = await readCachedReview(roomId, IDENTITY)
+    const stored = await readCachedReview(roomId, identity)
     if (stored) return stored
   }
 
-  const payload = await computeAnalysis(roomId, snapshot)
-  await writeCachedReview(roomId, payload, IDENTITY)
+  const payload = await computeAnalysis(roomId, snapshot, identity.engineDepth)
+  await writeCachedReview(roomId, payload, identity)
   return payload
 }
 
 /**
- * Whether this review is already computed.
+ * Whether a review at this depth is already computed.
  *
  * The page polls this to decide whether to show a spinner, so that a reload lands
  * on the review rather than on a loading state for work that is already done.
  */
-export async function hasCachedAnalysis(roomId: string): Promise<boolean> {
-  return hasCachedReview(roomId, IDENTITY)
+export async function hasCachedAnalysis(
+  roomId: string,
+  engineDepth?: number
+): Promise<boolean> {
+  return hasCachedReview(roomId, engineDepth ? identityAt(engineDepth) : DEFAULT_IDENTITY)
 }
 
 async function computeAnalysis(
   roomId: string,
-  snapshot: RoomSnapshot
+  snapshot: RoomSnapshot,
+  engineDepth: number
 ): Promise<GameAnalysis> {
   const game = await readGameForAnalysis(roomId)
   if (!game) {
@@ -129,6 +155,7 @@ async function computeAnalysis(
     // about. The anti-cheat floor of 16 exists to make its statistics meaningful,
     // which is not a requirement for showing a player what they played.
     minPlies: 1,
+    engineDepth,
   })
 
   const review = buildReview(
@@ -139,8 +166,7 @@ async function computeAnalysis(
       fromSquare: move.fromSquare,
       toSquare: move.toSquare,
     })),
-    { white: game.whiteName, black: game.blackName },
-    { skipOpeningPlies: SKIP_OPENING_PLIES }
+    { white: game.whiteName, black: game.blackName }
   )
 
   const [whiteRating, blackRating] = await Promise.all([
@@ -164,8 +190,8 @@ async function computeAnalysis(
   return {
     roomId,
     status: snapshot.status,
-    white: seatFor(review.white, game.whiteName, game.whiteKey, whiteRating, botColor === 'white'),
-    black: seatFor(review.black, game.blackName, game.blackKey, blackRating, botColor === 'black'),
+    white: seatFor(review.white, game.whiteName, game.whiteKey, whiteRating, botColor === 'white', botColor === 'white' ? game.botRating : null),
+    black: seatFor(review.black, game.blackName, game.blackKey, blackRating, botColor === 'black', botColor === 'black' ? game.botRating : null),
     result: resultFor(snapshot),
     available: review.available,
     unavailableReason: review.available
@@ -214,7 +240,8 @@ function seatFor(
   storedName: string | null,
   playerId: string | null,
   rating: number | null,
-  isBot: boolean
+  isBot: boolean,
+  botRating: number | null = null
 ): AnalysisPlayer {
   // The moves are dropped because they are sent once, at the top level, rather than
   // twice. A player has one list split by colour so the move list can pair the two
@@ -229,6 +256,7 @@ function seatFor(
     name: storedName ?? review.name,
     rating,
     isBot,
+    botRating,
     playerId,
   }
 }

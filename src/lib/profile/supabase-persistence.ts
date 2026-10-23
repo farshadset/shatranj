@@ -117,6 +117,10 @@ export async function readSnapshotFromSupabase(): Promise<UserStoreSnapshot | nu
       passwordHash: profile.password_hash ?? '',
       createdAt: toEpochMs(profile.created_at) ?? Date.now(),
       lastActiveAt: toEpochMs(profile.last_active_at),
+      presenceVisibility:
+        profile.presence_visibility === 'friends' || profile.presence_visibility === 'nobody'
+          ? profile.presence_visibility
+          : 'everyone',
       friends: [],
       incomingRequests: [],
       outgoingRequests: [],
@@ -198,7 +202,7 @@ export async function readSnapshotFromSupabase(): Promise<UserStoreSnapshot | nu
  * the graph are uuids. Deriving the id from the normalized username keeps the
  * mapping stable across writes and processes without adding a column.
  */
-function stableProfileId(normalizedUsername: string): string {
+export function stableProfileId(normalizedUsername: string): string {
   const digest = createHash('sha256').update(`chillichess:profile:${normalizedUsername}`).digest()
   const bytes = Buffer.from(digest.subarray(0, 16))
   bytes[6] = (bytes[6] & 0x0f) | 0x50
@@ -300,6 +304,10 @@ export async function writeSnapshotToSupabase(
     username: user.username,
     normalized_username: normalizedUsername,
     password_hash: user.passwordHash,
+    presence_visibility:
+      user.presenceVisibility === 'friends' || user.presenceVisibility === 'nobody'
+        ? user.presenceVisibility
+        : 'everyone',
     created_at: toIso(user.createdAt) ?? new Date().toISOString(),
     last_active_at: toIso(user.lastActiveAt),
   }))
