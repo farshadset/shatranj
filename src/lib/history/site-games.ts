@@ -71,6 +71,41 @@ export function formatTimeControl(minutesMs: number, incrementMs: number): strin
   return `${minutes}|${seconds}`
 }
 
+/**
+ * A provider's clock string, in the same shape the site's own rows show.
+ *
+ * Both PGN-exporting providers spell TimeControl in seconds (`180+0`, `600`), which is
+ * the standard but not what the history rows above the site's own read as — a history
+ * where one source says `3|0` and the other says `180+0` is a history showing one clock
+ * in two units. The correspondence form `1/259200` is one move in so many days, and is
+ * shown as them rather than folded into a minute count it is not.
+ */
+export function formatPgnTimeControl(raw: string | null): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+
+  const daysPerMove = /^1\/(\d+)$/.exec(trimmed)
+  if (daysPerMove) {
+    const days = Number(daysPerMove[1]) / 86_400
+    if (Number.isFinite(days) && days >= 1) {
+      return `${Number.isInteger(days) ? days : Math.round(days * 10) / 10}d`
+    }
+    return raw
+  }
+
+  const seconds = /^(\d+)(?:\+(\d+))?$/.exec(trimmed)
+  if (!seconds) return raw
+  const base = Number(seconds[1])
+  const increment = Number(seconds[2] ?? 0)
+  if (!Number.isFinite(base)) return raw
+  if (base >= 60) {
+    const minutes = base / 60
+    const shown = Number.isInteger(minutes) ? minutes : Math.round(minutes * 10) / 10
+    return `${shown}|${increment}`
+  }
+  return `${Math.round(base)}s|${Math.round(increment)}s`
+}
+
 /** The seats carry the number somewhere; a null column is no change to report. */
 function deltaOf(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null

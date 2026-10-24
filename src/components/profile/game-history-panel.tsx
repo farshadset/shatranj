@@ -27,8 +27,8 @@ interface HeadToHeadEntry {
  * time control, both players, the score, the accuracy, the move count and the
  * date, and a pager under the list.
  *
- * The data is the same single history the "بازی‌های من" panel reads, so a
- * catch-up offer for a stale platform still appears here; only the dressing is
+ * The data is the same single history the "بازی‌های من" panel reads, so a stale
+ * platform catches itself up from here the same way; only the dressing is
  * the history-table look rather than the compact list.
  */
 
@@ -57,6 +57,22 @@ function readOwner(): Owner | null {
 /** One liked list per owner, so a name change never shows the old likes. */
 function likedStorageKey(owner: Owner | null): string {
   return owner ? `${LIKED_GAMES_STORAGE_KEY}:${owner.username}` : LIKED_GAMES_STORAGE_KEY
+}
+
+/**
+ * The minimum gap between this browser asking one platform to catch itself up.
+ *
+ * The staleness the server reports turns over only when an import has actually landed,
+ * so in the normal cycle this cooldown never binds — it exists for the failure case,
+ * where a catch-up comes back empty or the read that follows still says "stale". Without
+ * it, a platform that was briefly unreachable would be asked again on every reload
+ * while the reader was watching the list.
+ */
+const AUTO_CATCH_UP_COOLDOWN_MS = 10 * 60 * 1000
+const AUTO_CATCH_UP_STORAGE_KEY = 'chill-history-auto-catchup'
+
+function autoCatchUpStorageKey(owner: Owner, provider: SyncProvider): string {
+  return `${AUTO_CATCH_UP_STORAGE_KEY}:${owner.username}:${provider}`
 }
 
 function readLikedIds(owner: Owner | null): string[] {
@@ -407,7 +423,8 @@ export function GameHistoryPanel() {
   const [page, setPage] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
-  const [catchingUp, setCatchingUp] = useState<SyncProvider | null>(null)
+  /** The catch-ups this tab has already sent, so a re-render cannot send them twice. */
+  const pendingCatchUps = useRef<Set<SyncProvider>>(new Set())
   const [tab, setTab] = useState<'games' | 'favorites'>('games')
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const [likedIds, setLikedIds] = useState<string[]>([])
@@ -478,35 +495,69 @@ export function GameHistoryPanel() {
     }
   }, [owner, page, source, result, tab, load])
 
-  /** Asks one platform to catch up, then reads the list again. */
-  const handleCatchUp = async (provider: SyncProvider) => {
-    if (!owner) return
-    setCatchingUp(provider)
-    setError(null)
-    try {
-      await fetch('/api/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'catch-up',
-          provider,
-          owner: owner.username,
-          ownerKind: owner.kind,
-        }),
-      })
-      setPage(0)
-      await load(owner, 0, source, result)
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : 'به‌روزرسانی ممکن نشد.')
-    } finally {
-      setCatchingUp(null)
-    }
-  }
-
+  /**
+   * Brings one stale platform up to date, quietly, while its list is on screen.
+   *
+   * Nobody presses a button for this any more. The server says which link has gone
+   * past its import age, the row counts say nothing has changed on this website, and
+   * what is missed lives on the provider's board: so this asks the server's own
+   * catch-up action to read the few new games, then re-reads the page that is showing.
+   * A panel the reader is not looking at never spends a provider's bandwidth.
+   */
+  const autoCatchUp = useCallback(
+    (who: Owner, provider: SyncProvider) => {
+      if (pendingCatchUps.current.has(provider)) return
+      const key = autoCatchUpStorageKey(who, provider)
+      const last = Number(window.localStorage.getItem(key) ?? 0)
+      if (Number.isFinite(last) && Date.now() - last < AUTO_CATCH_UP_COOLDOWN_MS) return
+      // Written before the request, so an import that fails still waits its next
+      // window rather than being read again at every reload until it succeeds.
+      window.localStorage.setItem(key, String(Date.now()))
+      pendingCatchUps.current.add(provider)
+      void (async () => {
+        try {
+          await fetch('/api/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'catch-up',
+              provider,
+              owner: who.username,
+              ownerKind: who.kind,
+            }),
+          })
+          // The list may hold newer rows now; the page that is being read is
+          // re-read as it is, rather than jumping the reader to page one.
+          await load(who, page, source, result, tab === 'favorites' ? 500 : 15)
+        } catch (cause: unknown) {
+          // Logged, not shown: the list on screen is a day or two short at worst,
+          // and a failure banner here would read as the history being broken when
+          // the honest state is that it is a few games behind.
+          console.warn('[history] auto catch-up failed for', provider, cause)
+        } finally {
+          pendingCatchUps.current.delete(provider)
+        }
+      })()
+    },
+    [load, page, source, result, tab]
+  )
   const staleProviders = useMemo(
     () => (data?.staleness ?? []).filter((entry) => entry.stale),
     [data]
   )
+
+  /**
+   * The trigger: whatever the list says is stale is asked to catch up, once each.
+   * Re-runs of this effect re-enter `autoCatchUp`'s guards, which is what makes it
+   * safe to leave wired to every dependency the list reads.
+   */
+  useEffect(() => {
+    if (!owner || staleProviders.length === 0) return
+    for (const stale of staleProviders) {
+      autoCatchUp(owner, stale.provider)
+    }
+  }, [owner, staleProviders, autoCatchUp])
+
   const total = data?.totals.all ?? 0
   const entries = data?.entries ?? []
   // The dropdown's "which filter is on" stamp: one source, or one result, or
@@ -535,31 +586,6 @@ export function GameHistoryPanel() {
 
   return (
     <div className="space-y-3" data-testid="game-history-panel">
-      {/* The stale-platform banner is the header's only survivor: the game
-          count moved into the tabs themselves. */}
-      {staleProviders.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-500/5 px-3 py-2">
-            <p className="text-xs text-amber-100">
-              تاریخچهٔ {staleProviders.map((p) => SOURCE_LABELS[p.provider]).join(' و ')} ممکن است
-              جدیدتر باشد.
-            </p>
-            {staleProviders.map((provider) => (
-              <button
-                key={provider.provider}
-                type="button"
-                onClick={() => void handleCatchUp(provider.provider)}
-                disabled={catchingUp !== null}
-                data-testid={`history-catchup-${provider.provider}`}
-                className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {catchingUp === provider.provider
-                  ? 'در حال دریافت...'
-                  : `به‌روزرسانی ${SOURCE_LABELS[provider.provider]}`}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
       {error ? (
         <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-center text-xs text-rose-200">{error}</p>
       ) : null}

@@ -4,6 +4,7 @@ import type { SyncOwner } from '@/lib/sync/owner'
 import type { ImportedGame } from '@/lib/sync/types'
 import { listSiteHeadToHead, listSiteHistory, resolveSiteIdentity } from './site-games'
 import { isStale, mergeHistory, type HistoryEntry, type HistoryTotals } from './types'
+import { formatPgnTimeControl } from './site-games'
 
 /**
  * A player's whole chess life in one list: the boards they play here and the two they
@@ -31,7 +32,9 @@ function toEntry(game: ImportedGame): HistoryEntry {
     opponentRatingDelta: null,
     playerRatingDelta: null,
     timeClass: game.timeClass,
-    timeControl: game.timeControl,
+    // Seconds are what the providers' own export spells, minutes are what this
+    // history shows; the raw string is kept out of the row rather than out of the table.
+    timeControl: formatPgnTimeControl(game.timeControl),
     rated: game.rated,
     url: game.url,
     opening: game.opening,

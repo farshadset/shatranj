@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { formatRelativeTime, toPersianDigits } from '@/lib/news/format'
 import type { HistoryEntry, HistorySource, HistoryTotals } from '@/lib/history/types'
@@ -14,10 +14,9 @@ import type { SyncProvider } from '@/lib/sync/types'
  * date, each row saying where it came from, and the totals beside the filters say how
  * much is on each.
  *
- * What is shown is what has been read already. Where a linked platform has gone stale this
- * offers to bring it up to date and does so only when it is asked — a page load that
- * quietly spent somebody else's bandwidth on a large download would be a page load nobody
- * agreed to.
+ * What is shown is what has been read already, and a linked platform that has gone past
+ * its import age catches itself up rather than asking to: the same catch-up the history
+ * table used to offer as a banner, run quietly and only when this panel is on screen.
  */
 
 const GUEST_OWNER_STORAGE_KEY = 'chess-sync-guest-owner'
@@ -78,6 +77,22 @@ const TIME_CLASS_LABELS: Record<string, string> = {
 const PAGE_SIZE = 15
 
 /**
+ * The minimum gap between this browser asking one platform to catch itself up.
+ *
+ * The staleness the server reports turns over only when an import has actually landed,
+ * so in the normal cycle this cooldown never binds — it exists for the failure case,
+ * where a catch-up comes back empty or the read that follows still says "stale". Without
+ * it, a platform that was briefly unreachable would be asked again on every reload
+ * while the reader was watching the list.
+ */
+const AUTO_CATCH_UP_COOLDOWN_MS = 10 * 60 * 1000
+const AUTO_CATCH_UP_STORAGE_KEY = 'chill-history-auto-catchup'
+
+function autoCatchUpStorageKey(owner: Owner, provider: SyncProvider): string {
+  return `${AUTO_CATCH_UP_STORAGE_KEY}:${owner.username}:${provider}`
+}
+
+/**
  * Where the viewer's own copy of a game lives.
  *
  * The date rides along because chess.com publishes no endpoint for a single game — the
@@ -105,7 +120,8 @@ export function MyGamesPanel() {
   const [page, setPage] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
-  const [catchingUp, setCatchingUp] = useState<SyncProvider | null>(null)
+  /** The catch-ups this tab has already sent, so a re-render cannot send them twice. */
+  const pendingCatchUps = useRef<Set<SyncProvider>>(new Set())
 
   useEffect(() => {
     setOwner(readOwner())
@@ -145,35 +161,70 @@ export function MyGamesPanel() {
     void load(owner, page, source, result)
   }, [owner, page, source, result, load])
 
-  /** Asks one platform to catch up, then reads the list again. */
-  const handleCatchUp = async (provider: SyncProvider) => {
-    if (!owner) return
-    setCatchingUp(provider)
-    setError(null)
-    try {
-      await fetch('/api/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'catch-up',
-          provider,
-          owner: owner.username,
-          ownerKind: owner.kind,
-        }),
-      })
-      await load(owner, 0, source, result)
-      setPage(0)
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : 'به‌روزرسانی ممکن نشد.')
-    } finally {
-      setCatchingUp(null)
-    }
-  }
-
+  /**
+   * Brings one stale platform up to date, quietly, while its list is on screen.
+   *
+   * Nobody presses a button for this any more. The server says which link has gone
+   * past its import age, the rows here say nothing has changed on this website, and
+   * what is missed lives on the provider's board: so this asks the server's own
+   * catch-up action to read the few new games, then re-reads the list. A panel the
+   * reader is not looking at never spends a provider's bandwidth — the trigger is
+   * this list's response saying a link is stale, not the clock.
+   */
+  const autoCatchUp = useCallback(
+    (who: Owner, provider: SyncProvider) => {
+      if (pendingCatchUps.current.has(provider)) return
+      const storageKey = autoCatchUpStorageKey(who, provider)
+      const last = Number(window.localStorage.getItem(storageKey) ?? 0)
+      if (Number.isFinite(last) && Date.now() - last < AUTO_CATCH_UP_COOLDOWN_MS) return
+      // Written before the request, so an import that fails still waits its next
+      // window rather than being read again at every reload until it succeeds.
+      window.localStorage.setItem(storageKey, String(Date.now()))
+      pendingCatchUps.current.add(provider)
+      void (async () => {
+        try {
+          await fetch('/api/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'catch-up',
+              provider,
+              owner: who.username,
+              ownerKind: who.kind,
+            }),
+          })
+          // The list may hold newer rows now; the page that is being read is
+          // re-read as it is, rather than jumping the reader to page one.
+          await load(who, page, source, result)
+        } catch (cause: unknown) {
+          // Logged, not shown: the list on screen is a day short at worst, and a
+          // failure banner here would read as the history being broken when the
+          // honest state is that it is a few games behind.
+          console.warn('[history] auto catch-up failed for', provider, cause)
+        } finally {
+          pendingCatchUps.current.delete(provider)
+        }
+      })()
+    },
+    [load, page, source, result]
+  )
   const staleProviders = useMemo(
     () => (data?.staleness ?? []).filter((entry) => entry.stale),
     [data]
   )
+
+  /**
+   * The trigger: whatever the list says is stale is asked to catch up, once each.
+   * Re-runs of this effect re-enter `autoCatchUp`'s guards, which is what makes it
+   * safe to leave wired to every dependency the list reads.
+   */
+  useEffect(() => {
+    if (!owner || staleProviders.length === 0) return
+    for (const stale of staleProviders) {
+      autoCatchUp(owner, stale.provider)
+    }
+  }, [owner, staleProviders, autoCatchUp])
+
   const total = data?.totals.all ?? 0
   const shown = data?.entries.length ?? 0
 
@@ -181,9 +232,21 @@ export function MyGamesPanel() {
     <div className="space-y-3" data-testid="my-games-panel">
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-semibold text-slate-200">بازی‌های من</p>
-        <p className="text-xs text-slate-400" data-testid="history-total">
-          {toPersianDigits(String(total))} بازی
-        </p>
+        <div className="flex items-center gap-3">
+          {/* The stale banner is gone — its catch-up runs on its own now — and the
+              link it carried to /sync rides here instead, so the way to change what
+              is linked loses no home. */}
+          <Link
+            href="/sync"
+            data-testid="history-manage-links"
+            className="text-xs text-slate-400 underline-offset-4 transition hover:text-slate-200 hover:underline"
+          >
+            مدیریت اتصال‌ها
+          </Link>
+          <p className="text-xs text-slate-400" data-testid="history-total">
+            {toPersianDigits(String(total))} بازی
+          </p>
+        </div>
       </div>
 
       {error ? (
@@ -219,38 +282,6 @@ export function MyGamesPanel() {
           )
         })}
       </div>
-
-      {staleProviders.length > 0 ? (
-        <div className="space-y-2 rounded-lg border border-amber-400/30 bg-amber-500/5 p-3">
-          <p className="text-xs leading-5 text-amber-100">
-            تاریخچهٔ {staleProviders.map((p) => SOURCE_LABELS[p.provider]).join(' و ')} ممکن است
-            جدیدتر از چیزی باشد که اینجا ذخیره شده.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {staleProviders.map((provider) => (
-              <button
-                key={provider.provider}
-                type="button"
-                onClick={() => void handleCatchUp(provider.provider)}
-                disabled={catchingUp !== null}
-                data-testid={`history-catchup-${provider.provider}`}
-                className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {catchingUp === provider.provider
-                  ? 'در حال دریافت...'
-                  : `به‌روزرسانی ${SOURCE_LABELS[provider.provider]}`}
-              </button>
-            ))}
-            <Link
-              href="/sync"
-              data-testid="history-manage-links"
-              className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835]"
-            >
-              مدیریت اتصال‌ها
-            </Link>
-          </div>
-        </div>
-      ) : null}
 
       <div className="flex flex-wrap gap-2">
         {(['all', 'win', 'loss', 'draw'] as const).map((value) => (
