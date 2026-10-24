@@ -5,6 +5,8 @@ import { isCorrespondenceTimeControlMs } from './time-control'
 import { LobbyGame, RoomSession, RoomSnapshot } from './types'
 import type { GameAnalysis } from './analysis/types'
 import { roomSignalsAvailable, subscribeToRoomSignals } from './room-signals'
+import type { PlayableGame } from '@/lib/history/game-loader'
+import type { HistorySource } from '@/lib/history/types'
 
 interface ApiErrorPayload {
   error?: {
@@ -381,6 +383,62 @@ export async function fetchGameAnalysis(input: {
     headers: input.token ? tokenHeader(input.token) : undefined,
   })
   return parseApiResponse<GameAnalysisResponse>(response)
+}
+
+/**
+ * The move-by-move review of a finished game that is not one of ours.
+ *
+ * Same question as `fetchGameAnalysis`, keyed on the game instead of the room: the
+ * loader fetched it once through the reader's own link, and the same ownership rules
+ * protect the review the engine builds from it.
+ */
+export async function fetchGameHistoryAnalysis(input: {
+  source: 'site' | 'lichess' | 'chesscom'
+  gameId: string
+  playedAt?: string | null
+  owner: { username: string; kind: 'account' | 'guest' }
+  /** The depth the review should run at, as the reader chose in the settings. */
+  depth?: number
+}): Promise<GameAnalysisResponse> {
+  const query = new URLSearchParams({
+    owner: input.owner.username,
+    ownerKind: input.owner.kind,
+    source: input.source,
+    id: input.gameId,
+  })
+  if (input.playedAt) query.set('playedAt', input.playedAt)
+  if (input.depth) query.set('depth', String(input.depth))
+  const response = await fetch(apiUrl(`/api/history/analysis?${query.toString()}`), {
+    method: 'GET',
+    cache: 'no-store',
+  })
+  return parseApiResponse<GameAnalysisResponse>(response)
+}
+
+/**
+ * One history game, in the form a board can be driven from.
+ *
+ * The same endpoint the watch page reads, reached from here so that the review page
+ * replays the record the watch page plays rather than a second reading of it.
+ */
+export async function fetchHistoryGame(input: {
+  source: HistorySource
+  gameId: string
+  playedAt?: string | null
+  owner: { username: string; kind: 'account' | 'guest' }
+}): Promise<{ game: PlayableGame }> {
+  const query = new URLSearchParams({
+    owner: input.owner.username,
+    ownerKind: input.owner.kind,
+    source: input.source,
+    id: input.gameId,
+  })
+  if (input.playedAt) query.set('playedAt', input.playedAt)
+  const response = await fetch(apiUrl(`/api/history/game?${query.toString()}`), {
+    method: 'GET',
+    cache: 'no-store',
+  })
+  return parseApiResponse<{ game: PlayableGame }>(response)
 }
 
 /**

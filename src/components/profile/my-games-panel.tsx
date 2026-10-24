@@ -47,7 +47,7 @@ const SOURCE_LABELS: Record<HistorySource, string> = {
 }
 
 const SOURCE_BADGES: Record<HistorySource, string> = {
-  site: 'bg-cyan-400/15 text-cyan-200',
+  site: 'bg-[#403d39] text-[#f0f0f0]',
   lichess: 'bg-slate-400/15 text-slate-200',
   chesscom: 'bg-amber-400/15 text-amber-200',
 }
@@ -63,7 +63,7 @@ const RESULT_CLASSES: Record<HistoryEntry['result'], string> = {
   win: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40',
   loss: 'bg-rose-500/15 text-rose-200 border-rose-400/40',
   draw: 'bg-slate-500/15 text-slate-300 border-slate-400/30',
-  unknown: 'bg-slate-800 text-slate-400 border-slate-700',
+  unknown: 'bg-[#403d39] text-[#b9b5ae] border-[#3f3b38]',
 }
 
 const TIME_CLASS_LABELS: Record<string, string> = {
@@ -75,7 +75,7 @@ const TIME_CLASS_LABELS: Record<string, string> = {
   daily: 'روزانه',
 }
 
-const PAGE_SIZE = 25
+const PAGE_SIZE = 15
 
 /**
  * Where the viewer's own copy of a game lives.
@@ -207,8 +207,8 @@ export function MyGamesPanel() {
               className={[
                 'rounded-lg border px-2 py-2 text-center transition',
                 isActive
-                  ? 'border-cyan-400 bg-cyan-500/10'
-                  : 'border-slate-700 bg-slate-950/50 hover:border-slate-500',
+                  ? 'border-[#b9b5ae] bg-[#403d39]'
+                  : 'border-[#3f3b38] bg-[#262421] hover:border-[#55504b]',
               ].join(' ')}
             >
               <span className="block text-[11px] text-slate-400">{SOURCE_LABELS[board]}</span>
@@ -244,7 +244,7 @@ export function MyGamesPanel() {
             <Link
               href="/sync"
               data-testid="history-manage-links"
-              className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+              className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835]"
             >
               مدیریت اتصال‌ها
             </Link>
@@ -265,7 +265,7 @@ export function MyGamesPanel() {
             className={[
               'rounded-full border px-3 py-1 text-xs font-semibold transition',
               result === (value === 'all' ? '' : value)
-                ? 'border-cyan-400 bg-cyan-500/10 text-cyan-200'
+                ? 'border-[#b9b5ae] bg-[#403d39] text-white'
                 : 'border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-200',
             ].join(' ')}
           >
@@ -275,12 +275,12 @@ export function MyGamesPanel() {
       </div>
 
       {isLoading && shown === 0 ? (
-        <p className="rounded-lg border border-slate-700 bg-slate-950/50 px-3 py-6 text-center text-xs text-slate-400">
+        <p className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-6 text-center text-xs text-[#b9b5ae]">
           در حال خواندن تاریخچه...
         </p>
       ) : shown === 0 ? (
         <p
-          className="rounded-lg border border-slate-700 bg-slate-950/50 px-3 py-6 text-center text-xs leading-6 text-slate-400"
+          className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-6 text-center text-xs leading-6 text-[#b9b5ae]"
           data-testid="history-empty"
         >
           هنوز بازی‌ای اینجا نیست. با بازی کردن در این سایت، یا با اتصال حساب chess.com یا lichess از صفحهٔ
@@ -292,7 +292,7 @@ export function MyGamesPanel() {
             <li
               key={`${entry.source}:${entry.id}`}
               data-testid={`history-row-${entry.source}-${entry.id}`}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/55 px-3 py-2"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-2"
             >
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <p className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-100">
@@ -324,13 +324,8 @@ export function MyGamesPanel() {
                 </p>
               </div>
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                {entry.accuracy ? (
-                  <span className="font-bold text-cyan-300">
-                    {toPersianDigits(entry.accuracy.toFixed(1))}%
-                  </span>
-                ) : null}
                 {entry.timeClass ? (
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5">
+                  <span className="rounded bg-[#403d39] px-1.5 py-0.5">
                     {TIME_CLASS_LABELS[entry.timeClass] ?? entry.timeClass}
                   </span>
                 ) : null}
@@ -339,7 +334,7 @@ export function MyGamesPanel() {
                   <Link
                     href={viewerHref(entry)}
                     data-testid={`history-open-${entry.source}-${entry.id}`}
-                    className="rounded border border-slate-700 px-2 py-0.5 text-slate-300 transition hover:border-cyan-400/50 hover:text-cyan-200"
+                    className="rounded border border-[#3f3b38] px-2 py-0.5 text-[#b9b5ae] transition hover:border-[#55504b] hover:text-[#f0f0f0]"
                   >
                     تماشا
                   </Link>
@@ -348,18 +343,10 @@ export function MyGamesPanel() {
                     <Link
                       href={viewerHref(entry)}
                       data-testid={`history-open-${entry.source}-${entry.id}`}
-                      className="rounded border border-slate-700 px-2 py-0.5 text-slate-300 transition hover:border-cyan-400/50 hover:text-cyan-200"
+                      className="rounded border border-[#3f3b38] px-2 py-0.5 text-[#b9b5ae] transition hover:border-[#55504b] hover:text-[#f0f0f0]"
                     >
                       تماشا
                     </Link>
-                    <a
-                      href={entry.url}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      className="rounded border border-slate-700 px-2 py-0.5 text-slate-400 transition hover:border-cyan-400/50 hover:text-cyan-200"
-                    >
-                      اصلی
-                    </a>
                   </>
                 ) : null}
               </div>
@@ -369,26 +356,26 @@ export function MyGamesPanel() {
       )}
 
       {total > PAGE_SIZE ? (
-        <div className="flex items-center justify-between gap-3">
+        <div className="mt-4 flex items-center justify-center gap-3">
           <button
             type="button"
             onClick={() => setPage((current) => Math.max(0, current - 1))}
             disabled={page === 0}
             data-testid="history-page-prev"
-            className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835] disabled:cursor-not-allowed disabled:opacity-50"
           >
             قبلی
           </button>
           <span className="text-[11px] text-slate-400">
-            {toPersianDigits(String(page * PAGE_SIZE + 1))} تا{' '}
-            {toPersianDigits(String(Math.min(total, (page + 1) * PAGE_SIZE)))}
+            صفحه {toPersianDigits(String(page + 1))} از{' '}
+            {toPersianDigits(String(Math.ceil(total / PAGE_SIZE)))}
           </span>
           <button
             type="button"
             onClick={() => setPage((current) => current + 1)}
             disabled={(page + 1) * PAGE_SIZE >= total}
             data-testid="history-page-next"
-            className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835] disabled:cursor-not-allowed disabled:opacity-50"
           >
             بعدی
           </button>

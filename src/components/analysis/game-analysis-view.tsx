@@ -18,6 +18,16 @@ import {
 } from "@/lib/chess/client";
 import { readPreferredReviewDepth } from "@/lib/chess/review-depth";
 import {
+  fetchGameHistoryAnalysis,
+  fetchHistoryGame,
+} from "@/lib/chess/client";
+import {
+  buildTimeline,
+  ownColorOf,
+  readHistoryOwner,
+} from "@/lib/history/playback";
+import type { HistorySource } from "@/lib/history/types";
+import {
   applyFreeMove,
   freeMoveTargets,
   promotionFor,
@@ -258,7 +268,27 @@ const ENGINE_CONTINUATION_DEPTH = ENGINE_ASK_DEPTH;
  */
 const VARIATION_CACHED_STEP_MS = 120;
 
-export function GameAnalysisView({ roomId }: { roomId: string }) {
+/**
+ * What a review is reviewed *from*.
+ *
+ * Two callers reach the same page. A room's review is keyed on the room id and tokened,
+ * because the room is where our own games live. A game watched from history is keyed
+ * on its source and id — the record the history row named — and read by the same owner
+ * the history itself is read by, so one review endpoint duplicates nothing.
+ */
+export interface AnalysisGameSource {
+  source: HistorySource
+  gameId: string
+  playedAt: string | null
+}
+
+export function GameAnalysisView({
+  roomId,
+  gameSource = null,
+}: {
+  roomId: string
+  gameSource?: AnalysisGameSource | null
+}) {
   const [analysis, setAnalysis] = useState<GameAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -492,6 +522,73 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
     setLoading(true);
     setError(null);
 
+    if (gameSource) {
+      // The review of a watched game: no token, because games from history are owned
+      // rather than joined. The same owner the history list reads decides which rows
+      // this browser may read, and the game itself arrives from the same endpoint the
+      // watch page uses — so a watch and its review can never disagree about what
+      // this reader is allowed to see.
+      const owner = readHistoryOwner();
+      if (!owner) {
+        setError(
+          "برای دیدن تحلیل این بازی، آن را از تاریخچهٔ خودت باز کن.",
+        );
+        setLoading(false);
+        return;
+      }
+
+      // The cheap read first, and not awaited: it decides when the replay starts, and
+      // the replay starts while the engine is still going whatever order the two
+      // resolve in. The moves land already walked through the board's own replay, so
+      // the board on this page and the one on the watch page read the same record the
+      // same way.
+      fetchHistoryGame({
+        source: gameSource.source,
+        gameId: gameSource.gameId,
+        playedAt: gameSource.playedAt,
+        owner,
+      })
+        .then((response) => {
+          if (cancelled) return;
+          setMoves(buildTimeline(response.game.startFen, response.game.moves).moves);
+          // The reader sits where they sat in the game, as the watch page does.
+          setPerspective(ownColorOf(response.game, owner));
+        })
+        .catch(() => {
+          // Nothing to replay, and the analysis request is still worth waiting for.
+          // The loading screen it falls back to is the one this page had before.
+          if (!cancelled) setMoves([]);
+        });
+
+      fetchGameHistoryAnalysis({
+        source: gameSource.source,
+        gameId: gameSource.gameId,
+        playedAt: gameSource.playedAt,
+        owner,
+        depth: readPreferredReviewDepth(),
+      })
+        .then((response) => {
+          if (cancelled) return;
+          setAnalysis(response.analysis);
+          // Opened on the first move, not the last, for the same reason the room's
+          // review is: arriving on the final position starts the walk backwards.
+          setStep((current) => current ?? 0);
+        })
+        .catch((cause: unknown) => {
+          if (cancelled) return;
+          setError(
+            cause instanceof Error ? cause.message : "تحلیل بازی در دسترس نیست.",
+          );
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const stored = readStoredToken(roomId);
     if (!stored) {
       // Without the token the endpoint refuses, and there is nothing to review from
@@ -549,7 +646,7 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [roomId]);
+  }, [roomId, gameSource]);
 
   /** Every move in the game, interleaved and in the order played. */
   const allMoves = useMemo<AnalysisMove[]>(() => {
@@ -1451,12 +1548,23 @@ export function GameAnalysisView({ roomId }: { roomId: string }) {
           >
             {error ?? "تحلیل بازی در دسترس نیست."}
           </p>
-          <a
-            href={`/online?room=${roomId}`}
-            className="mt-4 inline-block rounded-[4px] bg-[#403d39] px-4 py-2 text-sm font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
-          >
-            بازگشت به بازی
-          </a>
+          {gameSource ? (
+            <a
+              href={`/game/${gameSource.source}/${gameSource.gameId}${
+                gameSource.playedAt ? `?playedAt=${encodeURIComponent(gameSource.playedAt)}` : ""
+              }`}
+              className="mt-4 inline-block rounded-[4px] bg-[#403d39] px-4 py-2 text-sm font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
+            >
+              بازگشت به بازی
+            </a>
+          ) : (
+            <a
+              href={`/online?room=${roomId}`}
+              className="mt-4 inline-block rounded-[4px] bg-[#403d39] px-4 py-2 text-sm font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
+            >
+              بازگشت به اتاق
+            </a>
+          )}
         </div>
       </main>
     );

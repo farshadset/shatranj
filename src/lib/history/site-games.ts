@@ -1,5 +1,6 @@
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { ChessApiError } from '@/lib/chess/http'
+import { Chess } from 'chess.js'
 import type { SyncOwner } from '@/lib/sync/owner'
 import type { GameResult, TimeClass } from '@/lib/sync/types'
 import type { HistoryEntry } from './types'
@@ -102,7 +103,8 @@ function ratingBeforeFromRatings(
 function toEntry(
   row: Record<string, unknown>,
   wanted: string,
-  afterRatings: Record<string, number | unknown> = {}
+  afterRatings: Record<string, number | unknown> = {},
+  lastFen: string | null = null
 ): HistoryEntry {
   const isWhite = row.white_player_id === wanted
   const opponentSeat = readSeat(isWhite ? row.black_player : row.white_player)
@@ -153,6 +155,7 @@ function toEntry(
     eco: null,
     accuracy: null,
     moveCount: Number(row.move_count ?? 0) || null,
+    lastFen,
   }
 }
 
@@ -203,7 +206,7 @@ export async function resolveSiteIdentity(owner: SyncOwner): Promise<string | nu
 }
 
 const HISTORY_COLUMNS =
-  'room_id, created_at, ended_at, status, winner, move_count, white_player_id, black_player_id, white_player, black_player, time_control_ms, increment_ms, rated_applied, rating_white_delta, rating_black_delta'
+  'room_id, created_at, ended_at, status, winner, start_fen, move_count, white_player_id, black_player_id, white_player, black_player, time_control_ms, increment_ms, rated_applied, rating_white_delta, rating_black_delta'
 
 /** The scoped query, so the count and the page agree on what "this player" means. */
 export async function listSiteHistory(
@@ -257,12 +260,76 @@ export async function listSiteHistory(
     }
   }
 
+  // The preview wants the position the room ended in, and only the plies know
+  // it: the games table carries no fen column. One bulk read of the move table
+  // for this page's rooms is one round trip rather than one per game, and the
+  // replay cost is a few milliseconds a game on chess.js. A room whose plies
+  // fail to replay keeps its null preview rather than sinking the list.
+  const finalFens = await finalFensForRooms(
+    rows.map((row) => ({
+      id: String(row.room_id),
+      startFen: typeof row.start_fen === 'string' && row.start_fen ? row.start_fen : null,
+    }))
+  )
   return {
     entries: rows.map((row) =>
-      toEntry(row, identity.playerId, ratingsByRoom.get(String(row.room_id)) ?? {})
+      toEntry(
+        row,
+        identity.playerId,
+        ratingsByRoom.get(String(row.room_id)) ?? {},
+        finalFens.get(String(row.room_id)) ?? null
+      )
     ),
     total: count ?? rows.length,
   }
+}
+
+/** Replays each room's plies from its opening position and returns the FEN it ended in. */
+async function finalFensForRooms(
+  rooms: Array<{ id: string; startFen: string | null }>
+): Promise<Map<string, string>> {
+  const admin = getSupabaseAdmin()
+  const fens = new Map<string, string>()
+  if (!admin || rooms.length === 0) return fens
+
+  const { data: plies, error } = await admin
+    .from('game_moves')
+    .select('room_id, ply, san')
+    .in('room_id', rooms.map((room) => room.id))
+    .order('ply', { ascending: true })
+  if (error) {
+    // A preview that cannot be computed stays missing; the row keeps its place.
+    return fens
+  }
+
+  const sansByRoom = new Map<string, string[]>()
+  for (const ply of ((plies ?? []) as unknown) as Array<{
+    room_id: string
+    ply: number
+    san: string | null
+  }>) {
+    if (!ply.san) continue
+    const list = sansByRoom.get(ply.room_id) ?? []
+    list.push(ply.san)
+    sansByRoom.set(ply.room_id, list)
+  }
+
+  for (const room of rooms) {
+    const sans = sansByRoom.get(room.id)
+    if (!sans || sans.length === 0) continue
+    try {
+      const chess = new Chess()
+      if (room.startFen) chess.load(room.startFen)
+      for (const san of sans) {
+        chess.move(san)
+      }
+      fens.set(room.id, chess.fen())
+    } catch {
+      // An unplayable fragment means a stored game the board disagrees with;
+      // no preview is more honest than a wrong one.
+    }
+  }
+  return fens
 }
 
 /** One finished game of ours, for the viewer, or null when it is not this player's. */export async function findSiteGame(

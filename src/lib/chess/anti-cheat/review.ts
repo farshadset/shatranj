@@ -597,6 +597,32 @@ function playedUciOf(chess: Chess, move: { san: string; fromSquare: string; toSq
 }
 
 /**
+ * The two squares one played move crosses, replay and fallback alike.
+ *
+ * The stored move carries origin and destination, but a provider's record carries the
+ * notation alone — so where the squares are missing, the replay answers rather than an
+ * empty string travelling to the page: the arrow that marks the move, the badge hung
+ * on its destination and the phrase that names it are all drawn from these squares, and
+ * a move without either square gives the board nothing to mark. Falls back to the
+ * stored squares when there is no position to replay from or the move does not replay,
+ * which is the same pair the engine's own UCI is matched against.
+ */
+function playedSquaresOf(
+  position: Chess | null,
+  move: { san: string; fromSquare: string; toSquare: string }
+): { from: string; to: string } {
+  if (position) {
+    try {
+      const played = copyOf(position).move(move.san)
+      if (played) return { from: played.from, to: played.to }
+    } catch {
+      // Falls through to the stored squares below.
+    }
+  }
+  return { from: move.fromSquare, to: move.toSquare }
+}
+
+/**
  * Whether the move in front of this one handed something over.
  *
  * A Miss is defined against the opponent's mistake, so the ply before is the whole
@@ -786,13 +812,17 @@ export function buildReview(
       }
 
       const best = bestMoveFor(positionBefore, ply)
+      // The squares the move actually crossed, replayed off the position when the
+      // record left them blank: everything on the page that names this move — its
+      // arrow, its badge, its place in the list — points at these two squares.
+      const playedSquares = playedSquaresOf(positionBefore, move)
       counts[moveClass] += 1
       classified.push({
         ply: ply.ply,
         san: move.san,
-        from: move.fromSquare,
-        to: move.toSquare,
-        piece: pieceAt(positionBefore, move.fromSquare),
+        from: playedSquares.from,
+        to: playedSquares.to,
+        piece: pieceAt(positionBefore, playedSquares.from),
         color,
         class: moveClass,
         expectedPointsLost: Math.round(pointsLost * 1000) / 1000,

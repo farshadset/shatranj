@@ -1,10 +1,11 @@
 import { buildReview } from '@/lib/chess/anti-cheat/review'
+import type { GameForAnalysis } from '@/lib/chess/anti-cheat/types'
 import type { ClassifiedMove, GameReview, PlayerReview } from '@/lib/chess/anti-cheat/review'
 import { analyseGame } from '@/lib/chess/anti-cheat/replay'
 import { readGameForAnalysis } from '@/lib/chess/anti-cheat/store'
 import { readRating } from '@/lib/chess/supabase-game-store'
 import { MAIA_OPPONENT_NAME } from '@/lib/chess/maia/levels'
-import type { RoomSnapshot } from '@/lib/chess/types'
+import type { PlayerColor } from '@/lib/chess/types'
 import {
   dropCachedReview,
   REVIEW_ENGINE_DEPTH,
@@ -86,6 +87,20 @@ export class AnalysisError extends Error {
 }
 
 /**
+ * The part of a room state the review's wording needs.
+ *
+ * A live room carries a full snapshot; a game reviewed from its record carries only
+ * what the words on the page need — how it ended and, where it matters, why. The
+ * room's shape satisfies this by structure, so either kind of caller hands over the
+ * same field.
+ */
+export interface ReviewOutcome {
+  status: string
+  winner?: PlayerColor | null
+  drawReason?: string | null
+}
+
+/**
  * Reads the review for one room.
  *
  * The snapshot is passed in rather than read again: the route has already fetched
@@ -95,10 +110,21 @@ export class AnalysisError extends Error {
  *
  * `force` recomputes rather than serving the stored review, and discards what was
  * stored so the room is analysed again on the next read too.
+ *
+ * `game` supplies the game instead of reading it from the store. The review of a game
+ * that is not one of ours — a provider game a reader reached through their own history
+ * link — has no stored row to read, so its route hands the game it already loaded here
+ * under a key that cannot collide with a room id. The names, the scores and the verdicts
+ * are built from that game the same way; only where the game came from differs.
  */
 export async function getGameAnalysis(
   roomId: string,
-  options: { snapshot: RoomSnapshot; engineDepth?: number; force?: boolean }
+  options: {
+    snapshot: ReviewOutcome
+    engineDepth?: number
+    force?: boolean
+    game?: GameForAnalysis & { botRating?: number | null }
+  }
 ): Promise<GameAnalysis> {
   const { snapshot } = options
   const identity = options.engineDepth ? identityAt(options.engineDepth) : DEFAULT_IDENTITY
@@ -110,7 +136,7 @@ export async function getGameAnalysis(
     if (stored) return stored
   }
 
-  const payload = await computeAnalysis(roomId, snapshot, identity.engineDepth)
+  const payload = await computeAnalysis(roomId, snapshot, identity.engineDepth, options.game)
   await writeCachedReview(roomId, payload, identity)
   return payload
 }
@@ -130,10 +156,11 @@ export async function hasCachedAnalysis(
 
 async function computeAnalysis(
   roomId: string,
-  snapshot: RoomSnapshot,
-  engineDepth: number
+  snapshot: ReviewOutcome,
+  engineDepth: number,
+  providedGame?: GameForAnalysis & { botRating?: number | null }
 ): Promise<GameAnalysis> {
-  const game = await readGameForAnalysis(roomId)
+  const game = providedGame ?? (await readGameForAnalysis(roomId))
   if (!game) {
     throw new AnalysisError(
       'ROOM_NOT_ANALYSABLE',
@@ -298,7 +325,7 @@ function botColorOf(
 }
 
 /** The result as a number and a word, for the header. */
-function resultFor(snapshot: RoomSnapshot): GameAnalysis['result'] {
+function resultFor(snapshot: ReviewOutcome): GameAnalysis['result'] {
   if (snapshot.status === 'waiting') return { score: null, label: 'در انتظار حریف' }
   if (snapshot.status === 'active') return { score: null, label: 'در حال بازی' }
   if (snapshot.status === 'draw') {
@@ -336,5 +363,7 @@ function unavailableReason(moveCount: number, skippedReason: string | null): str
   }
   return 'تحلیل حرکت‌به‌حرکت این بازی در دسترس نیست، اما بازی و فهرست حرکت‌ها همچنان قابل مشاهده است.'
 }
+
+export { PROVIDER_REVIEW_KEY_PREFIX } from './review-store'
 
 export type { GameReview }

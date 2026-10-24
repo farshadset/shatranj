@@ -38,6 +38,9 @@ function toEntry(game: ImportedGame): HistoryEntry {
     eco: game.eco,
     accuracy: game.accuracy,
     moveCount: game.moveCount,
+    // The imported caches keep metadata only — no plies, no position — so the
+    // preview panel has nothing to draw until a read asks the provider again.
+    lastFen: null,
   }
 }
 

@@ -3,6 +3,7 @@
 import { useState } from 'react'
 
 import { PIECE_SKINS, pieceImagePath, type PieceSkin } from '@/lib/chess/piece-skins'
+import { FoldPanel } from '@/components/ui/fold-panel'
 
 /**
  * The piece-set picker.
@@ -23,14 +24,31 @@ export function PieceSkinPicker({
   onSelect,
   light,
   dark,
+  open: openProp,
+  onToggle,
 }: {
   selectedSkinId: string
   onSelect: (skinId: string) => void
   /** The board's own two square colours, so the preview is the real pairing. */
   light: string
   dark: string
+  /**
+   * The fold state, optional: a parent that owns it — the settings panel opens one
+   * section at a time — drives the picker with this pair, and a picker nobody bossed
+   * around remembers its own.
+   */
+  open?: boolean
+  onToggle?: () => void
 }) {
-  const [isOpen, setIsOpen] = useState(false)
+  const [ownOpen, setOwnOpen] = useState(false)
+  const isOpen = openProp ?? ownOpen
+  const toggleOpen = () => {
+    if (onToggle) {
+      onToggle()
+    } else {
+      setOwnOpen((prev) => !prev)
+    }
+  }
 
   return (
     // The panel around this draws the surface and the padding, so this renders its own
@@ -38,7 +56,7 @@ export function PieceSkinPicker({
     <div data-testid="piece-skin-picker">
       <button
         type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
+        onClick={toggleOpen}
         aria-expanded={isOpen}
         data-testid="piece-skin-toggle"
         className="flex w-full items-center justify-between gap-2 rounded-[4px] p-1.5 text-right transition hover:bg-[#403d39]"
@@ -71,7 +89,10 @@ export function PieceSkinPicker({
         </span>
       </button>
 
-      {isOpen ? (
+      {/* The same fold every panel on the site uses: the section slides open and
+          closes rather than appearing, and the one the reader is leaving folds
+          shut while the next one unfolds. */}
+      <FoldPanel open={isOpen}>
         <div className="mt-2.5 grid grid-cols-2 gap-2">
           {PIECE_SKINS.map((skin) => (
             <SkinCard
@@ -84,7 +105,7 @@ export function PieceSkinPicker({
             />
           ))}
         </div>
-      ) : null}
+      </FoldPanel>
     </div>
   )
 }

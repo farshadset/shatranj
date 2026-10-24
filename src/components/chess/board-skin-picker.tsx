@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { BOARD_SKINS, type BoardSkin } from '@/lib/chess/board-skins'
+import { FoldPanel } from '@/components/ui/fold-panel'
 
 /**
  * The colour-scheme picker.
@@ -23,11 +24,28 @@ const PREVIEW_SIZE = 4
 export function BoardSkinPicker({
   selectedSkinId,
   onSelect,
+  open: openProp,
+  onToggle,
 }: {
   selectedSkinId: string
   onSelect: (skinId: string) => void
+  /**
+   * The fold state, optional: a parent that owns it — the settings panel opens one
+   * section at a time — drives the picker with this pair, and a picker nobody bossed
+   * around remembers its own.
+   */
+  open?: boolean
+  onToggle?: () => void
 }) {
-  const [isOpen, setIsOpen] = useState(false)
+  const [ownOpen, setOwnOpen] = useState(false)
+  const isOpen = openProp ?? ownOpen
+  const toggleOpen = () => {
+    if (onToggle) {
+      onToggle()
+    } else {
+      setOwnOpen((prev) => !prev)
+    }
+  }
 
   return (
     // The panel around this draws the surface and the padding, so this renders its
@@ -38,7 +56,7 @@ export function BoardSkinPicker({
           board skins start closed and open on a click. */}
       <button
         type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
+        onClick={toggleOpen}
         aria-expanded={isOpen}
         data-testid="board-skin-toggle"
         className="flex w-full items-center justify-between gap-2 rounded-[4px] p-1.5 text-right transition hover:bg-[#403d39]"
@@ -69,20 +87,21 @@ export function BoardSkinPicker({
         </span>
       </button>
 
-      {isOpen ? (
-        <>
-          <div className="mt-2.5 grid grid-cols-2 gap-2">
-            {BOARD_SKINS.map((skin) => (
-              <SkinCard
-                key={skin.id}
-                skin={skin}
-                isSelected={skin.id === selectedSkinId}
-                onSelect={() => onSelect(skin.id)}
-              />
-            ))}
-          </div>
-        </>
-      ) : null}
+      {/* The same fold every panel on the site uses: the section slides open and
+          closes rather than appearing, and the one the reader is leaving folds shut
+          while the next one unfolds. */}
+      <FoldPanel open={isOpen}>
+        <div className="mt-2.5 grid grid-cols-2 gap-2">
+          {BOARD_SKINS.map((skin) => (
+            <SkinCard
+              key={skin.id}
+              skin={skin}
+              isSelected={skin.id === selectedSkinId}
+              onSelect={() => onSelect(skin.id)}
+            />
+          ))}
+        </div>
+      </FoldPanel>
     </div>
   )
 }

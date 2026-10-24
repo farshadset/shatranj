@@ -29,6 +29,7 @@ import {
 } from "@/components/home/home-sidebar";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
 import { MobileTabBar } from "@/components/home/mobile-tab-bar";
+import { FoldPanel } from "@/components/ui/fold-panel";
 import type { FooterTab } from "@/components/home/footer-items";
 import {
   GuestLevelPrompt,
@@ -358,34 +359,6 @@ const CUSTOM_INCREMENT_MAX = 30;
  * commits or not. Opening mounts with `.fold-open`; closing flips `.fold-close`,
  * lets it play out, and then drops the content.
  */
-function FoldPanel({ open, children }: { open: boolean; children: ReactNode }) {
-  const [rendered, setRendered] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
-  useEffect(() => {
-    if (open) {
-      setCollapsed(false);
-      setRendered(true);
-      return;
-    }
-    if (!rendered) {
-      return;
-    }
-    setCollapsed(true);
-    // The animation runs 330ms; a shorter wait would cut the fold visibly, a longer
-    // one leaves a blank gap the reader could catch.
-    const timer = setTimeout(() => setRendered(false), 330);
-    return () => clearTimeout(timer);
-  }, [open, rendered]);
-  if (!rendered) {
-    return null;
-  }
-  return (
-    <div className={collapsed ? "fold-close" : "fold-open"}>
-      <div className="min-h-0 overflow-hidden">{children}</div>
-    </div>
-  );
-}
-
 /** The desktop presets: the three clocks chess.com's own card puts on its row —
  *  short, medium, and long — rather than every half-step the server would accept. */
 /** The desktop presets, north to south: the six web-popular clocks the sites' own
@@ -1004,7 +977,7 @@ function HomeContent({
             type="button"
             onClick={onBackToMenu}
             data-testid="friend-play-back-btn"
-            className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+            className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835]"
           >
             بازگشت
           </button>
@@ -1331,8 +1304,11 @@ function HomeContent({
        there is nothing left to swap. */
     <>
       <div className="hidden lg:block">{desktopLobby}</div>
-      <div className="lg:hidden">
-        <section className="w-full space-y-4 rounded-2xl border border-slate-700 bg-slate-900/70 p-5 shadow-lg">
+      {/* The phone shell is the second DOM child, so the column's `space-y-4`
+          gives it a margin the hidden desktop shell above never shows. Cancel
+          it: the lobby should sit as close to the page's top as the profile. */}
+      <div className="!mt-0 lg:hidden">
+        <section className="w-full space-y-4 rounded-2xl border border-[#3f3b38] bg-[#262421] p-5 shadow-lg">
           <div className="flex justify-center py-2">
             <img
               src="/icons/logo/logo.webp"
@@ -1779,21 +1755,6 @@ interface ProfileContentProps {
   ) => void;
 }
 
-/**
- * The icons on the account rows. Drawn rather than a font's icons so they match
- * the rest of the page's line weight and take the colour of the row they are in.
- */
-function ControllerIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
-      <path
-        d="M7 6h10a5 5 0 0 1 4.9 4l1 5A3.5 3.5 0 0 1 18 19c-.83 0-1.6-.4-2.1-1l-1-1.7H9.1l-1 1.7A3 3 0 0 1 2 15l1-5A5 5 0 0 1 7 6Zm.5 3.5v2H6v1.5h1.5V14H9v-1.5h1.5v-2H9v1.5h-1.5V9.5Zm8.5 1a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm2-2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"
-        fill="currentColor"
-      />
-    </svg>
-  );
-}
-
 function KeyIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
@@ -2054,7 +2015,7 @@ function AccountManagementPanel({
           type="button"
           onClick={() => onPanelChange("overview")}
           data-testid="profile-account-back"
-          className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+          className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835]"
         >
           بازگشت
         </button>
@@ -2585,7 +2546,7 @@ function RatingSparkline({ points, dates }: { points: number[]; dates: string[] 
               cy={coords[hover.index].y}
               r="2.5"
               fill={RATING_CHART_COLORS.line}
-              stroke="#0f172a"
+              stroke="#262421"
               strokeWidth="1"
               vectorEffect="non-scaling-stroke"
             />
@@ -2594,13 +2555,13 @@ function RatingSparkline({ points, dates }: { points: number[]; dates: string[] 
       </svg>
       {hover !== null && coords.length > 0 ? (
         <div
-          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md border border-slate-700 bg-slate-900/95 px-1.5 py-0.5 shadow-md"
+          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border border-[#3f3b38] bg-[#262421] px-1.5 py-0.5 shadow-md"
           style={{ left: hover.leftPx, top: hover.dotTopPx - 4 }}
         >
-          <span className="text-xs font-bold leading-none text-slate-100">
+          <span className="text-xs font-bold leading-none text-[#f0f0f0]">
             {coords[hover.index].rating}
           </span>
-          <span className="ms-1 text-[9px] leading-none text-slate-400" dir="rtl">
+          <span className="ms-1 text-[9px] leading-none text-[#b9b5ae]" dir="rtl">
             {/* Latin digits with the Persian month name, like chess.com's label. */}
             {new Intl.DateTimeFormat("fa-u-nu-latn", { day: "numeric", month: "short" }).format(
               new Date(coords[hover.index].date),
@@ -2650,16 +2611,19 @@ function ProfileRatingCard({
           <img
             src={meta.iconSrc}
             alt={meta.label}
-            width={28}
-            height={28}
-            className="h-7 w-7 shrink-0"
+            width={34}
+            height={34}
+            className="h-[34px] w-[34px] shrink-0"
           />
         ) : (
           <svg
             aria-hidden="true"
             viewBox="0 0 24 24"
-            className="h-7 w-7 shrink-0 text-amber-400"
+            className="h-[34px] w-[34px] shrink-0 text-amber-400"
           >
+            {/* The sun's thin spikes hollow the glyph out, so visually it runs a
+                touch larger than the webp pool icons' mass — full-scale keeps its
+                tips on par with the rocket, bolt and stopwatch seen beside it. */}
             <path fill="currentColor" d={meta.iconPath} />
           </svg>
         )}
@@ -2668,7 +2632,7 @@ function ProfileRatingCard({
           {/* The number row wraps instead of overflowing: on a narrow phone with a
               four-digit rating and a three-digit change there is not room in one
               line, and a nowrap flex would push the chip past the card border. */}
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5">
             <p
               className="text-base font-bold leading-tight text-slate-100 lg:text-lg"
               data-testid={`profile-rating-${category}`}
@@ -2692,7 +2656,7 @@ function ProfileRatingCard({
                   />
                 </svg>
                 <span
-                  className="text-[10px] font-bold leading-none"
+                  className="text-sm font-bold leading-none"
                   style={{ color: trendColor }}
                 >
                   {String(Math.abs(change))}
@@ -2767,88 +2731,6 @@ function ProfileAvatar({
   );
 }
 
-/**
- * One row of the account list: an icon, a name, an optional count, a chevron.
- *
- * Built as a button rather than a link because every destination on it changes
- * what is shown further down the page rather than going somewhere else, and a
- * row that looks like navigation and is not is worse than a row that looks
- * like a control and is.
- */
-function ProfileActionRow({
-  icon,
-  label,
-  onSelect,
-  testId,
-  isActive,
-  badge,
-  badgeTestId,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  onSelect: () => void;
-  testId?: string;
-  isActive?: boolean;
-  badge?: number;
-  badgeTestId?: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      data-testid={testId}
-      aria-pressed={isActive}
-      className={[
-        "flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-right transition",
-        isActive
-          ? "border-sky-400/40 bg-sky-400/10 text-sky-50"
-          : "border-slate-700/70 bg-slate-950/50 text-slate-200 hover:border-slate-600 hover:bg-slate-900",
-      ].join(" ")}
-    >
-      <span
-        className={[
-          "grid h-9 w-9 shrink-0 place-items-center rounded-lg",
-          isActive
-            ? "bg-sky-400/20 text-sky-200"
-            : "bg-slate-800/70 text-slate-300",
-        ].join(" ")}
-      >
-        {icon}
-      </span>
-      {/* Truncated rather than wrapped: a row that breaks onto two lines makes the
-          grid it sits in ragged, and half a row's width is not where the decision of
-          what a label says belongs. */}
-      <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-        {label}
-      </span>
-      {badge && badge > 0 ? (
-        <span
-          data-testid={badgeTestId}
-          className="shrink-0 rounded-full bg-rose-500/90 px-2 py-0.5 text-xs font-bold text-white"
-        >
-          {badge}
-        </span>
-      ) : null}
-      {/* Points left, because the page is right to left and this is the direction
-          out of the row rather than into it. */}
-      <svg
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-        className="h-4 w-4 shrink-0 text-slate-500"
-      >
-        <path
-          d="M15.5 4.5 8 12l7.5 7.5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    </button>
-  );
-}
-
 function ProfileContent(props: ProfileContentProps) {
   const {
     isAuthenticated,
@@ -2908,10 +2790,6 @@ function ProfileContent(props: ProfileContentProps) {
   } = props;
 
   const isRegisterMode = mode === "register";
-  // TypeScript narrows `activePanel` through the tabs' outer ternary; the rows
-  // inside the overview still compare against every panel, so they ask through
-  // this copy, which the narrow cannot see through.
-  const isPanel = (target: ProfilePanel) => activePanel === target;
   // The tabs swap content of very different heights, so the section jumps.
   // The standard cure is anchoring the pane's top and animating its bottom:
   // a wrapper keeps an explicit height measured off the pane (a ResizeObserver
@@ -3165,30 +3043,8 @@ function ProfileContent(props: ProfileContentProps) {
           })}
         </div>
 
-        <div className="space-y-2">
-          <h3 className="px-1 text-xs font-semibold text-slate-400">
-            مدیریت حساب
-          </h3>
-          {/* Two across once there is room for two. Stacked, the list was five rows
-              of a phone-width card on a desktop, which left the panel taller than
-              anything else on the page for no reason. One below `sm`, because at a
-              phone's width a row cut in half has nowhere to put its label. */}
-          {/* The games row still exists because its name and its destination
-              are the same thing as the بازی‌ها tab: same panel value, same
-              view — one entry point from the list, one from the tabs. */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <ProfileActionRow
-              icon={<ControllerIcon />}
-              label="بازی‌های من"
-              onSelect={() => onPanelChange("games")}
-              testId="profile-panel-games"
-              isActive={isPanel("games")}
-            />
-          </div>
-        </div>
-
-        {/* Three password fields sitting under the fold pushed the account list
-            itself off the page — the form is the management view's request, so
+        {/* Three password fields sitting under the fold pushed the panel's
+            content off the page — the form is the management view's request, so
             it lives there now and opens inside that view. */}
         </div>
         ) : null}
@@ -3221,13 +3077,13 @@ function ProfileContent(props: ProfileContentProps) {
                   onFriendSearchQueryChange(event.target.value)
                 }
                 data-testid="friends-search-input"
-                className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-slate-100 outline-none ring-cyan-400 transition focus:ring-2"
+                className="w-full rounded-lg border border-[#3f3b38] bg-[#302E2B] px-3 py-2 text-sm text-slate-100 outline-none ring-[#b9b5ae] transition placeholder:text-slate-500 focus:ring-2"
                 placeholder="نام کاربری دوستت را جستجو کن"
               />
             </label>
 
             {friendSearchQuery.trim().length >= 2 ? (
-              <div className="space-y-2 rounded-lg border border-slate-700 bg-slate-900/70 p-2">
+              <div className="space-y-2 rounded-xl border border-[#3f3b38] bg-[#302E2B] p-2">
                 {friendSearchResults.length === 0 ? (
                   <p
                     className="text-xs text-slate-400"
@@ -3239,14 +3095,14 @@ function ProfileContent(props: ProfileContentProps) {
                   friendSearchResults.map((result) => (
                     <div
                       key={result.username}
-                      className="flex items-center justify-between rounded-md border border-slate-700 px-2 py-1.5"
+                      className="flex items-center justify-between rounded-lg border border-[#3f3b38] bg-[#302E2B] px-2 py-1.5"
                       data-testid={`friends-search-row-${result.username}`}
                     >
                       <button
                         type="button"
                         onClick={() => onOpenUserPeek(result.username)}
                         data-testid={`friends-search-profile-${result.username}`}
-                        className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm text-slate-100 underline-offset-4 transition hover:text-cyan-200 hover:underline"
+                        className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm text-slate-100 underline-offset-4 transition hover:text-white hover:underline"
                       >
                         {result.username}
                       </button>
@@ -3289,7 +3145,7 @@ function ProfileContent(props: ProfileContentProps) {
                 incomingRequests.map((requester) => (
                   <div
                     key={requester}
-                    className="flex items-center justify-between rounded-md border border-slate-700 px-2 py-1.5"
+                    className="flex items-center justify-between rounded-md border border-[#3f3b38] bg-[#262421] px-2 py-1.5"
                     data-testid={`friends-incoming-row-${requester}`}
                   >
                     <p className="text-sm text-slate-100">
@@ -3340,14 +3196,14 @@ function ProfileContent(props: ProfileContentProps) {
                   {friends.map((friend) => (
                     <div
                       key={friend}
-                      className="flex items-center justify-between rounded-md border border-slate-700 px-2 py-1.5"
+                      className="flex items-center justify-between rounded-lg border border-[#3f3b38] bg-[#302E2B] px-2 py-1.5"
                       data-testid={`friends-list-row-${friend}`}
                     >
                       <button
                         type="button"
                         onClick={() => onOpenUserPeek(friend)}
                         data-testid={`friends-list-profile-${friend}`}
-                        className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm text-slate-100 underline-offset-4 transition hover:text-cyan-200 hover:underline"
+                        className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm text-slate-100 underline-offset-4 transition hover:text-white hover:underline"
                       >
                         {friend}
                       </button>
@@ -3373,7 +3229,7 @@ function ProfileContent(props: ProfileContentProps) {
                   {outgoingRequests.map((target) => (
                     <div
                       key={target}
-                      className="flex items-center justify-between rounded-md border border-slate-700 px-2 py-1.5"
+                      className="flex items-center justify-between rounded-lg border border-[#3f3b38] bg-[#302E2B] px-2 py-1.5"
                       data-testid={`friends-outgoing-row-${target}`}
                     >
                       <p className="text-xs text-slate-300">{target}</p>
@@ -3382,7 +3238,7 @@ function ProfileContent(props: ProfileContentProps) {
                         onClick={() => onCancelOutgoingRequest(target)}
                         disabled={friendsLoading}
                         data-testid={`friends-cancel-request-${target}`}
-                        className="rounded-md border border-slate-500 px-2 py-1 text-xs text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="rounded-md border border-[#3f3b38] bg-[#302E2B] px-2 py-1 text-xs text-slate-200 transition hover:border-[#55504b] hover:bg-[#3A3835] disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         لغو
                       </button>
@@ -3401,7 +3257,7 @@ function ProfileContent(props: ProfileContentProps) {
                 onClick={() => onMarkNotificationsRead()}
                 disabled={friendsLoading || notifications.length === 0}
                 data-testid="notifications-mark-all-read"
-                className="rounded-md border border-slate-500 px-2 py-1 text-xs text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-md border border-[#3f3b38] bg-[#302E2B] px-2 py-1 text-xs text-slate-200 transition hover:border-[#55504b] hover:bg-[#3A3835] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 علامت خوانده‌شده برای همه
               </button>
@@ -3426,10 +3282,10 @@ function ProfileContent(props: ProfileContentProps) {
                     }}
                     data-testid={`notification-item-${notification.id}`}
                     className={[
-                      "w-full rounded-md border px-3 py-2 text-right transition",
+                      "w-full rounded-xl border px-3 py-2 text-right transition",
                       notification.read
-                        ? "border-slate-700 bg-slate-900/70 text-slate-300"
-                        : "border-sky-400/40 bg-sky-400/10 text-sky-100",
+                        ? "border-[#3f3b38] bg-[#302E2B] text-slate-300"
+                        : "border-[#b9b5ae]/40 bg-[#3A3835] text-slate-100",
                     ].join(" ")}
                   >
                     <p className="text-sm">{notification.message}</p>
@@ -3469,12 +3325,12 @@ function ProfileContent(props: ProfileContentProps) {
             it is the visit the other profile's view counter will remember. */}
         {peekedUser ? (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
             onClick={onCloseUserPeek}
             data-testid="profile-peek-overlay"
           >
             <div
-              className="w-full max-w-md space-y-3 rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-xl"
+              className="w-full max-w-md space-y-3 rounded-2xl border border-[#3f3b38] bg-[#262421] p-4 shadow-xl"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-2">
@@ -3491,7 +3347,7 @@ function ProfileContent(props: ProfileContentProps) {
                   type="button"
                   onClick={onCloseUserPeek}
                   data-testid="profile-peek-close"
-                  className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+                  className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835]"
                 >
                   بستن
                 </button>
@@ -3527,14 +3383,14 @@ function ProfileContent(props: ProfileContentProps) {
   }
 
   return (
-    <section className="w-full space-y-4 rounded-2xl border border-slate-700 bg-slate-900/70 p-5 shadow-lg">
+    <section className="w-full space-y-4 rounded-2xl border border-[#3f3b38] bg-[#262421] p-5 shadow-lg">
       <h2 className="text-center text-xl font-bold text-slate-100">
         ورود / ثبت‌نام
       </h2>
       <p className="text-center text-sm text-slate-300">
         برای بازی با نام کاربری خودت، ابتدا وارد شو یا حساب جدید بساز.
       </p>
-      <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-950/60 p-1">
+      <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#302E2B] p-1">
         <button
           type="button"
           onClick={() => onModeChange("login")}
@@ -3542,8 +3398,8 @@ function ProfileContent(props: ProfileContentProps) {
           className={[
             "rounded-lg px-3 py-2 text-sm font-semibold transition",
             !isRegisterMode
-              ? "bg-sky-400/85 text-slate-950"
-              : "text-slate-200 hover:bg-slate-800",
+              ? "bg-[#b9b5ae] text-[#262421]"
+              : "text-[#b9b5ae] hover:bg-[#403d39]/60",
           ].join(" ")}
         >
           ورود
@@ -3555,8 +3411,8 @@ function ProfileContent(props: ProfileContentProps) {
           className={[
             "rounded-lg px-3 py-2 text-sm font-semibold transition",
             isRegisterMode
-              ? "bg-sky-400/85 text-slate-950"
-              : "text-slate-200 hover:bg-slate-800",
+              ? "bg-[#b9b5ae] text-[#262421]"
+              : "text-[#b9b5ae] hover:bg-[#403d39]/60",
           ].join(" ")}
         >
           ثبت‌نام
@@ -3568,7 +3424,7 @@ function ProfileContent(props: ProfileContentProps) {
           value={draftName}
           onChange={(event) => onDraftNameChange(event.target.value)}
           data-testid="profile-name-input"
-          className="w-full rounded-xl border border-slate-600 bg-slate-950 px-4 py-3 text-sm text-slate-100 outline-none ring-cyan-400 transition focus:ring-2"
+          className="w-full rounded-xl border border-[#3f3b38] bg-[#302E2B] px-4 py-3 text-sm text-[#f0f0f0] outline-none ring-[#b9b5ae] transition placeholder:text-[#7e766f] focus:ring-2"
           placeholder="مثال: ali_chess"
         />
       </label>
@@ -5403,7 +5259,14 @@ export function HomeShell() {
           "flex flex-1 justify-center px-4",
           activeTab === "puzzle"
             ? "items-start pt-0 lg:items-stretch lg:px-0"
-            : "items-center py-8",
+            : (activeTab === "home" ||
+                (activeTab === "profile" && isAuthenticated))
+              ? // The lobby and the signed-in profile are pages, not cards: they
+                // hang from the top with one steady gap so a tab swap only moves
+                // their lower edge. Centring them made the whole card slide up
+                // whenever the new tab was taller.
+                "items-start py-8"
+              : "items-center py-8",
         ].join(" ")}
       >
         {/* The lobby needs more room than the phone-width column the other sections are

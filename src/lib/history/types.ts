@@ -35,6 +35,14 @@ export interface HistoryEntry {
   eco: string | null
   accuracy: number | null
   moveCount: number | null
+  /**
+   * The board's final position, FEN, when the source carries the moves.
+   *
+   * Only our board can answer it here — the providers' cached rows keep no
+   * pgn, so their history rows leave this null and their previews wait for
+   * a reader who asks the provider again.
+   */
+  lastFen: string | null
 }
 
 /** How much history there is, and how much of it came from each board. */

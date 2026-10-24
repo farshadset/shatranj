@@ -58,7 +58,7 @@ export function GuestLevelPrompt({
       aria-modal="true"
       aria-label="انتخاب سطح بازی"
     >
-      <div className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+      <div className="w-full max-w-sm rounded-2xl border border-[#3f3b38] bg-[#262421] p-5 shadow-2xl">
         <h2 className="text-base font-bold text-slate-100">سطح بازی شما چقدر است؟</h2>
         <p className="mt-2 text-xs leading-6 text-slate-400">
           این فقط امتیاز اولیهٔ شما را تعیین می‌کند. بعد از هر بازی، امتیازتان با فرمول
@@ -76,8 +76,8 @@ export function GuestLevelPrompt({
               className={[
                 'flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm transition',
                 selected === level.id
-                  ? 'border-cyan-400 bg-cyan-500/15 text-cyan-100'
-                  : 'border-slate-700 bg-slate-800/60 text-slate-200 hover:bg-slate-800',
+                  ? 'border-[#b9b5ae] bg-[#403d39] text-white'
+                  : 'border-[#3f3b38] bg-[#302E2B] text-[#f0f0f0] hover:bg-[#403d39]/60',
                 saving ? 'cursor-not-allowed opacity-60' : '',
               ].join(' ')}
             >

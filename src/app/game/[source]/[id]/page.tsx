@@ -1,8 +1,8 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { GameViewer } from '@/components/history/game-viewer'
+import { PageRail } from '@/components/home/page-rail'
 import type { HistorySource } from '@/lib/history/types'
-import { MobileTabBar } from "@/components/home/mobile-tab-bar";
 
 export const metadata: Metadata = {
   title: 'تماشای بازی | Realtime Chess Arena',
@@ -12,10 +12,11 @@ export const metadata: Metadata = {
 /**
  * A finished game, opened at its own address.
  *
- * The date travels in the address because chess.com needs it: it publishes no endpoint
- * for a single game, so the loader has to know which month's archive to ask for. Every
- * other part of the game — who the players were, what they scored — is not in the address,
- * because none of it is an input.
+ * The room's own frame, on the page the history rows open into: the rail, the navy
+ * desk behind the board, the light board column — nothing added to it and nothing
+ * of the game taken away. The date travels in the address because chess.com needs
+ * it: it publishes no endpoint for a single game, so the loader has to know which
+ * month's archive to ask for.
  *
  * `force-dynamic` so the page itself is cheap to serve; the game is fetched by the client
  * from the API, which is where the provider call and the ownership check both live.
@@ -41,47 +42,33 @@ export default function GamePage({
   const readable = SOURCES.includes(source)
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#080D1E] text-slate-100" data-testid="game-page">
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-6 sm:py-8">
-        <header className="flex items-center justify-between gap-3">
-          <Link
-            href="/"
-            data-testid="game-back-btn"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-700 px-3 py-2 text-xs font-bold text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
+    <main
+      className="flex min-h-screen flex-col bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:flex-row lg:pb-2 lg:bg-[#080D1E]"
+      data-testid="game-page"
+    >
+      <PageRail activeDestinationId="game" />
+      <div className="mx-auto flex w-full max-w-none flex-1 flex-col gap-3 lg:min-w-0 lg:flex-1 lg:overflow-y-auto">
+        {!readable ? (
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] bg-[#2F2C29] px-4 py-3 text-sm text-[#e6e3de] ring-1 ring-inset ring-[#3f3b38]"
+            data-testid="game-page-error"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              className="h-4 w-4"
+            <p>مبدأ بازی شناخته نشد.</p>
+            <Link
+              href="/"
+              className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78]"
             >
-              <path d="M9 6l6 6-6 6" />
-            </svg>
-            بازگشت
-          </Link>
-          <h1 className="text-lg font-bold text-slate-100">
-            {readable ? `بازی — ${SOURCE_LABELS[source]}` : 'بازی'}
-          </h1>
-        </header>
-
-        {readable ? (
+              برگشت به بازی‌ها
+            </Link>
+          </div>
+        ) : (
           <GameViewer
             source={source}
             gameId={params.id}
             playedAt={searchParams.playedAt ?? null}
           />
-        ) : (
-          <p className="rounded-2xl border border-slate-700 bg-slate-900/70 px-4 py-8 text-center text-sm text-slate-400">
-            مبدأ بازی شناخته نشد.
-          </p>
         )}
       </div>
-      <MobileTabBar />
     </main>
   )
 }

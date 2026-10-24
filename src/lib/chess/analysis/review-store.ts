@@ -70,6 +70,24 @@ export interface ReviewIdentity {
   reviewVersion: string
 }
 
+/**
+ * The prefix that marks a review key as a provider game's.
+ *
+ * The history review route builds its keys on this prefix, and this store reads it back
+ * to decide which table the row lives in: `game_reviews` is keyed by a foreign key to
+ * `games`, which a provider game has no row on, so its reviews get their own table with
+ * the same columns. One prefix, two homes, and the rest of the review pipeline can
+ * receive either key and ask the same four questions.
+ */
+export const PROVIDER_REVIEW_KEY_PREFIX = 'game2:'
+
+/** The table one key's rows live on, chosen by what the key names. */
+function tableOf(roomOrGameKey: string): string {
+  return roomOrGameKey.startsWith(PROVIDER_REVIEW_KEY_PREFIX)
+    ? 'provider_game_reviews'
+    : 'game_reviews'
+}
+
 function admin() {
   // Deliberately not the throwing helper the anti-cheat store uses. Here a null client
   // means the review cannot be cached, and the correct response to that is to analyse
@@ -92,7 +110,7 @@ export async function readCachedReview(
 
   try {
     const { data, error } = await client
-      .from('game_reviews')
+      .from(tableOf(roomId))
       .select('payload')
       .eq('room_id', roomId)
       .eq('engine_depth', identity.engineDepth)
@@ -118,7 +136,7 @@ export async function writeCachedReview(
   if (!client) return
 
   try {
-    const { error } = await client.from('game_reviews').upsert(
+    const { error } = await client.from(tableOf(roomId)).upsert(
       {
         room_id: roomId,
         payload: payload as unknown as Json,
@@ -148,7 +166,7 @@ export async function dropCachedReview(roomId: string): Promise<void> {
   if (!client) return
 
   try {
-    await client.from('game_reviews').delete().eq('room_id', roomId)
+    await client.from(tableOf(roomId)).delete().eq('room_id', roomId)
   } catch {
     // As above: nothing here is worth failing a request over. The row leaves with its
     // game anyway, by the foreign key.

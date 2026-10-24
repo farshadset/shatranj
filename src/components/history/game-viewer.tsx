@@ -1,16 +1,42 @@
 'use client'
 
+import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { Chess } from 'chess.js'
 import { ChessBoard } from '@/components/chess/chess-board'
 import { MoveList } from '@/components/chess/move-list'
-import type { MoveHistoryEntry, PieceCode, PlayerColor } from '@/lib/chess/types'
+import { PlayerStrip, type PlayerStripResult } from '@/components/chess/player-strip'
+import {
+  bothKingSquares,
+  kingInCheckSquare,
+  kingState,
+  winningKingSquare,
+} from '@/lib/chess/check-square'
+import { materialByColour } from '@/lib/chess/captured'
+import { findBoardSkin } from '@/lib/chess/board-skins'
+import { useBoardSkin } from '@/lib/chess/board-skin-preference'
+import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
+import { BoardSkinPicker } from '@/components/chess/board-skin-picker'
+import { PieceSkinPicker } from '@/components/chess/piece-skin-picker'
+import type { PlayerColor } from '@/lib/chess/types'
 import type { PlayableGame } from '@/lib/history/game-loader'
+import {
+  buildTimeline,
+  ownColorOf,
+  readHistoryOwner,
+  type HistoryOwner,
+} from '@/lib/history/playback'
 import type { HistorySource } from '@/lib/history/types'
 
 /**
- * A finished game, opened on the board.
+ * A finished game, opened on the room's own board.
+ *
+ * The page a history row opens into is drawn from the same parts the live room is —
+ * the two player strips, the board with its badges, the sidebar's nav tiles and move
+ * list — so a game of the past is read in the shape a game always has on this site.
+ * What is different is only what a finished game needs differently: the clocks hold
+ * at their last reading instead of ticking, the nav walks a record instead of a socket,
+ * and the strip that the room fills with anchors prints the game's result in its place.
  *
  * Driven by moves rather than by a PGN, so the same component plays a game of ours and a
  * game from chess.com without knowing which. The moves arrive already reduced to standard
@@ -21,99 +47,120 @@ import type { HistorySource } from '@/lib/history/types'
  * move in it would be a second game pretending to be the first.
  */
 
-const SOURCE_LABELS: Record<HistorySource, string> = {
-  site: 'این سایت',
-  lichess: 'lichess',
-  chesscom: 'chess.com',
-}
+/** How often autoplay advances the walk, in the room's own reveal rhythm. */
+const AUTOPLAY_STEP_MS = 1_200
 
-const RESULT_LABELS: Record<string, string> = {
-  '1-0': 'برد سفید',
-  '0-1': 'برد سیاه',
-  '1/2-1/2': 'مساوی',
-}
-
-const GUEST_OWNER_STORAGE_KEY = 'chess-sync-guest-owner'
-const PROFILE_USERNAME_STORAGE_KEY = 'chess-profile-name'
-
-interface Owner {
-  username: string
-  kind: 'account' | 'guest'
-}
-
-/** The same owner the history list reads, so a game and its row agree on who is asking. */
-function readOwner(): Owner | null {
-  const storedName = localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim().toLowerCase() ?? ''
-  if (/^[a-z0-9_]{3,24}$/.test(storedName)) {
-    return { username: storedName, kind: 'account' }
+/**
+ * One seat's word for how the game ended.
+ *
+ * The badge the strip draws is the rating change while a game runs; a record has no
+ * change to draw, so the strip takes the result word in its place — the same place,
+ * beside the name, where the room prints what a seat walked away with.
+ */
+function seatResultOf(result: string | null, color: PlayerColor): PlayerStripResult | null {
+  if (result === '1-0') {
+    return color === 'white' ? { label: 'برد', tone: 'win' } : { label: 'باخت', tone: 'loss' }
   }
-  const guest = localStorage.getItem(GUEST_OWNER_STORAGE_KEY)?.trim() ?? ''
-  return /^guest-[a-z0-9]{8,32}$/.test(guest) ? { username: guest, kind: 'guest' } : null
+  if (result === '0-1') {
+    return color === 'black' ? { label: 'برد', tone: 'win' } : { label: 'باخت', tone: 'loss' }
+  }
+  if (result === '1/2-1/2') {
+    return { label: 'مساوی', tone: 'draw' }
+  }
+  return null
 }
 
 /**
- * The position before each move, and the move that reached it.
- *
- * Built once from the move list rather than replayed per render: a hundred-ply game
- * replayed on every click is a hundred parses a click, and the reader clicks through a
- * game a ply at a time.
- *
- * A move that does not apply stops the walk there rather than throwing. The list came
- * from a provider or from our own table, and either could hold a game this build cannot
- * follow; showing the part that plays is better than showing an error page.
+ * One of the room's five nav tiles, drawn the tile the room draws: forty-seven
+ * pixels, the two-tone gradient, the shadow under it. The room keeps this shape
+ * inside its own file because the room has it twice already; a page of the past
+ * walks the same records with the same hands.
  */
-function buildTimeline(
-  startFen: string,
-  moves: ReadonlyArray<{ san: string; whiteTimeMs?: number | null; blackTimeMs?: number | null }>
-): {
-  fens: string[]
-  moves: MoveHistoryEntry[]
-  plies: number
-} {
-  const fens: string[] = [startFen]
-  const played: MoveHistoryEntry[] = []
+function NavButton({
+  onClick,
+  disabled,
+  title,
+  icon,
+  active = false,
+  testId,
+}: {
+  onClick: () => void
+  disabled: boolean
+  title: string
+  icon: ReactNode
+  active?: boolean
+  testId?: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={title}
+      data-testid={testId}
+      className={[
+        'flex h-[47px] min-w-[47px] flex-1 items-center justify-center rounded-xl transition-colors',
+        disabled
+          ? 'cursor-not-allowed bg-gradient-to-b from-[#38352f] to-[#2c2a27] text-[#7e766f]'
+          : active
+            ? 'bg-gradient-to-b from-[#57544f] to-[#403d39] text-[#f0f0f0] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)]'
+            : 'bg-gradient-to-b from-[#403d39] to-[#2c2a27] text-[#c8c4bd] shadow-[0_2px_8px_-2px_rgba(0,0,0,0.7)] hover:from-[#4a4744] hover:to-[#403d39] hover:text-[#f0f0f0]',
+      ].join(' ')}
+    >
+      {icon}
+    </button>
+  )
+}
 
-  let chess: Chess
-  try {
-    chess = new Chess(startFen)
-  } catch {
-    // A starting position this build cannot read is the same failure as a move it cannot
-    // play, and is reported the same way: the board shows the opening position and the
-    // move list says how far the reading got.
-    return { fens, moves: played, plies: 0 }
-  }
+/** The five steps of the walk, as one shape each — the room's own icons. */
+function MoveNavIcon({
+  name,
+}: {
+  name: 'first' | 'prev' | 'play' | 'pause' | 'next' | 'last'
+}) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-7 w-7 fill-current">
+      {name === 'first' ? (
+        <path d="m6.07 22h-.13c-1.6 0-1.93-.33-1.93-1.93v-16.13c0-1.6.33-1.93 1.93-1.93h.13c1.6 0 1.93.33 1.93 1.93v16.13c0 1.6-.33 1.93-1.93 1.93zm13.86-.87-.07.07c-1.13 1.13-1.6 1.13-2.73 0l-6.4-6.37c-1.73-1.77-1.73-3.9 0-5.67l6.4-6.37c1.13 1.13 1.6 1.13 2.73 0l.07.07c1.13 1.13 1.13 1.6 0 2.73l-6.37 6.4 6.37 6.4c1.13 1.13 1.13 1.6 0 2.73zm0 0" />
+      ) : null}
+      {name === 'prev' ? (
+        <path d="m16.27 21.13-.07.07c-1.13 1.13-1.6 1.13-2.73 0l-6.4-6.37c-1.73-1.77-1.73-3.9 0-5.67l6.4-6.37c1.13 1.13 1.6 1.13 2.73 0l.07.07c1.13 1.13 1.13 1.6 0 2.73l-6.37 6.4 6.37 6.4c1.13 1.13 1.13 1.6 0 2.73zm0 0" />
+      ) : null}
+      {name === 'play' ? (
+        <path d="m20.5 12.8-12.73 8.73c-1.27.9-1.77.63-1.77-.93v-17.27c0-1.53.5-1.8 1.77-.9l12.73 8.77c.83.57.83 1.03 0 1.6zm0 0" />
+      ) : null}
+      {name === 'pause' ? (
+        <path d="m8 5.5v13c0 1.1-.9 2-2 2s-2-.9-2-2v-13c0-1.1.9-2 2-2s2 .9 2 2zm12 0v13c0 1.1-.9 2-2 2s-2-.9-2-2v-13c0-1.1.9-2 2-2s2 .9 2 2z" />
+      ) : null}
+      {name === 'next' ? (
+        <path d="m7.73 2.87.07-.07c1.13-1.13 1.6-1.13 2.73 0l6.4 6.37c1.73 1.77 1.73 3.9 0 5.67l-6.4 6.37c-1.13 1.13-1.6 1.13-2.73 0l-.07-.07c-1.13-1.13-1.13-1.6 0-2.73l6.37-6.4-6.37-6.4c-1.13-1.13-1.13-1.6 0-2.73zm0 0" />
+      ) : null}
+      {name === 'last' ? (
+        <path d="m17.93 2h.13c1.6 0 1.93.33 1.93 1.93v16.13c0 1.6-.33 1.93-1.93 1.93h-.13c-1.6 0-1.93-.33-1.93-1.93v-16.13c0-1.6.33-1.93 1.93-1.93zm-13.86.87.07-.07c1.13-1.13 1.6-1.13 2.73 0l6.4 6.37c1.73 1.77 1.73 3.9 0 5.67l-6.4 6.37c-1.13 1.13-1.6 1.13-2.73 0l-.07-.07c-1.13-1.13-1.13-1.6 0-2.73l6.37-6.4-6.37-6.4c-1.13-1.13-1.13-1.6 0-2.73zm0 0" />
+      ) : null}
+    </svg>
+  )
+}
 
-  for (const source of moves) {
-    // Read before the move, not after: `turn()` has already flipped by the time the move
-    // has been made, and it is the side that played that the figurine has to be drawn in.
-    const side = chess.turn() === 'w' ? 'w' : 'b'
-
-    let applied
-    try {
-      applied = chess.move(source.san)
-    } catch {
-      break
-    }
-    if (!applied) break
-
-    fens.push(chess.fen())
-
-    // The move list draws a figurine beside each move, and the code it looks up is the
-    // moving piece's *with its colour*. chess.js reports the piece without one, so the
-    // side that played is what turns it into something the table has a picture for. A
-    // promotion is the one case where the piece that moved is not the piece that arrived.
-    played.push({
-      from: applied.from,
-      to: applied.to,
-      san: applied.san,
-      piece: `${side}${applied.promotion ? applied.promotion : applied.piece}` as PieceCode,
-      createdAt: 0,
-      whiteTimeMs: source.whiteTimeMs ?? 0,
-      blackTimeMs: source.blackTimeMs ?? 0,
-    })
-  }
-
-  return { fens, moves: played, plies: played.length }
+/** The room's list icon, for the tab key that marks which panel is open. */
+function MoveHistoryIcon() {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="h-5 w-5"
+    >
+      <path d="M8 6h13M8 12h13M8 18h13" />
+      <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" />
+    </svg>
+  )
 }
 
 interface GameViewerProps {
@@ -124,24 +171,34 @@ interface GameViewerProps {
 }
 
 export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
-  const [owner, setOwner] = useState<Owner | null>(null)
+  const [owner, setOwner] = useState<HistoryOwner | null>(null)
   const [game, setGame] = useState<PlayableGame | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   /** Which ply is on the board. `null` means the last one, which is where it opens. */
   const [ply, setPly] = useState<number | null>(null)
+  /** The room's autoplay, walking a record that cannot go on its own. */
+  const [isAutoPlaying, setIsAutoPlaying] = useState(false)
+  /** Which tab the sidebar panel is holding, the room's own two. */
+  const [sidebarTab, setSidebarTab] = useState<'history' | 'settings'>('history')
+  /**
+   * Which settings section is unfolded, when one is.
+   *
+   * The two pickers share one column, so both open at once would be a panel inside
+   * a panel twice deep. An accordion answers that: opening one closes the other,
+   * and the column carries one choice at a time.
+   */
+  const [settingsFold, setSettingsFold] = useState<'board' | 'piece' | null>(null)
   /**
    * Which way round the board is.
    *
-   * The reader's choice and not the game's: a board that flipped every time the turn
-   * changed would put a piece on the other side of the screen on every click, which is a
-   * different thing from showing the game. It opens on White because that is the side
-   * every game's opening is written from.
+   * Opens on the seat the reader sat at in the game, and can be turned from the
+   * sidebar; the choice is the reader's, not the game's.
    */
   const [perspective, setPerspective] = useState<PlayerColor>('white')
 
   useEffect(() => {
-    setOwner(readOwner())
+    setOwner(readHistoryOwner())
   }, [])
 
   useEffect(() => {
@@ -170,6 +227,8 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
           throw new Error(payload.error?.message ?? 'بازی بارگذاری نشد.')
         }
         setGame(payload.game)
+        // The reader opens from the seat they sat at, the way the room opened.
+        setPerspective(ownColorOf(payload.game, owner))
       })
       .catch((cause: unknown) => {
         if (cancelled) return
@@ -189,8 +248,9 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
     [game]
   )
 
-  const index = ply === null ? (timeline?.fens.length ?? 1) - 1 : ply
-  const fen = timeline?.fens[Math.min(index, (timeline?.fens.length ?? 1) - 1)] ?? null
+  const endIndex = (timeline?.fens.length ?? 1) - 1
+  const index = ply === null ? endIndex : Math.min(ply, endIndex)
+  const fen = timeline?.fens[index] ?? null
   // Its own memo rather than read straight off the timeline: `moves` feeds a dependency
   // list below, and a fresh empty array on every render would make those dependants
   // rebuild on every render too.
@@ -204,14 +264,102 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
   const goTo = useCallback(
     (next: number) => {
       const total = timeline?.fens.length ?? 1
+      // Any hand on the walk cancels the recording: the reader has asked to be somewhere.
+      setIsAutoPlaying(false)
       setPly(Math.max(0, Math.min(total - 1, next)))
     },
     [timeline]
   )
 
+  const atEnd = index >= endIndex
+
+  // Autoplay steps the walk the way the room's does, and stops when it runs out of
+  // moves instead of sitting on the button pretending to run.
+  useEffect(() => {
+    if (!isAutoPlaying) return
+    if (atEnd) {
+      setIsAutoPlaying(false)
+      return
+    }
+    const timer = window.setInterval(() => {
+      setPly((current) => {
+        const now = (current == null ? endIndex : current) + 1
+        if (now >= endIndex) {
+          setIsAutoPlaying(false)
+          return endIndex
+        }
+        return now
+      })
+    }, AUTOPLAY_STEP_MS)
+    return () => window.clearInterval(timer)
+  }, [isAutoPlaying, atEnd, endIndex])
+
+  /** Arrow keys walk the game, the way every board player expects them to. */
+  useEffect(() => {
+    if (!game) return
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        goTo(index + 1)
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        goTo(index - 1)
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [goTo, index, game])
+
+  // The board's end-of-game badges, read straight off the position shown. A mate
+  // reads the same wherever the reader has walked to: the kings stand where they
+  // stood, so the badges say what the position itself says.
+  const kingUnderCheck = useMemo(() => (fen ? kingState(fen) : null), [fen])
+  const checkSquare = kingUnderCheck?.checkmate ? null : (kingUnderCheck?.square ?? null)
+  const checkmate =
+    kingUnderCheck?.checkmate && kingUnderCheck.square
+      ? { square: kingUnderCheck.square, color: kingUnderCheck.color }
+      : null
+  const winningKing = useMemo(() => (fen ? winningKingSquare(fen) : null), [fen])
+  const drawKings = useMemo(
+    () => (game?.header.result === '1/2-1/2' && fen ? bothKingSquares(fen) : null),
+    [game, fen]
+  )
+
+  /** The pieces played so far, one per ply — for the captures and the list. */
+  const playedSoFar = useMemo(() => moves.slice(0, index), [moves, index])
+
+  // The clocks at the position shown: the readings the players' own moves left on
+  // record, held still. A game whose source wrote no times gets no clock at all,
+  // rather than a row of zeroes that reads as a flag fallen.
+  const clockPair = useMemo(() => {
+    let whiteTimeMs: number | null = null
+    let blackTimeMs: number | null = null
+    playedSoFar.forEach((move, i) => {
+      if (i % 2 === 0) whiteTimeMs = move.whiteTimeMs || whiteTimeMs
+      else blackTimeMs = move.blackTimeMs || blackTimeMs
+    })
+    return { whiteTimeMs, blackTimeMs }
+  }, [playedSoFar])
+  const hasClock = useMemo(
+    () => moves.some((move) => (move.whiteTimeMs ?? 0) > 0 || (move.blackTimeMs ?? 0) > 0),
+    [moves]
+  )
+
+  // The room's own two appearance hooks, feeding the same pickers the settings tab
+  // holds: the board here answers to whatever this browser plays with.
+  const { skinId: boardSkinId, setSkinId: setBoardSkinId } = useBoardSkin()
+  const activeBoard = findBoardSkin(boardSkinId)
+  const { skinId: pieceSkinId, setSkinId: setPieceSkinId } = usePieceSkin()
+
+  // The material each seat is holding over the other, for the strips' margin figure.
+  const material = useMemo(
+    () => (fen ? materialByColour(fen, playedSoFar) : { white: 0, black: 0 }),
+    [fen, playedSoFar]
+  )
+
   if (isLoading) {
     return (
-      <p className="rounded-2xl border border-slate-700 bg-slate-900/70 px-4 py-10 text-center text-sm text-slate-400">
+      <p className="rounded-[4px] bg-[#262421] px-4 py-10 text-center text-sm text-[#b9b5ae]">
         در حال بارگذاری بازی...
       </p>
     )
@@ -219,138 +367,278 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
 
   if (error || !game || !fen) {
     return (
-      <div className="space-y-3 rounded-2xl border border-slate-700 bg-slate-900/70 p-5" data-testid="game-viewer-error">
-        <p className="text-sm text-rose-200">{error ?? 'بازی قابل نمایش نیست.'}</p>
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] bg-[#2F2C29] px-4 py-3 text-sm text-[#e6e3de] ring-1 ring-inset ring-[#3f3b38]"
+        data-testid="game-viewer-error"
+      >
+        <p className="text-red-300">{error ?? 'بازی قابل نمایش نیست.'}</p>
         <Link
           href="/"
-          className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 px-3 py-2 text-xs font-bold text-slate-300 transition hover:border-slate-500"
+          className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78]"
         >
-          بازگشت
+          برگشت به بازی‌ها
         </Link>
       </div>
     )
   }
 
-  const unplayed = game.moves.length - moves.length
+  const ownColor = ownColorOf(game, owner)
+  const opponentColor: PlayerColor = ownColor === 'white' ? 'black' : 'white'
+  const whiteName = game.header.white ?? '؟'
+  const blackName = game.header.black ?? '؟'
+  const nameOf = (color: PlayerColor) => (color === 'white' ? whiteName : blackName)
+  const ratingOf = (color: PlayerColor) =>
+    (color === 'white' ? game.header.whiteElo : game.header.blackElo) ?? null
 
   return (
-    <div className="space-y-4" data-testid="game-viewer">
-      <section className="rounded-2xl border border-slate-700 bg-slate-900/70 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className="rounded-full bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-300" dir={source === 'site' ? 'rtl' : 'ltr'}>
-              {SOURCE_LABELS[source]}
-            </span>
-            <span className="text-sm font-bold text-slate-100">
-              {game.header.white ?? '؟'} — {game.header.black ?? '؟'}
-            </span>
-          </div>
-          <div className="flex items-center gap-3 text-xs text-slate-400">
-            {game.header.result ? (
-              <span className="rounded bg-slate-800 px-2 py-1 font-bold text-slate-200">
-                {RESULT_LABELS[game.header.result] ?? game.header.result}
-              </span>
-            ) : null}
-            {game.header.timeControl ? (
-              <span className="rounded bg-slate-800 px-2 py-1" dir="ltr">
-                {game.header.timeControl}
-              </span>
-            ) : null}
-            {game.header.date ? <span dir="ltr">{game.header.date}</span> : null}
-            {game.externalUrl ? (
-              <a
-                href={game.externalUrl}
-                target="_blank"
-                rel="noreferrer noopener"
-                data-testid="game-viewer-external"
-                className="rounded border border-slate-700 px-2 py-1 text-slate-300 transition hover:border-cyan-400/50 hover:text-cyan-200"
-              >
-                مشاهده در {SOURCE_LABELS[source]}
-              </a>
-            ) : null}
+    <div className="flex flex-1 flex-col gap-3" data-testid="game-viewer">
+      {/* The room's own grid: the board in the first, wide column of a right-to-left
+          page, the sidebar panel in the fixed 300px one beside it. */}
+      {/* One definite height on the row itself is what makes the sidebar the
+          board's own height — the room's arrangement: the list never pushes the
+          panel past the board, it scrolls inside it. 16px of air plus the two
+          58px strips sit around a board capped at (100dvh - 140px), which is a
+          column of (100dvh - 8px) in all. */}
+      <div className="grid flex-1 grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:h-[calc(100dvh-8px)] lg:flex-none lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto] lg:gap-y-4">
+        <div className="flex flex-col items-center bg-[#1e1e1e] pt-4 lg:order-first lg:self-start">
+          {/* One width for the whole stack: the two strips and the board share the
+              same edges, and height is what bounds it, exactly as in the room. */}
+          <div
+            className="relative mx-auto w-full"
+            style={{ maxWidth: 'min(100%, calc(100dvh - 140px))' }}
+          >
+            <div className="overflow-hidden rounded-t-[4px]">
+              <PlayerStrip
+                color={opponentColor}
+                name={nameOf(opponentColor)}
+                playerId={nameOf(opponentColor)}
+                rating={ratingOf(opponentColor)}
+                deviation={null}
+                isBot={false}
+                fen={fen}
+                moves={playedSoFar}
+                lead={
+                  opponentColor === 'white'
+                    ? material.white - material.black
+                    : material.black - material.white
+                }
+                remainingMs={
+                  (opponentColor === 'white' ? clockPair.whiteTimeMs : clockPair.blackTimeMs) ?? 0
+                }
+                activeSince={null}
+                running={false}
+                result={seatResultOf(game.header.result, opponentColor)}
+                testIdPrefix="opponent"
+                showClock={hasClock}
+              />
+            </div>
+            <ChessBoard
+              fen={fen}
+              lastMove={lastMove}
+              perspective={perspective}
+              selectedSquare={null}
+              highlightedMoves={[]}
+              onSquareClick={() => undefined}
+              disabled
+              checkSquare={checkSquare}
+              checkmate={checkmate}
+              winningKing={winningKing}
+              drawKings={drawKings}
+            />
+            <div className="overflow-hidden rounded-b-[4px]">
+              <PlayerStrip
+                color={ownColor}
+                name={nameOf(ownColor)}
+                playerId={nameOf(ownColor)}
+                rating={ratingOf(ownColor)}
+                deviation={null}
+                isBot={false}
+                fen={fen}
+                moves={playedSoFar}
+                lead={
+                  ownColor === 'white'
+                    ? material.white - material.black
+                    : material.black - material.white
+                }
+                remainingMs={
+                  (ownColor === 'white' ? clockPair.whiteTimeMs : clockPair.blackTimeMs) ?? 0
+                }
+                activeSince={null}
+                running={false}
+                result={seatResultOf(game.header.result, ownColor)}
+                testIdPrefix="own"
+                showClock={hasClock}
+              />
+            </div>
           </div>
         </div>
-        {game.header.opening ? (
-          <p className="mt-2 text-xs text-slate-400" dir="ltr">
-            {game.header.eco ? `${game.header.eco} · ` : ''}
-            {game.header.opening}
-          </p>
-        ) : null}
-      </section>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <div className="space-y-3">
-          <ChessBoard
-            fen={fen}
-            lastMove={lastMove}
-            perspective={perspective}
-            selectedSquare={null}
-            highlightedMoves={[]}
-            onSquareClick={() => undefined}
-            disabled
-          />
-
-          {/* The three controls, rather than a slider: a game is walked one move at a
-              time and the two ends are what a reader reaches for. */}
-          <div className="flex items-center justify-center gap-2" dir="ltr">
-            <button
-              type="button"
-              onClick={() => setPerspective((current) => (current === 'white' ? 'black' : 'white'))}
-              data-testid="game-flip"
-              aria-label="برگرداندن صفحه"
-              className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
-            >
-              {perspective === 'white' ? 'سیاه' : 'سفید'}
-            </button>
-            <button
-              type="button"
-              onClick={() => goTo(0)}
-              disabled={index === 0}
-              data-testid="game-first"
-              className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
-            >
-              ⏮
-            </button>
-            <button
-              type="button"
-              onClick={() => goTo(index - 1)}
-              disabled={index === 0}
-              data-testid="game-prev"
-              className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
-            >
-              ‹ قبلی
-            </button>
-            <span className="px-2 text-xs text-slate-400" dir="ltr" data-testid="game-ply">
-              {index} / {timeline?.fens.length ? timeline.fens.length - 1 : 0}
-            </span>
-            <button
-              type="button"
-              onClick={() => goTo(index + 1)}
-              disabled={index >= (timeline?.fens.length ?? 1) - 1}
-              data-testid="game-next"
-              className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
-            >
-              بعدی ›
-            </button>
-            <button
-              type="button"
-              onClick={() => goTo((timeline?.fens.length ?? 1) - 1)}
-              disabled={index >= (timeline?.fens.length ?? 1) - 1}
-              data-testid="game-last"
-              className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
-            >
-              ⏭
-            </button>
-          </div>
-
-          {unplayed > 0 ? (
-            <p className="text-center text-[11px] text-amber-300">
-              {unplayed} حرکت آخر این بازی در این نسخه قابل خواندن نبود.
-            </p>
-          ) : null}
-        </div>
-
-        <MoveList moves={moves} activeIndex={index - 1} onSelectMove={(i) => goTo(i + 1)} />
+        {/* The sidebar, the room's own panel: one section of controls at the top,
+            hairline under it, then the open tab filling what the panel has left —
+            the same direct children the room's aside has, so on a tall column the
+            list grows to the board's height instead of stopping short. */}
+        <aside
+          className="mx-auto flex w-full flex-col overflow-hidden bg-[#262421] pt-4 lg:order-last lg:min-h-0 lg:pt-0"
+          style={{ maxWidth: 'min(100%, calc(100dvh - 140px))' }}
+        >
+          <section className="overflow-hidden">
+            <div className="flex flex-col gap-6 border-b border-[#3f3b38] px-3 pb-4 pt-2">
+              <div className="flex w-full items-center justify-center gap-2" dir="ltr">
+                <NavButton
+                  onClick={() => goTo(0)}
+                  disabled={index === 0}
+                  title="حرکت اول"
+                  icon={<MoveNavIcon name="first" />}
+                  testId="game-first"
+                />
+                <NavButton
+                  onClick={() => goTo(index - 1)}
+                  disabled={index === 0}
+                  title="حرکت قبلی"
+                  icon={<MoveNavIcon name="prev" />}
+                  testId="game-prev"
+                />
+                <NavButton
+                  onClick={() => setIsAutoPlaying((current) => !current)}
+                  disabled={atEnd}
+                  title={isAutoPlaying ? 'توقف پخش خودکار' : 'پخش خودکار تا آخر'}
+                  icon={<MoveNavIcon name={isAutoPlaying ? 'pause' : 'play'} />}
+                  active={isAutoPlaying}
+                  testId="game-autoplay"
+                />
+                <NavButton
+                  onClick={() => goTo(index + 1)}
+                  disabled={atEnd}
+                  title="حرکت بعدی"
+                  icon={<MoveNavIcon name="next" />}
+                  testId="game-next"
+                />
+                <NavButton
+                  onClick={() => goTo(endIndex)}
+                  disabled={atEnd}
+                  title="حرکت آخر"
+                  icon={<MoveNavIcon name="last" />}
+                  testId="game-last"
+                />
+              </div>
+              <div className="flex w-full items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSidebarTab((current) => (current === 'settings' ? 'history' : 'settings'))
+                  }
+                  aria-pressed={sidebarTab === 'settings'}
+                  aria-expanded={sidebarTab === 'settings'}
+                  aria-label="تنظیمات بازی"
+                  data-testid="game-settings-btn"
+                  className={[
+                    'rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]',
+                    sidebarTab === 'settings' ? 'bg-[#403d39] text-[#f0f0f0]' : '',
+                  ].join(' ')}
+                  title="تنظیمات بازی"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.8}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    className="h-5 w-5"
+                  >
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarTab('history')}
+                  aria-pressed={sidebarTab === 'history'}
+                  title="تاریخچه بازی"
+                  aria-label="تاریخچه بازی"
+                  data-testid="history-toggle-btn"
+                  className={[
+                    'rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]',
+                    sidebarTab === 'history' ? 'bg-[#403d39] text-[#f0f0f0]' : '',
+                  ].join(' ')}
+                >
+                  <MoveHistoryIcon />
+                </button>
+                {/* The room's analyse key, written the way the room writes it: the
+                    same picture, the same words beside it, and the same end of the
+                    row. A game of ours reviews by its room id; a watched game reviews
+                    by its record, which the review page replays the watch page's own
+                    reading of. */}
+                <a
+                  href={
+                    source === 'site'
+                      ? `/analysis?room=${gameId}`
+                      : `/analysis?game=${source}/${gameId}${
+                          playedAt ? `&playedAt=${encodeURIComponent(playedAt)}` : ''
+                        }`
+                  }
+                  data-testid="analyze-game-btn"
+                  className="mr-auto rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
+                  title="تحلیل حرکت‌به‌حرکت بازی"
+                  aria-label="تحلیل حرکت‌به‌حرکت بازی"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    className="h-5 w-5"
+                  >
+                    <path d="M3 3v18h18" />
+                    <path d="m7 14 3.5-4 3 3L21 6" />
+                  </svg>
+                </a>
+              </div>
+            </div>
+          </section>
+          {sidebarTab === 'settings' ? (
+            <div className="p-3" data-testid="game-settings-panel">
+              <p className="text-base font-semibold text-[#ffffff]">تنظیمات بازی</p>
+              <div className="mt-2">
+                <BoardSkinPicker
+                  selectedSkinId={boardSkinId}
+                  onSelect={setBoardSkinId}
+                  open={settingsFold === 'board'}
+                  onToggle={() =>
+                    setSettingsFold((prev) => (prev === 'board' ? null : 'board'))
+                  }
+                />
+              </div>
+              <div className="mt-2">
+                <PieceSkinPicker
+                  selectedSkinId={pieceSkinId}
+                  onSelect={setPieceSkinId}
+                  light={activeBoard.light}
+                  dark={activeBoard.dark}
+                  open={settingsFold === 'piece'}
+                  onToggle={() =>
+                    setSettingsFold((prev) => (prev === 'piece' ? null : 'piece'))
+                  }
+                />
+              </div>
+            </div>
+          ) : (
+            <MoveList
+              moves={moves}
+              surface="#262421"
+              fill
+              showClock={hasClock}
+              activeIndex={index - 1}
+              onSelectMove={(i) => goTo(i + 1)}
+            />
+          )}
+        </aside>
       </div>
     </div>
   )

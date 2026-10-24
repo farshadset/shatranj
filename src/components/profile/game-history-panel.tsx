@@ -1,10 +1,16 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Chess } from 'chess.js'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import type { HistoryEntry, HistorySource, HistoryTotals } from '@/lib/history/types'
 import type { SyncProvider } from '@/lib/sync/types'
-import { formatPersianDate } from '@/lib/news/format'
+import { formatPersianDate, toPersianDigits } from '@/lib/news/format'
+import { findBoardSkin } from '@/lib/chess/board-skins'
+import { useBoardSkin } from '@/lib/chess/board-skin-preference'
+import { pieceFileName, pieceImagePath } from '@/lib/chess/piece-skins'
+import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
 
 /** The life score against one opponent on one clock, as the server summed it. */
 interface HeadToHeadEntry {
@@ -154,6 +160,201 @@ function MiniAvatar({ name }: { name: string }) {
 }
 
 /**
+ * The shared painter behind both previews: sixty-four squares on the site's
+ * own board palette and the position's pieces on top. Oriented from the seat
+ * the reader sat at — they sat black, the board flips.
+ */
+function BoardPreviewSquares({ fen, color }: { fen: string; color: 'white' | 'black' }) {
+  // The preview answers to whatever board and pieces this browser plays with:
+  // the same two preferences the rooms read, falling back to the site's own
+  // default when nothing was picked.
+  const { skinId: boardSkinId } = useBoardSkin()
+  const board = findBoardSkin(boardSkinId)
+  const { skinId: pieceSkinId } = usePieceSkin()
+  // FEN → 64 squares, without chess.js: the preview draws a position, it does
+  // not play one, so the eight ranks split on `/` are the whole board.
+  const squares = useMemo(() => {
+    const ranks = fen.split(' ')[0]?.split('/') ?? []
+    const pieces: Array<{ color: string; kind: string; rank: number; file: number }> = []
+    ranks.slice(0, 8).forEach((rank, rankIndex) => {
+      let fileIndex = 0
+      for (const ch of rank) {
+        const digit = Number(ch)
+        if (Number.isFinite(digit) && digit > 0) {
+          fileIndex += digit
+          continue
+        }
+        const isWhite = ch === ch.toUpperCase()
+        pieces.push({
+          color: isWhite ? 'w' : 'b',
+          kind: ch.toLowerCase().toUpperCase(),
+          rank: rankIndex,
+          file: fileIndex,
+        })
+        fileIndex += 1
+      }
+    })
+    return pieces
+  }, [fen])
+
+  // The viewer's seat sits at the bottom, chess.com's own preview orientation.
+  const flip = color !== 'white'
+  return (
+    <div
+      aria-hidden="true"
+      className="relative h-full w-full overflow-hidden"
+    >
+      <div className="grid h-full w-full grid-cols-8 grid-rows-8">
+        {Array.from({ length: 64 }, (_, i) => {
+          const rank = Math.floor(i / 8)
+          const file = i % 8
+          // a8 (rank 0, file 0) is a light square and the colours alternate
+          // from there. Flipping turns the board around but cannot change a
+          // checkerboard's colours: the rotation keeps the parity.
+          const light = (rank + file) % 2 === 0
+          return (
+            <span
+              key={i}
+              style={{ background: light ? board.light : board.dark }}
+            />
+          )
+        })}
+      </div>
+      {squares.map((piece) => {
+        // The FEN's ranks run from rank 8 down; the seat decides which end of
+        // the board is the bottom of the thumbnail.
+        const fromBottom = flip ? piece.rank : 7 - piece.rank
+        const fromLeft = flip ? 7 - piece.file : piece.file
+        return (
+          <img
+            key={`${piece.rank}-${piece.file}`}
+            src={pieceImagePath(pieceSkinId, pieceFileName(`${piece.color}${piece.kind}`))}
+            alt=""
+            draggable={false}
+            className="absolute select-none"
+            style={{
+              bottom: `${fromBottom * 12.5}%`,
+              left: `${fromLeft * 12.5}%`,
+              width: '12.5%',
+              height: '12.5%',
+            }}
+          />
+        )
+      })}
+    </div>
+  )
+}
+
+/** The site-game preview shell: the FEN the list already carries, framed once. */
+function HistoryBoardPreview({ fen, color }: { fen: string; color: 'white' | 'black' }) {
+  return (
+    <div
+      aria-hidden="true"
+      className="relative hidden h-16 w-16 shrink-0 overflow-hidden rounded-sm border border-[#3f3b38] lg:block"
+      data-testid="history-board-preview"
+    >
+      <BoardPreviewSquares fen={fen} color={color} />
+    </div>
+  )
+}
+
+/**
+ * A provider row's preview, chess.com's for lichess and chess.com: the cache
+ * keeps metadata only, so the position is bought when the row arrives — one
+ * fetch through the game endpoint the viewer already reads, replayed to its
+ * final FEN, then remembered across pages and tabs for the session.
+ */
+const providerPreviewCache = new Map<string, string>()
+
+function HistoryProviderPreview({
+  source,
+  id,
+  playedAt,
+  owner,
+  color,
+}: {
+  source: 'lichess' | 'chesscom'
+  id: string
+  playedAt: string | null
+  owner: Owner | null
+  color: 'white' | 'black'
+}) {
+  const cacheKey = `${source}:${id}`
+  const [fen, setFen] = useState<string | null>(() => providerPreviewCache.get(cacheKey) ?? null)
+  const [failed, setFailed] = useState(false)
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    if (!wrapRef.current || visible) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '240px' }
+    )
+    observer.observe(wrapRef.current)
+    return () => observer.disconnect()
+  }, [visible])
+
+  useEffect(() => {
+    if (!visible || !owner || !owner.username || fen || failed) return
+    let cancelled = false
+    const params = new URLSearchParams({
+      owner: owner.username,
+      ownerKind: owner.kind,
+      source,
+      id,
+      ...(playedAt ? { playedAt } : {}),
+    })
+    fetch(`/api/history/game?${params.toString()}`)
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error())) as Promise<{
+        game?: { startFen: string; moves: Array<{ san: string }> }
+      }>)
+      .then((payload) => {
+        const game = payload?.game
+        if (!game?.moves?.length) throw new Error()
+        const chess = new Chess()
+        if (game.startFen) chess.load(game.startFen)
+        for (const move of game.moves) {
+          chess.move(move.san)
+        }
+        const finalFen = chess.fen()
+        providerPreviewCache.set(cacheKey, finalFen)
+        if (!cancelled) setFen(finalFen)
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [visible, owner, fen, failed, source, id, playedAt, cacheKey])
+
+  return (
+    <div
+      ref={wrapRef}
+      aria-hidden="true"
+      className="relative hidden h-16 w-16 shrink-0 overflow-hidden rounded-sm border border-[#3f3b38] bg-[#262421] lg:block"
+      data-testid="history-board-preview-provider"
+    >
+      {fen ? (
+        <BoardPreviewSquares fen={fen} color={color} />
+      ) : failed ? (
+        <div className="grid h-full w-full place-items-center text-[9px] text-[#7e766f]">
+          بدون پیش‌نمایش
+        </div>
+      ) : (
+        <div className="h-full w-full animate-pulse bg-[#403d39]/40" />
+      )}
+    </div>
+  )
+}
+
+/**
  * What the game did to that player's rating, chess.com's green/red step at the
  * row's edge. Latin digits on purpose, like the score beside it.
  */
@@ -198,6 +399,7 @@ function HeadToHeadChip({ points, rivalPoints }: { points: number; rivalPoints: 
 }
 
 export function GameHistoryPanel() {
+  const router = useRouter()
   const [owner, setOwner] = useState<Owner | null>(null)
   const [data, setData] = useState<HistoryResponse | null>(null)
   const [source, setSource] = useState<HistorySource | 'all'>('all')
@@ -236,7 +438,7 @@ export function GameHistoryPanel() {
       nextPage: number,
       nextSource: HistorySource | 'all',
       nextResult: string,
-      limit = 25
+      limit = 15
     ) => {
       setIsLoading(true)
       setError(null)
@@ -527,12 +729,12 @@ export function GameHistoryPanel() {
           easing into the next rather than a hard jump. */}
       <div key={tab} className="profile-tab-pane">
       {isLoading && entries.length === 0 ? (
-        <p className="rounded-lg border border-slate-700 bg-slate-950/50 px-3 py-6 text-center text-xs text-slate-400">
+        <p className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-6 text-center text-xs text-[#b9b5ae]">
           در حال خواندن تاریخچه...
         </p>
       ) : visibleEntries.length === 0 ? (
         <p
-          className="rounded-lg border border-slate-700 bg-slate-950/50 px-3 py-6 text-center text-xs leading-6 text-slate-400"
+          className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-6 text-center text-xs leading-6 text-[#b9b5ae]"
           data-testid="history-empty"
         >
           {tab === 'favorites'
@@ -551,13 +753,39 @@ export function GameHistoryPanel() {
                 ? headToHead.get(`${entry.opponentUsername}|${entry.timeClass}`)
                 : null
             const pair = record && record.games > 1 ? record : null
+            const viewerHref = `/game/${entry.source}/${encodeURIComponent(entry.id)}${
+              entry.playedAt ? `?playedAt=${encodeURIComponent(entry.playedAt)}` : ''
+            }`
             return (
               <li
                 key={`${entry.source}:${entry.id}`}
                 data-testid={`history-row-${entry.source}-${entry.id}`}
                 dir="ltr"
-                className="relative flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 text-left last:after:hidden hover:bg-slate-900/40 after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-gradient-to-r after:from-transparent after:via-slate-900 after:to-transparent"
+                tabIndex={0}
+                title="نمایش بازی روی صفحهٔ سایت"
+                onClick={() => void router.push(viewerHref)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    void router.push(viewerHref)
+                  }
+                }}
+                className="relative flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 text-left outline-none focus-visible:bg-[#403d39]/60 last:after:hidden hover:bg-[#403d39]/50 after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-gradient-to-r after:from-transparent after:via-[#3f3b38] after:to-transparent"
               >
+                {/* The end position, thumbnail size on the desktop row: FEN
+                    previews come from our board, so provider rows ride without
+                    one until their source answers the question. */}
+                {entry.lastFen ? (
+                  <HistoryBoardPreview fen={entry.lastFen} color={entry.playerColor ?? 'white'} />
+                ) : entry.source !== 'site' ? (
+                  <HistoryProviderPreview
+                    source={entry.source}
+                    id={entry.id}
+                    playedAt={entry.playedAt}
+                    owner={owner}
+                    color={entry.playerColor ?? 'white'}
+                  />
+                ) : null}
                 {/* The two players, stacked chess.com's tagline pair: a small
                     avatar, the seat's piece, the name, the rating and what
                     the game did to it. */}
@@ -616,14 +844,6 @@ export function GameHistoryPanel() {
                   </span>
                 </div>
 
-                {/* The accuracy chess.com prints in its green link colour;
-                    rows without one simply leave the column out. */}
-                {entry.accuracy ? (
-                  <div className="text-xs">
-                    <span className="font-bold text-emerald-400">{entry.accuracy.toFixed(1)}%</span>
-                  </div>
-                ) : null}
-
                 {/* The time control rides the date's right side: the class
                     glyph and the clock beneath it. */}
                 <div className="flex shrink-0 flex-col items-center gap-1 text-center">
@@ -639,11 +859,14 @@ export function GameHistoryPanel() {
                     the game is on the favourites tab, hollow otherwise. */}
                 <button
                   type="button"
-                  onClick={() => toggleLike(entryKey)}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    toggleLike(entryKey)
+                  }}
                   data-testid={`history-like-${entry.source}-${entry.id}`}
                   aria-pressed={likedSet.has(entryKey)}
                   title={likedSet.has(entryKey) ? 'حذف از مورد علاقه‌ها' : 'افزودن به مورد علاقه‌ها'}
-                  className={`shrink-0 rounded-lg p-1 transition hover:bg-slate-800 ${
+                  className={`shrink-0 rounded-lg p-1 transition hover:bg-[#403d39]/60 ${
                     likedSet.has(entryKey)
                       ? 'text-rose-400'
                       : 'text-slate-500 hover:text-slate-300'
@@ -659,43 +882,32 @@ export function GameHistoryPanel() {
                   </svg>
                 </button>
 
-                {/* The original game on the provider's board, for imports. */}
-                {entry.source !== 'site' && entry.url ? (
-                  <a
-                    href={entry.url}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="ml-auto rounded border border-slate-700 px-2 py-0.5 text-[11px] text-slate-400 transition hover:border-cyan-400/50 hover:text-cyan-200"
-                  >
-                    اصلی
-                  </a>
-                ) : null}
               </li>
             )
           })}
         </ul>
       )}
 
-      {tab === 'games' && total > 25 ? (
-        <div className="flex items-center justify-between gap-3">
+      {tab === 'games' && total > 15 ? (
+        <div className="mt-4 flex items-center justify-center gap-3">
           <button
             type="button"
             onClick={() => setPage((current) => Math.max(0, current - 1))}
             disabled={page === 0}
             data-testid="history-page-prev"
-            className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835] disabled:cursor-not-allowed disabled:opacity-50"
           >
             قبلی
           </button>
           <span className="text-[11px] text-slate-400">
-            {String(page * 25 + 1)} تا {String(Math.min(total, (page + 1) * 25))}
+            صفحه {toPersianDigits(String(page + 1))} از {toPersianDigits(String(Math.ceil(total / 15)))}
           </span>
           <button
             type="button"
             onClick={() => setPage((current) => current + 1)}
-            disabled={(page + 1) * 25 >= total}
+            disabled={(page + 1) * 15 >= total}
             data-testid="history-page-next"
-            className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835] disabled:cursor-not-allowed disabled:opacity-50"
           >
             بعدی
           </button>
