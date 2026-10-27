@@ -158,7 +158,7 @@ interface TierSeed {
 const TIER_SEEDS: TierSeed[] = [
   // Scripted.
   { rating: 300, label: 'امیرمحمد', face: '/bot-faces/300.jpg' },
-  { rating: 400, label: 'زکریا', face: '/bot-faces/400.jpg' },
+  { rating: 400, label: 'حمید', face: '/bot-faces/400.jpg' },
   { rating: 500, label: 'علی', face: '/bot-faces/500.jpg' },
   { rating: 600, label: 'رضا', face: '/bot-faces/600.jpg' },
   { rating: 700, label: 'حسین', face: '/bot-faces/700.jpg' },
@@ -184,7 +184,7 @@ const TIER_SEEDS: TierSeed[] = [
   { rating: 2300, label: 'نوید', face: '/bot-faces/2300.jpg' },
   { rating: 2400, label: 'بهرام', face: '/bot-faces/2400.jpg' },
   { rating: 2500, label: 'جمشید', face: '/bot-faces/2500.jpg' },
-  { rating: 2550, label: 'رستم', face: '/bot-faces/2550.jpg' },
+  { rating: 2550, label: 'حامد', face: '/bot-faces/2550.jpg' },
 
   // The named rungs. `fideRating` is the October 2026 FIDE list, and it is not
   // the rung: the rung is the round number the ladder steps by, and the two are
@@ -396,7 +396,7 @@ export function getBotDisplayName(tier: BotTier): string {
  * The stored name leads with the marker because a page with no picture has nothing else
  * to identify the seat by, and the marker is what it matches on. Next to the bot's own
  * portrait the marker is the part nobody needs: the rung the player chose is the part
- * they recognise, and «ربات شطرنج — زکریا» on a row that already draws a robot is three
+ * they recognise, and «ربات شطرنج — حمید» on a row that already draws a robot is three
  * names for one opponent.
  *
  * Only the marker is removed. A seat that does not start with it is a person and is
