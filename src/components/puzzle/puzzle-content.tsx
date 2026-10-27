@@ -6,6 +6,7 @@ import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from '@/lib/chess/board-skins'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Chess, Square } from 'chess.js'
+import { Puzzle as PuzzleIcon } from 'lucide-react'
 import { ChessBoard, type PieceCode } from '../chess/chess-board'
 import { PlayerIdentityBar } from '../chess/player-strip'
 import {
@@ -2330,47 +2331,97 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
 /**
  * The question a new solver is asked before their first puzzle arrives.
  *
+ * Drawn as the waiting-room card is drawn — over a dimmed page, one centred
+ * object under a large title, then the actions — because this is the same kind
+ * of moment: the solver has arrived before the thing they came for is ready,
+ * and what is wanted of them is one choice. The medallion is teal for the same
+ * reason the waiting card's is: a question is not a result, and the reward
+ * colour stays for results.
+ *
  * The bands are the tab's own four, so choosing here means choosing exactly what
  * the level select beside the board would set — there is no second scale to keep
- * in step. Drawn on the tab's panel colours rather than the sidebar's blue, which
- * belongs to the navigator, not to the puzzles.
+ * in step.
+ *
+ * The overlay takes no dismissal: the puzzle cannot be served sensibly until it
+ * is answered, so a click on the darkened page would only leave the tab facing
+ * the same question one render later.
  */
 function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) => void }) {
   return (
-    <section
-      className="mx-auto w-full max-w-md rounded-2xl border border-[#403d39] bg-[#1B1B1F] p-6 text-center"
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       data-testid="puzzle-start-level"
     >
-      <h2 className="text-sm font-bold text-[#f0f0f0]">سطح خود را انتخاب کنید</h2>
-      <p className="mt-2 text-xs leading-6 text-[#b9b5ae]">
-        پازل‌ها بر پایهٔ همین سطح برای شما داده می‌شوند. بعداً هم می‌توانید از کنترل سطح، همان‌جای
-        صفحه، آن را عوض کنید.
-      </p>
-      <div className="mt-4 grid grid-cols-2 gap-2">
-        {DIFFICULTIES.map((difficulty) => (
-          <button
-            key={difficulty.id}
-            type="button"
-            onClick={() => onPick(difficulty.id)}
-            data-testid={`puzzle-start-level-${difficulty.id}`}
-            className="rounded-xl border border-[#403d39] bg-[#262421] px-3 py-3 text-xs font-bold text-[#f0f0f0] transition hover:bg-[#2f2d2a]"
-          >
-            <span className="block">{difficulty.label}</span>
-            <span className="mt-0.5 block font-mono text-[11px] font-normal text-[#b9b5ae]" dir="ltr">
-              {difficulty.max === Infinity ? `${difficulty.min}+` : `${difficulty.min}–${difficulty.max}`}
-            </span>
-          </button>
-        ))}
-      </div>
-      <button
-        type="button"
-        onClick={() => onPick('all')}
-        data-testid="puzzle-start-level-all"
-        className="mt-2 w-full rounded-xl border border-[#403d39] px-3 py-2 text-xs font-bold text-[#b9b5ae] transition hover:bg-[#262421]"
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="puzzle-start-level-title"
+        className="relative z-10 max-h-[calc(100dvh-3rem)] w-full max-w-sm overflow-y-auto rounded-2xl bg-[#262421] text-center shadow-[0_24px_80px_rgba(0,0,0,0.7)]"
       >
-        {ALL_DIFFICULTIES_LABEL} — بر پایهٔ امتیاز من
-      </button>
-    </section>
+        {/* The glow belongs to the card, not the page: clipped by its radius and
+            placed behind the content so the medallion reads as the source of light. */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 left-1/2 h-52 w-52 -translate-x-1/2 rounded-[3rem] bg-[#3A7D78]/25 blur-3xl"
+        />
+
+        <div className="relative px-6 pb-6 pt-8">
+          <div
+            aria-hidden="true"
+            className="mx-auto flex h-20 w-20 items-center justify-center rounded-[20px] bg-gradient-to-b from-[#6fbdb4] via-[#3A7D78] to-[#24514e] text-[#0c1517] shadow-[0_10px_30px_rgba(58,125,120,0.35)]"
+          >
+            <span className="h-9 w-9 [&>svg]:h-full [&>svg]:w-full">
+              <PuzzleIcon />
+            </span>
+          </div>
+
+          <h2
+            id="puzzle-start-level-title"
+            className="mt-4 text-3xl font-black leading-tight text-[#f7f2e8]"
+          >
+            سطح خود را انتخاب کنید
+          </h2>
+          <p className="mt-3 text-sm leading-6 text-[#b9b5ae]">
+            پازل‌ها بر پایهٔ همین سطح برای شما داده می‌شوند. بعداً هم می‌توانید از کنترل سطح،
+            همان‌جای صفحه، آن را عوض کنید.
+          </p>
+
+          {/* The room's own action buttons: a filled tile that sinks on the press,
+              in the two-column shape the bands fall into naturally. "همه سطوح" is
+              the quieter alternative under them, exactly as a secondary action
+              stands in the waiting card's row. */}
+          <div className="mt-6 grid grid-cols-2 gap-2">
+            {DIFFICULTIES.map((difficulty) => (
+              <button
+                key={difficulty.id}
+                type="button"
+                onClick={() => onPick(difficulty.id)}
+                data-testid={`puzzle-start-level-${difficulty.id}`}
+                className="flex w-full flex-col items-center justify-center gap-0.5 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]"
+              >
+                <span>{difficulty.label}</span>
+                <span
+                  className="font-mono text-[10px] font-normal text-[#a8cdc9]"
+                  dir="ltr"
+                >
+                  {difficulty.max === Infinity
+                    ? `${difficulty.min}+`
+                    : `${difficulty.min}–${difficulty.max}`}
+                </span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => onPick('all')}
+            data-testid="puzzle-start-level-all"
+            className="mt-3 flex w-full items-center justify-center rounded-[4px] bg-[#403d39] px-3 py-2.5 text-sm font-semibold text-[#e6e2da] shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.6),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#4a4744] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.06),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]"
+          >
+            {ALL_DIFFICULTIES_LABEL} — بر پایهٔ امتیاز من
+          </button>
+        </div>
+      </section>
+    </div>
   )
 }
 
