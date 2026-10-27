@@ -101,6 +101,21 @@ must not stop the request, log it.
 share one database. A suite that walks away from a held request leaves a transaction
 open; `tests/e2e/room-cleanup.ts` is what stops those accumulating.
 
+**Never discard uncommitted changes — this has already cost a day of UI work.**
+`git checkout -- <file>`, `git restore`, `git restore --source=... <file>` and
+`git clean` all delete work the user has done and not yet committed. Running them on
+`src/components/home/home-shell.tsx` once destroyed hours of real UI work, and it
+could only be rescued hours later from a hot-update chunk inside `.next`. Before any
+command that can throw files away, ask the user explicitly. To save work, snapshot it:
+
+```bash
+npm run snapshot                # stages everything (nothing is discarded) and commits
+npm run snapshot -- "message"   # snapshot with a message
+```
+
+Run it at the end of any session that changed files, and before starting anything
+risky. It only ever adds; ignored files (`.env*.local`, `/engine`) stay out.
+
 **Build is currently broken on files unrelated to any change**: the test files under
 `src/components/__tests__` and the anti-cheat `*.probe.ts` entry points, plus stale
 generated types for `white_deviation` / `black_deviation`. `tsc --noEmit` and
