@@ -5317,6 +5317,16 @@ export function HomeShell() {
   );
 
   /**
+   * The puzzle intro's way out. Its question cannot be dismissed but it can be
+   * left, and leaving goes to the same خانه the sidebar's first item opens —
+   * through that item itself, so the address bar, the localStorage breadcrumb and
+   * the rail's highlight all move the way any departure from the tab would.
+   */
+  const handlePuzzleLeave = useCallback(() => {
+    goToDestination(SIDEBAR_DESTINATIONS[0]);
+  }, [goToDestination]);
+
+  /**
    * Follows the profile panel when it is changed from inside the profile itself.
    *
    * The profile view carries its own two tabs, and a sidebar that ignored them would
@@ -5596,6 +5606,7 @@ export function HomeShell() {
             <PuzzleContent
               ratingKey={isAuthenticated ? ratingKey : null}
               playerName={profileName.trim() || guestName || "مهمان"}
+              onLeave={handlePuzzleLeave}
             />
           ) : null}
           {isInviteModalOpen ? (

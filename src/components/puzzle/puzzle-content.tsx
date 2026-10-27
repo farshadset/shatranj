@@ -7,7 +7,6 @@ import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from '@/lib/chess/board-skins'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Chess, Square } from 'chess.js'
 import { X } from 'lucide-react'
-import { useRouter } from 'next/navigation'
 import { ChessBoard, type PieceCode } from '../chess/chess-board'
 import { PlayerIdentityBar } from '../chess/player-strip'
 import {
@@ -516,9 +515,20 @@ interface PuzzleContentProps {
    * from storage so the row is the same string the rest of the site shows.
    */
   playerName?: string
+  /**
+   * How the intro's exits leave the puzzles. In-page tab switching is state the
+   * page owns, not a route it watches, so a soft push of an address is silent —
+   * the door has to ring the page's own bell. The page hands this in; the router
+   * stands in if no bell was given.
+   */
+  onLeave?: () => void
 }
 
-export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: PuzzleContentProps) {
+export function PuzzleContent({
+  ratingKey = null,
+  playerName = 'مهمان',
+  onLeave,
+}: PuzzleContentProps) {
   const { skinId: pieceSkinId, setSkinId: setPieceSkinId } = usePieceSkin()
   // The board's colours, from the same browser preference ChessBoard paints with: a
   // pick made in the strip's panel is live under the popover and remembered by the
@@ -1666,7 +1676,16 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
    * puzzles. An established rating has answered it in play, and is not asked.
    */
   if (playerStateSettled && ratingProvisional && !startLevelAnswered) {
-    return <PuzzleStartLevelIntro onPick={handleStartLevelPick} />
+    return (
+      <PuzzleStartLevelIntro
+        onPick={handleStartLevelPick}
+        onLeave={
+          // The fallback is the blunt one — a full trip through the address —
+          // because with no page bell handed in there is nothing quiet to ring.
+          onLeave ?? (() => window.location.assign('/?tab=game'))
+        }
+      />
+    )
   }
 
   // Both gates, deliberately. The catalogue decides whether there is a puzzle at
@@ -2348,8 +2367,13 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
  * recognisable rather than nowhere. A refresh answers it: the door costs nothing,
  * but the question is asked again next time, since a mimic can read it.
  */
-function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) => void }) {
-  const router = useRouter()
+function PuzzleStartLevelIntro({
+  onPick,
+  onLeave,
+}: {
+  onPick: (id: PuzzleDifficultyId) => void
+  onLeave: () => void
+}) {
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
@@ -2370,7 +2394,7 @@ function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) =>
 
         <button
           type="button"
-          onClick={() => router.push('/?tab=game')}
+          onClick={() => onLeave()}
           aria-label="بستن و بازگشت به خانه"
           data-testid="puzzle-start-level-close-x"
           className="absolute left-3 top-3 z-10 rounded-full p-1.5 text-[#8f8a84] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
@@ -2431,7 +2455,7 @@ function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) =>
           </div>
           <button
             type="button"
-            onClick={() => router.push('/?tab=game')}
+            onClick={() => onLeave()}
             data-testid="puzzle-start-level-close"
             className="mt-3 flex w-full items-center justify-center rounded-[4px] bg-[#403d39] px-3 py-2.5 text-sm font-semibold text-[#e6e2da] shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.6),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#4a4744] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.06),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]"
           >
