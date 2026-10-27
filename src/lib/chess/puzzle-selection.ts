@@ -170,6 +170,17 @@ export function selectPuzzle(input: {
     ? [{ min: band.min, max: band.max }]
     : wideningWindows(input.rating)
 
+  // What "closest to" is close to. A named band is anchored at its own middle,
+  // not at the player's rating: a beginner who names "آسان" is asking to be
+  // served easy puzzles, not the 1199-rated top of the easy band, which the
+  // fallback rating of 1500 would otherwise reach for. The rating-relative
+  // "all" mode keeps the player as its anchor, which is what that mode is.
+  const anchor = band
+    ? Number.isFinite(band.max)
+      ? Math.round((band.min + band.max) / 2)
+      : band.min
+    : input.rating
+
   // Held back until every window has been tried, because a wider one may still
   // have something new in it and repeating is the last resort, not the first.
   let fallback: { window: { min: number; max: number }; pool: PuzzleCatalogueEntry[] } | null = null
@@ -183,7 +194,7 @@ export function selectPuzzle(input: {
     const unplayed = inScope.filter((puzzle) => !played.has(puzzle.id) && !avoid.has(puzzle.id))
     if (unplayed.length > 0) {
       return {
-        puzzle: closestTo(unplayed, input.rating, random),
+        puzzle: closestTo(unplayed, anchor, random),
         window,
         exhausted: false,
         available: inScope.length,

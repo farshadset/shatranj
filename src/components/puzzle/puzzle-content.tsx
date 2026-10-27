@@ -2382,8 +2382,8 @@ function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) =>
             سطح خود را انتخاب کنید
           </h2>
           <p className="mt-3 text-sm leading-6 text-[#b9b5ae]">
-            پازل‌ها بر پایهٔ همین سطح برای شما داده می‌شوند. بعداً هم می‌توانید از کنترل سطح،
-            همان‌جای صفحه، آن را عوض کنید.
+            برای شروع یکی از سطوح زیر را انتخاب کنید؛ پازل‌ها برای شما در همان سطح داده می‌شوند.
+            بعداً هم می‌توانید از کنترل سطح، همان‌جای صفحه، آن را عوض کنید.
           </p>
 
           {/* The room's own action buttons: a filled tile that sinks on the press,
@@ -2411,14 +2411,6 @@ function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) =>
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => onPick('all')}
-            data-testid="puzzle-start-level-all"
-            className="mt-3 flex w-full items-center justify-center rounded-[4px] bg-[#403d39] px-3 py-2.5 text-sm font-semibold text-[#e6e2da] shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.6),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#4a4744] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.06),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]"
-          >
-            {ALL_DIFFICULTIES_LABEL} — بر پایهٔ امتیاز من
-          </button>
         </div>
       </section>
     </div>
