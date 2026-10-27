@@ -84,7 +84,7 @@ const gameRow = async (roomId: string) => {
   const url = supabaseEnv("SUPABASE_URL");
   const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
   const response = await fetch(
-    `${url}/rest/v1/games?room_id=eq.${roomId}&select=status,turn,fen,opponent_is_bot,bot_rating,rated_applied,black_player_id`,
+    `${url}/rest/v1/games?room_id=eq.${roomId}&select=status,turn,fen,opponent_is_bot,bot_rating,rated_applied,black_player_id,version`,
     { headers: { apikey: key, Authorization: `Bearer ${key}` } },
   );
   const rows = (await response.json()) as Record<string, unknown>[];
@@ -106,6 +106,39 @@ const maiaRatingsInFlight = (page: Page): Promise<number[]> =>
       (window as unknown as { __maiaRatings?: number[] }).__maiaRatings ?? []
     ).slice(),
   );
+
+/**
+ * Ends a bot game as a win for the human seat, without playing one out.
+ *
+ * The result card is about what the finished room shows, not about the strength of
+ * the engine, and a real game against a 1100 rung is neither quick nor guaranteed.
+ * The stored row is what the page polls, so writing it directly gives the card an
+ * ended game to open on; the star request is stubbed in the test that uses this.
+ */
+const finishBotGameAsWin = async (roomId: string): Promise<void> => {
+  const url = supabaseEnv("SUPABASE_URL");
+  const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
+  const current = await gameRow(roomId);
+  const response = await fetch(`${url}/rest/v1/games?room_id=eq.${roomId}`, {
+    method: "PATCH",
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+      Prefer: "return=minimal",
+    },
+    body: JSON.stringify({
+      status: "checkmate",
+      winner: "white",
+      turn: "black",
+      version: Number(current.version) + 1,
+      ended_at: new Date().toISOString(),
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`could not finish bot game: ${await response.text()}`);
+  }
+};
 
 const storedMoves = async (roomId: string) => {
   const url = supabaseEnv("SUPABASE_URL");
@@ -427,6 +460,85 @@ test.describe("maia bot opponent", () => {
         .toBeGreaterThanOrEqual(2);
     });
   }
+
+  test("a bot game draws a live evaluation beside the board after the player's move", async ({
+    page,
+  }) => {
+    const roomId = await startBotGame(page, "1100");
+
+    // The bar is fed one move at a time as the game is played; the ply in the request
+    // is what keeps the player's own move from being skipped when the bot replies
+    // before the engine has answered.
+    const reviewedPlies: number[] = [];
+    await page.route("**/api/chess/bot-live-review", async (route) => {
+      try {
+        const body = route.request().postDataJSON() as { ply?: unknown };
+        if (typeof body.ply === "number") reviewedPlies.push(body.ply);
+      } catch {
+        // A request whose body cannot be read still deserves its answer.
+      }
+      await route.continue();
+    });
+
+    await page.getByTestId("chess-square-e2").click();
+    await page.getByTestId("chess-square-e4").click();
+
+    const bar = page.getByTestId("evaluation-bar");
+    await expect(bar).toBeVisible({ timeout: 60_000 });
+    // It starts as a neutral bar and only carries a reading once the engine answers
+    // for the move that was actually written, so an empty label means "not yet".
+    await expect
+      .poll(async () => (await bar.textContent())?.trim() ?? "", { timeout: 60_000 })
+      .not.toBe("");
+    expect(reviewedPlies).toContain(1);
+
+    await expect
+      .poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 })
+      .toBeGreaterThanOrEqual(2);
+
+    // Nothing but the bar: the text card that used to hang over the board is gone,
+    // and the bar is the analysis page's arrangement — flush against the board's
+    // left edge at the board's full height, not a floating panel.
+    expect(await page.getByTestId("bot-live-eval-popup").count()).toBe(0);
+    const boardBox = await page.getByTestId("chess-board").boundingBox();
+    const barBox = await bar.boundingBox();
+    expect(boardBox).not.toBeNull();
+    expect(barBox).not.toBeNull();
+    expect(barBox!.x + barBox!.width).toBeCloseTo(boardBox!.x, 0);
+    expect(barBox!.height).toBeCloseTo(boardBox!.height, 0);
+  });
+
+  test("winning a bot game opens the result card with the stars it earned", async ({
+    page,
+  }) => {
+    const roomId = await startBotGame(page, "1100");
+
+    let starRequests = 0;
+    await page.route("**/api/chess/bot-stars", async (route) => {
+      starRequests += 1;
+      // Slow enough that the pending state on the card is observable, and so the
+      // test covers both halves of the card rather than only its end state.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ stars: 2, accuracy: 71.6, awarded: 2 }),
+      });
+    });
+
+    await finishBotGameAsWin(roomId);
+
+    const modal = page.getByTestId("bot-win-modal");
+    await expect(modal).toBeVisible({ timeout: 60_000 });
+    await expect(modal).toContainText("برنده شدی!");
+    await expect(page.getByTestId("bot-win-stars")).toHaveAttribute(
+      "data-stars",
+      "2",
+      { timeout: 60_000 },
+    );
+    await expect(modal).toContainText("دقت حرکات: ۷۲٪");
+    expect(starRequests).toBe(1);
+  });
 
   test("a player stuck in matchmaking can switch to the bot from the waiting room", async ({
     page,

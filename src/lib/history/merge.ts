@@ -41,6 +41,9 @@ function toEntry(game: ImportedGame): HistoryEntry {
     eco: game.eco,
     accuracy: game.accuracy,
     moveCount: game.moveCount,
+    // The providers' rows keep no ending method — their PGN held it only at
+    // import time and there is no column for it.
+    termination: null,
     // The imported caches keep metadata only — no plies, no position — so the
     // preview panel has nothing to draw until a read asks the provider again.
     lastFen: null,

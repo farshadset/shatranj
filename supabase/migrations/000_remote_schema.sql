@@ -22,7 +22,7 @@ create sequence if not exists public.puzzle_attempts_id_seq;
 -- ===== enums (1) =====
 create type review_label as enum ('no_assistance', 'assistance_found', 'insufficient', 'not_reviewed');
 
--- ===== tables (27) =====
+-- ===== tables (28) =====
 create table if not exists public.account_links (id uuid not null default gen_random_uuid(), provider text not null, owner_username text not null, owner_kind text not null default 'account'::text, external_id text, external_username text not null, display_name text, avatar_url text, country text, title text, joined_at timestamp with time zone, verified boolean not null default false, verification_method text not null default 'username_only'::text, ratings jsonb not null default '{}'::jsonb, stats jsonb not null default '{}'::jsonb, token_ciphertext text, token_created_at timestamp with time zone, last_synced_at timestamp with time zone, last_imported_at timestamp with time zone, last_sync_error text, imported_game_count integer not null default 0, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now());
 create table if not exists public.anti_cheat_settings (id boolean not null default true, armed boolean not null default false, min_agreeing_signals integer not null default 3, min_games_flagged integer not null default 5, min_baseline_samples integer not null default 5, warning_cooldown_days integer not null default 30, min_plies integer not null default 16, skip_opening_plies integer not null default 8, engine_depth integer not null default 8, updated_at timestamp with time zone not null default now());
 create table if not exists public.cheat_reports (id bigint generated always as identity not null, room_id text not null, reporter_key text not null, reported_key text not null, reason text, created_at timestamp with time zone not null default now());
@@ -44,6 +44,7 @@ create table if not exists public.news_articles (key text not null, title text n
 create table if not exists public.player_strength_profiles (player_key text not null, baseline_elo integer, baseline_samples integer not null default 0, baseline_mad real not null default 0, baseline_updated_at timestamp with time zone, clean_plays integer not null default 0, flagged_plays integer not null default 0, reports_received integer not null default 0, last_warned_at timestamp with time zone, warnings_issued integer not null default 0, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now(), quality_mean double precision, quality_m2 double precision, quality_samples integer not null default 0);
 create table if not exists public.profile_notifications (id text not null default gen_random_uuid(), user_id uuid not null, type text not null, actor_username text not null, read boolean not null default false, created_at timestamp with time zone not null default now());
 create table if not exists public.profiles (id uuid not null default gen_random_uuid(), username text not null, normalized_username text not null, password_hash text, created_at timestamp with time zone not null default now(), last_active_at timestamp with time zone, auth_user_id uuid, rating integer not null default 1200, games_played integer not null default 0, rating_key text default (gen_random_uuid())::text);
+create table if not exists public.provider_game_reviews (room_id text not null, payload jsonb not null, engine_depth integer not null, review_version text not null, computed_at timestamp with time zone not null default now());
 create table if not exists public.puzzle_attempts (id bigint generated always as identity not null, profile_id uuid not null, puzzle_id text not null, solved boolean not null, attempts smallint not null default 1, hint_used boolean not null default false, elapsed_ms integer, puzzle_rating integer, rating_before integer, rating_after integer, rating_delta integer, created_at timestamp with time zone not null default now());
 create table if not exists public.puzzle_player_stats (profile_id uuid not null, rating integer not null default 1200, deviation integer not null default 200, solved_count integer not null default 0, attempt_count integer not null default 0, streak integer not null default 0, best_streak integer not null default 0, last_played_at timestamp with time zone, updated_at timestamp with time zone not null default now());
 create table if not exists public.puzzle_progress (profile_id uuid not null, puzzle_id text not null, solved boolean not null default false, attempts smallint not null default 0, hint_used boolean not null default false, elapsed_ms integer, rating_at_time integer, solved_at timestamp with time zone, updated_at timestamp with time zone not null default now());
@@ -61,7 +62,7 @@ create or replace view public.confirmed_clean_games as
    FROM game_strength_analyses
   WHERE review_label = 'no_assistance'::review_label;;
 
--- ===== constraints (77) =====
+-- ===== constraints (78) =====
 alter table public.account_links add constraint account_links_pkey PRIMARY KEY (id);
 alter table public.anti_cheat_settings add constraint anti_cheat_settings_pkey PRIMARY KEY (id);
 alter table public.cheat_reports add constraint cheat_reports_pkey PRIMARY KEY (id);
@@ -83,6 +84,7 @@ alter table public.news_articles add constraint news_articles_pkey PRIMARY KEY (
 alter table public.player_strength_profiles add constraint player_strength_profiles_pkey PRIMARY KEY (player_key);
 alter table public.profile_notifications add constraint profile_notifications_pkey PRIMARY KEY (id);
 alter table public.profiles add constraint profiles_pkey PRIMARY KEY (id);
+alter table public.provider_game_reviews add constraint provider_game_reviews_pkey PRIMARY KEY (room_id);
 alter table public.puzzle_attempts add constraint puzzle_attempts_pkey PRIMARY KEY (id);
 alter table public.puzzle_player_stats add constraint puzzle_player_stats_pkey PRIMARY KEY (profile_id);
 alter table public.puzzle_progress add constraint puzzle_progress_pkey PRIMARY KEY (profile_id, puzzle_id);
@@ -705,7 +707,17 @@ begin
     from public.games g
    where g.status = 'waiting'
      and g.black_player_id is null
-     and g.matchmaking_open
+     and (
+       g.matchmaking_open
+       or (
+         g.lobby_open
+         and g.opponent_is_bot = false
+         and g.correspondence = false
+         and p_match_any_time_control = false
+         and g.time_control_ms = p_time_control_ms
+         and g.increment_ms = p_increment_ms
+       )
+     )
      and (
        g.matchmaking_expires_at is null
        or g.matchmaking_expires_at > now()
@@ -719,10 +731,6 @@ begin
           where s.room_id = g.room_id
             and s.client_id = p_client_id
        )
-     )
-     and (
-       p_match_any_time_control
-       or (g.time_control_ms = p_time_control_ms and g.increment_ms = p_increment_ms)
      )
    order by
      case
@@ -741,20 +749,20 @@ begin
     update public.games
        set white_player    = v_player,
            white_player_id = p_player_id,
-           version          = version + 1,
-           updated_at       = now()
+           version         = version + 1,
+           updated_at      = now()
      where room_id = v_candidate.room_id
        and version = v_candidate.version
     returning * into v_candidate;
   else
     update public.games
-       set black_player    = v_player,
-           black_player_id = p_player_id,
-           status           = 'active',
-           active_since     = now(),
+       set black_player          = v_player,
+           black_player_id       = p_player_id,
+           status                = 'active',
+           active_since          = now(),
            matchmaking_expires_at = null,
-           version          = version + 1,
-           updated_at       = now()
+           version               = version + 1,
+           updated_at            = now()
      where room_id = v_candidate.room_id
        and version = v_candidate.version
     returning * into v_candidate;
@@ -764,9 +772,6 @@ begin
     return;
   end if;
 
-  -- Same event, same door: a room that just became active opens its opening
-  -- window here too, exactly as join_game does. on conflict do nothing because
-  -- the row is keyed by room and a room only becomes active once.
   if v_candidate.status = 'active' then
     insert into public.game_first_move (room_id, started_at, seconds)
     values (
@@ -2187,7 +2192,7 @@ $function$
 CREATE TRIGGER game_moves_count AFTER INSERT ON public.game_moves FOR EACH ROW EXECUTE FUNCTION games_count_moves();
 CREATE TRIGGER games_mark_ended BEFORE INSERT OR UPDATE OF status ON public.games FOR EACH ROW EXECUTE FUNCTION mark_game_ended();
 
--- ===== rls (27) =====
+-- ===== rls (28) =====
 alter table account_links enable row level security;
 alter table anti_cheat_settings enable row level security;
 alter table cheat_reports enable row level security;
@@ -2209,6 +2214,7 @@ alter table news_articles enable row level security;
 alter table player_strength_profiles enable row level security;
 alter table profile_notifications enable row level security;
 alter table profiles enable row level security;
+alter table provider_game_reviews enable row level security;
 alter table puzzle_attempts enable row level security;
 alter table puzzle_player_stats enable row level security;
 alter table puzzle_progress enable row level security;
@@ -2223,7 +2229,7 @@ alter table puzzles enable row level security;
 grant usage on schema public to postgres, anon, authenticated, service_role;
 create schema if not exists graphql_public;
 
--- ===== table_grants (160) =====
+-- ===== table_grants (167) =====
 grant DELETE on table public.account_links to service_role;
 grant INSERT on table public.account_links to service_role;
 grant REFERENCES on table public.account_links to anon, authenticated, service_role;
@@ -2366,6 +2372,13 @@ grant SELECT on table public.profiles to service_role;
 grant TRIGGER on table public.profiles to service_role;
 grant TRUNCATE on table public.profiles to service_role;
 grant UPDATE on table public.profiles to service_role;
+grant DELETE on table public.provider_game_reviews to service_role;
+grant INSERT on table public.provider_game_reviews to service_role;
+grant REFERENCES on table public.provider_game_reviews to anon, authenticated, service_role;
+grant SELECT on table public.provider_game_reviews to service_role;
+grant TRIGGER on table public.provider_game_reviews to anon, authenticated, service_role;
+grant TRUNCATE on table public.provider_game_reviews to anon, authenticated, service_role;
+grant UPDATE on table public.provider_game_reviews to service_role;
 grant REFERENCES on table public.puzzle_attempts to anon, authenticated, service_role;
 grant TRIGGER on table public.puzzle_attempts to anon, authenticated, service_role;
 grant TRUNCATE on table public.puzzle_attempts to anon, authenticated, service_role;

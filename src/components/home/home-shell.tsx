@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
+import { UserPlus } from "lucide-react";
 import {
   cancelLobbyRoom,
   createRoom,
@@ -424,14 +425,14 @@ function CustomGamePanel({
 
   return (
     <div
-      className={`space-y-4 rounded-2xl bg-slate-950/55 p-4 ${boxed ? "border border-slate-700" : ""}`}
+      className={`space-y-4 rounded-2xl bg-[#1E1E1E] p-4 ${boxed ? "border border-[#2b3536]" : ""}`}
       data-testid={`${testIdPrefix}custom-game-panel`}
     >
       <div className="flex items-center justify-center gap-6">
         <label className="flex-1 text-center">
-          <span className="mb-2 flex items-center justify-between text-xs text-slate-300">
+          <span className="mb-2 flex items-center justify-between text-xs text-[#d6d3ce]">
             <span
-              className="rounded bg-slate-800 px-2 py-0.5 font-bold text-cyan-200"
+              className="rounded bg-[#283233] px-2 py-0.5 font-bold text-[#bfe0dc]"
               dir="ltr"
             >
               {increment}s
@@ -446,15 +447,15 @@ function CustomGamePanel({
             value={increment}
             onChange={(event) => onIncrementChange(Number(event.target.value))}
             data-testid={`${testIdPrefix}custom-increment-slider`}
-            className="w-full accent-cyan-400"
+            className="w-full accent-[#3A7D78]"
             dir="ltr"
           />
         </label>
-        <span className="pt-6 text-lg font-bold text-slate-400">+</span>
+        <span className="pt-6 text-lg font-bold text-[#b9b5ae]">+</span>
         <label className="flex-1 text-center">
-          <span className="mb-2 flex items-center justify-between text-xs text-slate-300">
+          <span className="mb-2 flex items-center justify-between text-xs text-[#d6d3ce]">
             <span
-              className="rounded bg-slate-800 px-2 py-0.5 font-bold text-cyan-200"
+              className="rounded bg-[#283233] px-2 py-0.5 font-bold text-[#bfe0dc]"
               dir="ltr"
             >
               {minutes}m
@@ -469,7 +470,7 @@ function CustomGamePanel({
             value={minutes}
             onChange={(event) => onMinutesChange(Number(event.target.value))}
             data-testid={`${testIdPrefix}custom-minutes-slider`}
-            className="w-full accent-cyan-400"
+            className="w-full accent-[#3A7D78]"
             dir="ltr"
           />
         </label>
@@ -492,8 +493,8 @@ function CustomGamePanel({
               data-testid={`${testIdPrefix}custom-preset-${preset.minutes}-${preset.increment}`}
               className={`rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
                 matchesPreset(preset)
-                  ? "border-emerald-400 bg-emerald-500/15 text-emerald-100"
-                  : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
+                  ? "border-[#749bbf] bg-[rgba(116,155,191,0.22)] text-white"
+                  : "border-[#4d5969] bg-[#36404c] text-[#f0f4f9] hover:border-[#5d6d7e] hover:bg-[#404c59]"
               }`}
               dir="ltr"
             >
@@ -507,7 +508,7 @@ function CustomGamePanel({
         onClick={onStart}
         disabled={isStarting}
         data-testid={`${testIdPrefix}custom-game-create-btn`}
-        className="w-full rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-4 py-3 text-base font-semibold text-cyan-100 transition hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+        className="w-full rounded-xl border border-[#749bbf]/50 bg-[#749bbf]/10 px-4 py-3 text-base font-semibold text-[#E8E2D4] transition hover:bg-[#749bbf]/20 disabled:cursor-not-allowed disabled:opacity-60"
       >
         {isStarting ? (
           "در حال ساخت..."
@@ -564,12 +565,12 @@ function LobbyGameList({
   return (
     <div data-testid={`${testIdPrefix}-list`}>
       {isLoading && games.length === 0 ? (
-        <p className="rounded-xl border border-slate-700 bg-slate-950/55 px-3 py-6 text-center text-sm text-slate-400">
+        <p className="rounded-xl border border-[#2b3536] bg-[#1E1E1E] px-3 py-6 text-center text-sm text-[#b9b5ae]">
           در حال بارگذاری بازی‌های باز...
         </p>
       ) : games.length === 0 ? (
         <p
-          className="rounded-xl border border-slate-700 bg-slate-950/55 px-3 py-6 text-center text-sm text-slate-400"
+          className="rounded-xl border border-[#2b3536] bg-[#1E1E1E] px-3 py-6 text-center text-sm text-[#b9b5ae]"
           data-testid={`${testIdPrefix}-empty`}
         >
           {emptyMessage}
@@ -584,16 +585,16 @@ function LobbyGameList({
               {game.isOwn ? (
                 <div
                   data-testid={`${testIdPrefix}-own-${game.roomId}`}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-cyan-400/30 bg-cyan-500/5 px-4 py-3"
+                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#3A7D78]/40 bg-[#3A7D78]/5 px-4 py-3"
                 >
-                  <span className="text-sm font-semibold text-cyan-200">
+                  <span className="text-sm font-semibold text-[#bfe0dc]">
                     {game.playerName || "مهمان"}
-                    <span className="ms-2 text-xs font-normal text-slate-400">
+                    <span className="ms-2 text-xs font-normal text-[#b9b5ae]">
                       بازی شما
                     </span>
                   </span>
                   <span className="flex items-center gap-3">
-                    <span className="text-base font-bold text-cyan-100">
+                    <span className="text-base font-bold text-[#E8E2D4]">
                       {formatLobbyTimeControl(
                         game.timeControlMs,
                         game.incrementMs,
@@ -608,7 +609,7 @@ function LobbyGameList({
                       disabled={cancellingRoomId !== null}
                       data-testid={`${testIdPrefix}-cancel-${game.roomId}`}
                       title="این درخواست از لابی برداشته شود"
-                      className="rounded-lg border border-slate-600 px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-rose-400/60 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="rounded-lg border border-[#3c484a] px-2.5 py-1 text-xs font-semibold text-[#d6d3ce] transition hover:border-rose-400/60 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {cancellingRoomId === game.roomId
                         ? "در حال لغو..."
@@ -622,12 +623,12 @@ function LobbyGameList({
                   onClick={() => onJoin(game.roomId)}
                   disabled={isJoiningRoomId !== null}
                   data-testid={`${testIdPrefix}-row-${game.roomId}`}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-700 bg-slate-950/55 px-4 py-3 text-right transition hover:border-cyan-400/50 hover:bg-slate-800/60 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#2b3536] bg-[#1E1E1E] px-4 py-3 text-right transition hover:border-[#3A7D78]/50 hover:bg-[#283233]/60 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <span className="text-sm font-semibold text-slate-100">
+                  <span className="text-sm font-semibold text-[#f0f0f0]">
                     {game.playerName || "مهمان"}
                   </span>
-                  <span className="text-base font-bold text-slate-200">
+                  <span className="text-base font-bold text-[#e6e3de]">
                     {formatLobbyTimeControl(
                       game.timeControlMs,
                       game.incrementMs,
@@ -693,21 +694,21 @@ function CorrespondencePanel({
             data-testid={`correspondence-pool-${option.id}`}
             className={`flex flex-col items-center justify-center gap-1 rounded-2xl border px-3 py-5 transition disabled:cursor-not-allowed disabled:opacity-60 ${
               selectedPoolId === option.id
-                ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
-                : "border-slate-600 bg-slate-800/60 text-slate-200 hover:border-slate-500 hover:bg-slate-800"
+                ? "border-[#749bbf] bg-[rgba(116,155,191,0.22)] text-white shadow-[0_0_10px_rgba(116,155,191,0.25)]"
+                : "border-[#4d5969] bg-[#36404c] text-[#f0f4f9] hover:border-[#5d6d7e] hover:bg-[#404c59]"
             }`}
           >
             <span className="text-2xl font-bold leading-tight">
               {toPersianDigits(String(option.days))}
             </span>
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-400">
+            <span className="text-xs font-medium uppercase tracking-wide text-[#b9b5ae]">
               روز
             </span>
           </button>
         ))}
       </div>
-      <div className="border-t border-slate-800 pt-4">
-        <h3 className="mb-3 text-center text-sm font-semibold text-slate-300">
+      <div className="border-t border-[#2b3536] pt-4">
+        <h3 className="mb-3 text-center text-sm font-semibold text-[#d6d3ce]">
           بازی‌های مکاتبه‌ای که منتظر حریف هستند
         </h3>
         <LobbyGameList
@@ -788,6 +789,7 @@ function HomeContent({
   onStartOnline,
   onStartOnlineAtTimeControl,
   onOpenFriendPlay,
+  onOpenFriends,
   onOpenBotOpponentPicker,
   onWarmBotModel,
   onStartPersonalGame,
@@ -823,6 +825,7 @@ function HomeContent({
   onStartOnline: () => void;
   onStartOnlineAtTimeControl: (optionId: string) => void;
   onOpenFriendPlay: () => void;
+  onOpenFriends: () => void;
   onOpenBotOpponentPicker: () => void;
   onWarmBotModel: () => void;
   onStartPersonalGame: () => void;
@@ -966,30 +969,30 @@ function HomeContent({
   if (homePanel === "friend-play") {
     return (
       <section
-        className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900/70 p-5 shadow-lg"
+        className="w-full space-y-5 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none"
         data-testid="friend-play-panel"
       >
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-lg font-bold text-slate-100">
+        <div className="flex items-center justify-between gap-3 border-b border-[#3A3A3A] pb-3">
+          <h2 className="text-base font-bold text-white">
             انتخاب دوست برای بازی
           </h2>
           <button
             type="button"
             onClick={onBackToMenu}
             data-testid="friend-play-back-btn"
-            className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835]"
+            className="rounded-md border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-[#4A4A4A] hover:bg-[#333333] hover:text-white"
           >
             بازگشت
           </button>
         </div>
-        <p className="text-sm text-slate-300">
+        <p className="text-xs text-slate-400">
           وضعیت آنلاین دوستانت را اینجا می‌بینی.
         </p>
-        <div className="space-y-2 rounded-lg border border-slate-700 bg-slate-950/50 p-3">
-          <p className="text-xs text-slate-300">درخواست‌های بازی دریافتی</p>
+        <div className="space-y-2">
+          <p className="text-xs text-slate-200">درخواست‌های بازی دریافتی</p>
           {incomingGameInvites.length === 0 ? (
             <p
-              className="text-xs text-slate-500"
+              className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-3 text-xs text-slate-400"
               data-testid="friend-play-invite-empty"
             >
               فعلاً درخواست بازی جدیدی نداری.
@@ -999,15 +1002,15 @@ function HomeContent({
               {incomingGameInvites.map((invite) => (
                 <div
                   key={invite.id}
-                  className="space-y-2 rounded-md border border-slate-700 bg-slate-900/75 px-2 py-2"
+                  className="space-y-2 rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2"
                   data-testid={`friend-play-invite-row-${invite.id}`}
                 >
                   <p className="text-xs text-slate-100">
-                    <span className="font-semibold text-cyan-200">
+                    <span className="font-semibold text-slate-200">
                       {invite.fromUsername}
                     </span>{" "}
                     شما را به بازی{" "}
-                    <span className="font-semibold text-cyan-100">
+                    <span className="font-semibold text-slate-200">
                       {invite.timeControlMinutes}+{invite.incrementSeconds}
                     </span>{" "}
                     دعوت کرده است.
@@ -1038,19 +1041,33 @@ function HomeContent({
           )}
         </div>
         {friendPresence.length === 0 ? (
-          <p
-            className="rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-3 text-sm text-slate-400"
+          <div
+            className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-6 text-center"
             data-testid="friend-play-empty"
           >
-            هنوز دوستی نداری. اول از تب پروفایل دوست اضافه کن.
-          </p>
+            <p className="text-sm font-semibold text-slate-100">
+              هنوز دوستی نداری
+            </p>
+            <p className="mt-1 text-xs leading-6 text-[#b3b3b3]">
+              می‌خوای دوستت رو اضافه کنی؟
+            </p>
+            <button
+              type="button"
+              onClick={onOpenFriends}
+              data-testid="friend-play-empty-cta"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]"
+            >
+              <UserPlus className="h-5 w-5 shrink-0" />
+              افزودن دوست
+            </button>
+          </div>
         ) : (
           <div className="space-y-2" data-testid="friend-play-list">
             {friendPresence.map((friend) => (
               <div
                 key={friend.username}
                 data-testid={`friend-play-row-${friend.username}`}
-                className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950/65 px-3 py-2"
+                className="flex items-center justify-between rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2"
               >
                 <p className="text-sm font-semibold text-slate-100">
                   {friend.username}
@@ -1059,15 +1076,13 @@ function HomeContent({
                   <span
                     data-testid={`friend-play-status-dot-${friend.username}`}
                     className={[
-                      "h-2.5 w-2.5 rounded-full",
-                      friend.online
-                        ? "bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.25)]"
-                        : "bg-slate-500",
+                      "h-2 w-2 rounded-full",
+                      friend.online ? "bg-[#80B84B]" : "bg-[#4A5758]",
                     ].join(" ")}
                   />
                   <span
                     className={
-                      friend.online ? "text-emerald-300" : "text-slate-400"
+                      friend.online ? "text-slate-400" : "text-slate-500"
                     }
                   >
                     {friend.online ? "آنلاین" : "آفلاین"}
@@ -1077,7 +1092,7 @@ function HomeContent({
                       type="button"
                       onClick={() => onOpenInviteModal(friend.username)}
                       data-testid={`friend-play-start-${friend.username}`}
-                      className="rounded-md bg-cyan-400 px-2.5 py-1 text-xs font-bold text-slate-950 transition hover:bg-cyan-300"
+                      className="rounded-md bg-emerald-500 px-2.5 py-1 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
                     >
                       بازی
                     </button>
@@ -1122,8 +1137,8 @@ function HomeContent({
       data-testid={`online-time-option-${option.id}`}
       className={`flex flex-col items-center justify-center gap-1 rounded-2xl border px-4 py-6 transition disabled:cursor-not-allowed disabled:opacity-60 ${
         selectedTimeControlId === option.id
-          ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
-          : "border-slate-600 bg-slate-800/60 text-slate-200 hover:border-slate-500 hover:bg-slate-800"
+          ? "border-[#749bbf] bg-[rgba(116,155,191,0.22)] text-white shadow-[0_0_10px_rgba(116,155,191,0.25)]"
+          : "border-[#4d5969] bg-[#36404c] text-[#f0f4f9] hover:border-[#5d6d7e] hover:bg-[#404c59]"
       }`}
     >
       {isStartingOnline && busyTileId === option.id ? (
@@ -1136,7 +1151,7 @@ function HomeContent({
               : `${option.displayTime} min`}
           </span>
           <span
-            className="text-base font-medium uppercase tracking-wide text-slate-400"
+            className="text-base font-medium uppercase tracking-wide text-[#b9b5ae]"
             dir="ltr"
           >
             {TIME_CONTROL_CATEGORY_LABELS[option.category]}
@@ -1147,12 +1162,12 @@ function HomeContent({
   );
 
   const desktopLobby = (
-    <section className="w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900/70 p-5 shadow-lg">
+    <section className="mx-auto w-full max-w-3xl rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
       {/* Centered with a shoulder of air between the labels: tighter than the
           full-width thirds, looser than the packed pair, and clear of the box's
           own edges. */}
       <div
-        className="mb-5 flex justify-center gap-10 border-b border-slate-700"
+        className="mb-5 flex justify-center gap-10 border-b border-[#3A3A3A]"
         role="tablist"
       >
         {LOBBY_TABS.map((tab) => (
@@ -1165,7 +1180,7 @@ function HomeContent({
             data-testid={`lobby-tab-${tab.id}`}
             className={`-mb-px border-b-2 px-2 py-2 text-sm font-semibold transition ${
               lobbyTab === tab.id
-                ? "border-cyan-400 text-cyan-200"
+                ? "border-sky-300 text-white"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -1205,8 +1220,8 @@ function HomeContent({
                   className={`flex flex-col items-center justify-center gap-1 rounded-2xl border px-4 py-6 transition disabled:cursor-not-allowed disabled:opacity-60 ${
                     lastMobileTileKind === "daily" &&
                     selectedCorrespondencePoolId === pool.id
-                      ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
-                      : "border-slate-600 bg-slate-800/60 text-slate-200 hover:border-slate-500 hover:bg-slate-800"
+                      ? "border-[#749bbf] bg-[rgba(116,155,191,0.22)] text-white shadow-[0_0_10px_rgba(116,155,191,0.25)]"
+                      : "border-[#4d5969] bg-[#36404c] text-[#f0f4f9] hover:border-[#5d6d7e] hover:bg-[#404c59]"
                   }`}
                 >
                   {isStartingOnline && busyTileId === pool.id ? (
@@ -1220,7 +1235,7 @@ function HomeContent({
                         {pool.days} {pool.days === 1 ? "day" : "days"}
                       </span>
                       <span
-                        className="text-base font-medium uppercase tracking-wide text-slate-400"
+                        className="text-base font-medium uppercase tracking-wide text-[#b9b5ae]"
                         dir="ltr"
                       >
                         Daily
@@ -1240,10 +1255,10 @@ function HomeContent({
                 onClick={onToggleCustomGame}
                 aria-expanded={false}
                 data-testid="online-custom-toggle"
-                className="flex w-full flex-col items-center justify-center gap-1 rounded-2xl border border-slate-600 bg-slate-800/60 px-4 py-6 text-slate-200 transition hover:border-slate-500 hover:bg-slate-800"
+                className="flex w-full flex-col items-center justify-center gap-1 rounded-2xl border border-[#4d5969] bg-[#36404c] px-4 py-6 text-[#f0f4f9] transition hover:border-[#5d6d7e] hover:bg-[#404c59]"
               >
                 <span className="text-2xl font-bold leading-tight">Custom</span>
-                <span className="text-sm font-medium uppercase tracking-wide text-slate-400">
+                <span className="text-sm font-medium uppercase tracking-wide text-[#b9b5ae]">
                   دقیقه و اینکرمنت دلخواه
                 </span>
               </button>
@@ -1262,10 +1277,10 @@ function HomeContent({
                 onClick={onToggleCustomGame}
                 aria-expanded={isCustomGameOpen}
                 data-testid="online-custom-toggle"
-                className="mt-3 flex w-full flex-col items-center justify-center gap-1 rounded-2xl border border-slate-600 bg-slate-800/60 px-4 py-3 text-slate-200 transition hover:border-slate-500 hover:bg-slate-800"
+                className="mt-3 flex w-full flex-col items-center justify-center gap-1 rounded-2xl border border-[#4d5969] bg-[#36404c] px-4 py-3 text-[#f0f4f9] transition hover:border-[#5d6d7e] hover:bg-[#404c59]"
               >
                 <span className="text-lg font-bold leading-tight">بستن</span>
-                <span className="text-xs font-medium uppercase tracking-wide text-slate-400">
+                <span className="text-xs font-medium uppercase tracking-wide text-[#b9b5ae]">
                   دقیقه و اینکرمنت دلخواه
                 </span>
               </button>
@@ -1289,7 +1304,7 @@ function HomeContent({
             cancellingRoomId={cancellingLobbyRoomId}
             onJoin={handleJoinLobbyGame}
             onCancel={handleCancelLobbyGame}
-            emptyMessage="فعلاً بازی وجود ندارد. از تب «بازی سریع» یک بازی سفارشی بسازید تا اینجا دیده شود."
+            emptyMessage="هیچ بازی‌ای یافت نشد"
           />
         </div>
       )}
@@ -1308,7 +1323,7 @@ function HomeContent({
           gives it a margin the hidden desktop shell above never shows. Cancel
           it: the lobby should sit as close to the page's top as the profile. */}
       <div className="!mt-0 lg:hidden">
-        <section className="w-full space-y-4 rounded-2xl border border-[#3f3b38] bg-[#262421] p-5 shadow-lg">
+        <section className="w-full space-y-4 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
           <div className="flex justify-center py-2">
             <img
               src="/icons/logo/logo.webp"
@@ -1319,7 +1334,7 @@ function HomeContent({
             />
           </div>
           {isGuestMode ? (
-            <div className="rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3 py-3 text-center text-sm text-cyan-100">
+            <div className="rounded-xl border border-[#3A7D78]/40 bg-[#3A7D78]/10 px-3 py-3 text-center text-sm text-[#E8E2D4]">
               شما به عنوان مهمان وارد شده‌اید. فقط بازی آنلاین قابل اجراست.
             </div>
           ) : null}
@@ -1328,7 +1343,7 @@ function HomeContent({
               offer only the quick pool and had no door to the lobby or
               correspondence at all. */}
           <div
-            className="flex border-b border-slate-700"
+            className="flex border-b border-[#3A3A3A]"
             role="tablist"
             aria-label="انتخاب نوع بازی"
           >
@@ -1342,7 +1357,7 @@ function HomeContent({
                 data-testid={`mobile-lobby-tab-${tab.id}`}
                 className={`-mb-px flex-1 border-b-2 px-2 py-2 text-base font-semibold transition ${
                   lobbyTab === tab.id
-                    ? "border-cyan-400 text-cyan-200"
+                    ? "border-sky-300 text-white"
                     : "border-transparent text-slate-400 hover:text-slate-200"
                 }`}
               >
@@ -1356,11 +1371,11 @@ function HomeContent({
                  under it), so the number the other tabs are stretched to covers
                  everything this one paints. */
               <div ref={mobileQuickRef} className="space-y-3">
-                <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/55 p-3">
+                <div className="space-y-3 rounded-xl border border-[#2b3536] bg-[#2A2A2A] p-3">
                   {/* Category: Bullet */}
                   <div>
                     <p
-                      className="mb-2 flex items-center gap-2 text-lg font-bold text-cyan-300/80"
+                      className="mb-2 flex items-center gap-2 text-lg font-bold text-[#E8E2D4]"
                       dir="ltr"
                     >
                       <img
@@ -1389,8 +1404,8 @@ function HomeContent({
                             className={`flex items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
                               lastMobileTileKind === "quick" &&
                               selectedTimeControlId === option.id
-                                ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
-                                : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
+                                ? "border-[#749bbf] bg-[rgba(116,155,191,0.22)] text-white shadow-[0_0_10px_rgba(116,155,191,0.25)]"
+                                : "border-[#4d5969] bg-[#36404c] text-[#f0f4f9] hover:border-[#5d6d7e] hover:bg-[#404c59]"
                             }`}
                           >
                             {isStartingOnline && busyTileId === option.id ? (
@@ -1413,7 +1428,7 @@ function HomeContent({
                   {/* Category: Blitz */}
                   <div>
                     <p
-                      className="mb-2 flex items-center gap-2 text-lg font-bold text-cyan-300/80"
+                      className="mb-2 flex items-center gap-2 text-lg font-bold text-[#E8E2D4]"
                       dir="ltr"
                     >
                       <img
@@ -1442,8 +1457,8 @@ function HomeContent({
                             className={`flex items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
                               lastMobileTileKind === "quick" &&
                               selectedTimeControlId === option.id
-                                ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
-                                : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
+                                ? "border-[#749bbf] bg-[rgba(116,155,191,0.22)] text-white shadow-[0_0_10px_rgba(116,155,191,0.25)]"
+                                : "border-[#4d5969] bg-[#36404c] text-[#f0f4f9] hover:border-[#5d6d7e] hover:bg-[#404c59]"
                             }`}
                           >
                             {isStartingOnline && busyTileId === option.id ? (
@@ -1466,7 +1481,7 @@ function HomeContent({
                   {/* Category: Rapid */}
                   <div>
                     <p
-                      className="mb-2 flex items-center gap-2 text-lg font-bold text-cyan-300/80"
+                      className="mb-2 flex items-center gap-2 text-lg font-bold text-[#E8E2D4]"
                       dir="ltr"
                     >
                       <img
@@ -1495,8 +1510,8 @@ function HomeContent({
                             className={`flex items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
                               lastMobileTileKind === "quick" &&
                               selectedTimeControlId === option.id
-                                ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
-                                : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
+                                ? "border-[#749bbf] bg-[rgba(116,155,191,0.22)] text-white shadow-[0_0_10px_rgba(116,155,191,0.25)]"
+                                : "border-[#4d5969] bg-[#36404c] text-[#f0f4f9] hover:border-[#5d6d7e] hover:bg-[#404c59]"
                             }`}
                           >
                             {isStartingOnline && busyTileId === option.id ? (
@@ -1523,7 +1538,7 @@ function HomeContent({
                   beside the label, as it does on the page they copied. */}
                   <div>
                     <p
-                      className="mb-2 flex items-center gap-2 text-lg font-bold text-cyan-300/80"
+                      className="mb-2 flex items-center gap-2 text-lg font-bold text-[#E8E2D4]"
                       dir="ltr"
                     >
                       <svg
@@ -1559,8 +1574,8 @@ function HomeContent({
                           className={`flex items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                             lastMobileTileKind === "daily" &&
                             selectedCorrespondencePoolId === option.id
-                              ? "border-emerald-400 bg-emerald-500/15 text-emerald-100 shadow-[0_0_10px_rgba(52,211,153,0.15)]"
-                              : "border-slate-600 bg-slate-800/60 text-slate-300 hover:border-slate-500 hover:bg-slate-800"
+                              ? "border-[#749bbf] bg-[rgba(116,155,191,0.22)] text-white shadow-[0_0_10px_rgba(116,155,191,0.25)]"
+                              : "border-[#4d5969] bg-[#36404c] text-[#f0f4f9] hover:border-[#5d6d7e] hover:bg-[#404c59]"
                           }`}
                         >
                           {isStartingOnline && busyTileId === option.id ? (
@@ -1603,7 +1618,7 @@ function HomeContent({
                       onClick={onToggleCustomGame}
                       aria-expanded={isCustomGameOpen}
                       data-testid="mobile-custom-toggle"
-                      className="mt-3 flex w-full items-center justify-center rounded-lg border border-slate-600 bg-slate-800/60 px-2.5 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:bg-slate-800"
+                      className="mt-3 flex w-full items-center justify-center rounded-lg border border-[#4d5969] bg-[#36404c] px-2.5 py-2 text-xs font-semibold text-[#f0f4f9] transition hover:border-[#5d6d7e] hover:bg-[#404c59]"
                     >
                       بستن
                     </button>
@@ -1614,7 +1629,7 @@ function HomeContent({
                       onClick={onToggleCustomGame}
                       aria-expanded={isCustomGameOpen}
                       data-testid="mobile-custom-toggle"
-                      className="flex w-full items-center justify-center rounded-lg border border-slate-600 bg-slate-800/60 px-2.5 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:bg-slate-800"
+                      className="flex w-full items-center justify-center rounded-lg border border-[#4d5969] bg-[#36404c] px-2.5 py-2 text-xs font-semibold text-[#f0f4f9] transition hover:border-[#5d6d7e] hover:bg-[#404c59]"
                     >
                       بیشتر
                     </button>
@@ -1631,7 +1646,7 @@ function HomeContent({
                  message-sized left the matched height standing outside the frame
                  as bare page. */
               <div
-                className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/55 p-3"
+                className="space-y-3 rounded-xl border border-[#2b3536] bg-[#2A2A2A] p-3"
                 style={
                   mobileQuickHeight === null
                     ? undefined
@@ -1645,7 +1660,7 @@ function HomeContent({
                   cancellingRoomId={cancellingLobbyRoomId}
                   onJoin={handleJoinLobbyGame}
                   onCancel={handleCancelLobbyGame}
-                  emptyMessage="فعلاً بازی وجود ندارد. از تب «بازی سریع» یک بازی سفارشی بسازید تا اینجا دیده شود."
+                  emptyMessage="هیچ بازی‌ای یافت نشد"
                 />
               </div>
             )}
@@ -1653,7 +1668,7 @@ function HomeContent({
               type="button"
               onClick={onOpenFriendPlay}
               data-testid="friend-play-btn"
-              className="w-full rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-4 py-3 text-base font-semibold text-cyan-100 transition hover:bg-cyan-500/20"
+              className="w-full rounded-xl border border-[#749bbf]/50 bg-[#749bbf]/10 px-4 py-3 text-base font-semibold text-[#E8E2D4] transition hover:bg-[#749bbf]/20"
             >
               بازی با دوست
             </button>
@@ -1663,7 +1678,7 @@ function HomeContent({
               onPointerEnter={onWarmBotModel}
               onFocus={onWarmBotModel}
               data-testid="offline-play-btn"
-              className="w-full rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-4 py-3 text-base font-semibold text-cyan-100 transition hover:bg-cyan-500/20"
+              className="w-full rounded-xl border border-[#749bbf]/50 bg-[#749bbf]/10 px-4 py-3 text-base font-semibold text-[#E8E2D4] transition hover:bg-[#749bbf]/20"
             >
               بازی با ربات
             </button>
@@ -1671,7 +1686,7 @@ function HomeContent({
               type="button"
               onClick={onStartPersonalGame}
               data-testid="personal-play-btn"
-              className="w-full rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-4 py-3 text-base font-semibold text-cyan-100 transition hover:bg-cyan-500/20"
+              className="w-full rounded-xl border border-[#749bbf]/50 bg-[#749bbf]/10 px-4 py-3 text-base font-semibold text-[#E8E2D4] transition hover:bg-[#749bbf]/20"
             >
               بازی شخصی
             </button>
@@ -1712,6 +1727,7 @@ interface ProfileContentProps {
   incomingRequestCount: number;
   friendSearchQuery: string;
   onFriendSearchQueryChange: (value: string) => void;
+  onFriendSearchSubmit: () => void;
   friendSearchResults: Array<{ username: string; relation: FriendRelation }>;
   onSendFriendRequest: (targetUsername: string) => void;
   onRespondFriendRequest: (
@@ -2008,14 +2024,14 @@ function AccountManagementPanel({
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
+    <section className="w-full space-y-3 rounded-xl bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
+      <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-semibold text-slate-200">مدیریت حساب کاربری</p>
         <button
           type="button"
           onClick={() => onPanelChange("overview")}
           data-testid="profile-account-back"
-          className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835]"
+          className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#4d4d4d] hover:bg-[#333333]"
         >
           بازگشت
         </button>
@@ -2028,7 +2044,7 @@ function AccountManagementPanel({
         onClick={() => toggleSection("name")}
         aria-expanded={openSection === "name"}
         data-testid="profile-account-rename"
-        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/50 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900"
+        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/40 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900/70"
       >
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
           <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
@@ -2045,7 +2061,7 @@ function AccountManagementPanel({
 
       {openSection === "name" ? (
       <div
-        className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/70 p-4"
+        className="space-y-3 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3"
         data-testid="profile-account-rename-form"
       >
         <p className="text-xs text-slate-400">نام کاربری فعلی</p>
@@ -2113,7 +2129,7 @@ function AccountManagementPanel({
         onClick={() => toggleSection("avatar")}
         aria-expanded={openSection === "avatar"}
         data-testid="profile-account-avatar"
-        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/50 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900"
+        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/40 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900/70"
       >
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
           <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
@@ -2132,7 +2148,7 @@ function AccountManagementPanel({
 
       {openSection === "avatar" ? (
       <div
-        className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/70 p-4"
+        className="space-y-3 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3"
         data-testid="profile-account-avatar-form"
       >
         <div className="flex items-center gap-3">
@@ -2153,6 +2169,7 @@ function AccountManagementPanel({
           <div className="min-w-0 flex-1 space-y-1 text-xs text-slate-400">
             <p>فقط WebP، JPEG یا PNG؛ تا ۱۰ مگابایت.</p>
             <p>تصویر به‌صورت خودکار مربع و ۵۱۲×۵۱۲ می‌شود.</p>
+            <p>تصاویر نامناسب به‌صورت خودکار رد می‌شوند.</p>
           </div>
         </div>
         <input
@@ -2184,7 +2201,7 @@ function AccountManagementPanel({
         onClick={() => toggleSection("presence")}
         aria-expanded={openSection === "presence"}
         data-testid="profile-account-presence"
-        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/50 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900"
+        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/40 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900/70"
       >
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
           <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
@@ -2208,7 +2225,7 @@ function AccountManagementPanel({
 
       {openSection === "presence" ? (
       <div
-        className="space-y-2 rounded-xl border border-slate-700 bg-slate-950/70 p-4"
+        className="space-y-2 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3"
         data-testid="profile-account-presence-form"
       >
         {(
@@ -2259,7 +2276,7 @@ function AccountManagementPanel({
         onClick={() => toggleSection("password")}
         aria-expanded={openSection === "password"}
         data-testid="profile-account-password"
-        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/50 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900"
+        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/40 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900/70"
       >
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
           <KeyIcon />
@@ -2278,7 +2295,7 @@ function AccountManagementPanel({
           are; only the characters being typed are Latin. */}
       {openSection === "password" ? (
         <div
-          className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/70 p-4"
+          className="space-y-3 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3"
           data-testid="profile-account-password-form"
         >
           <label className="block space-y-2">
@@ -2301,8 +2318,8 @@ function AccountManagementPanel({
               value={newPassword}
               onChange={(event) => onNewPasswordChange(event.target.value)}
               data-testid="profile-new-password-input"
-              className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
-              placeholder="حداقل ۶ کاراکتر"
+              className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition focus:ring-2"
+              placeholder="password"
             />
           </label>
           <label className="block space-y-2">
@@ -2315,8 +2332,8 @@ function AccountManagementPanel({
                 onConfirmNewPasswordChange(event.target.value)
               }
               data-testid="profile-confirm-new-password-input"
-              className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
-              placeholder="دوباره وارد کنید"
+              className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition focus:ring-2"
+              placeholder="repeatpassword"
             />
           </label>
           <button
@@ -2330,7 +2347,7 @@ function AccountManagementPanel({
           </button>
         </div>
       ) : null}
-    </div>
+    </section>
   );
 }
 
@@ -2399,6 +2416,7 @@ function RatingSparkline({ points, dates }: { points: number[]; dates: string[] 
   const [hover, setHover] = useState<{
     index: number;
     leftPx: number;
+    dotLeftPx: number;
     dotTopPx: number;
   } | null>(null);
   const width = 100;
@@ -2491,6 +2509,7 @@ function RatingSparkline({ points, dates }: { points: number[]; dates: string[] 
     setHover({
       index: best,
       leftPx: Math.min(Math.max(rawLeft, halfLabel), Math.max(rect.width - halfLabel, halfLabel)),
+      dotLeftPx: coords[best].x * (rect.width / width),
       dotTopPx: coords[best].y * (rect.height / height),
     });
   };
@@ -2530,44 +2549,49 @@ function RatingSparkline({ points, dates }: { points: number[]; dates: string[] 
           vectorEffect="non-scaling-stroke"
         />
         {hover !== null && coords.length > 0 ? (
-          <>
-            <line
-              x1={coords[hover.index].x}
-              y1={height - 1}
-              x2={coords[hover.index].x}
-              y2={0}
-              stroke={RATING_CHART_COLORS.line}
-              strokeWidth="1"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={coords[hover.index].x}
-              cy={coords[hover.index].y}
-              r="2.5"
-              fill={RATING_CHART_COLORS.line}
-              stroke="#262421"
-              strokeWidth="1"
-              vectorEffect="non-scaling-stroke"
-            />
-          </>
+          <line
+            x1={coords[hover.index].x}
+            y1={height - 1}
+            x2={coords[hover.index].x}
+            y2={0}
+            stroke={RATING_CHART_COLORS.line}
+            strokeWidth="1"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
         ) : null}
       </svg>
       {hover !== null && coords.length > 0 ? (
-        <div
-          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border border-[#3f3b38] bg-[#262421] px-1.5 py-0.5 shadow-md"
-          style={{ left: hover.leftPx, top: hover.dotTopPx - 4 }}
-        >
-          <span className="text-xs font-bold leading-none text-[#f0f0f0]">
-            {coords[hover.index].rating}
-          </span>
-          <span className="ms-1 text-[9px] leading-none text-[#b9b5ae]" dir="rtl">
-            {/* Latin digits with the Persian month name, like chess.com's label. */}
-            {new Intl.DateTimeFormat("fa-u-nu-latn", { day: "numeric", month: "short" }).format(
-              new Date(coords[hover.index].date),
-            )}
-          </span>
-        </div>
+        <>
+          {/* The hovered point's mark is an HTML dot rather than an svg circle:
+              the svg stretches to any width while the box stays 24 tall, so a
+              circle in the drawing deforms into an oval blob. A fixed-size
+              dot in page pixels keeps its round shape and sits on the wave. */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute z-10 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
+            style={{
+              left: hover.dotLeftPx,
+              top: hover.dotTopPx,
+              backgroundColor: RATING_CHART_COLORS.line,
+              borderColor: "#2A2A2A",
+            }}
+          />
+          <div
+            className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border border-[#3A3A3A] bg-[#1E1E1E] px-1.5 py-0.5 shadow-md"
+            style={{ left: hover.leftPx, top: hover.dotTopPx - 12 }}
+          >
+            <span className="text-xs font-bold leading-none text-[#f0f0f0]">
+              {coords[hover.index].rating}
+            </span>
+            <span className="ms-1 text-[9px] leading-none text-[#b3b3b3]" dir="rtl">
+              {/* Latin digits with the Persian month name, like chess.com's label. */}
+              {new Intl.DateTimeFormat("fa-u-nu-latn", { day: "numeric", month: "short" }).format(
+                new Date(coords[hover.index].date),
+              )}
+            </span>
+          </div>
+        </>
       ) : null}
     </div>
   );
@@ -2605,7 +2629,7 @@ function ProfileRatingCard({
   const trendColor = change >= 0 ? RATING_TREND_COLORS.up : RATING_TREND_COLORS.down;
   const changeUp = change > 0;
   return (
-    <div className="rounded-xl bg-[#302E2B] px-2 py-2.5">
+    <div className="rounded-xl bg-[#2A2A2A] px-2 py-2.5">
       <div className="flex items-center gap-2" dir="ltr">
         {meta.iconSrc ? (
           <img
@@ -2761,6 +2785,7 @@ function ProfileContent(props: ProfileContentProps) {
     incomingRequestCount,
     friendSearchQuery,
     onFriendSearchQueryChange,
+    onFriendSearchSubmit,
     friendSearchResults,
     onSendFriendRequest,
     onRespondFriendRequest,
@@ -2790,6 +2815,12 @@ function ProfileContent(props: ProfileContentProps) {
   } = props;
 
   const isRegisterMode = mode === "register";
+  // Live password checks: the dot beside each field turns green the instant the
+  // rule holds, so the player learns whether the entry is valid while typing
+  // rather than from the submit handler's error.
+  const passwordIsStandard = password.length >= 6;
+  const confirmMatches =
+    confirmPassword.length > 0 && confirmPassword === password;
   // The tabs swap content of very different heights, so the section jumps.
   // The standard cure is anchoring the pane's top and animating its bottom:
   // a wrapper keeps an explicit height measured off the pane (a ResizeObserver
@@ -2839,7 +2870,7 @@ function ProfileContent(props: ProfileContentProps) {
 
   if (isAuthenticated) {
     return (
-      <section className="w-full space-y-5 rounded-2xl bg-[#272522] p-5 shadow-lg">
+      <section className="w-full space-y-5 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
         {/* The identity, then the numbers, then the things that can be done. In
             that order because it is the order a player arrives with: who am I
             here, how am I doing, what can I change. */}
@@ -2857,7 +2888,7 @@ function ProfileContent(props: ProfileContentProps) {
                 floating across the identity block. */}
             <div dir="ltr" className="flex items-center justify-between gap-2">
               <p
-                className="truncate text-sm font-semibold text-slate-200"
+                className="truncate text-base font-bold text-white"
                 data-testid="profile-username-value"
               >
                 {profileName}
@@ -2948,7 +2979,7 @@ function ProfileContent(props: ProfileContentProps) {
             the game history, the chess.com-shaped table of every game read
             for this account. */}
         <div
-          className="flex border-b border-[#3f3b38]"
+          className="flex border-b border-[#3A3A3A]"
           role="tablist"
           aria-label="بخش‌های پروفایل"
           data-testid="profile-tabs"
@@ -2961,7 +2992,7 @@ function ProfileContent(props: ProfileContentProps) {
             data-testid="profile-tab-overview"
             className={
               activePanel === "overview"
-                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-[#b9b5ae] text-white"
+                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white"
                 : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
             }
           >
@@ -2975,7 +3006,7 @@ function ProfileContent(props: ProfileContentProps) {
             data-testid="profile-tab-friends"
             className={
               activePanel === "friends"
-                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-[#b9b5ae] text-white"
+                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white"
                 : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
             }
           >
@@ -2989,7 +3020,7 @@ function ProfileContent(props: ProfileContentProps) {
             data-testid="profile-tab-games"
             className={
               activePanel === "games"
-                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-[#b9b5ae] text-white"
+                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white"
                 : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
             }
           >
@@ -3003,7 +3034,7 @@ function ProfileContent(props: ProfileContentProps) {
             data-testid="profile-tab-notifications"
             className={
               activePanel === "notifications"
-                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-[#b9b5ae] text-white"
+                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white"
                 : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
             }
           >
@@ -3043,6 +3074,11 @@ function ProfileContent(props: ProfileContentProps) {
           })}
         </div>
 
+        <div className="space-y-2">
+          <p className="text-sm font-semibold text-slate-200">اخیر</p>
+          <GameHistoryPanel limit={10} compact />
+        </div>
+
         {/* Three password fields sitting under the fold pushed the panel's
             content off the page — the form is the management view's request, so
             it lives there now and opens inside that view. */}
@@ -3056,9 +3092,6 @@ function ProfileContent(props: ProfileContentProps) {
         {activePanel === "friends" ? (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <p className="text-sm font-semibold text-slate-200">
-                مدیریت دوستان
-              </p>
               {incomingRequestCount > 0 ? (
                 <span
                   data-testid="friends-incoming-count"
@@ -3069,33 +3102,168 @@ function ProfileContent(props: ProfileContentProps) {
               ) : null}
             </div>
 
-            <label className="block space-y-2">
-              <span className="text-xs text-slate-400">جستجوی کاربران</span>
-              <input
-                value={friendSearchQuery}
-                onChange={(event) =>
-                  onFriendSearchQueryChange(event.target.value)
-                }
-                data-testid="friends-search-input"
-                className="w-full rounded-lg border border-[#3f3b38] bg-[#302E2B] px-3 py-2 text-sm text-slate-100 outline-none ring-[#b9b5ae] transition placeholder:text-slate-500 focus:ring-2"
-                placeholder="نام کاربری دوستت را جستجو کن"
-              />
+            {incomingRequests.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-xs text-slate-200">درخواست‌های دریافتی</p>
+                {incomingRequests.map((requester) => (
+                  <div
+                    key={requester}
+                    className="flex items-center justify-between rounded-md border border-[#3A3A3A] bg-[#1E1E1E] px-2 py-1.5"
+                    data-testid={`friends-incoming-row-${requester}`}
+                  >
+                    <p className="text-sm text-slate-100">
+                      {requester} درخواست دوستی ارسال کرده است.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onRespondFriendRequest(requester, "accept")
+                        }
+                        disabled={friendsLoading}
+                        data-testid={`friends-accept-${requester}`}
+                        className="inline-flex items-center justify-center rounded-md bg-emerald-500 p-1.5 text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+                        aria-label={`تایید درخواست ${requester}`}
+                      >
+                        <CheckIcon />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onRespondFriendRequest(requester, "reject")
+                        }
+                        disabled={friendsLoading}
+                        data-testid={`friends-reject-${requester}`}
+                        className="inline-flex items-center justify-center rounded-md bg-rose-500 p-1.5 text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+                        aria-label={`رد درخواست ${requester}`}
+                      >
+                        <CrossIcon />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+
+            <div className="space-y-2">
+              <p className="text-xs text-slate-200">لیست دوستان</p>
+              {friends.length === 0 ? (
+                <p
+                  className="text-xs text-slate-300"
+                  data-testid="friends-list-empty"
+                >
+                  هنوز دوستی اضافه نشده است.
+                </p>
+              ) : (
+                <div className="space-y-1" data-testid="friends-list">
+                  {friends.map((friend) => (
+                    <div
+                      key={friend}
+                      className="flex items-center justify-between rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-2 py-1.5"
+                      data-testid={`friends-list-row-${friend}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onOpenUserPeek(friend)}
+                        data-testid={`friends-list-profile-${friend}`}
+                        className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm text-slate-100 underline-offset-4 transition hover:text-white hover:underline"
+                      >
+                        {friend}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveFriend(friend)}
+                        disabled={friendsLoading}
+                        data-testid={`friends-remove-${friend}`}
+                        className="rounded-md border border-rose-400/60 px-2 py-1 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        حذف دوست
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <label className="block max-w-xs space-y-2">
+              <span className="text-xs text-slate-200">جستجوی کاربران</span>
+              {/* The width was the panel's: `w-full` filled every column it sat in.
+                  Capped at one short column's worth, and the magnifier rides the
+                  physical left edge the placeholder text starts beside — and it is
+                  a submit button: Enter or the lens both send the query now. */}
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  onFriendSearchSubmit()
+                }}
+              >
+                <div className="relative w-full">
+                  <button
+                    type="submit"
+                    aria-label="جستجو"
+                    data-testid="friends-search-submit"
+                    className="absolute inset-y-0 left-3 flex items-center text-slate-500 transition hover:text-slate-300"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4">
+                      <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" strokeWidth="2" />
+                      <path d="m16.5 16.5 4 4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                  <input
+                    value={friendSearchQuery}
+                    onChange={(event) =>
+                      onFriendSearchQueryChange(event.target.value)
+                    }
+                    data-testid="friends-search-input"
+                    className="w-full rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2 pl-9 text-sm text-slate-100 outline-none ring-[#b3b3b3] transition placeholder:text-slate-500 focus:ring-2"
+                    placeholder="نام کاربری دوستت را جستجو کن"
+                  />
+                </div>
+              </form>
             </label>
 
+            {outgoingRequests.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-xs text-slate-400">درخواست‌های ارسالی شما</p>
+                <div className="space-y-1">
+                  {outgoingRequests.map((target) => (
+                    <div
+                      key={target}
+                      className="flex items-center justify-between rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-2 py-1.5"
+                      data-testid={`friends-outgoing-row-${target}`}
+                    >
+                      <p className="text-xs text-slate-300">{target}</p>
+                      <button
+                        type="button"
+                        onClick={() => onCancelOutgoingRequest(target)}
+                        disabled={friendsLoading}
+                        data-testid={`friends-cancel-request-${target}`}
+                        className="rounded-md border border-[#3A3A3A] bg-[#2A2A2A] px-2 py-1 text-xs text-slate-200 transition hover:border-[#4d4d4d] hover:bg-[#3A3835] disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        لغو
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             {friendSearchQuery.trim().length >= 2 ? (
-              <div className="space-y-2 rounded-xl border border-[#3f3b38] bg-[#302E2B] p-2">
+              <div className="space-y-2 rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] p-2">
                 {friendSearchResults.length === 0 ? (
-                  <p
-                    className="text-xs text-slate-400"
-                    data-testid="friends-search-empty"
-                  >
+                   <p
+                     className="text-xs text-slate-200"
+                     data-testid="friends-search-empty"
+                   >
+
                     کاربری پیدا نشد.
                   </p>
                 ) : (
                   friendSearchResults.map((result) => (
                     <div
                       key={result.username}
-                      className="flex items-center justify-between rounded-lg border border-[#3f3b38] bg-[#302E2B] px-2 py-1.5"
+                      className="flex items-center justify-between rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-2 py-1.5"
                       data-testid={`friends-search-row-${result.username}`}
                     >
                       <button
@@ -3132,121 +3300,7 @@ function ProfileContent(props: ProfileContentProps) {
               </div>
             ) : null}
 
-            <div className="space-y-2">
-              <p className="text-xs text-slate-400">درخواست‌های دریافتی</p>
-              {incomingRequests.length === 0 ? (
-                <p
-                  className="text-xs text-slate-500"
-                  data-testid="friends-incoming-empty"
-                >
-                  فعلاً درخواستی نداری.
-                </p>
-              ) : (
-                incomingRequests.map((requester) => (
-                  <div
-                    key={requester}
-                    className="flex items-center justify-between rounded-md border border-[#3f3b38] bg-[#262421] px-2 py-1.5"
-                    data-testid={`friends-incoming-row-${requester}`}
-                  >
-                    <p className="text-sm text-slate-100">
-                      {requester} درخواست دوستی ارسال کرده است.
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onRespondFriendRequest(requester, "accept")
-                        }
-                        disabled={friendsLoading}
-                        data-testid={`friends-accept-${requester}`}
-                        className="inline-flex items-center justify-center rounded-md bg-emerald-500 p-1.5 text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
-                        aria-label={`تایید درخواست ${requester}`}
-                      >
-                        <CheckIcon />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onRespondFriendRequest(requester, "reject")
-                        }
-                        disabled={friendsLoading}
-                        data-testid={`friends-reject-${requester}`}
-                        className="inline-flex items-center justify-center rounded-md bg-rose-500 p-1.5 text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
-                        aria-label={`رد درخواست ${requester}`}
-                      >
-                        <CrossIcon />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
 
-            <div className="space-y-2">
-              <p className="text-xs text-slate-400">لیست دوستان</p>
-              {friends.length === 0 ? (
-                <p
-                  className="text-xs text-slate-500"
-                  data-testid="friends-list-empty"
-                >
-                  هنوز دوستی اضافه نشده است.
-                </p>
-              ) : (
-                <div className="space-y-1" data-testid="friends-list">
-                  {friends.map((friend) => (
-                    <div
-                      key={friend}
-                      className="flex items-center justify-between rounded-lg border border-[#3f3b38] bg-[#302E2B] px-2 py-1.5"
-                      data-testid={`friends-list-row-${friend}`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onOpenUserPeek(friend)}
-                        data-testid={`friends-list-profile-${friend}`}
-                        className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm text-slate-100 underline-offset-4 transition hover:text-white hover:underline"
-                      >
-                        {friend}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveFriend(friend)}
-                        disabled={friendsLoading}
-                        data-testid={`friends-remove-${friend}`}
-                        className="rounded-md border border-rose-400/60 px-2 py-1 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        حذف دوست
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {outgoingRequests.length > 0 ? (
-              <div className="space-y-2">
-                <p className="text-xs text-slate-400">درخواست‌های ارسالی شما</p>
-                <div className="space-y-1">
-                  {outgoingRequests.map((target) => (
-                    <div
-                      key={target}
-                      className="flex items-center justify-between rounded-lg border border-[#3f3b38] bg-[#302E2B] px-2 py-1.5"
-                      data-testid={`friends-outgoing-row-${target}`}
-                    >
-                      <p className="text-xs text-slate-300">{target}</p>
-                      <button
-                        type="button"
-                        onClick={() => onCancelOutgoingRequest(target)}
-                        disabled={friendsLoading}
-                        data-testid={`friends-cancel-request-${target}`}
-                        className="rounded-md border border-[#3f3b38] bg-[#302E2B] px-2 py-1 text-xs text-slate-200 transition hover:border-[#55504b] hover:bg-[#3A3835] disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        لغو
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
           </div>
         ) : activePanel === "notifications" ? (
           <div className="space-y-3">
@@ -3257,7 +3311,7 @@ function ProfileContent(props: ProfileContentProps) {
                 onClick={() => onMarkNotificationsRead()}
                 disabled={friendsLoading || notifications.length === 0}
                 data-testid="notifications-mark-all-read"
-                className="rounded-md border border-[#3f3b38] bg-[#302E2B] px-2 py-1 text-xs text-slate-200 transition hover:border-[#55504b] hover:bg-[#3A3835] disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-md border border-[#3A3A3A] bg-[#2A2A2A] px-2 py-1 text-xs text-slate-200 transition hover:border-[#4d4d4d] hover:bg-[#3A3835] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 علامت خوانده‌شده برای همه
               </button>
@@ -3284,8 +3338,8 @@ function ProfileContent(props: ProfileContentProps) {
                     className={[
                       "w-full rounded-xl border px-3 py-2 text-right transition",
                       notification.read
-                        ? "border-[#3f3b38] bg-[#302E2B] text-slate-300"
-                        : "border-[#b9b5ae]/40 bg-[#3A3835] text-slate-100",
+                        ? "border-[#3A3A3A] bg-[#2A2A2A] text-slate-300"
+                        : "border-[#b3b3b3]/40 bg-[#3A3835] text-slate-100",
                     ].join(" ")}
                   >
                     <p className="text-sm">{notification.message}</p>
@@ -3330,7 +3384,7 @@ function ProfileContent(props: ProfileContentProps) {
             data-testid="profile-peek-overlay"
           >
             <div
-              className="w-full max-w-md space-y-3 rounded-2xl border border-[#3f3b38] bg-[#262421] p-4 shadow-xl"
+              className="w-full max-w-md space-y-3 rounded-2xl border border-[#3A3A3A] bg-[#1E1E1E] p-4 shadow-xl"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-2">
@@ -3347,7 +3401,7 @@ function ProfileContent(props: ProfileContentProps) {
                   type="button"
                   onClick={onCloseUserPeek}
                   data-testid="profile-peek-close"
-                  className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835]"
+                  className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#4d4d4d] hover:bg-[#333333]"
                 >
                   بستن
                 </button>
@@ -3383,14 +3437,8 @@ function ProfileContent(props: ProfileContentProps) {
   }
 
   return (
-    <section className="w-full space-y-4 rounded-2xl border border-[#3f3b38] bg-[#262421] p-5 shadow-lg">
-      <h2 className="text-center text-xl font-bold text-slate-100">
-        ورود / ثبت‌نام
-      </h2>
-      <p className="text-center text-sm text-slate-300">
-        برای بازی با نام کاربری خودت، ابتدا وارد شو یا حساب جدید بساز.
-      </p>
-      <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#302E2B] p-1">
+    <section className="mx-auto w-full max-w-md space-y-4 rounded-2xl border border-[#3A3A3A] bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-lg">
+      <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#2A2A2A] p-1">
         <button
           type="button"
           onClick={() => onModeChange("login")}
@@ -3398,8 +3446,8 @@ function ProfileContent(props: ProfileContentProps) {
           className={[
             "rounded-lg px-3 py-2 text-sm font-semibold transition",
             !isRegisterMode
-              ? "bg-[#b9b5ae] text-[#262421]"
-              : "text-[#b9b5ae] hover:bg-[#403d39]/60",
+              ? "bg-sky-300/15 text-sky-100 ring-1 ring-inset ring-sky-300/30"
+              : "text-slate-400 hover:bg-[#333333]/60 hover:text-slate-200",
           ].join(" ")}
         >
           ورود
@@ -3411,21 +3459,22 @@ function ProfileContent(props: ProfileContentProps) {
           className={[
             "rounded-lg px-3 py-2 text-sm font-semibold transition",
             isRegisterMode
-              ? "bg-[#b9b5ae] text-[#262421]"
-              : "text-[#b9b5ae] hover:bg-[#403d39]/60",
+              ? "bg-sky-300/15 text-sky-100 ring-1 ring-inset ring-sky-300/30"
+              : "text-slate-400 hover:bg-[#333333]/60 hover:text-slate-200",
           ].join(" ")}
         >
           ثبت‌نام
         </button>
       </div>
       <label className="block space-y-2">
-        <span className="text-sm text-slate-200">نام اکانت</span>
+        <span className="text-sm text-slate-300">نام اکانت</span>
         <input
           value={draftName}
           onChange={(event) => onDraftNameChange(event.target.value)}
           data-testid="profile-name-input"
-          className="w-full rounded-xl border border-[#3f3b38] bg-[#302E2B] px-4 py-3 text-sm text-[#f0f0f0] outline-none ring-[#b9b5ae] transition placeholder:text-[#7e766f] focus:ring-2"
-          placeholder="مثال: ali_chess"
+          className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-sm text-slate-100 outline-none ring-sky-300/60 transition placeholder:text-slate-100/40 focus:ring-2"
+          placeholder="username"
+          dir="ltr"
         />
       </label>
       {isRegisterMode && usernameCheckStatus !== "idle" ? (
@@ -3460,30 +3509,82 @@ function ProfileContent(props: ProfileContentProps) {
         </div>
       ) : null}
       <label className="block space-y-2">
-        <span className="text-sm text-slate-200">رمز عبور</span>
+        <span className="text-sm text-slate-300">رمز عبور</span>
         <input
           type="password"
           dir="ltr"
           value={password}
           onChange={(event) => onPasswordChange(event.target.value)}
           data-testid="profile-password-input"
-          className="w-full rounded-xl border border-slate-600 bg-slate-950 px-4 py-3 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
-          placeholder="حداقل ۶ کاراکتر"
+          className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-left text-sm text-slate-100 outline-none ring-sky-300/60 transition placeholder:text-slate-100/40 focus:ring-2"
+          placeholder="password"
         />
       </label>
       {isRegisterMode ? (
+        <p
+          className={[
+            "flex items-center gap-2 text-xs transition-colors",
+            passwordIsStandard ? "text-emerald-300" : "text-slate-400",
+          ].join(" ")}
+          data-testid="profile-password-length-rule"
+          aria-live="polite"
+        >
+          <span
+            aria-hidden="true"
+            className={[
+              "h-2 w-2 shrink-0 rounded-full border transition-colors",
+              passwordIsStandard
+                ? "border-emerald-400 bg-emerald-400"
+                : "border-slate-500 bg-transparent",
+            ].join(" ")}
+          />
+          حداقل ۶ کاراکتر
+        </p>
+      ) : null}
+      {isRegisterMode ? (
         <label className="block space-y-2">
-          <span className="text-sm text-slate-200">تکرار رمز عبور</span>
+          <span className="text-sm text-slate-300">تکرار رمز عبور</span>
           <input
             type="password"
             dir="ltr"
             value={confirmPassword}
             onChange={(event) => onConfirmPasswordChange(event.target.value)}
             data-testid="profile-confirm-password-input"
-            className="w-full rounded-xl border border-slate-600 bg-slate-950 px-4 py-3 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
-            placeholder="دوباره وارد کنید"
+            className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-left text-sm text-slate-100 outline-none ring-sky-300/60 transition placeholder:text-slate-100/40 focus:ring-2"
+            placeholder="repeatpassword"
           />
         </label>
+      ) : null}
+      {isRegisterMode ? (
+        <p
+          className={[
+            "flex items-center gap-2 text-xs transition-colors",
+            confirmMatches
+              ? "text-emerald-300"
+              : confirmPassword.length > 0
+                ? "text-rose-300"
+                : "text-slate-400",
+          ].join(" ")}
+          data-testid="profile-confirm-password-rule"
+          aria-live="polite"
+        >
+          <span
+            aria-hidden="true"
+            className={[
+              "h-2 w-2 shrink-0 rounded-full border transition-colors",
+              confirmMatches
+                ? "border-emerald-400 bg-emerald-400"
+                : confirmPassword.length > 0
+                  ? "border-rose-400 bg-rose-400"
+                  : "border-slate-500 bg-transparent",
+            ].join(" ")}
+          />
+          {confirmMatches
+            ? "تکرار رمز عبور درست است."
+            : confirmPassword.length > 0
+              ? "تکرار رمز عبور یکسان نیست."
+              : "تکرار رمز عبور را وارد کنید."}
+        </p>
       ) : null}
       <button
         type="button"
@@ -3492,7 +3593,7 @@ function ProfileContent(props: ProfileContentProps) {
         data-testid={
           isRegisterMode ? "profile-register-btn" : "profile-login-btn"
         }
-        className="w-full rounded-xl bg-sky-400/85 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-60"
+        className="w-full rounded-xl bg-sky-300 px-4 py-3 text-sm font-bold text-[#0b1a22] transition hover:bg-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
       >
         {isSubmitting
           ? "در حال پردازش..."
@@ -3505,7 +3606,7 @@ function ProfileContent(props: ProfileContentProps) {
         onClick={onPlayAsGuest}
         disabled={isStartingOnline}
         data-testid="profile-guest-btn"
-        className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-sm font-semibold text-slate-100 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
+        className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-sm font-semibold text-slate-200 transition hover:bg-[#333333] hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
       >
         {isStartingOnline
           ? "در حال ورود به عنوان مهمان..."
@@ -3603,14 +3704,14 @@ export function HomeShell() {
   const [incomingRequestCount, setIncomingRequestCount] = useState(0);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [notificationUnreadCount, setNotificationUnreadCount] = useState(0);
+  const seenNotificationIds = useRef<Set<string> | null>(null);
   const [friendPresence, setFriendPresence] = useState<FriendPresenceItem[]>(
     [],
   );
   const [incomingGameInvites, setIncomingGameInvites] = useState<
     GameInviteItem[]
   >([]);
-  const [friendSearchQuery, setFriendSearchQuery] = useState("");
-  const [friendSearchResults, setFriendSearchResults] = useState<
+  const [friendSearchQuery, setFriendSearchQuery] = useState("");  const [friendSearchResults, setFriendSearchResults] = useState<
     Array<{ username: string; relation: FriendRelation }>
   >([]);
   const [friendsLoading, setFriendsLoading] = useState(false);
@@ -3808,7 +3909,24 @@ export function HomeShell() {
           return false;
         }
 
-        setNotifications(payload.notifications ?? []);
+        const nextNotifications: NotificationItem[] =
+          payload.notifications ?? [];
+        const seen = seenNotificationIds.current;
+        if (seen !== null) {
+          const fresh = nextNotifications.find(
+            (notification) =>
+              !notification.read &&
+              notification.type === "friend_request_received" &&
+              !seen.has(notification.id),
+          );
+          if (fresh) {
+            showAppToast(fresh.message, "info");
+          }
+        }
+        seenNotificationIds.current = new Set(
+          nextNotifications.map((notification) => notification.id),
+        );
+        setNotifications(nextNotifications);
         setNotificationUnreadCount(payload.unreadCount ?? 0);
         return true;
       } catch {
@@ -3878,6 +3996,26 @@ export function HomeShell() {
       if (destination.tab === "profile") {
         setActivePanel(destination.panel ?? "overview");
       }
+      try {
+        localStorage.setItem("chill-home-destination", destination.id);
+      } catch {}
+    } else {
+      // Refresh on a section that never made it into the address (or one reached
+      // without a tab param) still lands where the reader was, not on home.
+      try {
+        const storedDestination = localStorage.getItem("chill-home-destination");
+        const storedPanel = localStorage.getItem("chill-home-panel");
+        const fallback = SIDEBAR_DESTINATIONS.find(
+          (item) => item.id === storedDestination,
+        );
+        if (fallback) {
+          setActiveSidebarDestinationId(fallback.id);
+          setActiveTab(fallback.tab);
+          if (fallback.tab === "profile") {
+            setActivePanel((storedPanel as ProfilePanel) ?? fallback.panel ?? "overview");
+          }
+        }
+      } catch {}
     }
 
     // Which form the sign-in box opens on. Only meaningful with the profile section,
@@ -4092,6 +4230,7 @@ export function HomeShell() {
       setIncomingGameInvites([]);
       setNotifications([]);
       setNotificationUnreadCount(0);
+      seenNotificationIds.current = null;
       setIsInviteModalOpen(false);
       setSelectedInviteFriendUsername("");
       setHomePanel("menu");
@@ -4133,6 +4272,16 @@ export function HomeShell() {
       clearTimeout(timeout);
       controller.abort();
     };
+  }, [friendSearchQuery, isAuthenticated, profileName, searchUsers]);
+
+  /** The typed query already fetches itself on a delay; Enter or the lens asks
+      for it immediately, without waiting for that 250 ms to run out. */
+  const submitFriendSearch = useCallback(() => {
+    const query = friendSearchQuery.trim();
+    if (!isAuthenticated || !profileName.trim() || query.length < 2) {
+      return;
+    }
+    void searchUsers(profileName, query);
   }, [friendSearchQuery, isAuthenticated, profileName, searchUsers]);
 
   useEffect(() => {
@@ -4754,6 +4903,10 @@ export function HomeShell() {
       );
       const payload = await parseJsonSafe(response);
       if (!response.ok) {
+        const msg = payload.error?.message ?? "";
+        if (msg) {
+          showAppToast(msg);
+        }
         setUsernameCheckStatus("idle");
         return;
       }
@@ -4951,7 +5104,7 @@ export function HomeShell() {
 
       await loadFriendsOverview(fromUsername, true);
       await searchUsers(fromUsername, friendSearchQuery);
-      showAppToast(`درخواست دوستی برای ${targetUsername} ارسال شد.`);
+      showAppToast(`درخواست دوستی برای ${targetUsername} ارسال شد.`, "success");
     } catch {
       showAppToast("خطا در ارسال درخواست دوستی.");
     } finally {
@@ -5155,6 +5308,15 @@ export function HomeShell() {
       if (destination.tab === "profile") {
         setActivePanel(destination.panel ?? "overview");
       }
+      try {
+        localStorage.setItem("chill-home-destination", destination.id);
+        if (destination.tab === "profile") {
+          localStorage.setItem(
+            "chill-home-panel",
+            destination.panel ?? "overview",
+          );
+        }
+      } catch {}
     },
     [router],
   );
@@ -5189,6 +5351,9 @@ export function HomeShell() {
     if (destination) {
       setActiveSidebarDestinationId(destination.id);
     }
+    try {
+      localStorage.setItem("chill-home-panel", panel);
+    } catch {}
   }, []);
 
   const handleLogout = () => {
@@ -5205,9 +5370,25 @@ export function HomeShell() {
     <main
     className={[
       "flex min-h-[100dvh] flex-col text-slate-100 lg:flex-row",
+      // The room's own gap between the rail and the board band. Without it the
+      // puzzle's #1E1E1E band sat straight against the rail's #141414, with no
+      // strip of the page's ground between the two.
+      activeTab === "puzzle" ? "lg:gap-4" : "",
       // One ground at every width and tab: the near-black charcoal the phone
       // used to keep behind the board alone, now the page's whole ground.
-      "bg-[#1E1E1E]",
+      // The profile page asks for a warmer ground behind it than the other
+      // tabs, so its swap is picked by the tab rather than a second surface.
+      // The puzzle tab asks for the room's lighter charcoal behind its board;
+      // every other tab keeps the near-black page ground.
+      activeTab === "puzzle"
+        ? "bg-[#262626]"
+        : // The signed-out profile is the site's front door: it wears the
+          // chess wallpaper instead of the flat charcoal.
+          activeTab === "profile" && !isAuthenticated
+          ? "bg-[#161616] bg-[url('/paszamine-shatrang.jpg')] bg-cover bg-center bg-no-repeat"
+          : "bg-[#161616]",
+      // (The profile ground matches the other tabs again: one near-black page
+      // ground everywhere instead of the warmer one the profile carried.)
     ].join(" ")}
   >
       {/* The rail is on screen from the first paint rather than being mounted once a
@@ -5256,17 +5437,26 @@ export function HomeShell() {
           padding is what stops the board touching the bezel. */}
       <div
         className={[
-          "flex flex-1 justify-center px-4",
+          "flex flex-1 justify-center",
           activeTab === "puzzle"
-            ? "items-start pt-0 lg:items-stretch lg:px-0"
-            : (activeTab === "home" ||
-                (activeTab === "profile" && isAuthenticated))
-              ? // The lobby and the signed-in profile are pages, not cards: they
-                // hang from the top with one steady gap so a tab swap only moves
-                // their lower edge. Centring them made the whole card slide up
-                // whenever the new tab was taller.
-                "items-start py-8"
-              : "items-center py-8",
+            ? "px-4 items-start pt-0 lg:items-stretch lg:px-0"
+            : (activeTab === "profile" && isAuthenticated)
+              ? // The profile page is a page rather than a card: its section fills the
+                // content column on both shells, edge to edge, so it stops at the
+                // sidebar instead of reaching past it and never sits on the phone's
+                // bottom bar (the bar stands below the flow, the column above it).
+                "px-0 items-start py-0 lg:items-stretch"
+              : activeTab === "home"
+                ? // The lobby and the signed-in profile are pages, not cards: they
+                  // hang from the top with one steady gap so a tab swap only moves
+                  // their lower edge. Centring them made the whole card slide up
+                  // whenever the new tab was taller.
+                  // The lobby is a page on both shells, like the profile: its
+                  // ground runs edge to edge over the page's own #161616 and
+                  // hangs from the top. It stops at the sidebar on the desktop,
+                  // which stands beside it as its own flex child.
+                  "items-start px-0 py-0"
+                : "px-4 items-center py-8",
         ].join(" ")}
       >
         {/* The lobby needs more room than the phone-width column the other sections are
@@ -5281,21 +5471,20 @@ export function HomeShell() {
             // The lobby needs more room than the phone-width column the other sections
             // are sized for, so the cap follows the tab: a menu that is one card stays
             // narrow, the lobby gets the width its two columns of pools ask for. The
-            // puzzle tab is uncapped because its board sizes itself against the window
-            // height the same way the game board does, and a phone-width column around
-            // it would throw that away.
+            // puzzle tab is uncapped here because its board sizes itself against the
+            // window height the same way the game board does, and a phone-width column
+            // around it would throw that away. The profile page is a page, not a card:
+            // its section runs the whole content column, on the phone and at the desktop
+            // alike — it stops at the sidebar's edge rather than over it. The
+            // lobby's own card caps itself (max-w-3xl) instead of stretching its
+            // pool tiles across the whole content column.
             activeTab === "puzzle"
               ? "max-w-none lg:flex lg:min-h-0 lg:flex-col"
-              : // The profile column widens on a desktop for the same reason the lobby
-                // does: at the phone width it was a small card adrift in the middle of
-                // an empty screen rather than a form anybody would read as a page.
-                `max-w-md${
-                  activeTab === "home"
-                    ? " lg:max-w-3xl"
-                    : activeTab === "profile"
-                      ? " lg:max-w-xl"
-                      : ""
-                }`,
+              : activeTab === "profile"
+                ? "max-w-none"
+                : activeTab === "home"
+                  ? "max-w-none"
+                  : "max-w-md",
           ].join(" ")}
         >
 
@@ -5306,6 +5495,14 @@ export function HomeShell() {
               lastMobileTileKind={lastMobileTileKind}
               onSelectLastTileKind={setLastMobileTileKind}
               onOpenFriendPlay={handleOpenFriendPlay}
+              onOpenFriends={() => {
+                const destination = SIDEBAR_DESTINATIONS.find(
+                  (item) => item.id === "friends",
+                );
+                if (destination) {
+                  goToDestination(destination);
+                }
+              }}
               onOpenBotOpponentPicker={handleOpenBotOpponentPicker}
               onWarmBotModel={warmBotModel}
               onStartPersonalGame={handleStartPersonalGame}
@@ -5370,6 +5567,7 @@ export function HomeShell() {
               incomingRequestCount={incomingRequestCount}
               friendSearchQuery={friendSearchQuery}
               onFriendSearchQueryChange={setFriendSearchQuery}
+              onFriendSearchSubmit={submitFriendSearch}
               friendSearchResults={friendSearchResults}
               onSendFriendRequest={handleSendFriendRequest}
               onRespondFriendRequest={handleRespondFriendRequest}
@@ -5407,32 +5605,32 @@ export function HomeShell() {
           ) : null}
           {isInviteModalOpen ? (
             <section
-              className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/70 px-4"
+              className="fixed inset-0 z-40 flex items-center justify-center bg-[#13131C]/70 px-4"
               data-testid="friend-invite-modal"
             >
-              <div className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-4 shadow-xl">
+              <div className="w-full max-w-sm space-y-4 rounded-2xl border border-[#2b3536] bg-[#13131C] p-4 shadow-xl">
                 <div className="flex items-center justify-between gap-3">
-                  <h3 className="text-sm font-bold text-slate-100">
+                  <h3 className="text-sm font-bold text-[#f0f0f0]">
                     دعوت به بازی با {selectedInviteFriendUsername}
                   </h3>
                   <button
                     type="button"
                     onClick={handleCloseInviteModal}
                     data-testid="friend-invite-close-btn"
-                    className="rounded-md border border-slate-600 px-2 py-1 text-xs text-slate-200 transition hover:bg-slate-800"
+                    className="rounded-md border border-[#3c484a] px-2 py-1 text-xs text-[#e8e8e8] transition hover:bg-[#283233]"
                   >
                     بستن
                   </button>
                 </div>
                 <label className="block space-y-2">
-                  <span className="text-xs text-slate-400">زمان بازی</span>
+                  <span className="text-xs text-[#b3b3b3]">زمان بازی</span>
                   <select
                     value={selectedInviteTimeControlId}
                     onChange={(event) =>
                       handleSelectInviteTimeControl(event.target.value)
                     }
                     data-testid="friend-invite-time-select"
-                    className="w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none ring-cyan-400 transition focus:ring-2"
+                    className="w-full rounded-lg border border-[#3c484a] bg-[#13131C] px-3 py-2 text-sm text-[#f0f0f0] outline-none ring-[#3A7D78] transition focus:ring-2"
                   >
                     {FRIEND_INVITE_TIME_OPTIONS.map((option) => (
                       <option key={option.id} value={option.id}>
@@ -5446,7 +5644,7 @@ export function HomeShell() {
                   onClick={handleSendGameInvite}
                   disabled={isInviteActionLoading}
                   data-testid="friend-invite-send-btn"
-                  className="w-full rounded-lg bg-cyan-400 px-4 py-2 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full rounded-lg bg-[#3A7D78] px-4 py-2 text-sm font-bold text-[#0c1517] transition hover:bg-[#2F6A66] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isInviteActionLoading
                     ? "در حال ارسال..."

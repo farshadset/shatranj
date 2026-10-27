@@ -516,7 +516,7 @@ export function OfflineChessRoom() {
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-2 sm:px-4">
         <header className="flex flex-col gap-3 rounded-[4px] bg-[#262421] p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#33404a] text-lg">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#283233] text-lg">
               ♟
             </span>
             <div className="space-y-1">

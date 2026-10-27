@@ -190,6 +190,7 @@ function toEntry(
     eco: null,
     accuracy: null,
     moveCount: Number(row.move_count ?? 0) || null,
+    termination: toTermination(String(row.status ?? ''), (row.draw_reason as string | null) ?? null),
     lastFen,
   }
 }
@@ -241,7 +242,34 @@ export async function resolveSiteIdentity(owner: SyncOwner): Promise<string | nu
 }
 
 const HISTORY_COLUMNS =
-  'room_id, created_at, ended_at, status, winner, start_fen, move_count, white_player_id, black_player_id, white_player, black_player, time_control_ms, increment_ms, rated_applied, rating_white_delta, rating_black_delta'
+  'room_id, created_at, ended_at, status, winner, draw_reason, start_fen, move_count, white_player_id, black_player_id, white_player, black_player, time_control_ms, increment_ms, rated_applied, rating_white_delta, rating_black_delta'
+
+/**
+ * How a finished game of ours ended, as the machine tag `HistoryEntry` carries.
+ *
+ * The status is not the whole answer: a resignation is written under `checkmate`
+ * with the reason carrying who gave up, so the reason is checked first and the
+ * status is the fallback. A draw whose reason did not survive rounds down to the
+ * plain tag rather than being guessed into a specific one.
+ */
+export function toTermination(
+  status: string,
+  drawReason: string | null
+): HistoryEntry['termination'] {
+  if (drawReason) {
+    if (/resigned/i.test(drawReason)) return 'resignation'
+    if (/ran out of time/i.test(drawReason)) return 'timeout'
+    if (drawReason === 'Stalemate') return 'stalemate'
+    if (drawReason === 'Insufficient material') return 'insufficient-material'
+    if (drawReason === 'Threefold repetition') return 'threefold-repetition'
+    if (drawReason === 'Fifty-move rule') return 'fifty-move-rule'
+    if (drawReason === 'Draw by agreement') return 'agreed-draw'
+  }
+  if (status === 'checkmate') return 'checkmate'
+  if (status === 'timeout') return 'timeout'
+  if (status === 'draw') return 'draw'
+  return null
+}
 
 /** The scoped query, so the count and the page agree on what "this player" means. */
 export async function listSiteHistory(
@@ -367,7 +395,8 @@ async function finalFensForRooms(
   return fens
 }
 
-/** One finished game of ours, for the viewer, or null when it is not this player's. */export async function findSiteGame(
+/** One finished game of ours, for the viewer, or null when it is not this player's. */
+export async function findSiteGame(
   identity: SitePlayerIdentity,
   roomId: string
 ): Promise<HistoryEntry | null> {

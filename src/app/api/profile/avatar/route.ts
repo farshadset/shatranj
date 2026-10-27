@@ -1,6 +1,10 @@
 import { getUserStore } from '@/lib/profile/user-store'
 import { hydrateProfileStore } from '@/lib/profile/persistence'
 import {
+  moderateAvatarImage,
+  type AvatarModerationResult,
+} from '@/lib/profile/avatar-moderation'
+import {
   getSupabaseAdmin,
   stableProfileId,
 } from '@/lib/profile/supabase-persistence'
@@ -243,6 +247,44 @@ export async function POST(request: Request): Promise<Response> {
         },
       },
       { status: 415 }
+    )
+  }
+
+  // Moderation runs before the upload, so a refused face never lands in the
+  // bucket and never replaces the old one. A model failure fails closed: the
+  // alternative is a filter that silently accepts whatever broke detection.
+  let moderation: AvatarModerationResult
+  try {
+    moderation = await moderateAvatarImage(bytes)
+  } catch (error) {
+    console.error(`[Avatar] moderation failed: ${String(error)}`)
+    return Response.json(
+      {
+        error: {
+          code: 'UNAVAILABLE',
+          message: 'بررسی تصویر در حال حاضر در دسترس نیست؛ کمی بعد دوباره تلاش کنید.',
+        },
+      },
+      { status: 503 }
+    )
+  }
+  if (!moderation.allowed) {
+    if (moderation.reason === 'explicit') {
+      console.warn(
+        `[Avatar] rejected explicit upload for ${username}: ${JSON.stringify(moderation.scores)}`
+      )
+    }
+    return Response.json(
+      {
+        error: {
+          code: moderation.reason === 'explicit' ? 'IMAGE_REJECTED' : 'INVALID_IMAGE',
+          message:
+            moderation.reason === 'explicit'
+              ? 'این تصویر برای تصویر پروفایل مناسب نیست. لطفاً تصویر دیگری انتخاب کنید.'
+              : 'این تصویر قابل بررسی نیست؛ لطفاً تصویر دیگری انتخاب کنید.',
+        },
+      },
+      { status: 422 }
     )
   }
 

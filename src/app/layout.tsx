@@ -32,11 +32,9 @@ const estedad = localFont({
 export const metadata: Metadata = {
   title: 'Realtime Chess Arena',
   description: 'High-performance full-stack real-time chess web app built with Next.js.',
-  icons: {
-    icon: '/icon.svg',
-    shortcut: '/icon.svg',
-    apple: '/icon.svg',
-  },
+  // The tab icon is the site's logo, served by the Next convention files
+  // (src/app/icon.png and src/app/apple-icon.png, cut from public/icons/logo/logo.webp),
+  // so no explicit icons block is needed here — one would only override them.
 }
 
 export default function RootLayout({

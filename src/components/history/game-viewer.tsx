@@ -13,6 +13,7 @@ import {
   winningKingSquare,
 } from '@/lib/chess/check-square'
 import { materialByColour } from '@/lib/chess/captured'
+import { recordFeatureUsage } from '@/lib/chess/client'
 import { findBoardSkin } from '@/lib/chess/board-skins'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
@@ -49,6 +50,69 @@ import type { HistorySource } from '@/lib/history/types'
 
 /** How often autoplay advances the walk, in the room's own reveal rhythm. */
 const AUTOPLAY_STEP_MS = 1_200
+
+/**
+ * The loading face of the game viewer, drawn in the shape of the page it becomes.
+ *
+ * The two strips and the board in the room's own arrangement, with each strip's
+ * parts in the positions the real strip puts them: the clock skeleton at the end
+ * the clock occupies, the name, the rating and the avatar at the other. The boards
+ * and bars are the site's blue-tinted charcoals rather than grays, and the board
+ * itself is an alternating checker under a slow pulse — a plain slab reads as
+ * "broken", a checker reads as "chess on its way".
+ */
+function GameViewerLoading() {
+  const strip = (
+    <div className="relative flex h-[58px] items-center gap-3 bg-[#22282f] px-3">
+      {/* The clock's own box, first in the source like the room's strip, which
+          lands it on the right-hand end of a right-to-left row. */}
+      <div className="flex h-[40px] min-w-[90px] shrink-0 animate-pulse items-center justify-center rounded-[4px] bg-[#38414d]">
+        <div className="h-3 w-12 rounded-full bg-[#4d5969]" />
+      </div>
+      {/* Same flex room the strip gives the identity: name, rating and avatar
+          pushed to the far end of what the clock leaves. */}
+      <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
+        <div className="flex min-w-0 flex-col items-start gap-1.5">
+          <div className="flex items-center gap-2">
+            <div className="h-4 w-28 animate-pulse rounded-full bg-[#36404c]" />
+            <div className="h-3 w-10 animate-pulse rounded-full bg-[#2f3844]" />
+          </div>
+        </div>
+        <div className="h-10 w-10 shrink-0 animate-pulse rounded-[4px] bg-[#36404c]" />
+      </div>
+      {/* The strip's soft edge, retinted to the site's blues. */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-[linear-gradient(to_bottom,transparent_0%,#1a2027_38%,#242b33_72%,#2b333d_88%,#171c22_100%)]"
+      />
+    </div>
+  )
+  return (
+    <div
+      className="flex min-h-[60dvh] w-full flex-col items-center justify-center gap-5 bg-[#1e1e1e] py-10"
+      data-testid="game-viewer-loading"
+    >
+      <div className="w-full max-w-[min(100%,calc(100dvh-140px))]">
+        <div className="overflow-hidden rounded-t-[4px]">{strip}</div>
+        <div
+          className="relative w-full animate-pulse pt-[100%]"
+          style={{
+            background:
+              'repeating-conic-gradient(#262d35 0% 25%, #323b46 0% 50%) 0 0 / 24% 24%',
+          }}
+        />
+        <div className="overflow-hidden rounded-b-[4px]">{strip}</div>
+      </div>
+      <div className="flex items-center gap-3">
+        <div
+          aria-hidden="true"
+          className="h-5 w-5 animate-spin rounded-full border-2 border-[#749bbf] border-t-transparent"
+        />
+        <p className="text-sm font-semibold text-[#E8E2D4]">در حال بارگذاری بازی…</p>
+      </div>
+    </div>
+  )
+}
 
 /**
  * One seat's word for how the game ended.
@@ -358,11 +422,7 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
   )
 
   if (isLoading) {
-    return (
-      <p className="rounded-[4px] bg-[#262421] px-4 py-10 text-center text-sm text-[#b9b5ae]">
-        در حال بارگذاری بازی...
-      </p>
-    )
+    return <GameViewerLoading />
   }
 
   if (error || !game || !fen) {
@@ -579,6 +639,7 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
                           playedAt ? `&playedAt=${encodeURIComponent(playedAt)}` : ''
                         }`
                   }
+                  onClick={() => recordFeatureUsage('analysis.open')}
                   data-testid="analyze-game-btn"
                   className="mr-auto rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
                   title="تحلیل حرکت‌به‌حرکت بازی"

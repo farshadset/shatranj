@@ -36,6 +36,17 @@ export interface HistoryEntry {
   accuracy: number | null
   moveCount: number | null
   /**
+   * How the game ended, as a machine tag, when the source knows it.
+   *
+   * Our own rows read it out of `status` and `draw_reason` — a resignation is
+   * recorded under `checkmate`, which is why the reason is checked before the
+   * status. The providers' cached rows keep no method: it was in the PGN only at
+   * import time and is not a column, so their rows carry null and the row shows
+   * what it honestly can.
+   */
+  termination: 'checkmate' | 'resignation' | 'timeout' | 'draw' | 'stalemate'
+    | 'insufficient-material' | 'threefold-repetition' | 'fifty-move-rule' | 'agreed-draw' | null
+  /**
    * The board's final position, FEN, when the source carries the moves.
    *
    * Only our board can answer it here — the providers' cached rows keep no

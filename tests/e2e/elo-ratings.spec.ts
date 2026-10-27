@@ -437,7 +437,7 @@ test.describe("elo ratings end to end", () => {
     await context.close();
   });
 
-  test("the player bars read name, rating and change on one line with no popup", async ({
+  test("the player bars read name and rating on one line with no popup", async ({
     browser,
     request,
   }) => {
@@ -499,36 +499,26 @@ test.describe("elo ratings end to end", () => {
     );
     await page.goto(`/online?room=${roomId}`);
 
-    for (const [who, nameId, ratingId, deltaId] of [
-      ["own", "own-name", "own-rating", "own-result-delta"],
-      ["opponent", "opponent-name", "opponent-rating", "opponent-result-delta"],
+    for (const [who, nameId, ratingId] of [
+      ["own", "own-name", "own-rating"],
+      ["opponent", "opponent-name", "opponent-rating"],
     ] as const) {
       const name = page.getByTestId(nameId);
       const rating = page.getByTestId(ratingId);
-      const delta = page.getByTestId(deltaId);
-      await expect(
-        delta,
-        `${who}: a finished game should show a change`,
-      ).toBeVisible({
-        timeout: 30_000,
-      });
-      // Comparing boxes rather than markup is the point: the three labels have to end
-      // up on one line, with the change to the right of the number it belongs to.
+      await expect(rating, `${who}: a finished game should show the rating`)
+        .toBeVisible({ timeout: 30_000 });
+      // The change has no number to show when the stored rating cannot be compared
+      // with the rating the game started at, so the bar leaves it out rather than
+      // printing a bare sign.
+      await expect(page.getByTestId(`${who}-result-delta`)).toHaveCount(0);
+      // Comparing boxes rather than markup is the point: the two labels have to end
+      // up on one line.
       const nameBox = (await name.boundingBox())!;
       const ratingBox = (await rating.boundingBox())!;
-      const deltaBox = (await delta.boundingBox())!;
       expect(
         Math.abs(nameBox.y - ratingBox.y),
         `${who}: the rating should sit on the name's line`,
       ).toBeLessThan(12);
-      expect(
-        Math.abs(ratingBox.y - deltaBox.y),
-        `${who}: the change should sit on the rating's line`,
-      ).toBeLessThan(12);
-      expect(
-        deltaBox.x,
-        `${who}: the change should sit right of the rating`,
-      ).toBeGreaterThan(ratingBox.x);
     }
 
     // The rating change is reported on the bar, so the popup that used to repeat it
@@ -737,7 +727,6 @@ test.describe("elo ratings end to end", () => {
     await expect(page.getByTestId("waiting-title-not-found")).toContainText(
       "حریفی پیدا نشد",
     );
-    await expect(page.getByTestId("waiting-ad-slot")).toBeVisible();
 
     // Retrying moves the player into a new room, and that new room gets the whole
     // search window again rather than reporting "nobody found" straight away.

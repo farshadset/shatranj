@@ -185,7 +185,7 @@ export async function POST(request: Request): Promise<Response> {
             return null
           }
         })
-        .filter((entry): entry is { san: string; cp: number } => entry !== null)
+        .filter((entry): entry is { san: string; uci: string; cp: number } => entry !== null)
       const answer = { san, uci: move.uci, cp: move.cp, topMoves }
       // Written after the answer, never before it: a row that says a position has an
       // answer when the search failed would be a lie the next request believes.

@@ -174,9 +174,10 @@ export class SupabaseRoomService {
      * the lobby tab.
      *
      * Not the same as `matchmakingOpen`: a lobby game is entered by a person who picks
-     * it out of a list, so it carries no ticket and no deadline of its own making, and
-     * it is deliberately kept out of the quick-match queue that would seat a stranger
-     * into it without anybody choosing.
+     * it out of a list, so it carries no ticket and no deadline of its own making. It
+     * is however claimable by the quick-match queue (see 006_claim_can_match_lobby.sql):
+     * a player searching from the retry buttons plays against a published waiter with
+     * the exact same clock, which is the thing the lobby host is waiting for anyway.
      *
      * It does carry a window — `LOBBY_REQUEST_TTL_SECONDS`, or one scaled to the length
      * of the game for one played over days — because a row nobody ever clicks is not

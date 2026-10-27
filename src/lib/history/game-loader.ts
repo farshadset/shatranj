@@ -3,6 +3,7 @@ import { ChessApiError } from '@/lib/chess/http'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { syncContactEmail, lichessUserAgent } from '@/lib/sync/providers/lichess'
 import { chesscomUserAgent } from '@/lib/sync/providers/chesscom'
+import { toTermination } from './site-games'
 import type { HistoryEntry, HistorySource } from './types'
 
 /**
@@ -36,6 +37,8 @@ export interface PlayableGame {
    * recorded one, which says less than showing nothing there does.
    */
   moves: PlayableGameMove[]
+  /** How the game ended, as the machine tag the history row dresses up. */
+  termination: HistoryEntry['termination']
   /** The headers worth showing, in the same names whichever platform they came from. */
   header: {
     event: string | null
@@ -94,7 +97,11 @@ function headerFromPgn(pgn: string): PlayableGame['header'] {
  * the viewer cannot show, and returning a half-played position would present it as though
  * it were the game. Failing here says the game cannot be shown, which is honest.
  */
-function parsePgn(pgn: string, label: string): { startFen: string; moves: PlayableGameMove[] } {
+function parsePgn(pgn: string, label: string): {
+  startFen: string
+  moves: PlayableGameMove[]
+  chess: Chess
+} {
   const chess = new Chess()
   try {
     chess.loadPgn(pgn)
@@ -105,7 +112,41 @@ function parsePgn(pgn: string, label: string): { startFen: string; moves: Playab
     startFen: chess.header().FEN || STANDARD_START,
     // A PGN carries no clocks, so the reader is shown none rather than a column of zeros.
     moves: chess.history().map((san) => ({ san, whiteTimeMs: null, blackTimeMs: null })),
+    chess,
   }
+}
+
+/**
+ * How a provider game ended, from its PGN, as the machine tag the row dresses up.
+ *
+ * chess.com's own `Termination` header spells the ending out (`Hikaru won by
+ * resignation`, `Game drawn by repetition`), so it is matched word for word. lichess
+ * publishes almost nothing (`Normal`, `Time forfeit`), so the replayed position answers
+ * what it can — mate and stalemate off the board, a split `Result` for a draw — and a
+ * decisive game left unmarked a resignation: a flag fall writes `Time forfeit`, and the
+ * remainder (`cheat`, `desertion`) is rare enough to be worth not inventing a label for.
+ */
+function deriveTermination(
+  chess: Chess,
+  tag: string | null,
+  decisiveUnmarked: HistoryEntry['termination']
+): HistoryEntry['termination'] {
+  const trait = (tag ?? '').trim()
+  if (trait) {
+    if (/resign/i.test(trait)) return 'resignation'
+    if (/forfeit|on time|out of time/i.test(trait)) return 'timeout'
+    if (/checkmate/i.test(trait)) return 'checkmate'
+    if (/stalemate/i.test(trait)) return 'stalemate'
+    if (/insufficient material/i.test(trait)) return 'insufficient-material'
+    if (/repetition/i.test(trait)) return 'threefold-repetition'
+    if (/fifty/i.test(trait)) return 'fifty-move-rule'
+    if (/agreement/i.test(trait)) return 'agreed-draw'
+    if (/aborted|unterminated/i.test(trait)) return null
+  }
+  if (chess.isCheckmate()) return 'checkmate'
+  if (chess.isStalemate()) return 'stalemate'
+  if (String(chess.header().Result ?? '') === '1/2-1/2') return 'draw'
+  return decisiveUnmarked
 }
 
 /* -------------------------------------------------------------------------- */
@@ -133,7 +174,7 @@ export async function loadSiteGame(roomId: string): Promise<PlayableGame> {
   const { data: game, error: gameError } = await admin
     .from('games')
     .select(
-      'room_id, created_at, ended_at, status, winner, start_fen, white_player, black_player, time_control_ms, increment_ms'
+      'room_id, created_at, ended_at, status, winner, draw_reason, start_fen, white_player, black_player, time_control_ms, increment_ms'
     )
     .eq('room_id', roomId)
     .maybeSingle()
@@ -190,6 +231,7 @@ export async function loadSiteGame(roomId: string): Promise<PlayableGame> {
       whiteTimeMs: move.white_time_ms,
       blackTimeMs: move.black_time_ms,
     })),
+    termination: toTermination(String(game.status ?? ''), (game.draw_reason as string | null) ?? null),
     header: {
       event: 'Realtime Chess Arena',
       site: `https://this-site/game/site/${roomId}`,
@@ -241,11 +283,14 @@ export async function loadLichessGame(gameId: string): Promise<PlayableGame> {
   }
 
   const pgn = await response.text()
-  const { startFen, moves } = parsePgn(pgn, 'lichess')
+  const { startFen, moves, chess } = parsePgn(pgn, 'lichess')
 
   return {
     startFen,
     moves,
+    // lichess's header never names a resignation, so the unmarked-decisive case
+    // is left to `deriveTermination` and settles on one.
+    termination: deriveTermination(chess, headerFromPgn(pgn).termination, 'resignation'),
     header: headerFromPgn(pgn),
     externalUrl: `https://lichess.org/${gameId}`,
   }
@@ -354,12 +399,16 @@ export async function loadChesscomGame(params: {
   }
 
   const pgn = typeof game.pgn === 'string' ? game.pgn : ''
-  const { startFen, moves } = parsePgn(pgn, 'chess.com')
+  const { startFen, moves, chess } = parsePgn(pgn, 'chess.com')
 
   const header = headerFromPgn(pgn)
   return {
     startFen,
     moves,
+    // The header says nothing usable only for a game chess.com wrote without its
+    // own Termination tag; chess.com's endings in that case stay unsaid rather
+    // than guessed, which is why the decisive fallback is null here.
+    termination: deriveTermination(chess, header.termination, null),
     // chess.com's PGN carries the names but not always the ratings, and its own JSON
     // carries both; taking the ratings from there is the difference between a viewer that
     // shows the numbers and one that shows two blanks.

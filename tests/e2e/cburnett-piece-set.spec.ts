@@ -24,7 +24,14 @@ test('every piece resolves and actually draws', async ({ page }) => {
 test('BSD asks for a credit, so it is on the /about list', async ({ page }) => {
   await page.goto('/about', { waitUntil: 'domcontentloaded' })
   await expect(page.getByText('Colin M. L. Burnett')).toBeVisible()
-  await expect(page.getByText('chess.com', { exact: true })).toBeVisible()
+  await expect(page.getByText('کلاسیک', { exact: true })).toBeVisible()
+})
+
+test('it is the set the site draws before anybody chooses', async ({ page }) => {
+  await page.goto('/personal', { waitUntil: 'domcontentloaded' })
+  const imgs = page.locator('img[src*="/chess/pieces/cburnett/"]')
+  await expect(imgs.first()).toBeVisible()
+  expect(await imgs.count()).toBeGreaterThan(10)
 })
 
 test('the board draws it when it is the chosen set', async ({ page }) => {

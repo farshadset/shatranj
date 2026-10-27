@@ -64,6 +64,17 @@ interface ChessBoardProps {
    */
   winningKing?: Square | null
   /**
+   * The two kings at the end of a game lost on time, badged with a clock rather than
+   * a crown.
+   *
+   * A flag fall happens off the board: the losing king is not mated and the winning
+   * one has not delivered anything, so the crowns that mark a mate would say the wrong
+   * thing. The clock still says which side ran out — red on that king, green on the
+   * one that had time left — and that is why the caller names both by colour rather
+   * than handing over a position to be read.
+   */
+  timeoutKings?: { loserKing: Square; winnerKing: Square } | null
+  /**
    * Both kings' squares, badged in grey when the game was drawn.
    *
    * Two squares rather than one because a draw belongs to both sides: a single mark
@@ -167,7 +178,28 @@ interface ChessBoardProps {
    * timed move.
    */
   onSquareContextMenu?: (square: Square) => void
+  /**
+   * A pawn waiting on its promotion piece, shown chess.com's way: a column of the four
+   * pieces rising from the promotion square toward the player.
+   *
+   * Given to the board rather than drawn beside it, because the choice is made on the
+   * square the pawn arrived on — a picker in a panel moved the question away from the
+   * move, and put the pieces in a grid where the colour and size a player knows did not
+   * match the board they were choosing for. Null on every board the question is not
+   * being asked of.
+   */
+  promotionPrompt?: {
+    /** The square the pawn arrived on. The column starts here. */
+    to: Square
+    color: PlayerColor
+    options: BoardPromotionPiece[]
+    onSelect: (piece: BoardPromotionPiece) => void
+    /** A click anywhere off the column backs the choice out, chess.com's way too. */
+    onCancel: () => void
+  } | null
 }
+
+export type BoardPromotionPiece = 'q' | 'r' | 'b' | 'n'
 
 type PieceCode = 'wp' | 'wn' | 'wb' | 'wr' | 'wq' | 'wk' | 'bp' | 'bn' | 'bb' | 'br' | 'bq' | 'bk'
 export type { PieceCode }
@@ -201,6 +233,21 @@ const PREMOVE_TINT_ON_LIGHT = 'rgba(228, 42, 42, 0.36)'
 const PREMOVE_TINT_ON_DARK = 'rgba(226, 58, 48, 0.44)'
 const PREMOVE_RING = 'rgba(176, 26, 26, 0.55)'
 const PREMOVE_DOT = 'rgba(176, 26, 26, 0.52)'
+
+/**
+ * The mark a legal destination carries, split by the square it lands on.
+ *
+ * One green for both squares disappeared into the olive ones: measured against the
+ * dark square it is a few points away from the background in every channel, so a
+ * capture ring around a piece was there and effectively invisible. On the dark
+ * squares the mark is therefore a pale tint, the same choice the skin makes for its
+ * selected square, and slightly stronger than its light-square twin so the ring
+ * keeps the same weight on both.
+ */
+const TARGET_RING_ON_LIGHT = 'rgba(20, 85, 30, 0.34)'
+const TARGET_RING_ON_DARK = 'rgba(238, 238, 210, 0.55)'
+const TARGET_DOT_ON_LIGHT = 'rgba(20, 85, 30, 0.31)'
+const TARGET_DOT_ON_DARK = 'rgba(238, 238, 210, 0.5)'
 
 /**
  * The piece paths for the chosen set.
@@ -246,6 +293,7 @@ function ChessBoardComponent({
   checkSquare = null,
   checkmate = null,
   winningKing = null,
+  timeoutKings = null,
   drawKings = null,
   solvedSquare = null,
   moveClassBadge = null,
@@ -258,6 +306,7 @@ function ChessBoardComponent({
   premoveTargetSquares,
   pieceSkinId: pieceSkinIdProp,
   onSquareContextMenu,
+  promotionPrompt = null,
 }: ChessBoardProps) {
   const orientedFiles = perspective === 'white' ? FILES : [...FILES].reverse()
   const orientedRanks = perspective === 'white' ? RANKS : [...RANKS].reverse()
@@ -320,7 +369,7 @@ function ChessBoardComponent({
     // which cancels the file/rank flipping below and renders the board transposed
     // (files a..h over ranks 1..8). Pinning the board to LTR keeps the perspective
     // logic the single source of truth regardless of the page's text direction.
-    <div dir="ltr" className="relative w-full">
+    <div dir="ltr" className="relative w-full" data-testid="chess-board">
       {/* Under the squares rather than over them: an arrow is about a move, and a piece
           standing on the square the move should have reached is the piece the reader is
           being asked to look at. */}
@@ -381,6 +430,7 @@ function ChessBoardComponent({
             checkSquare={checkSquare}
             checkmate={checkmate}
             winningKing={winningKing}
+            timeoutKings={timeoutKings}
             drawKings={drawKings}
             solvedSquare={solvedSquare}
             moveClassBadge={moveClassBadge}
@@ -395,6 +445,129 @@ function ChessBoardComponent({
           />
         ))}
       </div>
+      {/* The four choices, as a column on the square the pawn arrived on.
+          Anchored by the square's own oriented column and row, so a black-seated
+          board anchors it on the square the reader can see rather than on the
+          letters. The column always runs toward the near edge — the seat making
+          the promotion is the seat the board is always shown from in live play —
+          which is why a four-tall strip from a far edge can never fall off it. */}
+      {promotionPrompt ? (
+        <div
+          data-testid="promotion-overlay"
+          className="absolute inset-0 z-[6]"
+          onPointerDown={promotionPrompt.onCancel}
+        >
+          <PromotionColumn prompt={promotionPrompt} files={orientedFiles} ranks={orientedRanks} pieceImages={PIECE_IMAGES} />
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * The four ranks of pieces a promotion chooses between, drawn on the board itself.
+ *
+ * The order is chess.com's — queen, knight, rook, bishop — because the queen the
+ * player wants nine games in ten is the piece nearest the square the pawn arrived
+ * on, and every other order buries the common case one step deeper. Backed out of
+ * by clicking the board anywhere the column is not, which is what the overlay's
+ * own click handler is for.
+ */
+function PromotionColumn({
+  prompt,
+  files,
+  ranks,
+  pieceImages: PIECE_IMAGES,
+}: {
+  prompt: {
+    to: Square
+    color: PlayerColor
+    options: BoardPromotionPiece[]
+    onSelect: (piece: BoardPromotionPiece) => void
+    onCancel: () => void
+  }
+  files: readonly string[]
+  ranks: readonly string[]
+  pieceImages: Record<PieceCode, string>
+}) {
+  const ORDER: BoardPromotionPiece[] = ['q', 'n', 'r', 'b']
+  const choices = ORDER.filter((piece) => prompt.options.includes(piece))
+  const col = files.indexOf(prompt.to[0])
+  const row = ranks.indexOf(prompt.to[1])
+  /* Four tile squares with the cancel strip riding under them. The strip is 30% of
+     a square — tall enough to read as its own control, short enough that it does
+     not eat the column — and the column's height and far end are read off both
+     parts rather than fixed. */
+  const SQUARE = 12.5
+  const CANCEL_STRIP = SQUARE * 0.3
+  const n = choices.length
+  const downward = row <= 3
+
+  return (
+    <div
+      className="absolute flex flex-col items-center justify-center"
+      data-testid="promotion-column"
+      style={{
+        left: `${col * SQUARE}%`,
+        top: `${downward ? row * SQUARE : (row - n + 1) * SQUARE - CANCEL_STRIP}%`,
+        width: '12.5%',
+        height: `${n * SQUARE + CANCEL_STRIP}%`,
+      }}
+    >
+      {choices.map((piece) => (
+        <button
+          key={piece}
+          type="button"
+          data-testid={`promotion-option-${piece}`}
+          onPointerDown={(event) => {
+            event.stopPropagation()
+            prompt.onSelect(piece)
+          }}
+          className="w-full items-center justify-center bg-white/90 transition hover:bg-[#aecdf9]"
+          style={{
+            height: `${(SQUARE / (n * SQUARE + CANCEL_STRIP)) * 100}%`,
+            boxShadow: '0 0 8px rgba(0,0,0,0.35)',
+          }}
+        >
+          <img
+            src={PIECE_IMAGES[`${prompt.color === 'white' ? 'w' : 'b'}${piece}` as PieceCode]}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            className="mx-auto h-full w-full"
+          />
+        </button>
+      ))}
+      {/* The way out, on the column itself: a short strip under the bishop with the ✕ on
+          it and soft bottom corners. Same tile geometry so the column stays one
+          object, and its hover answers like the pieces' do rather than reading as
+          a foreign control sitting under a rank of software. */}
+      <button
+        type="button"
+        data-testid="promotion-cancel"
+        title="انصراف"
+        onPointerDown={(event) => {
+          event.stopPropagation()
+          prompt.onCancel()
+        }}
+        className="w-full items-center justify-center rounded-b-lg bg-white/90 transition hover:bg-red-200"
+        style={{
+          height: `${(CANCEL_STRIP / (n * SQUARE + CANCEL_STRIP)) * 100}%`,
+          boxShadow: '0 0 8px rgba(0,0,0,0.35)',
+        }}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          className="mx-auto h-[70%] w-[70%]"
+          fill="none"
+          stroke="#5f5b55"
+          strokeWidth={2.5}
+          strokeLinecap="round"
+        >
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+      </button>
     </div>
   )
 }
@@ -429,6 +602,7 @@ interface FragmentRowProps {
   checkSquare: Square | null
   checkmate: MatedKing | null
   winningKing: Square | null
+  timeoutKings: { loserKing: Square; winnerKing: Square } | null
   drawKings: Square[] | null
   solvedSquare: Square | null
   /** The review's move and its class, or null when this board is not showing a review. */
@@ -467,6 +641,7 @@ function FragmentRow({
   checkSquare,
   checkmate,
   winningKing,
+  timeoutKings,
   drawKings,
   solvedSquare,
   moveClassBadge,
@@ -494,6 +669,8 @@ function FragmentRow({
         const isCheckmate = checkmate?.square === square
         const isWinner = winningKing === square
         const isDrawn = drawKings?.includes(square) ?? false
+        const isTimeoutLoser = timeoutKings?.loserKing === square
+        const isTimeoutWinner = timeoutKings?.winnerKing === square
         /* Which corner of this square the badge hangs off: its top right in the
            middle of the board, and whichever of the other three is furthest from
            the board's own edge when the king is on one. A king on the top rank or
@@ -610,7 +787,9 @@ function FragmentRow({
                   <span
                     className="absolute inset-[8%] rounded-full"
                     style={{
-                      boxShadow: 'inset 0 0 0 9px rgba(20,85,30,0.34)',
+                      boxShadow: `inset 0 0 0 9px ${
+                        isLight ? TARGET_RING_ON_LIGHT : TARGET_RING_ON_DARK
+                      }`,
                     }}
                   />
                 </span>
@@ -619,7 +798,11 @@ function FragmentRow({
                 // never touches the square's edge.
                 <span
                   className="pointer-events-none absolute left-1/2 top-1/2 h-[28%] w-[28%] -translate-x-1/2 -translate-y-1/2 rounded-full"
-                  style={{ backgroundColor: 'rgba(20,85,30,0.31)' }}
+                  style={{
+                    backgroundColor: isLight
+                      ? TARGET_DOT_ON_LIGHT
+                      : TARGET_DOT_ON_DARK,
+                  }}
                 />
               )
             ) : null}
@@ -667,18 +850,9 @@ function FragmentRow({
               />
             ) : null}
             {/* Coordinates only run down the near edge of the board, the way
-                chess.com prints them: the file under its own square on the bottom
-                rank, the rank on the left of its own row. Printing all 64 would
-                bury the pieces.
-
-                Both lean off the rim their square touches, so a label never sits
-                against the board's own edge: the letter defaults to the square's
-                top right, steps to the top left when its square commands the right
-                rim, drops to the bottom right when the row is the far end (the
-                eighth, whose row is the board's floor under the other seat), and
-                walks to the bottom left when both rims are its own. The number
-                reads the same map from the other column: bottom-left on the top
-                rim, top-left everywhere else. */}
+                chess.com prints them: the file along the bottom edge of the bottom
+                rank's squares, the rank down the left of its own row. Printing all
+                64 would bury the pieces. */}
             {colIndex === 0 ? (
               <span
                 className={[
@@ -695,18 +869,7 @@ function FragmentRow({
                 className={[
                   'pointer-events-none absolute font-mono text-[min(3.4vw,16px)] font-bold leading-none',
                   coordinateTone,
-                  /* The rim the square touches, read off the board the reader is
-                     looking at rather than off its letter: the rightmost file on
-                     a board seen from the black seat is the a-file, and a mark
-                     that names the square should not fight the seat it is drawn
-                     for. */
-                  colIndex === fileOrder.length - 1 && rank === '8'
-                    ? 'bottom-[3%] left-[6%]'
-                    : colIndex === fileOrder.length - 1
-                      ? 'top-[3%] left-[6%]'
-                      : rank === '8'
-                        ? 'bottom-[3%] right-[6%]'
-                        : 'top-[3%] right-[6%]',
+                  'bottom-[3%] right-[6%]',
                 ].join(' ')}
               >
                 {file}
@@ -766,6 +929,16 @@ function FragmentRow({
 
             {/* The other end of the same result, in the other colour. */}
             {isWinner ? <WinnerBadge corner={badgeCorner} /> : null}
+
+            {/* A flag fall has no mate to crown: the clock is what decided it, so both
+                kings wear a clock — red on the side whose time ran out, green on the
+                side that still had time when it did. */}
+            {!isCheckmate && !isWinner && (isTimeoutLoser || isTimeoutWinner) ? (
+              <TimeoutBadge
+                tone={isTimeoutLoser ? 'lost' : 'won'}
+                corner={badgeCorner}
+              />
+            ) : null}
 
             {/* A draw is badged on both kings, in neither colour: neither side lost,
                 and the mark has to say that rather than pick a winner. */}
@@ -1079,11 +1252,13 @@ function SolvedBadge({ corner }: { corner: BadgeCorner }) {
 /**
  * The badge on a king's square at the end of a game.
  *
- * The same disc, crown, shadow, arrival and placement for both sides of the
+ * The same disc, icon, shadow, arrival and placement for both sides of the
  * result — they are two halves of one statement, and a second piece of furniture
  * beside the first would say they were two different things. What differs is the
- * colour: red on the king that was mated, green on the one that won, which is what
- * lets a finished board be read without a result banner over it.
+ * colour: red on the king that lost, green on the one that won, which is what
+ * lets a finished board be read without a result banner over it. The icon is a
+ * crown for a mate and a clock for a flag fall, because a clock, not a crown,
+ * is what decided the latter.
  */
 /** The wash on a won king, matched to the check wash's strength so the two read as one family. */
 const WIN_WASH_ON_LIGHT = 'rgba(74,124,42,0.5)'
@@ -1098,17 +1273,32 @@ const BADGE_GREY = 'radial-gradient(circle at 68% 24%, #6f6d6a 0%, #555351 55%, 
 function KingBadge({
   tone,
   corner,
+  icon = 'crown',
 }: {
   tone: 'lost' | 'won' | 'drawn'
   /** Which corner of the square the badge is centred on. */
   corner: BadgeCorner
+  /**
+   * What sits on the disc. A crown for a game decided on the board, a clock for one
+   * decided by it running out: the same badge, saying which clock rather than which
+   * mate.
+   */
+  icon?: 'crown' | 'clock'
 }) {
+  const testId =
+    icon === 'clock'
+      ? tone === 'lost'
+        ? 'chess-timeout-badge'
+        : 'chess-timeout-winner-badge'
+      : tone === 'lost'
+        ? 'chess-checkmate-badge'
+        : tone === 'won'
+          ? 'chess-winner-badge'
+          : 'chess-draw-badge'
   return (
     <span
       aria-hidden="true"
-      data-testid={
-        tone === 'lost' ? 'chess-checkmate-badge' : tone === 'won' ? 'chess-winner-badge' : 'chess-draw-badge'
-      }
+      data-testid={testId}
       /* Three nested pieces on purpose. The outer one holds the position and the
          shadow, the middle one does the pop, and the svg does the turn — because
          an animation of `transform` and a translate utility are the same property,
@@ -1168,6 +1358,21 @@ function KingBadge({
             1/2
           </text>
         </svg>
+      ) : icon === 'clock' ? (
+        <svg
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          className="w-[58%]"
+          fill="none"
+          stroke="#FFFFFF"
+          strokeWidth={2.4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          style={{ filter: 'drop-shadow(-1px 1px 1px rgba(60,24,10,0.55))' }}
+        >
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 7.2V12l3.4 2" />
+        </svg>
       ) : (
       <svg
         viewBox="0 0 24 24"
@@ -1213,6 +1418,17 @@ function CheckmateBadge(props: { corner: BadgeCorner }) {
 /** The badge on the winning king's square, in green. */
 function WinnerBadge(props: { corner: BadgeCorner }) {
   return <KingBadge tone="won" {...props} />
+}
+
+/** The clock badge on both kings when the game was decided by a flag fall. */
+function TimeoutBadge({
+  tone,
+  corner,
+}: {
+  tone: 'lost' | 'won'
+  corner: BadgeCorner
+}) {
+  return <KingBadge tone={tone} corner={corner} icon="clock" />
 }
 
 export const ChessBoard = memo(ChessBoardComponent)

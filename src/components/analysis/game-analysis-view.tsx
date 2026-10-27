@@ -15,6 +15,7 @@ import {
   fetchBestMove,
   fetchGameAnalysis,
   fetchRoom,
+  recordFeatureUsage,
 } from "@/lib/chess/client";
 import { readPreferredReviewDepth } from "@/lib/chess/review-depth";
 import {
@@ -841,6 +842,11 @@ export function GameAnalysisView({
           setEngineTopMoves(opinion.alternatives);
           setEngineLine([opinion.best.san]);
           setStep(head + 1);
+          // The key has now actually produced an answer — fresh or served from the
+          // browser's own cache, which to the reader is the same use. Counted here
+          // rather than at the press so a press the engine never answers turns no
+          // counter anywhere.
+          recordFeatureUsage("best-move.key");
         })
         .catch(() => {
           // No engine here. The stored answer is still worth showing, and is what the

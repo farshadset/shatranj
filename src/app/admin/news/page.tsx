@@ -1,8 +1,8 @@
 import type { Metadata } from 'next'
-import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { ADMIN_COOKIE, isAdminConfigured, verifyAdminToken } from '@/lib/admin/session'
+import { AdminShell } from '@/components/admin/admin-shell'
 import { NewsDesk } from '@/components/news/news-desk'
 
 export const metadata: Metadata = {
@@ -50,26 +50,14 @@ export default async function AdminNewsPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#0C1226] px-4 py-8 text-slate-100" data-testid="admin-news-page">
-      <div className="mx-auto w-full max-w-5xl space-y-5">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-bold">مدیریت اخبار</h1>
-            <p className="mt-1 text-xs leading-6 text-slate-400">
-              خبرهای تازه خودکار جمع و ترجمه می‌شوند. آنچه این‌جا تیک می‌خورد،
-              تنها چیزی است که بازیکنان می‌بینند.
-            </p>
-          </div>
-          <Link
-            href="/admin"
-            className="rounded-xl border border-slate-700 px-3 py-2 text-xs font-bold text-slate-300 transition hover:border-slate-500"
-          >
-            خروج
-          </Link>
-        </header>
-
+    <AdminShell
+      active="news"
+      title="مدیریت اخبار"
+      description="خبرهای تازه خودکار جمع و ترجمه می‌شوند. آنچه این‌جا تیک می‌خورد، تنها چیزی است که بازیکنان می‌بینند."
+    >
+      <div data-testid="admin-news-page">
         <NewsDesk />
       </div>
-    </main>
+    </AdminShell>
   )
 }

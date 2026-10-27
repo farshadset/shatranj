@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
+import { Play } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import type { HistoryEntry, HistorySource, HistoryTotals } from '@/lib/history/types'
@@ -96,6 +97,19 @@ const SOURCE_LABELS: Record<HistorySource, string> = {
   site: 'این سایت',
   lichess: 'lichess',
   chesscom: 'chess.com',
+}
+
+/** How the game ended, in the footer's words rather than the data's tags. */
+const TERMINATION_LABELS: Record<string, string> = {
+  checkmate: 'کیش و مات',
+  resignation: 'انصراف',
+  timeout: 'وقت تمام شد',
+  draw: 'تساوی',
+  stalemate: 'آچمز',
+  'insufficient-material': 'مهره ناکافی',
+  'threefold-repetition': 'تکرار سه‌گانه',
+  'fifty-move-rule': 'قانون ۵۰ حرکت',
+  'agreed-draw': 'تساوی توافقی',
 }
 
 /** ½ for a draw, since chess.com scores the game ½–½ when neither player won. */
@@ -261,12 +275,13 @@ function BoardPreviewSquares({ fen, color }: { fen: string; color: 'white' | 'bl
   )
 }
 
-/** The site-game preview shell: the FEN the list already carries, framed once. */
+/** The site-game preview shell: the FEN the list already carries, framed once.
+    Desktop only — the phone's single-line row leaves no room for the thumbnail. */
 function HistoryBoardPreview({ fen, color }: { fen: string; color: 'white' | 'black' }) {
   return (
     <div
       aria-hidden="true"
-      className="relative hidden h-16 w-16 shrink-0 overflow-hidden rounded-sm border border-[#3f3b38] lg:block"
+      className="relative hidden h-20 w-20 shrink-0 overflow-hidden rounded-sm border border-[#3A3A3A] lg:block"
       data-testid="history-board-preview"
     >
       <BoardPreviewSquares fen={fen} color={color} />
@@ -280,7 +295,35 @@ function HistoryBoardPreview({ fen, color }: { fen: string; color: 'white' | 'bl
  * fetch through the game endpoint the viewer already reads, replayed to its
  * final FEN, then remembered across pages and tabs for the session.
  */
-const providerPreviewCache = new Map<string, string>()
+const providerPreviewCache = new Map<string, { fen: string; termination: string | null }>()
+const providerDetailsListeners = new Set<() => void>()
+
+function cacheProviderDetails(key: string, value: { fen: string; termination: string | null }) {
+  providerPreviewCache.set(key, value)
+  for (const listener of providerDetailsListeners) listener()
+}
+
+/**
+ * A provider row's footer reads the ending the preview's fetch brought back.
+ *
+ * The fetch belongs to the preview — it is already the thing that asks the game
+ * endpoint when a row becomes visible — so the footer just subscribes to the same
+ * per-session cache and takes the tag whenever it lands, or never mentions an ending
+ * for a row whose preview answer had none.
+ */
+function useProviderDetails(key: string | null): { fen: string; termination: string | null } | null {
+  const [details, setDetails] = useState(() => (key ? providerPreviewCache.get(key) ?? null : null))
+  useEffect(() => {
+    if (!key) return
+    const listener = () => setDetails(providerPreviewCache.get(key) ?? null)
+    listener()
+    providerDetailsListeners.add(listener)
+    return () => {
+      providerDetailsListeners.delete(listener)
+    }
+  }, [key])
+  return details
+}
 
 function HistoryProviderPreview({
   source,
@@ -296,7 +339,7 @@ function HistoryProviderPreview({
   color: 'white' | 'black'
 }) {
   const cacheKey = `${source}:${id}`
-  const [fen, setFen] = useState<string | null>(() => providerPreviewCache.get(cacheKey) ?? null)
+  const [details, setDetails] = useState(() => providerPreviewCache.get(cacheKey) ?? null)
   const [failed, setFailed] = useState(false)
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const [visible, setVisible] = useState(false)
@@ -317,7 +360,7 @@ function HistoryProviderPreview({
   }, [visible])
 
   useEffect(() => {
-    if (!visible || !owner || !owner.username || fen || failed) return
+    if (!visible || !owner || !owner.username || details || failed) return
     let cancelled = false
     const params = new URLSearchParams({
       owner: owner.username,
@@ -328,7 +371,7 @@ function HistoryProviderPreview({
     })
     fetch(`/api/history/game?${params.toString()}`)
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error())) as Promise<{
-        game?: { startFen: string; moves: Array<{ san: string }> }
+        game?: { startFen: string; moves: Array<{ san: string }>; termination?: string | null }
       }>)
       .then((payload) => {
         const game = payload?.game
@@ -338,9 +381,9 @@ function HistoryProviderPreview({
         for (const move of game.moves) {
           chess.move(move.san)
         }
-        const finalFen = chess.fen()
-        providerPreviewCache.set(cacheKey, finalFen)
-        if (!cancelled) setFen(finalFen)
+        const fetched = { fen: chess.fen(), termination: game.termination ?? null }
+        cacheProviderDetails(cacheKey, fetched)
+        if (!cancelled) setDetails(fetched)
       })
       .catch(() => {
         if (!cancelled) setFailed(true)
@@ -348,24 +391,80 @@ function HistoryProviderPreview({
     return () => {
       cancelled = true
     }
-  }, [visible, owner, fen, failed, source, id, playedAt, cacheKey])
+  }, [visible, owner, details, failed, source, id, playedAt, cacheKey])
+
+  const fen = details?.fen ?? null
 
   return (
     <div
       ref={wrapRef}
       aria-hidden="true"
-      className="relative hidden h-16 w-16 shrink-0 overflow-hidden rounded-sm border border-[#3f3b38] bg-[#262421] lg:block"
+      className="relative hidden h-20 w-20 shrink-0 overflow-hidden rounded-sm border border-[#3A3A3A] bg-[#1E1E1E] lg:block"
       data-testid="history-board-preview-provider"
     >
       {fen ? (
         <BoardPreviewSquares fen={fen} color={color} />
       ) : failed ? (
-        <div className="grid h-full w-full place-items-center text-[9px] text-[#7e766f]">
+        <div className="grid h-full w-full place-items-center text-[9px] text-[#8A8A8A]">
           بدون پیش‌نمایش
         </div>
       ) : (
-        <div className="h-full w-full animate-pulse bg-[#403d39]/40" />
+        <div className="h-full w-full animate-pulse bg-[#333333]/40" />
       )}
+    </div>
+  )
+}
+
+/**
+ * chess.com's info footer, under the tagline pair: how the game was opened, how long
+ * it ran and how it ended. Desktop only — the phone's two cramped lines have no third
+ * to spare. The ending comes from the row itself for a game of ours, and from the
+ * game the preview fetched for a provider's, since the imported cache keeps none.
+ */
+function HistoryInfoFooter({
+  entry,
+  cacheKey,
+}: {
+  entry: HistoryEntry
+  cacheKey: string | null
+}) {
+  const details = useProviderDetails(cacheKey)
+  const termination =
+    entry.termination ??
+    (details?.termination && details.termination in TERMINATION_LABELS
+      ? details.termination
+      : null)
+  // The date is the footer's rightmost mark and chess.com's footer always shows
+  // one, so a row with nothing else still gets its date-only line — only a row
+  // with nothing at all is allowed to come up blank.
+  if (!entry.opening && !entry.moveCount && !termination && !entry.playedAt) return null
+
+  return (
+    <div className="mt-1 hidden items-center justify-center gap-3 text-[11px] text-slate-400 lg:flex">
+      {entry.opening ? (
+        <span className="flex max-w-52 items-center gap-1.5" dir="ltr">
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 text-slate-500">
+            <path
+              fill="currentColor"
+              d="m18.57 22h-12.57c-2.47 0-4-1.53-4-4v-12.6c0-1.83.93-3.4 4-3.4h11.07c.6 0 .93.33.93.93v.13c0 .6-.33.93-.93.93h-11.97c-1.6 0-1.6 2 0 2h13.47c1.03 0 1.43.4 1.43 1.43v13.13c0 1.03-.4 1.43-1.43 1.43zm-11.14-3h7.2c0-1.23-.73-1.87-1.43-2.47-.67-.57-1.27-1.07-1.27-2.1v-.43h1c.1-.23.17-.47.17-.73l-1.17-.7c.57-.4.83-.93.83-1.5 0-.97-.77-1.73-1.73-1.73-.97 0-1.73.77-1.73 1.73 0 .57.3 1.1.83 1.5l-1.17.7c0 .27.07.5.17.73h1v.43c0 1.03-.6 1.53-1.27 2.1-.7.6-1.43 1.23-1.43 2.47zm0 0"
+            />
+          </svg>
+          <span className="truncate">{entry.opening}</span>
+        </span>
+      ) : null}
+      {entry.moveCount ? (
+        <span className="shrink-0">{toPersianDigits(String(Math.ceil(entry.moveCount / 2)))} حرکت</span>
+      ) : null}
+      {termination ? (
+        <span className="shrink-0" dir="rtl">
+          {TERMINATION_LABELS[termination]}
+        </span>
+      ) : null}
+      {/* chess.com's footer carries the date as its rightmost item: a Persian
+          date where chess.com writes its own. */}
+      <span className="shrink-0 text-slate-200" dir="rtl">
+        {entry.playedAt ? formatPersianDate(entry.playedAt) : '—'}
+      </span>
     </div>
   )
 }
@@ -414,8 +513,15 @@ function HeadToHeadChip({ points, rivalPoints }: { points: number; rivalPoints: 
   )
 }
 
-export function GameHistoryPanel() {
+export function GameHistoryPanel({
+  limit,
+  compact,
+}: {
+  limit?: number
+  compact?: boolean
+} = {}) {
   const router = useRouter()
+  const pageSize = limit ?? 15
   const [owner, setOwner] = useState<Owner | null>(null)
   const [data, setData] = useState<HistoryResponse | null>(null)
   const [source, setSource] = useState<HistorySource | 'all'>('all')
@@ -455,7 +561,7 @@ export function GameHistoryPanel() {
       nextPage: number,
       nextSource: HistorySource | 'all',
       nextResult: string,
-      limit = 15
+      limit = pageSize
     ) => {
       setIsLoading(true)
       setError(null)
@@ -481,7 +587,7 @@ export function GameHistoryPanel() {
         setIsLoading(false)
       }
     },
-    []
+    [pageSize]
   )
 
   useEffect(() => {
@@ -528,7 +634,7 @@ export function GameHistoryPanel() {
           })
           // The list may hold newer rows now; the page that is being read is
           // re-read as it is, rather than jumping the reader to page one.
-          await load(who, page, source, result, tab === 'favorites' ? 500 : 15)
+          await load(who, page, source, result, tab === 'favorites' ? 500 : pageSize)
         } catch (cause: unknown) {
           // Logged, not shown: the list on screen is a day or two short at worst,
           // and a failure banner here would read as the history being broken when
@@ -539,7 +645,7 @@ export function GameHistoryPanel() {
         }
       })()
     },
-    [load, page, source, result, tab]
+    [load, page, source, result, tab, pageSize]
   )
   const staleProviders = useMemo(
     () => (data?.staleness ?? []).filter((entry) => entry.stale),
@@ -593,352 +699,392 @@ export function GameHistoryPanel() {
       {/* The two views of this history: the games themselves, and the ones the
           reader marked with a heart. Same underline tab as the profile's own
           tabs, so the panes stack as one continuous tab bar. */}
-      <div className="flex border-b border-[#3f3b38]" role="tablist" data-testid="history-tabs">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'games'}
-          onClick={() => {
-            setTab('games')
-            setPage(0)
-          }}
+      <div>
+        {!compact && (
+        <div className="flex overflow-hidden rounded-t-lg border border-[#3A3A3A] bg-[#1E1E1E]" role="tablist" data-testid="history-tabs">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'games'}
+            onClick={() => {
+              setTab('games')
+              setPage(0)
+            }}
           data-testid="history-tab-games"
           className={[
             '-mb-px border-b-2 px-4 py-2 text-sm font-semibold transition',
             tab === 'games'
-              ? 'border-[#b9b5ae] text-white'
+              ? 'border-sky-300 text-white'
               : 'border-transparent text-slate-400 hover:text-slate-200',
           ].join(' ')}
-        >
-          {total > 0 ? `بازی‌ها (${String(total)})` : 'بازی‌ها'}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'favorites'}
-          onClick={() => setTab('favorites')}
+          >
+            {total > 0 ? `بازی‌ها (${String(total)})` : 'بازی‌ها'}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'favorites'}
+            onClick={() => setTab('favorites')}
           data-testid="history-tab-favorites"
           className={[
             '-mb-px border-b-2 px-4 py-2 text-sm font-semibold transition',
             tab === 'favorites'
-              ? 'border-[#b9b5ae] text-white'
+              ? 'border-sky-300 text-white'
               : 'border-transparent text-slate-400 hover:text-slate-200',
           ].join(' ')}
-        >
-          {likedIds.length > 0 ? `مورد علاقه (${String(likedIds.length)})` : 'مورد علاقه'}
-        </button>
-        {
-          <div className="relative ms-auto self-center">
-            {
-            // One compact filter, parked in the tab bar's far (left) end beside
-            // the favourites tab. "همه" resets both filters at once, so it only
-            // needs to exist a single time. The trigger hugs the current label,
-            // and the sheet beneath it is free to lay the groups out — the
-            // native select locks both to the widest option, which reads as
-            // clutter.
-            (
-              <>
-              <button
-                type="button"
-                onClick={() => setFilterMenuOpen((open) => !open)}
-                data-testid="history-filter"
-                className="flex items-center gap-1.5 rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#5a5551] hover:bg-[#2e2b28] focus:outline-none"
-              >
-                {filterLabel}
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  className={`h-3 w-3 text-[#7e766f] transition-transform ${
-                    filterMenuOpen ? 'rotate-180' : ''
-                  }`}
-                >
-                  <path fill="currentColor" d="M12 15.4 6.6 10h10.8L12 15.4z" />
-                </svg>
-              </button>
-              {/* The filter sheet floats over whatever sits beneath it, anchored
-                  to the trigger it opened from. In-flow was tried: pushing the
-                  rows down on every open rearranged the whole pane, and that
-                  movement was worse than the overlay it was curing. The sheet is
-                  one of the pane's warm panels, so its hover over other sections
-                  reads as the page's own surface, and the pane height never
-                  changes while it is open. */}
-              {filterMenuOpen ? (
-              <>
-                {/* The invisible full-screen backdrop closes the sheet on
-                    any click outside it. */}
+          >
+            {likedIds.length > 0 ? `مورد علاقه (${String(likedIds.length)})` : 'مورد علاقه'}
+          </button>
+          {
+            <div className="relative ms-auto self-stretch">
+              {
+              // One compact filter, parked in the tab bar's far (left) end beside
+              // the favourites tab. "همه" resets both filters at once, so it only
+              // needs to exist a single time. The trigger hugs the current label,
+              // and the sheet beneath it is free to lay the groups out — the
+              // native select locks both to the widest option, which reads as
+              // clutter.
+              (
+                <>
                 <button
                   type="button"
-                  aria-hidden="true"
-                  tabIndex={-1}
-                  className="fixed inset-0 cursor-default"
-                  onClick={() => setFilterMenuOpen(false)}
-                />
-                <div
-                  className="absolute end-0 top-full z-30 mt-1.5 w-max max-w-[calc(100vw-1.5rem)] min-w-[180px] rounded-lg border border-[#3f3b38] bg-[#262421] p-1 shadow-lg shadow-black/50"
-                  data-testid="history-filter-sheet"
+                  onClick={() => setFilterMenuOpen((open) => !open)}
+                  data-testid="history-filter"
+                  className="flex h-full items-center gap-1.5 border-0 bg-[#1E1E1E] px-4 text-xs font-semibold text-[#f0f0f0] transition hover:bg-[#2b2b2b] focus:outline-none"
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSource('all')
-                      setResult('')
-                      setPage(0)
-                      setFilterMenuOpen(false)
-                    }}
-                    data-testid="history-filter-all"
-                    className={`block w-full rounded-md px-3 py-1.5 text-right text-xs font-semibold transition ${
-                      filterValue === 'all'
-                        ? 'bg-[#403d39] text-white'
-                        : 'text-[#b9b5ae] hover:bg-[#403d39]/60'
+                  {filterLabel}
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className={`h-3 w-3 text-[#8A8A8A] transition-transform ${
+                      filterMenuOpen ? 'rotate-180' : ''
                     }`}
                   >
-                    همه
-                  </button>
-                  <span className="block px-3 pt-1.5 text-[10px] font-bold text-[#7e766f]">
-                    نتیجه
-                  </span>
-                  {(['win', 'loss', 'draw'] as const).map((next) => (
+                    <path fill="currentColor" d="M12 15.4 6.6 10h10.8L12 15.4z" />
+                  </svg>
+                </button>
+                {/* The filter sheet floats over whatever sits beneath it, anchored
+                    to the trigger it opened from. In-flow was tried: pushing the
+                    rows down on every open rearranged the whole pane, and that
+                    movement was worse than the overlay it was curing. The sheet is
+                    one of the pane's warm panels, so its hover over other sections
+                    reads as the page's own surface, and the pane height never
+                    changes while it is open. */}
+                {filterMenuOpen ? (
+                <>
+                  {/* The invisible full-screen backdrop closes the sheet on
+                      any click outside it. */}
+                  <button
+                    type="button"
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    className="fixed inset-0 cursor-default"
+                    onClick={() => setFilterMenuOpen(false)}
+                  />
+                  <div
+                    className="absolute end-0 top-full z-30 mt-1.5 w-max max-w-[calc(100vw-1.5rem)] min-w-[180px] rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] p-1 shadow-lg shadow-black/50"
+                    data-testid="history-filter-sheet"
+                  >
                     <button
-                      key={next}
                       type="button"
                       onClick={() => {
                         setSource('all')
-                        setResult(next)
-                        setPage(0)
-                        setFilterMenuOpen(false)
-                      }}
-                      data-testid={`history-result-${next}`}
-                      className={`block w-full rounded-md px-3 py-1.5 text-right text-xs font-semibold transition ${
-                        filterValue === `result:${next}`
-                          ? 'bg-[#403d39] text-white'
-                          : 'text-[#b9b5ae] hover:bg-[#403d39]/60'
-                      }`}
-                    >
-                      {RESULT_LABELS[next]}
-                    </button>
-                  ))}
-                  <span className="block px-3 pt-1.5 text-[10px] font-bold text-[#7e766f]">
-                    از کجا
-                  </span>
-                  {(['site', 'lichess', 'chesscom'] as HistorySource[]).map((next) => (
-                    <button
-                      key={next}
-                      type="button"
-                      onClick={() => {
-                        setSource(next)
                         setResult('')
                         setPage(0)
                         setFilterMenuOpen(false)
                       }}
-                      data-testid={`history-source-${next}`}
+                      data-testid="history-filter-all"
                       className={`block w-full rounded-md px-3 py-1.5 text-right text-xs font-semibold transition ${
-                        filterValue === `source:${next}`
-                          ? 'bg-[#403d39] text-white'
-                          : 'text-[#b9b5ae] hover:bg-[#403d39]/60'
+                        filterValue === 'all'
+                          ? 'bg-[#333333] text-white'
+                          : 'text-[#b3b3b3] hover:bg-[#333333]/60'
                       }`}
                     >
-                      {SOURCE_LABELS[next]}
+                      همه
                     </button>
-                  ))}
-                </div>
-              </>
-            ) : null}
-              </>
-            )
-          }
-          </div>
-        }
-      </div>
-
-      {/* The content below the tab bar remounts on each sub-tab switch — the
-          key replays the pane's fade-and-lift, so the swap reads as one screen
-          easing into the next rather than a hard jump. */}
-      <div key={tab} className="profile-tab-pane">
-      {isLoading && entries.length === 0 ? (
-        <p className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-6 text-center text-xs text-[#b9b5ae]">
-          در حال خواندن تاریخچه...
-        </p>
-      ) : visibleEntries.length === 0 ? (
-        <p
-          className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-6 text-center text-xs leading-6 text-[#b9b5ae]"
-          data-testid="history-empty"
-        >
-          {tab === 'favorites'
-            ? 'هنوز بازی‌ای لایک نکرده‌ای. با آیکن قلب کنار هر بازی، آن را به این لیست اضافه کن.'
-            : 'هنوز بازی‌ای اینجا نیست. با بازی کردن در این سایت، یا با اتصال حساب chess.com یا lichess از صفحهٔ همگام‌سازی، بازی‌هایت اینجا کنار هم جمع می‌شوند.'}
-        </p>
-      ) : (
-        <ul className="overflow-hidden rounded-lg border border-[#3f3b38]" data-testid="history-list">
-          {visibleEntries.map((entry) => {
-            const entryKey = `${entry.source}:${entry.id}`
-            const selfScore = halfOfEntry(entry)
-            const oppScore = entry.result === 'win' ? '0' : entry.result === 'loss' ? '1' : '½'
-            // The pair's life score on this game's clock, hidden when they met once.
-            const record =
-              entry.opponentUsername && entry.timeClass
-                ? headToHead.get(`${entry.opponentUsername}|${entry.timeClass}`)
-                : null
-            const pair = record && record.games > 1 ? record : null
-            const viewerHref = `/game/${entry.source}/${encodeURIComponent(entry.id)}${
-              entry.playedAt ? `?playedAt=${encodeURIComponent(entry.playedAt)}` : ''
-            }`
-            return (
-              <li
-                key={`${entry.source}:${entry.id}`}
-                data-testid={`history-row-${entry.source}-${entry.id}`}
-                dir="ltr"
-                tabIndex={0}
-                title="نمایش بازی روی صفحهٔ سایت"
-                onClick={() => void router.push(viewerHref)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    void router.push(viewerHref)
-                  }
-                }}
-                className="relative flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 text-left outline-none focus-visible:bg-[#403d39]/60 last:after:hidden hover:bg-[#403d39]/50 after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-gradient-to-r after:from-transparent after:via-[#3f3b38] after:to-transparent"
-              >
-                {/* The end position, thumbnail size on the desktop row: FEN
-                    previews come from our board, so provider rows ride without
-                    one until their source answers the question. */}
-                {entry.lastFen ? (
-                  <HistoryBoardPreview fen={entry.lastFen} color={entry.playerColor ?? 'white'} />
-                ) : entry.source !== 'site' ? (
-                  <HistoryProviderPreview
-                    source={entry.source}
-                    id={entry.id}
-                    playedAt={entry.playedAt}
-                    owner={owner}
-                    color={entry.playerColor ?? 'white'}
-                  />
-                ) : null}
-                {/* The two players, stacked chess.com's tagline pair: a small
-                    avatar, the seat's piece, the name, the rating and what
-                    the game did to it. */}
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <p className="flex items-center gap-1.5 text-xs text-slate-300">
-                    {entry.opponentUsername ? (
-                      <MiniAvatar name={entry.opponentUsername} />
-                    ) : null}
-                    {/* The opponent's piece is the inverse of the reader's own. */}
-                    <ColorGlyph color={entry.playerColor === 'white' ? 'black' : 'white'} />
-                    <span className="truncate font-semibold" dir="ltr">
-                      {entry.opponentUsername ?? 'نامشخص'}
+                    <span className="block px-3 pt-1.5 text-[10px] font-bold text-[#8A8A8A]">
+                      نتیجه
                     </span>
-                    {entry.opponentRating ? (
-                      <span className="text-slate-500" dir="ltr">
-                        ({String(entry.opponentRating)})
-                      </span>
-                    ) : null}
-                    <RatingDiff delta={entry.opponentRatingDelta} />
-                    {pair ? (
-                      <HeadToHeadChip points={pair.opponentPoints} rivalPoints={pair.playerPoints} />
-                    ) : null}
-                  </p>
-                  <p className="flex items-center gap-1.5 text-xs text-slate-400">
-                    {owner?.username ? <MiniAvatar name={owner.username} /> : null}
-                    <ColorGlyph color={entry.playerColor ?? 'white'} />
-                    <span className="truncate font-semibold text-slate-200" title={owner?.username}>
-                      {owner?.username ?? 'شما'}
+                    {(['win', 'loss', 'draw'] as const).map((next) => (
+                      <button
+                        key={next}
+                        type="button"
+                        onClick={() => {
+                          setSource('all')
+                          setResult(next)
+                          setPage(0)
+                          setFilterMenuOpen(false)
+                        }}
+                        data-testid={`history-result-${next}`}
+                        className={`block w-full rounded-md px-3 py-1.5 text-right text-xs font-semibold transition ${
+                          filterValue === `result:${next}`
+                            ? 'bg-[#333333] text-white'
+                            : 'text-[#b3b3b3] hover:bg-[#333333]/60'
+                        }`}
+                      >
+                        {RESULT_LABELS[next]}
+                      </button>
+                    ))}
+                    <span className="block px-3 pt-1.5 text-[10px] font-bold text-[#8A8A8A]">
+                      از کجا
                     </span>
-                    {entry.playerRating ? (
-                      <span className="text-slate-500" dir="ltr">
-                        ({String(entry.playerRating)})
-                      </span>
-                    ) : null}
-                    <RatingDiff delta={entry.playerRatingDelta} />
-                    {pair ? <HeadToHeadChip points={pair.playerPoints} rivalPoints={pair.opponentPoints} /> : null}
-                  </p>
-                </div>
-
-                {/* Score, verdict and date in one column chess.com's game
-                    list width saves: the other side's points above the
-                    reader's with the badge to their right, the date beneath. */}
-                <div className="flex shrink-0 flex-col items-center justify-center gap-1">
-                  <div className="flex items-center gap-2" dir="ltr">
-                    <div
-                      className="flex flex-col justify-center gap-1 text-center text-sm font-bold leading-none text-slate-200"
-                      data-testid={`history-result-${entry.result}-${entry.source}-${entry.id}`}
-                    >
-                      <span>{oppScore}</span>
-                      <span>{selfScore}</span>
-                    </div>
-                    <ResultGlyph result={entry.result} />
+                    {(['site', 'lichess', 'chesscom'] as HistorySource[]).map((next) => (
+                      <button
+                        key={next}
+                        type="button"
+                        onClick={() => {
+                          setSource(next)
+                          setResult('')
+                          setPage(0)
+                          setFilterMenuOpen(false)
+                        }}
+                        data-testid={`history-source-${next}`}
+                        className={`block w-full rounded-md px-3 py-1.5 text-right text-xs font-semibold transition ${
+                          filterValue === `source:${next}`
+                            ? 'bg-[#333333] text-white'
+                            : 'text-[#b3b3b3] hover:bg-[#333333]/60'
+                        }`}
+                      >
+                        {SOURCE_LABELS[next]}
+                      </button>
+                    ))}
                   </div>
-                  <span className="text-[11px] text-slate-200" dir="rtl">
-                    {entry.playedAt ? formatPersianDate(entry.playedAt) : '—'}
-                  </span>
-                </div>
+                </>
+              ) : null}
+                </>
+              )
+            }
+            </div>
+          }
+        </div>
+        )}
 
-                {/* The time control rides the date's right side: the class
-                    glyph and the clock beneath it. */}
-                <div className="flex shrink-0 flex-col items-center gap-1 text-center">
-                  <TimeClassIcon timeClass={entry.timeClass} />
-                  {entry.timeControl ? (
-                    <span className="block text-[10px] font-bold text-slate-300" dir="ltr">
-                      {entry.timeControl}
-                    </span>
-                  ) : null}
-                </div>
-
-                {/* The reader's heart, the row's rightmost mark: filled when
-                    the game is on the favourites tab, hollow otherwise. */}
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    toggleLike(entryKey)
+        {/* The content below the tab bar remounts on each sub-tab switch — the
+            key replays the pane's fade-and-lift, so the swap reads as one screen
+            easing into the next rather than a hard jump. */}
+        <div key={tab} className="profile-tab-pane">
+        {isLoading && entries.length === 0 ? (
+          <p className="mt-3 rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-6 text-center text-xs text-[#b3b3b3]">
+          در حال خواندن تاریخچه...
+          </p>
+        ) : visibleEntries.length === 0 ? (
+          tab === 'favorites' ? (
+            <p
+              className="mt-3 rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-6 text-center text-xs leading-6 text-[#b3b3b3]"
+              data-testid="history-empty"
+            >
+              هنوز بازی‌ای لایک نکرده‌ای. با آیکن قلب کنار هر بازی اضافه‌اش کن.
+            </p>
+          ) : (
+            <div
+              className="mt-3 rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-6 text-center"
+              data-testid="history-empty"
+            >
+              <p className="text-sm font-semibold text-slate-100">
+                تاریخچه خالی است
+              </p>
+              <p className="mt-1 text-xs leading-6 text-[#b3b3b3]">
+                اولین بازی‌ات را همین حالا شروع کن.
+              </p>
+              <button
+                type="button"
+                onClick={() => router.push('/?tab=game')}
+                data-testid="history-empty-cta"
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]"
+              >
+                <Play className="h-5 w-5 shrink-0" />
+                شروع بازی
+              </button>
+            </div>
+          )
+        ) : (
+          <ul
+            className={`overflow-hidden ${
+              compact ? 'rounded-lg border' : 'rounded-b-lg border-x border-b'
+            } border-[#3A3A3A]`}
+            data-testid="history-list"
+          >
+            {visibleEntries.map((entry) => {
+              const entryKey = `${entry.source}:${entry.id}`
+              const selfScore = halfOfEntry(entry)
+              const oppScore = entry.result === 'win' ? '0' : entry.result === 'loss' ? '1' : '½'
+              // The pair's life score on this game's clock, hidden when they met once.
+              const record =
+                entry.opponentUsername && entry.timeClass
+                  ? headToHead.get(`${entry.opponentUsername}|${entry.timeClass}`)
+                  : null
+              const pair = record && record.games > 1 ? record : null
+              const viewerHref = `/game/${entry.source}/${encodeURIComponent(entry.id)}${
+                entry.playedAt ? `?playedAt=${encodeURIComponent(entry.playedAt)}` : ''
+              }`
+              return (
+                <li
+                  key={`${entry.source}:${entry.id}`}
+                  data-testid={`history-row-${entry.source}-${entry.id}`}
+                  dir="ltr"
+                  tabIndex={0}
+                  title="نمایش بازی روی صفحهٔ سایت"
+                  onClick={() => void router.push(viewerHref)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      void router.push(viewerHref)
+                    }
                   }}
-                  data-testid={`history-like-${entry.source}-${entry.id}`}
-                  aria-pressed={likedSet.has(entryKey)}
-                  title={likedSet.has(entryKey) ? 'حذف از مورد علاقه‌ها' : 'افزودن به مورد علاقه‌ها'}
-                  className={`shrink-0 rounded-lg p-1 transition hover:bg-[#403d39]/60 ${
-                    likedSet.has(entryKey)
-                      ? 'text-rose-400'
-                      : 'text-slate-500 hover:text-slate-300'
+                  className={`relative flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-2 px-3 py-4 text-left outline-none last:after:hidden after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-gradient-to-r after:from-transparent after:via-[#3A3A3A] after:to-transparent hover:after:via-[#7DD3FC] focus-visible:after:via-[#7DD3FC] lg:gap-x-4 ${
+                    entry.result === 'draw'
+                      ? // A draw stays in the neutral line; wins and losses hover in
+                        // the site's own turquoise, the same wash for both — the
+                        // result icon on the row already tells the two apart.
+                        'hover:bg-[#333333]/50 focus-visible:bg-[#333333]/60'
+                      : 'hover:bg-[#749bbf]/20 focus-visible:bg-[#749bbf]/20'
                   }`}
                 >
-                  <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5">
-                    <path
-                      fill={likedSet.has(entryKey) ? 'currentColor' : 'none'}
-                      stroke="currentColor"
-                      strokeWidth={likedSet.has(entryKey) ? 0 : 2}
-                      d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
+                  {/* The end position, thumbnail size, desktop only: the phone
+                      runs the row as one squeezed line with no thumbnail. */}
+                  {entry.lastFen ? (
+                    <HistoryBoardPreview fen={entry.lastFen} color={entry.playerColor ?? 'white'} />
+                  ) : entry.source !== 'site' ? (
+                    <HistoryProviderPreview
+                      source={entry.source}
+                      id={entry.id}
+                      playedAt={entry.playedAt}
+                      owner={owner}
+                      color={entry.playerColor ?? 'white'}
                     />
-                  </svg>
-                </button>
+                  ) : null}
+                  {/* The two players, stacked chess.com's tagline pair: a small
+                      avatar, the seat's piece, the name, the rating and what
+                      the game did to it. On the phone the footer the desktop
+                      row carries under them is absent — the row is one line
+                      there, with no second line to spend on it. */}
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <p className="flex items-center gap-2 text-xs text-slate-300">
+                      {entry.opponentUsername ? (
+                        <MiniAvatar name={entry.opponentUsername} />
+                      ) : null}
+                      {/* The opponent's piece is the inverse of the reader's own. */}
+                      <ColorGlyph color={entry.playerColor === 'white' ? 'black' : 'white'} />
+                      <span className="truncate font-semibold" dir="ltr">
+                        {entry.opponentUsername ?? 'نامشخص'}
+                      </span>
+                      {entry.opponentRating ? (
+                        <span className="text-slate-400" dir="ltr">
+                          ({String(entry.opponentRating)})
+                        </span>
+                      ) : null}
+                      <RatingDiff delta={entry.opponentRatingDelta} />
+                      {pair ? (
+                        <HeadToHeadChip points={pair.opponentPoints} rivalPoints={pair.playerPoints} />
+                      ) : null}
+                    </p>
+                    <p className="flex items-center gap-2 text-xs text-slate-400">
+                      {owner?.username ? <MiniAvatar name={owner.username} /> : null}
+                      <ColorGlyph color={entry.playerColor ?? 'white'} />
+                      <span className="truncate font-semibold text-slate-200" title={owner?.username}>
+                        {owner?.username ?? 'شما'}
+                      </span>
+                      {entry.playerRating ? (
+                        <span className="text-slate-400" dir="ltr">
+                          ({String(entry.playerRating)})
+                        </span>
+                      ) : null}
+                      <RatingDiff delta={entry.playerRatingDelta} />
+                      {pair ? <HeadToHeadChip points={pair.playerPoints} rivalPoints={pair.opponentPoints} /> : null}
+                    </p>
+                    <HistoryInfoFooter
+                      entry={entry}
+                      cacheKey={entry.source === 'site' ? null : `${entry.source}:${entry.id}`}
+                    />
+                  </div>
 
-              </li>
-            )
-          })}
-        </ul>
-      )}
+                  {/* Score, verdict and date: on the desktop the date lives in the
+                      info footer, to the ending's right, so the column keeps only
+                      the badge and the score; the footer is desktop-only, so the
+                      phone reads the date nowhere on the squeezed line. */}
+                  <div className="flex shrink-0 flex-col items-center justify-center gap-1">
+                    <div className="flex items-center gap-2.5" dir="ltr">
+                      <div
+                        className="flex flex-col justify-center gap-1 text-center text-sm font-bold leading-none text-slate-200"
+                        data-testid={`history-result-${entry.result}-${entry.source}-${entry.id}`}
+                      >
+                        <span>{oppScore}</span>
+                        <span>{selfScore}</span>
+                      </div>
+                      <ResultGlyph result={entry.result} />
+                    </div>
+                  </div>
 
-      {tab === 'games' && total > 15 ? (
-        <div className="mt-4 flex items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => setPage((current) => Math.max(0, current - 1))}
-            disabled={page === 0}
-            data-testid="history-page-prev"
-            className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            قبلی
-          </button>
-          <span className="text-[11px] text-slate-400">
-            صفحه {toPersianDigits(String(page + 1))} از {toPersianDigits(String(Math.ceil(total / 15)))}
-          </span>
-          <button
-            type="button"
-            onClick={() => setPage((current) => current + 1)}
-            disabled={(page + 1) * 15 >= total}
-            data-testid="history-page-next"
-            className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            بعدی
-          </button>
+                  {/* The time control rides the score's side: the class glyph
+                      and the clock beneath it. */}
+                  <div className="flex shrink-0 flex-col items-center gap-1 text-center ms-0.5 lg:ms-2">
+                    <TimeClassIcon timeClass={entry.timeClass} />
+                    {entry.timeControl ? (
+                      <span className="block text-[10px] font-bold text-slate-300" dir="ltr">
+                        {entry.timeControl}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {/* The reader's heart, the row's rightmost mark: filled when
+                      the game is on the favourites tab, hollow otherwise. */}
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      toggleLike(entryKey)
+                    }}
+                    data-testid={`history-like-${entry.source}-${entry.id}`}
+                    aria-pressed={likedSet.has(entryKey)}
+                    title={likedSet.has(entryKey) ? 'حذف از مورد علاقه‌ها' : 'افزودن به مورد علاقه‌ها'}
+                    className={`shrink-0 rounded-lg p-0.5 transition hover:bg-[#333333]/60 lg:p-1 ${
+                      likedSet.has(entryKey)
+                        ? 'text-rose-400'
+                        : 'text-slate-500 hover:text-slate-300'
+                    }`}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5">
+                      <path
+                        fill={likedSet.has(entryKey) ? 'currentColor' : 'none'}
+                        stroke="currentColor"
+                        strokeWidth={likedSet.has(entryKey) ? 0 : 2}
+                        d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
+                      />
+                    </svg>
+                  </button>
+
+                </li>
+              )
+            })}
+          </ul>
+        )}
+
+        {tab === 'games' && total > pageSize ? (
+          <div className="mt-4 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => setPage((current) => Math.max(0, current - 1))}
+              disabled={page === 0}
+              data-testid="history-page-prev"
+              className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#4d4d4d] hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              قبلی
+            </button>
+            <span className="text-[11px] text-slate-400">
+              صفحه {toPersianDigits(String(page + 1))} از {toPersianDigits(String(Math.ceil(total / pageSize)))}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((current) => current + 1)}
+              disabled={(page + 1) * pageSize >= total}
+              data-testid="history-page-next"
+              className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#4d4d4d] hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              بعدی
+            </button>
+          </div>
+        ) : null}
         </div>
-      ) : null}
       </div>
     </div>
   )

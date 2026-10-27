@@ -41,7 +41,7 @@ export function PlayerBar({
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <span
           className={[
-            'flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] bg-[#33404a] text-cyan-200',
+            'flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] bg-[#283233] text-[#bfe0dc]',
             isThinking ? 'animate-pulse' : '',
           ].join(' ')}
           aria-hidden

@@ -17,13 +17,15 @@ import { BotOpponentPicker } from '@/components/chess/bot-opponent-picker'
  * A `div` for the row rather than a `main`, because `BotOpponentPicker` is already the
  * page's landmark and the spec does not allow one `main` inside another.
  *
- * One background at every width, `#0C1226`. It used to differ by breakpoint — a
- * lighter navy on a phone, a darker one above it — so the same page was two shades
- * depending on the window, and neither matched the home page it is reached from.
- */
+  * One background at every width, the site's own warm charcoal `#232323` — the same
+  * ground the lobby's mobile page and the profile read on. It used to differ by
+  * breakpoint — a lighter navy on a phone, a darker one above it — so the same page
+  * was two shades depending on the window, and neither matched the home page it is
+  * reached from.
+  */
 export default function BotPage() {
   return (
-    <div className="flex min-h-screen flex-col bg-[#0C1226] text-slate-100 lg:flex-row">
+    <div className="flex min-h-screen flex-col bg-[#232323] text-slate-100 lg:flex-row">
       <PageRail activeDestinationId="bot" />
       <BotOpponentPicker />
     </div>

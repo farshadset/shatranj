@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { getProfanityReason, isProfaneUsername } from "./username-filter";
 
 type FriendRelation = "none" | "friend" | "incoming" | "outgoing";
 type NotificationType =
@@ -459,6 +460,9 @@ class UserStore {
         "نام کاربری باید حداقل ۳ کاراکتر باشد.",
       );
     }
+    if (isProfaneUsername(username)) {
+      throw new ProfileApiError(400, "INVALID_USERNAME", getProfanityReason());
+    }
     const available = this.isUsernameAvailable(username);
     return {
       available,
@@ -481,6 +485,9 @@ class UserStore {
         "INVALID_USERNAME",
         "نام کاربری باید حداقل ۳ کاراکتر باشد.",
       );
+    }
+    if (isProfaneUsername(username)) {
+      throw new ProfileApiError(400, "INVALID_USERNAME", getProfanityReason());
     }
     if (password.length < 6) {
       throw new ProfileApiError(
@@ -579,6 +586,9 @@ class UserStore {
         "INVALID_USERNAME",
         "نام کاربری جدید باید حداقل ۳ کاراکتر باشد.",
       );
+    }
+    if (isProfaneUsername(newUsername)) {
+      throw new ProfileApiError(400, "INVALID_USERNAME", getProfanityReason());
     }
 
     const normalizedCurrent = this.normalizeUsername(currentUsername);

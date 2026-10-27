@@ -30,16 +30,14 @@ export const FOOTER_ITEMS: FooterItem[] = [
 /**
  * The one tab only the administrator is shown.
  *
- * Named rather than hard-coded into the filter so the phone bar and the desktop rail are
- * obviously drawing from the same rule — the rail says `adminOnly` on its destination,
- * and this is the phone bar's way of saying the same thing.
- *
  * Now null. Publishing used to sit behind this, which meant a reader could not reach a
  * published story at all — the tab was hidden from them and the page was behind the
  * sign-in form. Publishing is now a filter on the archive rather than a wall around it:
  * every tab is public, `/news` shows only what an administrator has ticked, and the desk
- * that ticks them is the guarded thing. Kept as a name rather than deleted because a
- * filter on a list of four is the place a fifth tab would come from.
+ * that ticks them is the guarded thing.
+ *
+ * Kept as a name rather than deleted because a filter on a list of four is the place a
+ * fifth tab would come from.
  */
 export const ADMIN_FOOTER_TAB: FooterTab | null = null;
 
@@ -93,7 +91,7 @@ export function footerIconCanvasWidth(drawnPx: number): number {
   return (NAV_ICON_CANVAS_WIDTH / drawnPx) * FOOTER_ICON_SIZE;
 }
 
-/** The tabs the administrator is not shown. One rule, read the same way as the rail's. */
+/** The tabs the administrator is not shown. `ADMIN_FOOTER_TAB` decides which. */
 export function useAdminFooterItems(): FooterItem[] {
   const isAdmin = useIsAdmin();
   return useMemo(

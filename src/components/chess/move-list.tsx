@@ -140,9 +140,9 @@ interface MoveListProps {
    * The colour the list paints itself, so it can be the panel it sits in rather than a
    * second object inside it.
    *
-   * The room's sidebar is `#262421` and its action row sits on it, so a list on
-   * `#1e1e1e` under it read as a dark box dropped into a panel that is otherwise one
-   * surface. Where the panel really is near-black — the personal games list, the
+   * The room's sidebar is `#1e1e1e` and its action row sits on it, so the list uses
+   * the same colour and reads as one surface rather than a dark box dropped into the
+   * panel. Where the panel really is near-black — the personal games list, the
    * analysis page — the default is what it wants, so this is a per-caller choice
    * rather than a change to the list.
    */
@@ -183,9 +183,14 @@ export function MoveList({
   surface = '#1e1e1e',
   fill = false,
 }: MoveListProps) {
-  // Written as two literals rather than an arbitrary value, because Tailwind only
+  // Written as literals rather than an arbitrary value, because Tailwind only
   // emits a class it can see in the source; the same trick `PlayerIdentityBar` uses.
-  const surfaceClass = surface === '#262421' ? 'bg-[#262421]' : `bg-[${surface}]`
+  const surfaceClass =
+    surface === '#262421'
+      ? 'bg-[#262421]'
+      : surface === '#1e1e1e'
+        ? 'bg-[#1e1e1e]'
+        : `bg-[${surface}]`
 
   if (moves.length === 0) {
     return (

@@ -14,12 +14,12 @@
  */
 
 /**
- * Returns `candidate` when it is a path on this site, and `/news` otherwise.
+ * Returns `candidate` when it is a path on this site, and `/admin` otherwise.
  *
  * The fallback rather than no destination: a bad `next` should send the administrator to
  * the thing they were trying to reach, not to a bare sign-in page that looks broken.
  */
-export function safeNextPath(candidate: unknown, fallback = '/news'): string {
+export function safeNextPath(candidate: unknown, fallback = '/admin'): string {
   if (typeof candidate !== 'string') return fallback
 
   const path = candidate.trim()

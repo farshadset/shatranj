@@ -53,17 +53,9 @@ type OpenBotGame = {
   updatedAt: string;
 };
 
-/** How the game is described without a clock to quote. */
-function describeAge(updatedAt: string): string {
-  const then = Date.parse(updatedAt);
-  if (Number.isNaN(then)) return "";
-  const minutes = Math.max(0, Math.round((Date.now() - then) / 60_000));
-  if (minutes < 1) return "همین حالا";
-  if (minutes < 60) return `${minutes} دقیقه پیش`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} ساعت پیش`;
-  return `${Math.round(hours / 24)} روز پیش`;
-}
+/** Stars per rung, keyed by the rung's id (its rating as a string). */
+type StarsByTier = Record<string, { stars: number }>;
+
 
 /**
  * Choosing an opponent.
@@ -87,6 +79,31 @@ export function BotOpponentPicker() {
   const [isStarting, setIsStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openGames, setOpenGames] = useState<OpenBotGame[]>([]);
+  const [starsByTier, setStarsByTier] = useState<StarsByTier>({});
+
+  // The stars this browser has earned, read once on arrival. The read is asked
+  // before the ladder paints so a rung already beaten shows its badge on the
+  // first paint rather than gaining stars mid-scroll.
+  useEffect(() => {
+    const clientId = buildPlayerIdentity(null);
+    if (!clientId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(
+          `/api/chess/bot-stars?clientId=${encodeURIComponent(clientId)}`,
+        );
+        if (!response.ok) return;
+        const body = (await response.json()) as { stars?: StarsByTier };
+        if (!cancelled && body.stars) setStarsByTier(body.stars);
+      } catch {
+        // A picker that cannot read stars still grants opponents.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   /**
    * The game this browser walked away from, if there is one.
@@ -212,20 +229,11 @@ export function BotOpponentPicker() {
           onClick={() =>
             router.push(`/online?room=${openGames[0]!.roomId}`)
           }
-          className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#2f3b57] bg-[#16203a] px-4 py-3 text-right transition hover:border-[#3d4d73] disabled:cursor-not-allowed disabled:opacity-60"
+          className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#4d5969] bg-[#36404c] px-4 py-3 text-right transition hover:border-[#5d6d7e] hover:bg-[#404c59] disabled:cursor-not-allowed disabled:opacity-60"
           data-testid="bot-continue-game"
         >
-          <span className="min-w-0">
-            <span className="block text-sm font-semibold text-slate-100">
-              ادامه بازی با {openGames[0].opponentName ?? "ربات"}
-            </span>
-            <span className="mt-0.5 block text-xs text-slate-400">
-              {Math.ceil((openGames[0].ply ?? 0) / 2)} حرکت انجام شده ·{" "}
-              {describeAge(openGames[0].updatedAt)}
-            </span>
-          </span>
-          <span className="shrink-0 text-xs font-semibold text-[#81b64c]">
-            ادامه
+          <span className="text-sm font-semibold text-slate-100">
+          ادامه با {openGames[0].opponentName ?? "ربات"}
           </span>
         </button>
       ) : null}
@@ -234,6 +242,7 @@ export function BotOpponentPicker() {
         onSelect={handleSelect}
         selectedTierId={tier.id}
         disabled={isStarting}
+        starsByTier={starsByTier}
       />
     </main>
   );

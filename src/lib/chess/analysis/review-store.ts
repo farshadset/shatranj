@@ -109,8 +109,13 @@ export async function readCachedReview(
   if (!client) return null
 
   try {
+    // The generated types only list the tables the schema knows about, and
+    // `tableOf` picks between `game_reviews` and its provider twin at runtime,
+    // so the relation narrows to the reviewed shape here and the runtime check
+    // stays in `tableOf`.
+    const table = tableOf(roomId) as 'game_reviews'
     const { data, error } = await client
-      .from(tableOf(roomId))
+      .from(table)
       .select('payload')
       .eq('room_id', roomId)
       .eq('engine_depth', identity.engineDepth)
@@ -136,7 +141,8 @@ export async function writeCachedReview(
   if (!client) return
 
   try {
-    const { error } = await client.from(tableOf(roomId)).upsert(
+    const table = tableOf(roomId) as 'game_reviews'
+    const { error } = await client.from(table).upsert(
       {
         room_id: roomId,
         payload: payload as unknown as Json,
@@ -166,7 +172,10 @@ export async function dropCachedReview(roomId: string): Promise<void> {
   if (!client) return
 
   try {
-    await client.from(tableOf(roomId)).delete().eq('room_id', roomId)
+    await client
+      .from(tableOf(roomId) as 'game_reviews')
+      .delete()
+      .eq('room_id', roomId)
   } catch {
     // As above: nothing here is worth failing a request over. The row leaves with its
     // game anyway, by the foreign key.

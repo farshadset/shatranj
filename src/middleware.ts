@@ -7,22 +7,22 @@ import {
 import { safeNextPath } from '@/lib/admin/next-path'
 
 /**
- * Keeping the news desk to the administrator.
+ * Keeping the admin panel to the administrator.
  *
- * The desk is the only guarded part now. `/news` and `/api/news` are open, because an
- * article is only visible there once an administrator has published it — the pipeline
- * itself decides nothing about what a reader sees, so there is nothing in the store for
- * an unauthorised request to reach that has not been chosen already. Reading the feed
- * costs a file read and no scraper or translator call: the body of an article is fetched
- * only for a story that is already public.
+ * The panel — dashboard, games, players, anti-cheat, chat, news — is the guarded surface.
+ * `/news` and `/api/news` stay open, because an article is visible there once an
+ * administrator has published it — the publishing step decides nothing further about
+ * what a reader sees. `/api/news/article` is the one reader-facing route that does work
+ * on demand, so it is guarded the same way it always was: an unpublished story is a 404
+ * for everybody but the administrator, checked in the handler where the store is in hand.
  *
- * `/api/news/article` is the one reader-facing route that does work on demand, so it is
- * guarded the same way it always was: an unpublished story is a 404 for everybody but the
- * administrator, checked in the handler where the store is in hand.
+ * `/admin` itself is not in this list: it is the sign-in page, whose job is to turn an
+ * unauthentic visitor into an authenticated one. Everything under it is.
  *
- * The check lives here rather than in the route handlers so that it cannot be forgotten by
- * the next desk route added under `/api/admin/news`, and so it runs before the handler
- * does: an unauthorised request never reaches the store.
+ * The check lives here rather than in the route handlers so that it cannot be forgotten
+ * when the next admin route is added under its prefix, and so it runs before the handler
+ * does: an unauthorised request never reaches the store. (Each handler and page re-checks
+ * the cookie anyway — defence in depth, and self-checking pages survive a matcher slip.)
  *
  * Unauthorised readers are sent to the sign-in page rather than shown an error, because
  * the overwhelmingly common reason to arrive here is to have followed the link without
@@ -30,7 +30,18 @@ import { safeNextPath } from '@/lib/admin/next-path'
  */
 
 const ADMIN_ONLY = [
+  { prefix: '/api/admin/overview', api: true },
+  { prefix: '/api/admin/games', api: true },
+  { prefix: '/api/admin/players', api: true },
+  { prefix: '/api/admin/sessions', api: true },
+  { prefix: '/api/admin/anti-cheat', api: true },
+  { prefix: '/api/admin/chat', api: true },
   { prefix: '/api/admin/news', api: true },
+  { prefix: '/admin/games', api: false },
+  { prefix: '/admin/sessions', api: false },
+  { prefix: '/admin/players', api: false },
+  { prefix: '/admin/anti-cheat', api: false },
+  { prefix: '/admin/chat', api: false },
   { prefix: '/admin/news', api: false },
 ]
 
@@ -61,7 +72,7 @@ export async function middleware(request: NextRequest) {
   // that knows what a dangerous path looks like.
   signIn.searchParams.set(
     'next',
-    safeNextPath(`${pathname}${request.nextUrl.search}`),
+    safeNextPath(`${pathname}${request.nextUrl.search}`, '/admin'),
   )
   return NextResponse.redirect(signIn)
 }
@@ -76,5 +87,25 @@ export const config = {
    * Guarding the whole `/api/news` prefix here would put the reader's feed back behind a
    * sign-in form, which is what the publishing step exists to avoid.
    */
-  matcher: ['/admin/news', '/admin/news/:path*', '/api/admin/news/:path*'],
+  matcher: [
+    '/admin/news',
+    '/admin/news/:path*',
+    '/admin/games',
+    '/admin/games/:path*',
+    '/admin/sessions',
+    '/admin/sessions/:path*',
+    '/admin/players',
+    '/admin/players/:path*',
+    '/admin/anti-cheat',
+    '/admin/anti-cheat/:path*',
+    '/admin/chat',
+    '/admin/chat/:path*',
+    '/api/admin/overview/:path*',
+    '/api/admin/games/:path*',
+    '/api/admin/players/:path*',
+    '/api/admin/sessions/:path*',
+    '/api/admin/anti-cheat/:path*',
+    '/api/admin/chat/:path*',
+    '/api/admin/news/:path*',
+  ],
 }

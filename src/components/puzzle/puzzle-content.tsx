@@ -2013,12 +2013,11 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
           room's aside carries is not copied either: it exists to stop the panel
           outlasting a short window's board, which a column 300px wide cannot do.
 
-          It was #1E1E1E in a 300px track with rounded corners, which put a second,
-          darker object beside the board's own #1E1E1E chrome and read as a different
-          kind of panel rather than as the same one — and a 127px stub at the top of an
-          870px column left the rest of that column as bare page. */}
+          The panel is the board's own #1E1E1E chrome, not the warmer #262421 it
+          carried for a while: beside the board the history should read as the same
+          surface rather than as a second, warmer object next to it. */}
       <div
-        className="flex w-full flex-col overflow-hidden bg-[#262421]"
+        className="flex w-full flex-col overflow-hidden bg-[#1E1E1E]"
         data-testid="puzzle-history"
       >
         {/* Centred like the row above the board, and inset by the panel rather than

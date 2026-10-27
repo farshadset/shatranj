@@ -34,7 +34,7 @@ export interface AnswerIdentity {
  * question's answer — and the reader asking for the alternatives would be shown a
  * list with one move in it.
  */
-export const ANSWER_VERSION = 'answer-v3'
+export const ANSWER_VERSION = 'answer-v4'
 
 /** The engine's answer for one position. */
 export interface EngineAnswer {
@@ -51,7 +51,7 @@ export interface EngineAnswer {
    * same search that produced the best move. A reader who asks what the engine would
    * play is asking for the next best things as well, and this is where they are.
    */
-  topMoves: Array<{ san: string; cp: number }>
+  topMoves: Array<{ san: string; uci: string; cp: number }>
 }
 
 /**
@@ -104,6 +104,45 @@ export async function readCachedAnswer(
   } catch {
     return null
   }
+}
+
+/** The stored answers for many positions, keyed by the FEN that was asked about. */
+export async function readCachedAnswers(
+  fens: string[],
+  identity: AnswerIdentity
+): Promise<Map<string, EngineAnswer>> {
+  const client = admin()
+  const answers = new Map<string, EngineAnswer>()
+  if (!client) return answers
+
+  const unique = [...new Set(fens)]
+  try {
+    // Chunked because PostgREST carries the `in` filter in the URL, and a long game
+    // would otherwise make a query too long for the request line.
+    for (let start = 0; start < unique.length; start += 100) {
+      const chunk = unique.slice(start, start + 100)
+      const { data, error } = await client
+        .from('engine_answers')
+        .select('fen, san, uci, cp, top_moves')
+        .in('position_key', chunk.map(positionKey))
+        .eq('engine_depth', identity.engineDepth)
+        .eq('engine_variant', identity.engineVariant)
+        .eq('answer_version', identity.answerVersion ?? ANSWER_VERSION)
+      if (error) continue
+      for (const row of data ?? []) {
+        if (!unique.includes(row.fen)) continue
+        answers.set(row.fen, {
+          san: row.san,
+          uci: row.uci,
+          cp: row.cp,
+          topMoves: (row.top_moves ?? []) as EngineAnswer['topMoves'],
+        })
+      }
+    }
+  } catch {
+    // A cache that cannot be read is a cache that has no answers. The caller searches.
+  }
+  return answers
 }
 
 /** Stores an answer, replacing any earlier one for the same position. */

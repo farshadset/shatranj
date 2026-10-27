@@ -12,6 +12,36 @@ interface BotLevelPickerProps {
   /** The rung in play, so it can be marked in the grid. */
   selectedTierId?: string | null
   disabled?: boolean
+  /** Stars earned per rung id, keyed as the rung's `rating` string. */
+  starsByTier?: Record<string, { stars: number }>
+}
+
+/**
+ * One star of three, as the card reads it.
+ *
+ * Gold where a win earned one, charcoal where none stands. The shape is the same
+ * star the list rows and the picker already use, sized to the card's own text.
+ */
+function Stars({ earned }: { earned: number }) {
+  return (
+    <span className="flex items-center justify-center gap-0.5" dir="ltr">
+      {[1, 2, 3].map((index) => (
+        <svg
+          key={index}
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          className={`h-3.5 w-3.5 ${
+            index <= earned ? 'text-amber-400' : 'text-[#3a4148]'
+          }`}
+        >
+          <path
+            fill="currentColor"
+            d="M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z"
+          />
+        </svg>
+      ))}
+    </span>
+  )
 }
 
 /**
@@ -38,7 +68,7 @@ interface BotLevelPickerProps {
  * and nothing should: a grouping is worth adding back only when a player has to
  * answer a question it answers.
  */
-export function BotLevelPicker({ onSelect, selectedTierId, disabled = false }: BotLevelPickerProps) {
+export function BotLevelPicker({ onSelect, selectedTierId, disabled = false, starsByTier }: BotLevelPickerProps) {
   return (
     <div className="space-y-3" data-testid="bot-level-picker">
       <div className="flex items-baseline justify-between gap-2 px-1">
@@ -46,25 +76,11 @@ export function BotLevelPicker({ onSelect, selectedTierId, disabled = false }: B
         <p className="text-xs text-slate-500">تا {HIGHEST_PLAYABLE_RATING} قابل بازی</p>
       </div>
 
-{/* Columns by how many portraits stay recognisable, not by how many fit.
-          Six across is the desktop answer and the reason the page is `max-w-3xl`:
-          at that width each card lands near 100px, which is about the size a face
-          is still a face rather than a smudge. Six was on every screen, which on a
-          390px phone meant six cards in 358px — 39px each, a portrait no larger
-          than a thumbnail icon and a name truncated to two characters.
-
-          The count steps down with the width and the card never gets smaller than
-          the face needs. The base is one column and every step is a floor rather
-          than a target: below 360px one card is the whole width and the portrait
-          is as large as the screen allows, which is the right answer on a device
-          too narrow to give two cards a name each. Two across from 360px (the
-          narrowest phone the project supports), three from 640px, four from
-          768px, six from 1024px where the `max-w-3xl` column has room for it.
-          A card is never squeezed to fit a count; the count gives way instead.
-
-          Twenty-four rows on a phone instead of six is a longer page, not a worse
-          one — the ladder was already scrolled, it was the cards that were
-          unreadable.
+{/* A four-across floor on every width, six where there is room for it.
+          The count no longer steps down for the phone: a smaller card is the
+          answer there, not fewer rungs — four across is what lets a phone hold
+          the whole ladder's rhythm, and the rung's face shrinks with the width
+          while its name truncates and the rating still reads.
 
           `dir="ltr"` on the grid, and only on the grid. The page is right-to-left
           and every card keeps that, so the names and the notes inside still read
@@ -73,7 +89,7 @@ export function BotLevelPicker({ onSelect, selectedTierId, disabled = false }: B
           from the left, and the lowest rung in the top-left corner is the one that
           says which end of the climb the reader is looking at. */}
       <div
-        className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6"
+        className="grid grid-cols-4 gap-2 lg:grid-cols-6"
         dir="ltr"
       >
         {BOT_TIERS.map((tier) => (
@@ -83,6 +99,7 @@ export function BotLevelPicker({ onSelect, selectedTierId, disabled = false }: B
             selected={tier.id === selectedTierId}
             disabled={disabled || !tier.available}
             onSelect={onSelect}
+            stars={starsByTier?.[tier.id]?.stars ?? 0}
           />
         ))}
       </div>
@@ -95,21 +112,27 @@ function TierCard({
   selected,
   disabled,
   onSelect,
+  stars = 0,
 }: {
   tier: BotTier
   selected: boolean
   disabled: boolean
   onSelect: (tierId: string) => void
+  /** Best star count earned against this rung, 0 when none. */
+  stars?: number
 }) {
   return (
     <div
       className={[
-        'flex flex-col items-center gap-1 rounded-xl border p-1.5 text-center transition',
+        'flex flex-col items-center gap-1 rounded-xl p-1.5 text-center transition',
         disabled
-          ? 'border-slate-800 bg-slate-900/40 opacity-55'
+          ? 'bg-[#21272e] opacity-55'
           : selected
-            ? 'border-cyan-400/70 bg-cyan-500/10 shadow-[0_0_12px_rgba(34,211,238,0.12)]'
-            : 'border-slate-700/70 bg-slate-900/50 hover:-translate-y-0.5 hover:border-cyan-400/50 hover:bg-slate-800/60',
+            ? 'bg-[rgba(116,155,191,0.22)] shadow-[0_0_12px_rgba(116,155,191,0.25)]'
+            : // Borderless, sitting on a small shadow that falls down and to the
+              // left: the depth the border used to suggest, without drawing a
+              // line around every face in the wall.
+              'bg-[#1B1B1F] shadow-[-3px_6px_10px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 hover:bg-[#2a2f36] hover:shadow-[-4px_8px_14px_rgba(0,0,0,0.5)]',
       ].join(' ')}
     >
       <button
@@ -157,11 +180,16 @@ function TierCard({
             {tier.label}
           </span>
           <span
-            className="mt-0.5 block font-mono text-sm font-bold leading-none text-cyan-300"
+            className="mt-0.5 block font-mono text-sm font-bold leading-none text-[#9bc4e4]"
             dir="ltr"
           >
             {tier.rating}
           </span>
+          {/* The three stars ride beneath the rating: gold where a win earned
+              one, charcoal where none stands. Gold rather than the picker's own
+              turquoise because the rung's mark of honour is the one spot the card
+              is allowed to be warm. */}
+          <Stars earned={stars} />
         </span>
       </button>
     </div>

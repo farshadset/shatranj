@@ -124,7 +124,7 @@ function SkinCard({
       className={[
         'rounded-[5px] border p-1.5 text-right transition',
         isSelected
-          ? 'border-cyan-400 bg-cyan-400/10'
+          ? 'border-[#3A7D78] bg-[#3A7D78]/10'
           : 'border-[#3f3b38] hover:border-[#4a4744] hover:bg-[#2f2c29]',
       ].join(' ')}
     >

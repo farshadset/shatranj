@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Play } from 'lucide-react'
 import Link from 'next/link'
 import { formatRelativeTime, toPersianDigits } from '@/lib/news/format'
 import type { HistoryEntry, HistorySource, HistoryTotals } from '@/lib/history/types'
@@ -46,7 +47,7 @@ const SOURCE_LABELS: Record<HistorySource, string> = {
 }
 
 const SOURCE_BADGES: Record<HistorySource, string> = {
-  site: 'bg-[#403d39] text-[#f0f0f0]',
+  site: 'bg-[#333333] text-[#f0f0f0]',
   lichess: 'bg-slate-400/15 text-slate-200',
   chesscom: 'bg-amber-400/15 text-amber-200',
 }
@@ -62,7 +63,7 @@ const RESULT_CLASSES: Record<HistoryEntry['result'], string> = {
   win: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40',
   loss: 'bg-rose-500/15 text-rose-200 border-rose-400/40',
   draw: 'bg-slate-500/15 text-slate-300 border-slate-400/30',
-  unknown: 'bg-[#403d39] text-[#b9b5ae] border-[#3f3b38]',
+  unknown: 'bg-[#333333] text-[#b3b3b3] border-[#3A3A3A]',
 }
 
 const TIME_CLASS_LABELS: Record<string, string> = {
@@ -270,8 +271,8 @@ export function MyGamesPanel() {
               className={[
                 'rounded-lg border px-2 py-2 text-center transition',
                 isActive
-                  ? 'border-[#b9b5ae] bg-[#403d39]'
-                  : 'border-[#3f3b38] bg-[#262421] hover:border-[#55504b]',
+                  ? 'border-[#b3b3b3] bg-[#333333]'
+                  : 'border-[#3A3A3A] bg-[#1E1E1E] hover:border-[#4d4d4d]',
               ].join(' ')}
             >
               <span className="block text-[11px] text-slate-400">{SOURCE_LABELS[board]}</span>
@@ -296,7 +297,7 @@ export function MyGamesPanel() {
             className={[
               'rounded-full border px-3 py-1 text-xs font-semibold transition',
               result === (value === 'all' ? '' : value)
-                ? 'border-[#b9b5ae] bg-[#403d39] text-white'
+                ? 'border-[#b3b3b3] bg-[#333333] text-white'
                 : 'border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-200',
             ].join(' ')}
           >
@@ -306,24 +307,36 @@ export function MyGamesPanel() {
       </div>
 
       {isLoading && shown === 0 ? (
-        <p className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-6 text-center text-xs text-[#b9b5ae]">
+        <p className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-6 text-center text-xs text-[#b3b3b3]">
           در حال خواندن تاریخچه...
         </p>
       ) : shown === 0 ? (
-        <p
-          className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-6 text-center text-xs leading-6 text-[#b9b5ae]"
+        <div
+          className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-6 text-center"
           data-testid="history-empty"
         >
-          هنوز بازی‌ای اینجا نیست. با بازی کردن در این سایت، یا با اتصال حساب chess.com یا lichess از صفحهٔ
-          همگام‌سازی، بازی‌هایت اینجا کنار هم جمع می‌شوند.
-        </p>
+          <p className="text-sm font-semibold text-slate-100">
+            تاریخچه خالی است
+          </p>
+          <p className="mt-1 text-xs leading-6 text-[#b3b3b3]">
+            اولین بازی‌ات را همین حالا شروع کن.
+          </p>
+          <Link
+            href="/?tab=game"
+            data-testid="history-empty-cta"
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]"
+          >
+            <Play className="h-5 w-5 shrink-0" />
+            شروع بازی
+          </Link>
+        </div>
       ) : (
         <ul className="space-y-2" data-testid="history-list">
           {data?.entries.map((entry) => (
             <li
               key={`${entry.source}:${entry.id}`}
               data-testid={`history-row-${entry.source}-${entry.id}`}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-2"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-2"
             >
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <p className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-100">
@@ -356,7 +369,7 @@ export function MyGamesPanel() {
               </div>
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
                 {entry.timeClass ? (
-                  <span className="rounded bg-[#403d39] px-1.5 py-0.5">
+                  <span className="rounded bg-[#333333] px-1.5 py-0.5">
                     {TIME_CLASS_LABELS[entry.timeClass] ?? entry.timeClass}
                   </span>
                 ) : null}
@@ -365,7 +378,7 @@ export function MyGamesPanel() {
                   <Link
                     href={viewerHref(entry)}
                     data-testid={`history-open-${entry.source}-${entry.id}`}
-                    className="rounded border border-[#3f3b38] px-2 py-0.5 text-[#b9b5ae] transition hover:border-[#55504b] hover:text-[#f0f0f0]"
+                    className="rounded border border-[#3A3A3A] px-2 py-0.5 text-[#b3b3b3] transition hover:border-[#4d4d4d] hover:text-[#f0f0f0]"
                   >
                     تماشا
                   </Link>
@@ -374,7 +387,7 @@ export function MyGamesPanel() {
                     <Link
                       href={viewerHref(entry)}
                       data-testid={`history-open-${entry.source}-${entry.id}`}
-                      className="rounded border border-[#3f3b38] px-2 py-0.5 text-[#b9b5ae] transition hover:border-[#55504b] hover:text-[#f0f0f0]"
+                      className="rounded border border-[#3A3A3A] px-2 py-0.5 text-[#b3b3b3] transition hover:border-[#4d4d4d] hover:text-[#f0f0f0]"
                     >
                       تماشا
                     </Link>
@@ -393,7 +406,7 @@ export function MyGamesPanel() {
             onClick={() => setPage((current) => Math.max(0, current - 1))}
             disabled={page === 0}
             data-testid="history-page-prev"
-            className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835] disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#4d4d4d] hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
           >
             قبلی
           </button>
@@ -406,7 +419,7 @@ export function MyGamesPanel() {
             onClick={() => setPage((current) => current + 1)}
             disabled={(page + 1) * PAGE_SIZE >= total}
             data-testid="history-page-next"
-            className="rounded-lg border border-[#3f3b38] bg-[#262421] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#55504b] hover:bg-[#3a3835] disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#4d4d4d] hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
           >
             بعدی
           </button>

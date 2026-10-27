@@ -470,54 +470,60 @@ test.describe('Home actions and profile registration', () => {
     await expect(page.getByTestId('chess-square-e2')).toBeVisible()
   })
 
-  // The news section is the administrator's. These are the tests that actually cover the
-  // guard: every other news test signs in first and would pass just as happily if the
-  // guard were not there, which is the usual way a control like this goes untested.
-  test('news is closed to everyone who is not signed in', async ({ page, request }) => {
-    // Typed straight into the address. Following the navigation would only prove the
-    // navigation is hidden, which is a different and much weaker claim.
+  // The reader's news is open to everyone now: before anything is published it is an
+  // explanation of the silence, not a wall. What stays closed is the desk that decides
+  // what the page shows — the pages under `/admin/news` and that API, which still bounce
+  // a visitor to the sign-in form, because publishing is the administrator's decision.
+  // These are the tests that actually cover that guard: every other news test signs in
+  // first and would pass just as happily if the guard were not there.
+  test('the news desk is closed to everyone who is not signed in; the reader page is not', async ({ page, request }) => {
+    // Typed straight into the address. The reader page is deliberately NOT redirected:
+    // what a nobody sees there before the first publish is the wait-for-publish message.
     await page.goto('/news')
-    await expect(page).toHaveURL(/\/admin\?next=%2Fnews$/)
-    await expect(page.getByTestId('admin-login-form')).toBeVisible()
+    await expect(page).toHaveURL(/\/news$/)
+    await expect(
+      page
+        .locator('[data-testid="news-empty"], [data-testid="news-card"]')
+        .first(),
+    ).toBeVisible({ timeout: 30_000 })
 
-    // The article pages are the same feature and are guarded the same way.
-    await page.goto('/news/any-slug-at-all')
+    // The desk is the guarded surface, and so is everything it can do.
+    await page.goto('/admin/news')
     await expect(page).toHaveURL(/\/admin\?next=/)
-
-    // And the API is guarded as firmly as the page. Hiding the page while leaving this
-    // open would be no protection at all: the same stories, scraped and translated, would
-    // still be handed to anyone who asked, with the photographs to match.
-    for (const path of ['/api/news', '/api/news/article?slug=x', '/api/news/image?url=x']) {
+    await expect(page.getByTestId('admin-login-form')).toBeVisible()
+    for (const path of ['/api/admin/news', '/api/admin/news/backfill']) {
       const response = await request.get(path)
       expect(response.status(), `${path} must be refused`).toBe(401)
     }
+
+    // The reader's API answers a nobody with the list it has — empty or not — rather
+    // than with a lock. Publishing decides what is in it, not who may ask.
+    expect((await request.get('/api/news')).status()).toBe(200)
+    expect((await request.get('/api/news/article?slug=x')).status()).toBe(404)
   })
 
-  test('the news link is drawn for the administrator and nobody else', async ({ page }) => {
-    // Not drawn at all for a visitor, rather than drawn and refused: a link to a page
-    // that bounces you to a sign-in form is worse than no link.
-    await page.setViewportSize({ width: 1280, height: 800 })
-    await page.goto('/')
-    await expect(page.getByTestId('sidebar-item-news')).toHaveCount(0)
-
-    await page.setViewportSize({ width: 390, height: 844 })
-    await page.goto('/')
-    await expect(page.getByTestId('footer-tab-news')).toHaveCount(0)
-
-    await signInAsAdmin(page)
+  test('the news link is drawn for everybody', async ({ page }) => {
+    // The page is public and the desk is guarded, so a link a visitor can follow is the
+    // honest kind: before the first publish it leads to an explanation, after it to
+    // stories. What is not drawn for a visitor is nothing — the desk lives under /admin.
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/')
     await expect(page.getByTestId('sidebar-item-news')).toBeVisible()
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/')
+    await expect(page.getByTestId('footer-tab-news')).toBeVisible()
   })
 
   // A guard whose cookie can be forged is not a guard, so the ways of getting one without
-  // the password are checked directly rather than left to the reading of the code.
+  // the password are checked directly against the desk's API — the reader's own API is
+  // deliberately open, so a locked-looking response there would prove nothing.
   test('the news cookie cannot be forged or stretched', async ({ page, request }) => {
     const cookie = await adminCookieHeader(page)
     expect(cookie).not.toBe('chilli-admin=')
 
     // A signature that is not the one this server would write.
-    const tampered = await request.get('/api/news', {
+    const tampered = await request.get('/api/admin/news', {
       headers: { cookie: 'chilli-admin=99999999999999.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' },
     })
     expect(tampered.status()).toBe(401)
@@ -527,14 +533,14 @@ test.describe('Home actions and profile registration', () => {
     // one does not verify.
     const genuine = cookie.replace('chilli-admin=', '')
     const [expiry] = genuine.split('.')
-    const stretched = await request.get('/api/news', {
+    const stretched = await request.get('/api/admin/news', {
       headers: { cookie: `chilli-admin=${Number(expiry) + 10 * 365 * 24 * 3600 * 1000}.${genuine.split('.')[1]}` },
     })
     expect(stretched.status()).toBe(401)
 
     // Nothing at all, and the empty value a cleared cookie leaves behind.
     for (const value of ['', 'nonsense', genuine.split('.')[0]]) {
-      const response = await request.get('/api/news', { headers: { cookie: `chilli-admin=${value}` } })
+      const response = await request.get('/api/admin/news', { headers: { cookie: `chilli-admin=${value}` } })
       expect(response.status(), `"${value}" must be refused`).toBe(401)
     }
   })
@@ -614,14 +620,28 @@ test.describe('Home actions and profile registration', () => {
     await expect(page.getByTestId('news-page')).toBeVisible()
   })
 
-  test('news shows the four publishers as filters', async ({ page }) => {
+  test('news shows the four publishers as filters', async ({ page, request }) => {
     await signInAsAdmin(page)
 
-    // The filter row is rendered from the API payload, so waiting on it is waiting on the
-    // feed having been read — which is also what puts a card on screen.
-    await expect(page.getByTestId('news-filter-all')).toBeVisible({ timeout: 30_000 })
+    // Waiting on the feed having been read, which is also what puts a card on screen —
+    // or, when nothing has been published yet, the empty page the reader is owed. Which
+    // of the two arrives is not the test's business; the wire format is.
+    await expect(
+      page
+        .locator('[data-testid="news-empty"], [data-testid="news-filter-all"]')
+        .first(),
+    ).toBeVisible({ timeout: 30_000 })
+
+    // The filter row is rendered from the API payload, and the publishers are properties
+    // of that payload rather than of what the store happens to hold approved today. When
+    // nothing is published the page does not draw them, so they are asserted where they
+    // come from.
+    const response = await request.get('/api/news')
+    expect(response.status()).toBe(200)
+    const feed = await response.json()
+    const sourceIds = (feed.sources ?? []).map((s: { id: string }) => s.id)
     for (const sourceId of ['chess-com', 'chessbase', 'fide', 'guardian']) {
-      await expect(page.getByTestId(`news-filter-${sourceId}`)).toBeVisible()
+      expect(sourceIds).toContain(sourceId)
     }
 
     // The scraping can fail or be slow depending on what the publishers are doing, so the
@@ -669,28 +689,62 @@ test.describe('Home actions and profile registration', () => {
   // behind it depends on the publisher, so what is asserted here is the destination and the
   // shape of what comes back — a publisher being down has to leave a readable page with a
   // link out, not a broken one.
-  test('a news card opens the story on this site, not on the publisher', async ({ page }) => {
+  //
+  // Nothing is guaranteed to be published when the suite runs — silence before the first
+  // publish is the state the reader page is built around — so the test makes its own
+  // card: one draft published here, and unticked again on the way out, so the reader's
+  // page is left exactly as the suite found it.
+  test('a news card opens the story on this site, not on the publisher', async ({ page, request }) => {
     await signInAsAdmin(page)
-    await expect(page.getByTestId('news-filter-all')).toBeVisible({ timeout: 30_000 })
+    const cookie = await adminCookieHeader(page)
+    const auth = { headers: { cookie } }
 
-    const card = page.getByTestId('news-card').first()
-    await expect(card).toBeVisible()
-    const href = await card.getAttribute('href')
-    // On this site, and not the publisher's page.
-    expect(href).toMatch(/^\/news\/.+/)
-    expect(href).not.toContain('http')
+    const drafts = await request.get('/api/admin/news?limit=5', auth)
+    expect(drafts.status()).toBe(200)
+    const draft = (await drafts.json()).articles.find(
+      (a: { approvedAt: string | null }) => a.approvedAt === null,
+    )
+    test.skip(!draft, 'no draft is waiting to be published for this run')
 
-    await card.click()
-    await expect(page).toHaveURL(/\/news\/.+/)
-    await expect(page.getByTestId('news-article-page')).toBeVisible()
-    await expect(page.getByTestId('news-article-title')).not.toBeEmpty()
+    const published = await request.post('/api/admin/news', {
+      ...auth,
+      data: { publish: [draft.id] },
+    })
+    expect(published.status()).toBe(200)
 
-    // However the fetch went, there is a way back and a way out.
-    await expect(page.getByTestId('news-article-back')).toBeVisible()
-    await expect(page.getByTestId('news-article-source-link')).toBeVisible()
+    try {
+      await page.goto('/news')
+      await expect(page.getByTestId('news-filter-all')).toBeVisible({ timeout: 30_000 })
+      // One story in the feed is drawn as the lead card above the grid, so the test is
+      // on the card the feed actually rendered, whichever of the two that is.
+      const card = page
+        .locator('[data-testid="news-card"], [data-testid="news-lead-card"]')
+        .first()
+      await expect(card).toBeVisible()
+      const href = await card.getAttribute('href')
+      // On this site, and not the publisher's page.
+      expect(href).toMatch(/^\/news\/.+/)
+      expect(href).not.toContain('http')
 
-    await page.getByTestId('news-article-back').click()
-    await expect(page).toHaveURL(/\/news$/)
+      await card.click()
+      await expect(page).toHaveURL(/\/news\/.+/)
+      await expect(page.getByTestId('news-article-page')).toBeVisible()
+      await expect(page.getByTestId('news-article-title')).not.toBeEmpty()
+
+      // However the fetch went, there is a way back and a way out.
+      await expect(page.getByTestId('news-article-back')).toBeVisible()
+      await expect(page.getByTestId('news-article-source-link')).toBeVisible()
+
+      await page.getByTestId('news-article-back').click()
+      await expect(page).toHaveURL(/\/news$/)
+    } finally {
+      // Unticked again: the reader's page goes back to the waiting message the suite
+      // found it in, and the draft stays a draft for the desk to decide on.
+      await request.post('/api/admin/news', {
+        ...auth,
+        data: { unpublish: [draft.id] },
+      })
+    }
   })
 
   // The image proxy fetches a URL it is handed, so it must not fetch anything that is not

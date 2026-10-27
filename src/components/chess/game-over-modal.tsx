@@ -1,0 +1,241 @@
+"use client";
+
+import { LineChart, MinusCircle, RefreshCw, Swords, Trophy, X } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { toPersianDigits } from "@/lib/news/format";
+import type { RoomSnapshot } from "@/lib/chess/types";
+import { gameResultText } from "@/lib/chess/game-result";
+
+/**
+ * How the finished game looks from this player's seat.
+ *
+ * Aborted games are their own outcome rather than a draw, because nobody
+ * played them and the reward or the loss colour would be a verdict on a game
+ * that never happened.
+ */
+export type GameOverOutcome = "won" | "lost" | "drawn" | "aborted";
+
+export function gameOverOutcome(
+  snapshot: RoomSnapshot,
+  playerColor: "white" | "black" | null,
+): GameOverOutcome {
+  if (snapshot.drawReason?.startsWith("aborted:")) return "aborted";
+  if (!snapshot.winner || !playerColor) return "drawn";
+  return snapshot.winner === playerColor ? "won" : "lost";
+}
+
+function formatDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = String(totalSeconds % 60).padStart(2, "0");
+  return `${toPersianDigits(String(minutes))}:${toPersianDigits(seconds)}`;
+}
+
+interface OutcomeStyle {
+  icon: ReactNode;
+  medallion: string;
+  title: string;
+}
+
+const OUTCOME_STYLES: Record<GameOverOutcome, OutcomeStyle> = {
+  won: {
+    icon: <Trophy strokeWidth={2.2} />,
+    medallion:
+      "bg-gradient-to-b from-[#f7df8c] via-[#e8b74a] to-[#b87918] text-[#3b2a0b] shadow-[0_10px_30px_rgba(232,183,74,0.35)]",
+    title: "برنده شدی!",
+  },
+  lost: {
+    icon: <Swords strokeWidth={2.2} />,
+    medallion:
+      "bg-gradient-to-b from-[#8f8a84] via-[#57544f] to-[#37342f] text-[#f0f0f0] shadow-[0_10px_30px_rgba(0,0,0,0.45)]",
+    title: "باختی",
+  },
+  drawn: {
+    icon: <MinusCircle strokeWidth={2.2} />,
+    medallion:
+      "bg-gradient-to-b from-[#6fbdb4] via-[#3A7D78] to-[#24514e] text-[#0c1517] shadow-[0_10px_30px_rgba(58,125,120,0.35)]",
+    title: "مساوی",
+  },
+  aborted: {
+    icon: <MinusCircle strokeWidth={2.2} />,
+    medallion:
+      "bg-gradient-to-b from-[#6fbdb4] via-[#3A7D78] to-[#24514e] text-[#0c1517] shadow-[0_10px_30px_rgba(58,125,120,0.35)]",
+    title: "بازی لغو شد",
+  },
+};
+
+export interface GameOverModalProps {
+  snapshot: RoomSnapshot;
+  /** The seat this browser holds, from which the result is named. */
+  playerColor: "white" | "black" | null;
+  onRematch: () => void;
+  onNewGame: () => void;
+  onClose: () => void;
+}
+
+const PRIMARY_BUTTON =
+  "flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]";
+const SECONDARY_BUTTON =
+  "flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#403d39] px-3 py-2.5 text-sm font-semibold text-[#e6e2da] shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.6),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#4a4744] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.06),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]";
+
+/**
+ * The game's result, as the covering card the waiting panel already set the
+ * shape for: one medallion, one title, the numbers, and a column of actions.
+ *
+ * A finished game leaves the player four questions in one moment — who won, how
+ * long it went, whether the opponent will play again, and where to look at the
+ * moves — so all four are answered from the card instead of the board-seat bar,
+ * where a rematch meant hunting for a small icon row.
+ */
+export function GameOverModal({
+  snapshot,
+  playerColor,
+  onRematch,
+  onNewGame,
+  onClose,
+}: GameOverModalProps) {
+  if (snapshot.status === "active" || snapshot.status === "waiting") {
+    return null;
+  }
+
+  const outcome = gameOverOutcome(snapshot, playerColor);
+  const style = OUTCOME_STYLES[outcome];
+  const isAborted = outcome === "aborted";
+  const moveCount = snapshot.moves.length;
+  // No first move means no board time to measure: the numbers row would count
+  // from the room being created and be a lie in both directions.
+  const durationMs =
+    moveCount > 0 && snapshot.activeSince
+      ? Math.max(
+          0,
+          snapshot.moves[moveCount - 1]!.createdAt - snapshot.activeSince,
+        )
+      : null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      data-testid="game-over-modal"
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="game-over-title"
+        className="relative z-10 max-h-[calc(100dvh-3rem)] w-full max-w-sm overflow-y-auto rounded-2xl bg-[#262421] text-center shadow-[0_24px_80px_rgba(0,0,0,0.7)]"
+      >
+        <div
+          aria-hidden="true"
+          className={
+            outcome === "won"
+              ? "pointer-events-none absolute -top-24 left-1/2 h-52 w-52 -translate-x-1/2 rounded-full bg-amber-300/20 blur-3xl"
+              : "pointer-events-none absolute -top-24 left-1/2 h-52 w-52 -translate-x-1/2 rounded-[3rem] bg-[#3A7D78]/25 blur-3xl"
+          }
+        />
+
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="بستن"
+          data-testid="game-over-close-btn"
+          className="absolute left-3 top-3 z-10 rounded-full p-1.5 text-[#8f8a84] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <div className="relative px-6 pb-6 pt-8">
+          <div
+            aria-hidden="true"
+            data-testid="game-over-panel-icon"
+            className={[
+              "mx-auto flex h-20 w-20 items-center justify-center rounded-[20px]",
+              style.medallion,
+            ].join(" ")}
+          >
+            <span className="h-10 w-10 [&>svg]:h-full [&>svg]:w-full">
+              {style.icon}
+            </span>
+          </div>
+
+          <h2
+            id="game-over-title"
+            className="mt-4 text-3xl font-black leading-tight text-[#f7f2e8]"
+            data-testid={`game-over-title-${outcome}`}
+          >
+            {style.title}
+          </h2>
+
+          <p
+            className="mt-3 text-sm leading-6 text-[#b9b5ae]"
+            data-testid="game-abort-reason"
+          >
+            {gameResultText(snapshot)}
+          </p>
+
+          <dl className="mt-5 flex items-center justify-center gap-6">
+            <div>
+              <dt className="text-xs text-[#8f8a84]">تعداد حرکات</dt>
+              <dd
+                className="mt-0.5 text-lg font-bold tabular-nums text-[#f0f0f0]"
+                data-testid="game-over-move-count"
+              >
+                {toPersianDigits(String(moveCount))}
+              </dd>
+            </div>
+            {durationMs !== null ? (
+              <div>
+                <dt className="text-xs text-[#8f8a84]">مدت بازی</dt>
+                <dd
+                  className="mt-0.5 text-lg font-bold tabular-nums text-[#f0f0f0]"
+                  dir="ltr"
+                  data-testid="game-over-duration"
+                >
+                  {formatDuration(durationMs)}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+
+          <div className="mt-6 flex flex-col gap-2">
+            {/* An aborted game has no mating line to review and — an un-played
+                room being dead — no opponent to answer a rematch offer, so only
+                the way forward it has is offered. */}
+            {!isAborted ? (
+              <>
+                <a
+                  href={`/analysis?room=${snapshot.roomId}`}
+                  onClick={onClose}
+                  data-testid="game-over-analysis-btn"
+                  className={PRIMARY_BUTTON}
+                >
+                  <LineChart className="h-5 w-5 shrink-0" />
+                  تحلیل بازی
+                </a>
+                <button
+                  type="button"
+                  onClick={onRematch}
+                  data-testid="game-over-rematch-btn"
+                  className={SECONDARY_BUTTON}
+                >
+                  <RefreshCw className="h-5 w-5 shrink-0" />
+                  بازی مجدد
+                </button>
+              </>
+            ) : null}
+            <button
+              type="button"
+              onClick={onNewGame}
+              data-testid={
+                isAborted ? "game-over-rematch-btn" : "game-over-new-game-btn"
+              }
+              className={isAborted ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+            >
+              <Swords className="h-5 w-5 shrink-0" />
+              بازی جدید
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

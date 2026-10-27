@@ -1,19 +1,18 @@
 "use client";
 
+import { Bot, RefreshCw, Share2, X } from "lucide-react";
+
 /**
  * The panel that covers the board while the room is waiting for an opponent.
  *
- * Shaped in three bands — a heading bar, a body, and a footer of actions — because the
- * panel is asked for three different things at once and they belong at three different
- * levels of urgency. The heading says which of the three states this is, the body
- * explains it in a sentence, and the footer offers what can be done about it. Running
- * them together, as an earlier version did, left a title floating above two paragraphs
- * that both read like more of the title.
+ * The card follows the bot win result: one centred object, a large title, a short
+ * explanation, and a column of full-width actions. That shape gives the three states
+ * one place to speak from — the medallion says which state this is, the title names it,
+ * and the buttons sit where the reader is already looking — instead of a header bar
+ * whose small icon competed with the room behind it.
  *
- * The heading carries an icon because the three states differ more by cause than by
- * wording — one is a search in progress, one is a friend who has not arrived, and one
- * is a search that found nobody — and a picture settles which of those is happening
- * before the words are read.
+ * The medallion is teal rather than the win card's gold. Waiting is not a result, and
+ * borrowing the reward colour here would make "nobody found" read as something earned.
  *
  * Everything is a prop rather than read from anywhere: the panel appears in a game that
  * is waiting, and the state it describes belongs to the room, not to the panel.
@@ -116,7 +115,7 @@ export function WaitingPanel({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       data-testid="waiting-actions-panel"
     >
       {/* The dimmed page behind the dialog is a target like any other: a dialog the
@@ -133,27 +132,39 @@ export function WaitingPanel({
         role="dialog"
         aria-modal="true"
         aria-labelledby="waiting-panel-title"
-        className="relative z-10 w-full max-w-sm overflow-hidden rounded-[10px] border border-[#3f3b38] bg-[#262421] shadow-[0_18px_50px_-12px_rgba(0,0,0,0.85)]"
+        className="relative z-10 max-h-[calc(100dvh-3rem)] w-full max-w-sm overflow-y-auto rounded-2xl bg-[#262421] text-center shadow-[0_24px_80px_rgba(0,0,0,0.7)]"
       >
-        {/* Heading: which of the three states this is, and the way out of it. The
-            close sits in the bar rather than floating over the corner, because a
-            control that overlaps the content has to be positioned against every
-            padding the content might want. */}
-        <header className="flex items-center gap-2 border-b border-[#3f3b38] px-4 py-3">
-          <span
+        {/* The glow belongs to the card, not the page: clipped by its radius and
+            placed behind the content so the medallion reads as the source of light. */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 left-1/2 h-52 w-52 -translate-x-1/2 rounded-[3rem] bg-[#3A7D78]/25 blur-3xl"
+        />
+
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="بستن"
+          data-testid="waiting-close-btn"
+          className="absolute left-3 top-3 z-10 rounded-full p-1.5 text-[#8f8a84] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <div className="relative px-6 pb-6 pt-8">
+          <div
             aria-hidden="true"
             data-testid="waiting-panel-icon"
-            className={[
-              "flex h-6 w-6 shrink-0 items-center justify-center text-[#e6e3de]",
-            ].join(" ")}
+            className="mx-auto flex h-20 w-20 items-center justify-center rounded-[20px] bg-gradient-to-b from-[#6fbdb4] via-[#3A7D78] to-[#24514e] text-[#0c1517] shadow-[0_10px_30px_rgba(58,125,120,0.35)]"
           >
-            <span className="h-5 w-5 [&>svg]:h-full [&>svg]:w-full">
+            <span className="h-10 w-10 [&>svg]:h-full [&>svg]:w-full">
               {copy.icon}
             </span>
-          </span>
+          </div>
+
           <h2
             id="waiting-panel-title"
-            className="flex-1 text-base font-bold text-[#ffffff]"
+            className="mt-4 text-3xl font-black leading-tight text-[#f7f2e8]"
             data-testid={
               variant === "noOpponent"
                 ? "waiting-title-not-found"
@@ -162,53 +173,22 @@ export function WaitingPanel({
           >
             {copy.title}
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="بستن"
-            data-testid="waiting-close-btn"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] text-[#b9b5ae] transition hover:bg-[#403d39] hover:text-[#ffffff]"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              aria-hidden="true"
-              className="h-4 w-4"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
-        </header>
 
-        <div className="px-5 py-4 text-center">
-          {isSearching ? (
-            <p
-              className="text-sm leading-6 text-[#e6e3de]"
-              data-testid="waiting-searching-text"
-            >
-              {copy.body}
-            </p>
-          ) : (
-            // The place the Google ad unit goes once its tag arrives. Sized and
-            // outlined now so the dialog does not change shape when it lands.
-            <div
-              data-testid="waiting-ad-slot"
-              className="flex min-h-[120px] w-full items-center justify-center rounded-[4px] border border-dashed border-[#3f3b38] bg-[#2a2724] p-4 text-center text-xs leading-5 text-[#7e766f]"
-            >
-              جای بنر تبلیغات
-            </div>
-          )}
+          <p
+            className="mt-3 text-sm leading-6 text-[#b9b5ae]"
+            data-testid={
+              isSearching ? "waiting-searching-text" : "waiting-panel-body"
+            }
+          >
+            {copy.body}
+          </p>
 
           {/* Fifteen seconds is past the ten-second line where a spinner stops
               being reassurance and starts being doubt, so this is a determinate bar
               and it fills rather than drains: a bar that empties reads as a warning,
               and the same wait shown as work completed reads as the system working. */}
           {isSearching ? (
-            <div className="mt-4">
+            <div className="mt-5">
               <div
                 className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8E2D4]/20"
                 role="progressbar"
@@ -219,7 +199,7 @@ export function WaitingPanel({
                 aria-valuenow={Math.round(searchProgress)}
               >
                 <div
-                  className="relative h-full overflow-hidden rounded-full bg-[#2F6A66] transition-[width] duration-[250ms] ease-linear"
+                  className="relative h-full overflow-hidden rounded-full bg-[#3A7D78] transition-[width] duration-[250ms] ease-linear"
                   style={{ width: `${searchProgress}%` }}
                 >
                   {/* A light passing over the filled part: the difference between a
@@ -230,51 +210,62 @@ export function WaitingPanel({
               </div>
             </div>
           ) : null}
-        </div>
 
-        {/* Actions in their own band, below a rule. While the search is still running
-            the only action offered is the one that ends the wait usefully: NN/G's rule
-            for anything past ten seconds is that the reader needs a way to spend the
-            time or to stop waiting, and "try again" beside a live search would be
-            asking for a decision nobody has been given. A bot starts this second. */}
-        {isSearching ? (
-          <footer className="border-t border-[#3f3b38] px-4 py-4">
-            <a
-              href="/bot"
-              data-testid="waiting-bot-btn"
-              className="block w-full rounded-[4px] border border-[#4a4744] bg-[#2f2c29] px-3 py-2.5 text-center text-sm font-semibold text-[#e6e3de] shadow-[inset_0_1px_0_rgba(232,226,212,0.14),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.65),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#403d39] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.09),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]"
-            >
-              بازی با ربات
-            </a>
-          </footer>
-        ) : (
-          <footer className="space-y-2 border-t border-[#3f3b38] px-4 py-4">
-            <button
-              type="button"
-              onClick={onRetry}
-              disabled={isRetryingMatch}
-              data-testid="waiting-retry-btn"
-              className="w-full rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isRetryingMatch ? "در حال تلاش..." : "تلاش مجدد"}
-            </button>
-            <button
-              type="button"
-              onClick={onShare}
-              data-testid="waiting-share-btn"
-              className="w-full rounded-[4px] border border-[#4a4744] bg-transparent px-3 py-2.5 text-sm font-semibold text-[#ffffff] shadow-[inset_0_1px_0_rgba(232,226,212,0.10),0_1px_1px_rgba(0,0,0,0.45),0_6px_16px_-12px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#403d39] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.06),0_1px_2px_rgba(0,0,0,0.45)]"
-            >
-              اشتراک‌گذاری لینک
-            </button>
-            <a
-              href="/bot"
-              data-testid="waiting-bot-btn"
-              className="block w-full rounded-[4px] border border-[#4a4744] bg-[#2f2c29] px-3 py-2.5 text-center text-sm font-semibold text-[#e6e3de] shadow-[inset_0_1px_0_rgba(232,226,212,0.14),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.65),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#403d39] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.09),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]"
-            >
-              بازی با ربات
-            </a>
-          </footer>
-        )}
+          {/* Actions keep the win card's hierarchy: one filled action the reader came
+              for, one quieter full-width alternative, and a text link for the thing
+              that is a way out rather than the next step. While the search is still
+              running the only action offered is the bot, because NN/G's rule for
+              anything past ten seconds is that the reader needs a way to spend the
+              time or to stop waiting; "try again" beside a live search would be asking
+              for a decision nobody has been given. */}
+          <div className="mt-6 flex flex-col gap-2">
+            {isSearching ? (
+              <a
+                href="/bot"
+                data-testid="waiting-bot-btn"
+                className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]"
+              >
+                <Bot className="h-5 w-5 shrink-0" />
+                بازی با ربات
+              </a>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  disabled={isRetryingMatch}
+                  data-testid="waiting-retry-btn"
+                  className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={[
+                      "h-5 w-5 shrink-0",
+                      isRetryingMatch ? "animate-spin" : "",
+                    ].join(" ")}
+                  />
+                  {isRetryingMatch ? "در حال تلاش..." : "تلاش مجدد"}
+                </button>
+                <button
+                  type="button"
+                  onClick={onShare}
+                  data-testid="waiting-share-btn"
+                  className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#403d39] px-3 py-2.5 text-sm font-semibold text-[#e6e2da] shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.6),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#4a4744] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.06),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]"
+                >
+                  <Share2 className="h-5 w-5 shrink-0" />
+                  اشتراک‌گذاری لینک
+                </button>
+                <a
+                  href="/bot"
+                  data-testid="waiting-bot-btn"
+                  className="mt-1 flex items-center justify-center gap-2 text-xs font-semibold text-[#8f8a84] transition-colors hover:text-[#d9d4cd]"
+                >
+                  <Bot className="h-4 w-4 shrink-0" />
+                  بازی با ربات
+                </a>
+              </>
+            )}
+          </div>
+        </div>
       </section>
     </div>
   );

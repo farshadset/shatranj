@@ -295,7 +295,8 @@ export function NewsFeed() {
               articles: [
                 ...current.articles,
                 ...feed.articles.filter(
-                  (article) => !current.articles.some((seen) => seen.id === article.id),
+                  (article) =>
+                    !current.articles.some((seen) => seen.id === article.id),
                 ),
               ],
               storedCount: feed.storedCount ?? current.storedCount,
@@ -442,29 +443,6 @@ export function NewsFeed() {
                   <span>
                     آخرین به‌روزرسانی: {formatRelativeTime(state.fetchedAt)}
                   </span>
-{/* How much arrived and how much is there. The list below is a window onto
-                      the archive rather than everything there is, and without these numbers a
-                      reader would assume they had seen it all.
-
-                      `storedCount` is what the store holds, which now includes drafts — and a
-                      reader is shown the number the store reported without knowing what a draft
-                      is, so "۹۱ خبر ذخیره‌شده" beside six visible stories reads as ninety-one
-                      stories being withheld. Counted here instead, from what actually came back:
-                      a reader's count can only ever be a count of what a reader may see. */}
-                  <span
-                    data-testid="news-stored-count"
-                    className="rounded-full bg-slate-800 px-2 py-0.5 font-bold text-slate-400"
-                  >
-                    {toPersianDigits(String(state.articles.length))} خبر منتشرشده
-                  </span>
-                  {state.stale ? (
-                    <span
-                      data-testid="news-stale-badge"
-                      className="rounded-full bg-amber-500/15 px-2 py-0.5 font-bold text-amber-300"
-                    >
-                      در حال به‌روزرسانی
-                    </span>
-                  ) : null}
                   {state.failedSourceIds.length > 0 ? (
                     <span
                       data-testid="news-failed-sources"
@@ -479,94 +457,103 @@ export function NewsFeed() {
             </div>
           </section>
 
-          <section className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div
-              className="flex flex-1 flex-wrap gap-2"
-              data-testid="news-source-filters"
-            >
-              <button
-                type="button"
-                onClick={() => setActiveFilter("all")}
-                data-testid="news-filter-all"
-                className={[
-                  "rounded-full px-3 py-1.5 text-xs font-bold transition",
-                  activeFilter === "all"
-                    ? "bg-cyan-400 text-slate-950"
-                    : "border border-slate-700 text-slate-300 hover:border-slate-500",
-                ].join(" ")}
+          {/* Hidden while nothing is published. Filters and a search box with zero
+              stories behind them are controls for a page that does not exist yet, and a
+              reader who has never seen a story here has no source to choose between — the
+              only truthful thing the page can offer before the first publish is the
+              message and the way back from it. */}
+          {state !== null && state.articles.length > 0 ? (
+            <section className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div
+                className="flex flex-1 flex-wrap gap-2"
+                data-testid="news-source-filters"
               >
-                همه
-                <span className="ms-1.5 opacity-70">
-                  {toPersianDigits(String(counts.all ?? 0))}
-                </span>
-              </button>
-              {(state?.sources ?? []).map((source) => {
-                const isActive = activeFilter === source.id;
-                return (
-                  <button
-                    key={source.id}
-                    type="button"
-                    onClick={() => setActiveFilter(source.id)}
-                    data-testid={`news-filter-${source.id}`}
-                    className={[
-                      "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition",
-                      isActive
-                        ? "text-slate-950"
-                        : "border border-slate-700 text-slate-300 hover:border-slate-500",
-                    ].join(" ")}
-                    style={
-                      isActive ? { backgroundColor: source.accent } : undefined
-                    }
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{
-                        backgroundColor: isActive ? "#0B1120" : source.accent,
-                      }}
-                    />
-                    <span
-                      dir={
-                        source.id === "chess-com" || source.id === "chessbase"
-                          ? "ltr"
-                          : "rtl"
+                <button
+                  type="button"
+                  onClick={() => setActiveFilter("all")}
+                  data-testid="news-filter-all"
+                  className={[
+                    "rounded-full px-3 py-1.5 text-xs font-bold transition",
+                    activeFilter === "all"
+                      ? "bg-cyan-400 text-slate-950"
+                      : "border border-slate-700 text-slate-300 hover:border-slate-500",
+                  ].join(" ")}
+                >
+                  همه
+                  <span className="ms-1.5 opacity-70">
+                    {toPersianDigits(String(counts.all ?? 0))}
+                  </span>
+                </button>
+                {(state?.sources ?? []).map((source) => {
+                  const isActive = activeFilter === source.id;
+                  return (
+                    <button
+                      key={source.id}
+                      type="button"
+                      onClick={() => setActiveFilter(source.id)}
+                      data-testid={`news-filter-${source.id}`}
+                      className={[
+                        "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition",
+                        isActive
+                          ? "text-slate-950"
+                          : "border border-slate-700 text-slate-300 hover:border-slate-500",
+                      ].join(" ")}
+                      style={
+                        isActive
+                          ? { backgroundColor: source.accent }
+                          : undefined
                       }
                     >
-                      {source.label}
-                    </span>
-                    <span className="opacity-70">
-                      {toPersianDigits(String(counts[source.id] ?? 0))}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{
+                          backgroundColor: isActive ? "#0B1120" : source.accent,
+                        }}
+                      />
+                      <span
+                        dir={
+                          source.id === "chess-com" || source.id === "chessbase"
+                            ? "ltr"
+                            : "rtl"
+                        }
+                      >
+                        {source.label}
+                      </span>
+                      <span className="opacity-70">
+                        {toPersianDigits(String(counts[source.id] ?? 0))}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
 
-            <label className="relative block sm:w-56">
-              <span className="sr-only">جستجو در اخبار</span>
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 end-3 my-auto h-4 w-4 text-slate-500"
-              >
-                <path d="M21 21l-4.35-4.35M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0z" />
-              </svg>
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="جستجو در اخبار"
-                data-testid="news-search-input"
-                className="w-full rounded-full border border-slate-700 bg-slate-900/60 py-2 ps-4 pe-9 text-xs font-medium text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-cyan-400/60"
-              />
-            </label>
-          </section>
+              <label className="relative block sm:w-56">
+                <span className="sr-only">جستجو در اخبار</span>
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 end-3 my-auto h-4 w-4 text-slate-500"
+                >
+                  <path d="M21 21l-4.35-4.35M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0z" />
+                </svg>
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="جستجو در اخبار"
+                  data-testid="news-search-input"
+                  className="w-full rounded-full border border-slate-700 bg-slate-900/60 py-2 ps-4 pe-9 text-xs font-medium text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-cyan-400/60"
+                />
+              </label>
+            </section>
+          ) : null}
 
           {error ? (
             <div
@@ -667,7 +654,12 @@ export function NewsFeed() {
               data-testid="news-empty"
               className="rounded-2xl border border-slate-800 bg-slate-900/40 p-8 text-center text-sm text-slate-400"
             >
-              خبری برای نمایش پیدا نشد.
+              {/* Two different absences. A store the first publish has not reached yet,
+                  and a filter that found nothing in a list that does exist — the reader
+                  owes a different response to each. */}
+              {state.articles.length === 0
+                ? "هنوز هیچ خبری منتشر نشده است. به‌زودی خبرهای تازه در همین صفحه منتشر می‌شود."
+                : "خبری برای نمایش پیدا نشد."}
             </p>
           ) : null}
 

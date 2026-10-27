@@ -23,10 +23,9 @@ export interface PieceSkin {
    * The extension the files in this set's folder carry.
    *
    * Everything taken from lila is SVG, so that is the default and a set that says nothing
-   * gets it. `classic` is ours and was rendered rather than drawn, which means a raster
-   * file: there is no vector behind it to save. Worth a field rather than a second
-   * convention, because the extension is part of the path and a wrong one is a silent
-   * broken image.
+   * gets it. A raster set was shipped once (`classic`, rendered rather than drawn) and
+   * taken off the picker since; the field stays because the extension is part of the
+   * path and a wrong one is a silent broken image, should another raster set land.
    */
   fileType?: 'svg' | 'png'
   /** Who drew them, for the credits file and for anyone who needs to know. */
@@ -81,13 +80,6 @@ export const PIECE_SKINS: PieceSkin[] = [
     needsCredit: true,
   },
   {
-    id: 'firi',
-    label: 'فیری',
-    credit: 'James Faure',
-    license: 'CC-BY-4.0',
-    needsCredit: true,
-  },
-  {
     // Taken from Wikimedia rather than from lila, and that is the whole point of it. The
     // lila copy of this set ships under GPL, which is why `ATTRIBUTIONS.md` records cburnett
     // as removed on copyleft grounds; the artwork itself is multiply licensed, and the
@@ -95,35 +87,24 @@ export const PIECE_SKINS: PieceSkin[] = [
     // with nothing asked of us but the notice, which `COPYING` in the folder and the
     // /about page both carry.
     id: 'cburnett',
-    label: 'chess.com',
+    label: 'کلاسیک',
     credit: 'Colin M. L. Burnett',
     license: 'BSD',
     needsCredit: true,
-  },
-  {
-    // Ours, and the only set here that was not taken from elsewhere. Drawn for this site to
-    // the proportions chess.com uses, then keyed and recoloured — the blacks are a remap
-    // of the three tones rather than an inversion, which `scripts/build-classic-piece-set.py`
-    // does. It is not the default: the default stays CC0 so it can never be a licence
-    // mistake.
-    id: 'classic',
-    label: 'کلاسیک',
-    fileType: 'png',
-    credit: 'این سایت',
-    license: 'CC0-1.0',
-    needsCredit: false,
   },
 ]
 
 /**
  * The set a player gets before they choose.
  *
- * CC0 rather than something prettier on purpose. This is the set every existing player
- * will be moved onto the moment the choice they had stored stops being one we ship, and
- * it is the one with no licence obligation attached to it, so the default is the choice
- * that cannot be a mistake.
+ * The site's own look: a reader of this site has been seeing chess.com-shaped men on
+ * the chess.com-shaped board since the first load, and the default answering anything
+ * else would hand every newcomer a board that did not look like the site's own. The
+ * set already ships with its licence answered — the label names the origin and the
+ * /about page carries the notice — so the default is a credit that is being paid,
+ * not one being dodged.
  */
-export const DEFAULT_PIECE_SKIN_ID = 'rhosgfx'
+export const DEFAULT_PIECE_SKIN_ID = 'cburnett'
 
 /** Whether a set with this id is one we ship. Guards a stored value from going stale. */
 export function isKnownPieceSkin(id: string): boolean {

@@ -277,3 +277,71 @@ test.describe('matchmaking self-match guard', () => {
     expect(joiner.status).toBe('active')
   })
 })
+
+test.describe('quick match claims lobby waiters', () => {
+  const createLobbyRoom = async (
+    request: APIRequestContext,
+    options: { name: string; clientId: string; minutes: number },
+  ): Promise<MatchResult> => {
+    const response = await request.post('/api/chess/rooms', {
+      data: {
+        name: options.name,
+        timeControlMinutes: options.minutes,
+        incrementSeconds: 2,
+        clientId: options.clientId,
+        lobbyOpen: true,
+      },
+    })
+    const body = await response.json()
+    if (body?.snapshot?.roomId) {
+      CREATED_ROOMS.add(body.snapshot.roomId)
+    }
+    return {
+      http: response.status(),
+      roomId: body?.snapshot?.roomId,
+      color: body?.session?.color,
+      status: body?.snapshot?.status,
+      error: body?.error?.message,
+    }
+  }
+
+  test('retrying joins a published lobby room with the same clock', async ({ request }) => {
+    const minutes = timeControl()
+
+    const host = await createLobbyRoom(request, {
+      name: 'Guest-Host',
+      clientId: `lobby-host-${Date.now()}`,
+      minutes,
+    })
+    expect(host.status).toBe('waiting')
+
+    // The retry buttons both land here: quickMatch with the same clock, from a
+    // client that holds no waiting room (abandonRoomId is what the buttons send).
+    const seeker = await quickMatch(request, {
+      name: 'Guest-Seeker',
+      clientId: `lobby-seeker-${Date.now()}`,
+      minutes,
+    })
+
+    expect(seeker.roomId, 'the seeker should be seated into the lobby room').toBe(host.roomId)
+    expect(seeker.status).toBe('active')
+  })
+
+  test('a seeker with a different clock is not seated into the lobby room', async ({ request }) => {
+    const host = await createLobbyRoom(request, {
+      name: 'Guest-Host2',
+      clientId: `lobby-host2-${Date.now()}`,
+      minutes: timeControl(),
+    })
+    expect(host.status).toBe('waiting')
+
+    const seeker = await quickMatch(request, {
+      name: 'Guest-Seeker2',
+      clientId: `lobby-seeker2-${Date.now()}`,
+      minutes: timeControl(),
+    })
+
+    expect(seeker.roomId).not.toBe(host.roomId)
+    expect(seeker.status).toBe('waiting')
+  })
+})

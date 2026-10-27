@@ -1,7 +1,12 @@
 import { Chess } from 'chess.js'
 import type { PlayerColor } from '@/lib/chess/types'
 import type { GameAnalysis, GameForAnalysis, PlyMeasurement, SideMeasurement, StoredMove } from './types'
-import { analysePositions } from './engine'
+import { analysePositions, ENGINE_VARIANT_NAME } from './engine'
+import {
+  ANSWER_VERSION,
+  readCachedAnswers,
+  type EngineAnswer,
+} from '../analysis/engine-answer-store'
 
 /**
  * Rebuilds a finished game position by position and measures each move.
@@ -196,7 +201,7 @@ const TERMINAL_MATE_CP = 10_000
  * scored as a certainty rather than as a large number, and a stalemate as an even one,
  * which is what both outcomes are.
  */
-function terminalEvaluationOf(fen: string): number | null {
+export function terminalEvaluationOf(fen: string): number | null {
   let chess: Chess
   try {
     chess = new Chess(fen)
@@ -582,12 +587,44 @@ export async function analyseGame(
   // move, and the replay only carries the position *before* each move. Without it the
   // last move of every game would go unjudged, and the move list would be missing the
   // move that actually decided the game.
-  const engineResults = await askEngine(
-    [...beforeFens, measured.finalFen],
+  const allFens = [...beforeFens, measured.finalFen]
+  // Every position the review needs may already have been answered while the game was
+  // being played: the room's live evaluation asks the same engine about each position
+  // the board reaches, and stores those answers under the position itself. Reading them
+  // here turns the post-game review into the construction of the page rather than a
+  // second pass over the whole game, which is what made the star wait.
+  const cachedAnswers = await readCachedAnswers(allFens, {
     engineDepth,
-    recordFailure,
-    multipvWidth
-  )
+    engineVariant: ENGINE_VARIANT_NAME,
+    answerVersion: ANSWER_VERSION,
+  })
+  const resultFrom = (
+    answer: EngineAnswer | undefined
+  ): { uci: string; cp: number; topMoves: Array<{ uci: string; cp: number }> } | null => {
+    // A cached answer only carries the number of lines it was asked for. A narrower
+    // answer is not an answer to this wider question, so it is treated as a miss.
+    if (!answer || answer.topMoves.length < multipvWidth) return null
+    return {
+      uci: answer.uci,
+      cp: answer.cp,
+      topMoves: answer.topMoves.map(({ uci, cp }) => ({ uci, cp })),
+    }
+  }
+  const engineResults = allFens.map((fen) => resultFrom(cachedAnswers.get(fen)))
+  const missingIndices: number[] = []
+  const missingFens: string[] = []
+  engineResults.forEach((result, index) => {
+    if (result === null) {
+      missingIndices.push(index)
+      missingFens.push(allFens[index])
+    }
+  })
+  if (missingFens.length > 0) {
+    const searched = await askEngine(missingFens, engineDepth, recordFailure, multipvWidth)
+    missingIndices.forEach((index, position) => {
+      engineResults[index] = searched[position] ?? null
+    })
+  }
   // The trailing final-position result is not a "before" evaluation and no ply reads
   // it as one, so it is cut back off before the results are paired with plies.
   const beforeResults = engineResults.slice(0, beforeFens.length)

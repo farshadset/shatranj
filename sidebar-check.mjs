@@ -62,7 +62,7 @@ const labels = await d.page.evaluate(() =>
 // relative order, and a row added between two of them is a feature rather than a failure.
 // Asserting an exact list meant every new destination had to come back to this file, and
 // the failure that produced was "the rail has seven rows" rather than anything about order.
-const wanted = ['بازی', 'پازل', 'اخبار', 'دوستان', 'پروفایل']
+const wanted = ['خانه', 'پازل', 'اخبار', 'دوستان', 'پروفایل']
 const rendered = labels.map((l) => l.replace(/[0-9٠-٩]+$/, ''))
 const order = wanted.filter((label) => rendered.includes(label))
 check(
@@ -79,7 +79,7 @@ check(
 const SECTIONS = [
   // The play row opens the lobby, which is where choosing a clock happens. The play button
   // itself lives on the friend-play panel and is not on screen for this row.
-  { id: 'game', label: 'بازی', marker: 'lobby-tab-quick' },
+  { id: 'game', label: 'خانه', marker: 'lobby-tab-quick' },
   { id: 'puzzle', label: 'پازل', marker: 'puzzle-content' },
   // News is not here: like the bot row it is a page of its own rather than a section of
   // this one, so clicking it navigates. Checking it as a section would be checking that a

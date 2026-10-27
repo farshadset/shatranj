@@ -1,11 +1,17 @@
 'use client'
 
+import { useMemo } from 'react'
+
+import { pieceImagesFor } from '@/lib/chess/piece-skins'
+import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
 import type { PlayerColor } from '@/lib/chess/types'
 
 /** One move of the line, as the history needs to show it. */
 export interface HistoryPly {
   san: string
   color: PlayerColor
+  /** The move number a score sheet would write for it. */
+  moveNumber: number
   /** The piece that moved, as the image name it is drawn from: `wP`, `bN`. */
   piece: string
 }
@@ -27,90 +33,131 @@ interface LessonHistoryProps {
   onSelect: (ply: number) => void
 }
 
+interface HistoryCellProps {
+  ply?: HistoryPly
+  index?: number
+  active: boolean
+  onSelect: (ply: number) => void
+}
+
+/**
+ * One move in the score sheet, drawn the way the room's move list draws it: the piece
+ * that moved, then its notation, left to right even on the right-to-left page.
+ */
+function HistoryCell({ ply, index, active, onSelect }: HistoryCellProps) {
+  const { skinId } = usePieceSkin()
+  const pieceImages = useMemo(() => pieceImagesFor(skinId), [skinId])
+
+  if (!ply || index === undefined) return <span aria-hidden="true" />
+
+  return (
+    <button
+      type="button"
+      dir="ltr"
+      onClick={() => onSelect(index + 1)}
+      aria-current={active ? 'true' : undefined}
+      data-testid={`learn-history-row-${index}`}
+      className={[
+        'flex items-center gap-1.5 rounded-[3px] px-2 py-[3px] text-sm leading-6 transition-colors',
+        active
+          ? 'bg-[#403d39] text-[#f0f0f0]'
+          : 'text-[#b9b5ae] hover:bg-[#403d39] hover:text-[#f0f0f0]',
+      ].join(' ')}
+    >
+      <img
+        src={pieceImages[ply.piece]}
+        alt=""
+        aria-hidden="true"
+        className="h-[18px] w-[18px] shrink-0"
+        style={
+          ply.piece.startsWith('b')
+            ? {
+                filter:
+                  'drop-shadow(-0.5px -0.5px 0 white) drop-shadow(0.5px -0.5px 0 white) drop-shadow(-0.5px 0.5px 0 white) drop-shadow(0.5px 0.5px 0 white)',
+              }
+            : undefined
+        }
+      />
+      <span className="font-semibold">{ply.san}</span>
+    </button>
+  )
+}
+
 /**
  * The line so far, beside the board.
  *
- * A score sheet rather than a list of moves: the number, the piece that moved drawn beside
- * it, the move, and which side made it — so a reader can find the move they are looking at
- * the same way they would find it on paper. Every row is a place they can jump back to,
- * which is the thing a list of moves is actually for.
+ * A score sheet rather than a list of moves: two columns, one per side, so a round reads
+ * as the pair it is instead of two rows apart. The columns are also what the room's move
+ * list uses, so a reader moving between a game and a lesson finds the same shape in the
+ * same place. Every cell is a place they can jump back to, which is the thing a list of
+ * moves is actually for.
  */
 export function LessonHistory({ plies, furthest, activePly, onSelect }: LessonHistoryProps) {
   const reached = plies.slice(0, furthest)
 
+  const rounds: Array<{
+    number: number
+    white?: { ply: HistoryPly; index: number }
+    black?: { ply: HistoryPly; index: number }
+  }> = []
+  reached.forEach((ply, index) => {
+    let round = rounds.find((entry) => entry.number === ply.moveNumber)
+    if (!round) {
+      round = { number: ply.moveNumber }
+      rounds.push(round)
+    }
+    round[ply.color] = { ply, index }
+  })
+
   return (
     <section
-      className="w-full overflow-hidden rounded-[6px] border border-[#3a3734] bg-[#262421]"
+      className="flex w-full flex-col overflow-hidden bg-[#1e1e1e] lg:h-full lg:min-h-0"
       data-testid="learn-history"
     >
-      <h2 className="border-b border-[#3a3734] px-3 py-2.5 text-xs font-bold text-[#c8c4bd]">
-        تاریخچه‌ی بازی
-      </h2>
+      <h2 className="sr-only">تاریخچه‌ی بازی</h2>
 
-      <div className="max-h-[52vh] overflow-y-auto" data-testid="learn-history-rows">
-        {reached.length === 0 ? (
-          /* A panel whose whole contents are one row reading "۰. شروع آموزش" above a
-             count of zero reads as something that failed to load. Said plainly instead,
-             so a panel that is empty looks empty on purpose. */
-          <p
-            className="px-3 py-6 text-center text-xs leading-6 text-[#f0f0f0]0"
-            data-testid="learn-history-empty"
+      {reached.length === 0 ? (
+        <div className="px-3 py-4 text-center text-sm text-[#7e766f]" data-testid="learn-history-empty">
+          هنوز حرکتی انجام نشده.
+        </div>
+      ) : (
+        <>
+          <div
+            className="grid shrink-0 grid-cols-[26px_1fr_1fr] gap-x-1 px-1 pb-1 pt-2 text-[11px] text-[#7e766f]"
+            data-testid="learn-history-columns"
           >
-            هنوز حرکتی بازی نشده.
-            <br />
-            با «حرکت بعد» یا با بازی‌کردن روی صفحه شروع کنید.
-          </p>
-        ) : null}
+            <span />
+            <span className="px-2 text-left">سفید</span>
+            <span className="px-2 text-left">سیاه</span>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => onSelect(0)}
-          aria-current={activePly === 0 ? 'true' : undefined}
-          data-testid="learn-history-row-0"
-          className={[
-            'flex w-full items-center gap-2 px-3 py-[3px] text-right text-sm leading-6 transition-colors',
-            activePly === 0 ? 'bg-[#2f2c29] text-[#f0f0f0]' : 'text-[#a9a49c] hover:bg-[#2f2c29]',
-          ].join(' ')}
-        >
-          <span className="w-[22px] shrink-0 text-right text-xs text-[#f0f0f0]0">۰.</span>
-          <span className="ms-auto shrink-0 text-xs text-[#f0f0f0]0">شروع آموزش</span>
-        </button>
-
-        {reached.map((ply, index) => {
-          const isActive = activePly === index + 1
-          return (
-            <button
-              key={`${ply.san}-${index}`}
-              type="button"
-              onClick={() => onSelect(index + 1)}
-              aria-current={isActive ? 'true' : undefined}
-              data-testid={`learn-history-row-${index + 1}`}
-              className={[
-                'flex w-full items-center gap-2 px-3 py-[3px] text-right text-sm leading-6 transition-colors',
-                isActive
-                  ? 'bg-[#2f2c29] text-[#f0f0f0]'
-                  : 'text-[#a9a49c] hover:bg-[#2f2c29]',
-              ].join(' ')}
-            >
-              <span className="w-[22px] shrink-0 text-right text-xs text-[#f0f0f0]0">
-                {Math.floor(index / 2) + 1}.
-              </span>
-              <img
-                src={`/chess/pieces/cburnett/${ply.piece}.svg`}
-                alt=""
-                aria-hidden="true"
-                className="h-[18px] w-[18px] shrink-0"
-              />
-              <span dir="ltr" className="font-semibold">
-                {ply.san}
-              </span>
-              <span className="ms-auto shrink-0 text-xs text-[#f0f0f0]0">
-                {ply.color === 'white' ? 'سفید' : 'سیاه'}
-              </span>
-            </button>
-          )
-        })}
-      </div>
+          <div
+            className="max-h-[38vh] overflow-y-auto px-1 pb-1 lg:max-h-none lg:min-h-0 lg:flex-1"
+            data-testid="learn-history-rows"
+          >
+            {rounds.map((round) => (
+              <div
+                key={round.number}
+                className="grid grid-cols-[26px_1fr_1fr] items-center gap-x-1"
+              >
+                <span className="pl-2 text-right text-[#7e766f]">{round.number}.</span>
+                <HistoryCell
+                  ply={round.white?.ply}
+                  index={round.white?.index}
+                  active={round.white?.index === activePly - 1}
+                  onSelect={onSelect}
+                />
+                <HistoryCell
+                  ply={round.black?.ply}
+                  index={round.black?.index}
+                  active={round.black?.index === activePly - 1}
+                  onSelect={onSelect}
+                />
+              </div>
+            ))}
+          </div>
+        </>
+      )}
     </section>
   )
 }

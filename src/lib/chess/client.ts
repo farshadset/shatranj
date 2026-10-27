@@ -523,6 +523,27 @@ export async function fetchBestMove(input: {
 }
 
 /**
+ * Counts one use of an interactive tool (the analysis page opening, the best-move key
+ * yielding a line) on the usage beacon.
+ *
+ * Fire-and-forget by design: the count exists to be interesting to the panel, not
+ * depended on by the reader, and a failure here must never surface as an error the
+ * analysis page cannot show an answer without. `keepalive` so a use registered while
+ * the tab is closing still reaches the server.
+ */
+export function recordFeatureUsage(feature: string): void {
+  fetch(apiUrl('/api/chess/usage'), {
+    method: 'POST',
+    cache: 'no-store',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ feature }),
+  }).catch(() => {
+    // The beacon's failure is not the reader's business; silence is the honest shape.
+  })
+}
+
+/**
  * The puzzle tab's own rating, separate from the online Elo, plus the puzzles this
  * player has already been shown so a repeat is never served.
  *

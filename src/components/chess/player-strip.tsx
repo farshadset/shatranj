@@ -144,7 +144,7 @@ export function PlayerStrip({
   }, [lineLength]);
   return (
     <div
-      className="relative flex h-[58px] items-center gap-3 bg-[#1e1e1e] px-3"
+      className="relative flex h-[72px] items-center gap-3 bg-[#1e1e1e] px-3"
       data-testid={`player-strip-${testIdPrefix}`}
     >
       {/* The clock comes first in the source, which is what puts it on the right of a
@@ -333,13 +333,12 @@ export function PlayerStrip({
         />
       </div>
 
-      {/* A flat bottom edge left the strip as a band of colour with a cut where it
-          ends, which is what a strip of paper looks like without a shadow under it.
-          The gradient fades up from #555351 into the strip's own background, so the
-          edge has a soft line instead of a hard one — depth, not a border. */}
+      {/* The games-page divider rather than a pressed-in band: a hairline that fades
+          out at both ends, so the strip separates from the row under it without
+          reading as a shadow. */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-[linear-gradient(to_bottom,transparent_0%,#232120_38%,#2e2b28_72%,#332f2c_88%,#211f1e_100%)]"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-[#3A3A3A] to-transparent"
       />
     </div>
   );
@@ -533,7 +532,7 @@ export function PlayerAvatar({
     // the same thing a third time.
     return (
       <span
-        className={`${base} bg-[#33404a] text-cyan-200`}
+        className={`${base} bg-[#283233] text-[#bfe0dc]`}
         data-testid={testId ? `${testId}-bot` : undefined}
         title="این حریف یک ربات است، نه یک بازیکن"
         aria-hidden

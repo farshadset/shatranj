@@ -19,9 +19,17 @@ const stockfishFiles = ['./node_modules/stockfish/**/*', './engine/**/*']
 // the minifier once the engine files changed the trace. Excluded so it ships as written.
 const nextConfig = {
   experimental: {
+    // The avatar filter runs TensorFlow through its native binding. Bundling
+    // that into the route breaks the `.node` load, and the NSFWJS model has to
+    // stay beside it, so both are served from node_modules as written.
+    serverComponentsExternalPackages: ['@tensorflow/tfjs-node', 'nsfwjs'],
     outputFileTracingIncludes: {
       '/api/chess/analyse': stockfishFiles,
-      '/api/chess/rooms/**': stockfishFiles
+      '/api/chess/rooms/**': stockfishFiles,
+      // The model is reached through a require built from a relative string,
+      // which file tracing cannot follow; without this the route ships without
+      // its weights and every avatar upload fails closed.
+      '/api/profile/avatar': ['./node_modules/nsfwjs/dist/models/mobilenet_v2_mid/**/*']
     }
   },
   // Terser in this Next version rejects `import.meta` outside module code, and the

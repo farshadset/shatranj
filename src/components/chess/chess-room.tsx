@@ -36,6 +36,10 @@ import { VoiceControl } from "@/components/chess/voice-control";
 import { toPersianDigits } from "@/lib/news/format";
 import { Chess, SQUARES, Square } from "chess.js";
 import { ChessBoard } from "./chess-board";
+import { BotWinModal, type BotWinStarStatus } from "./bot-win-modal";
+import { GameOverModal } from "./game-over-modal";
+import { EvaluationBar } from "@/components/analysis/evaluation-bar";
+import type { LiveBotEval } from "@/lib/chess/analysis/live-eval";
 import { MoveList } from "./move-list";
 import { PlayerStrip, PlayerStripResult } from "./player-strip";
 import { materialByColour } from "@/lib/chess/captured";
@@ -56,6 +60,7 @@ import {
 } from "@/lib/chess/scripted-bot";
 import {
   bothKingSquares,
+  kingSquareForColor,
   kingState,
   winningKingSquare,
 } from "@/lib/chess/check-square";
@@ -73,8 +78,10 @@ import {
   offerDraw,
   offerRematch,
   acceptRematch,
+  recordFeatureUsage,
   resign,
   abortFirstMove,
+  buildPlayerIdentity,
   subscribeToRoom,
   sendChatMessage,
   fetchMyWarning,
@@ -503,33 +510,6 @@ function statusLabel(status: RoomStatus): string {
   }
 }
 
-const FIRST_MOVE_ABORT_REASON = "aborted: nobody made the first move";
-// Set when a player gave up while the opening countdown was still running, as
-// opposed to the window simply running out on its own.
-const FIRST_MOVE_CONCEDED_REASON = "aborted: opening conceded";
-
-function gameResultText(snapshot: RoomSnapshot): string {
-  if (snapshot.status === "draw") {
-    // Shown instead of a rating change: nobody played, so nobody won or lost.
-    if (snapshot.drawReason === FIRST_MOVE_ABORT_REASON) {
-      return "بازی لغو شد — هیچ‌کس حرکت اول را انجام نداد. ریتینگ تغییری نکرد.";
-    }
-    if (snapshot.drawReason === FIRST_MOVE_CONCEDED_REASON) {
-      return "بازی لغو شد — یکی از بازیکنان انصراف داد. ریتینگ تغییری نکرد.";
-    }
-    return snapshot.drawReason ? `تساوی — ${snapshot.drawReason}` : "تساوی";
-  }
-  if (snapshot.status === "timeout") {
-    return `${snapshot.winner === "white" ? "سفید" : "مشکی"} برنده شد (پایان زمان)`;
-  }
-  if (snapshot.status === "checkmate") {
-    if (snapshot.drawReason?.includes("resigned")) {
-      return snapshot.drawReason;
-    }
-    return `${snapshot.winner === "white" ? "سفید" : "مشکی"} با مات برنده شد`;
-  }
-  return "";
-}
 
 function normalizeRoomId(roomId: string): string {
   return roomId.trim().toLowerCase();
@@ -800,6 +780,15 @@ export function ChessRoom() {
   const [isSendingChat, setIsSendingChat] = useState(false);
   const [reviewMoveIndex, setReviewMoveIndex] = useState<number | null>(null);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
+  const [liveEval, setLiveEval] = useState<LiveBotEval | null>(null);
+  const liveEvalRequestRef = useRef<string | null>(null);
+  const [botWinOpen, setBotWinOpen] = useState(false);
+  const [botWinStars, setBotWinStars] = useState<number | null>(null);
+  const [botWinAccuracy, setBotWinAccuracy] = useState<number | null>(null);
+  const [botWinStarStatus, setBotWinStarStatus] =
+    useState<BotWinStarStatus>("pending");
+  const botWinRoomRef = useRef<string | null>(null);
+  const botStarsAwardedRef = useRef<string | null>(null);
   const [drawOfferOpen, setDrawOfferOpen] = useState(false);
   const [gameOverModalOpen, setGameOverModalOpen] = useState(false);
   const [rematchOfferOpen, setRematchOfferOpen] = useState(false);
@@ -1119,6 +1108,35 @@ export function ChessRoom() {
       : reviewMoveIndex - 1
     : null;
 
+  /**
+   * The clocks as they stood at the move being reviewed.
+   *
+   * A finished game leaves its final clocks in the snapshot, so stepping through its
+   * history would otherwise keep showing the time each seat had at the end. While the
+   * game is still running this stays null: the live clock is the one the player is
+   * playing against, and replacing it with a past reading would be a lie about the game
+   * in front of them.
+   */
+  const reviewedClocks = useMemo(() => {
+    if (!hydratedSnapshot || reviewMoveIndex === null) return null;
+    if (
+      hydratedSnapshot.status === "active" ||
+      hydratedSnapshot.status === "waiting"
+    ) {
+      return null;
+    }
+    const move =
+      boardMoveIndex !== null && boardMoveIndex >= 0
+        ? hydratedSnapshot.moves[boardMoveIndex]
+        : null;
+    return move
+      ? { whiteTimeMs: move.whiteTimeMs, blackTimeMs: move.blackTimeMs }
+      : {
+          whiteTimeMs: hydratedSnapshot.timeControlMs,
+          blackTimeMs: hydratedSnapshot.timeControlMs,
+        };
+  }, [hydratedSnapshot, reviewMoveIndex, boardMoveIndex]);
+
   const chatMessages = useMemo(
     () => hydratedSnapshot?.chatMessages ?? [],
     [hydratedSnapshot?.chatMessages],
@@ -1164,6 +1182,31 @@ export function ChessRoom() {
   // the fifty-move rule while the game is still being played is a position, not a result.
   const drawnKings =
     hydratedSnapshot?.status === "draw" ? bothKingSquares(reviewBoardFen) : null;
+  /**
+   * The two kings a flag fall marks.
+   *
+   * A timeout is decided by the clocks, not by the position, so the board cannot read
+   * it from the FEN the way it reads a mate. The winner is the side that was not to
+   * move when its opponent's clock reached zero; the winner's stored colour is the
+   * record, and the kings are found by that colour. While a past move is being
+   * reviewed the marks are withheld, for the same reason the mate's are: the board is
+   * showing a position that had not lost on time yet.
+   */
+  const timeoutKings = useMemo(() => {
+    if (!hydratedSnapshot || hydratedSnapshot.status !== "timeout") return null;
+    if (!hydratedSnapshot.winner || reviewMoveIndex !== null) return null;
+    const winner = hydratedSnapshot.winner;
+    const loser = winner === "white" ? "black" : "white";
+    const winnerKing = kingSquareForColor(
+      reviewBoardFen,
+      winner === "white" ? "w" : "b",
+    );
+    const loserKing = kingSquareForColor(
+      reviewBoardFen,
+      loser === "white" ? "w" : "b",
+    );
+    return winnerKing && loserKing ? { loserKing, winnerKing } : null;
+  }, [hydratedSnapshot, reviewMoveIndex, reviewBoardFen]);
 
   /**
    * The position the board draws.
@@ -1289,6 +1332,22 @@ export function ChessRoom() {
     stopAutoPlay();
     setReviewMoveIndex(null);
   }, [stopAutoPlay]);
+
+  /**
+   * Stepping back is a reading gesture, not a change of plan.
+   *
+   * The board shows a position that has already been played, so anything selected
+   * on it — a piece, its legal targets, a promotion question — belongs to the live
+   * game and would be acted on from there. Clearing them when the review starts
+   * leaves the past position with nothing on it that can be moved.
+   */
+  useEffect(() => {
+    if (reviewMoveIndex === null) return;
+    setSelectedSquare(null);
+    setMoveTargets([]);
+    setPendingPromotion(null);
+    setPendingPremove(null);
+  }, [reviewMoveIndex]);
 
   /**
    * The arrow keys walk the line, the way they walk a game on every video player.
@@ -1454,7 +1513,12 @@ export function ChessRoom() {
   const isPlayingPremovesRef = useRef(false);
 
   useEffect(() => {
-    if (!premoveEnabled || !isPlayerTurn || isPlayingPremovesRef.current)
+    if (
+      !premoveEnabled ||
+      !isPlayerTurn ||
+      reviewMoveIndex !== null ||
+      isPlayingPremovesRef.current
+    )
       return;
     const head = premoves[0];
     if (!head || !reconstructedChess) return;
@@ -1484,7 +1548,14 @@ export function ChessRoom() {
         isPlayingPremovesRef.current = false;
         setPremoveInFlight(null);
       });
-  }, [premoveEnabled, isPlayerTurn, premoves, reconstructedChess, submitMove]);
+  }, [
+    premoveEnabled,
+    isPlayerTurn,
+    premoves,
+    reconstructedChess,
+    submitMove,
+    reviewMoveIndex,
+  ]);
 
   /**
    * The queue belongs to the setting and to the game it was built for.
@@ -1630,12 +1701,12 @@ export function ChessRoom() {
           nextSnapshot.status !== "active" &&
           nextSnapshot.status !== "waiting"
         ) {
-          // Only an abandonment needs explaining: it ends the game without a result
-          // anybody asked for, and the player is otherwise left wondering why. A
-          // normal finish is already reported on the player bar next to the rating.
-          setGameOverModalOpen(
-            nextSnapshot.drawReason?.startsWith("aborted:") === true,
-          );
+          // Every finish gets the result card, not only the ones nobody asked
+          // for: the player bar says who won, but says nothing about how long
+          // the game went or where the rematch controls live, and a loss that
+          // arrives without ever being named on screen reads like the page
+          // stopped caring.
+          setGameOverModalOpen(true);
         }
 
         const currentSession = sessionRef.current;
@@ -1712,6 +1783,16 @@ export function ChessRoom() {
       setError(null);
       setGameOverModalOpen(false);
       setRematchReceived(null);
+      setReviewMoveIndex(null);
+      setIsAutoPlaying(false);
+      setLiveEval(null);
+      liveEvalRequestRef.current = null;
+      setBotWinOpen(false);
+      setBotWinStars(null);
+      setBotWinAccuracy(null);
+      setBotWinStarStatus("pending");
+      botWinRoomRef.current = null;
+      botStarsAwardedRef.current = null;
       clearSelection();
       persistSession(nextSnapshot.roomId, syncedSession);
       connectEvents(nextSnapshot.roomId);
@@ -1942,6 +2023,13 @@ export function ChessRoom() {
       sessionColor: session?.color,
       sessionId: session?.playerId,
     });
+    if (reviewMoveIndex !== null) {
+      console.info("[ChessRoom] click ignored: reviewing a past position", {
+        square,
+        reviewMoveIndex,
+      });
+      return;
+    }
     if (!snapshot || !session || !reconstructedChess) {
       console.warn("[ChessRoom] click ignored: missing state", {
         square,
@@ -2120,6 +2208,7 @@ export function ChessRoom() {
     async (intent: VoiceMoveIntent) => {
       if (!snapshot || !session?.color) return;
       if (snapshot.status !== "active") return;
+      if (reviewMoveIndex !== null) return;
       if (pendingPromotion || pendingPremove) return;
 
       const board =
@@ -2189,6 +2278,7 @@ export function ChessRoom() {
       premoveEnabled,
       pendingPromotion,
       pendingPremove,
+      reviewMoveIndex,
       enqueuePremove,
       submitMove,
     ],
@@ -2220,6 +2310,7 @@ export function ChessRoom() {
 
   const handlePremoveContextMenu = useCallback(
     (square: Square) => {
+      if (reviewMoveIndex !== null) return;
       // Only a square that the chain actually passes through cancels anything. A
       // right click on empty board is left to do nothing at all rather than being
       // turned into a way to dismiss the browser's own menu: the gesture is a
@@ -2244,7 +2335,7 @@ export function ChessRoom() {
       });
       setPremoves((current) => current.slice(0, cut));
     },
-    [premoves],
+    [premoves, reviewMoveIndex],
   );
 
   /** Empties the whole queue, for a player who would rather start again than trim it. */
@@ -2538,6 +2629,39 @@ export function ChessRoom() {
 
   const handleRematchOffer = async () => {
     if (!snapshot || !session) return;
+    // A bot cannot answer a rematch offer, so the button starts a fresh game against
+    // the same rung instead of leaving an offer nobody will accept. The strength is
+    // read from the seat, which is how a reload keeps the opponent it was played.
+    if (isBotGame) {
+      const botSeat = snapshot.players.white?.isBot
+        ? snapshot.players.white
+        : snapshot.players.black?.isBot
+          ? snapshot.players.black
+          : null;
+      const tier = getBotTierByRating(
+        botSeat?.botRating ?? DEFAULT_MAIA_RATING,
+      );
+      setGameOverModalOpen(false);
+      setError(null);
+      try {
+        const response = await createRoom({
+          name: session.name,
+          timeControlMinutes: BOT_TIME_CONTROL_MINUTES,
+          incrementSeconds: BOT_TIME_CONTROL_INCREMENT_SECONDS,
+          botLevelId: tier.id,
+          ratingKey: null,
+        });
+        window.history.replaceState(
+          {},
+          "",
+          `/online?room=${response.snapshot.roomId}`,
+        );
+        enterGame(response.snapshot, response.session);
+      } catch (cause) {
+        reportError(cause, "Could not start a new bot game.");
+      }
+      return;
+    }
     setRematchError(null);
     try {
       const response = await offerRematch({
@@ -2823,7 +2947,10 @@ export function ChessRoom() {
   }, [isOpponentSearchOver]);
 
   const isBoardDisabled =
-    !hydratedSnapshot || !session || hydratedSnapshot.status !== "active";
+    !hydratedSnapshot ||
+    !session ||
+    hydratedSnapshot.status !== "active" ||
+    reviewMoveIndex !== null;
 
   /**
    * Both seats' ratings, kept from before the game started.
@@ -2950,6 +3077,180 @@ export function ChessRoom() {
       }
     }
   }, [announceEnabled, session, hydratedSnapshot, announceLanguage]);
+
+  /**
+   * The live evaluation of a bot game, one move at a time.
+   *
+   * The same request also writes the engine's answer for the position the board
+   * reached, which is what lets the star award skip the whole-game pass when the
+   * game ends. It asks about the ply the room just showed, not whichever ply is
+   * newest by the time the server reads: a reload can miss older ones, but a bot
+   * reply must not turn the player's own move into an ungraded one.
+   */
+  useEffect(() => {
+    if (!isBotGame) return;
+    const room = hydratedSnapshot;
+    const token = session?.token;
+    if (!room || !token || room.status === "waiting" || room.moves.length === 0) {
+      return;
+    }
+    // The optimistic board already carries the player's move before the server has
+    // written it. Asking now would grade a ply the database cannot answer for, so the
+    // request waits for the round trip and then names the move it saw land.
+    if (isMakingMove) return;
+
+    const key = `${room.roomId}:${room.moves.length}`;
+    if (liveEvalRequestRef.current === key) return;
+    liveEvalRequestRef.current = key;
+    const roomId = room.roomId;
+    const requestedPly = room.moves.length;
+
+    void (async () => {
+      try {
+        const response = await fetch("/api/chess/bot-live-review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ roomId, token, ply: requestedPly }),
+        });
+        if (!response.ok) {
+          console.warn("[ChessRoom] bot live review refused", {
+            roomId,
+            status: response.status,
+          });
+          if (liveEvalRequestRef.current === key) {
+            liveEvalRequestRef.current = null;
+          }
+          return;
+        }
+        const body = (await response.json()) as LiveBotEval;
+        setLiveEval((previous) =>
+          previous && previous.roomId === body.roomId && previous.ply > body.ply
+            ? previous
+            : body,
+        );
+      } catch (error) {
+        console.warn("[ChessRoom] bot live review failed", error);
+        if (liveEvalRequestRef.current === key) {
+          liveEvalRequestRef.current = null;
+        }
+      }
+    })();
+  }, [hydratedSnapshot, isBotGame, isMakingMove, session?.token]);
+
+  /**
+   * The result of a won bot game.
+   *
+   * Opened from the finished room rather than from the star response, so the
+   * congratulations do not wait on the engine review. The stars fill in when it
+   * answers; the card is already on screen saying that is what it is doing.
+   */
+  useEffect(() => {
+    const room = hydratedSnapshot;
+    if (!room || !isBotGame) return;
+    if (room.status === "active" || room.status === "waiting") return;
+    if (room.drawReason?.startsWith("aborted:")) return;
+    if (!botColor || !playerColor || playerColor === botColor) return;
+    if (room.winner !== playerColor) return;
+    if (botWinRoomRef.current === room.roomId) return;
+    botWinRoomRef.current = room.roomId;
+    setBotWinStars(null);
+    setBotWinAccuracy(null);
+    setBotWinStarStatus("pending");
+    setBotWinOpen(true);
+  }, [hydratedSnapshot, isBotGame, playerColor, botColor]);
+
+  /**
+   * The bot stars, asked for as soon as the game ends.
+   *
+   * The endpoint runs the same review the analysis page runs — one engine pass
+   * over the finished game, cached once it lands — cuts the winning game's
+   * accuracy into thirds and stores the stars for this browser. The network side is
+   * fire and forget: a failure leaves a badge missing on the picker's next visit and
+   * is reported on the win card, not as a second error over the board. Drawn or lost
+   * bot games are sent too, so the server's own "not won" answer is the single
+   * word the guarantee rests on rather than this room re-implementing it.
+   */
+  useEffect(() => {
+    const room = hydratedSnapshot;
+    if (!room || room.status === "active" || room.status === "waiting") return;
+    if (room.drawReason?.startsWith("aborted:")) return;
+    if (botStarsAwardedRef.current === room.roomId) return;
+
+    // A bot sits at exactly one seat; a rematch against the person on the other
+    // side is not a game stars were ever for.
+    const botSeat = room.players.white?.isBot
+      ? room.players.white
+      : room.players.black?.isBot
+        ? room.players.black
+        : null;
+    if (!botSeat?.isBot || !botSeat.botRating) return;
+    botStarsAwardedRef.current = room.roomId;
+
+    const humanWon =
+      playerColor !== botColor && room.winner === playerColor;
+    const settle = (
+      status: BotWinStarStatus,
+      stars?: number,
+      accuracy?: number | null,
+    ) => {
+      if (!humanWon || botWinRoomRef.current !== room.roomId) return;
+      if (stars !== undefined) setBotWinStars(stars);
+      if (accuracy !== undefined) setBotWinAccuracy(accuracy);
+      setBotWinStarStatus(status);
+    };
+
+    const clientId = buildPlayerIdentity(null);
+    const token = session?.token ?? "";
+    if (!clientId || !token) {
+      settle("failed");
+      return;
+    }
+
+    console.info("[ChessRoom] awarding bot stars", {
+      roomId: room.roomId,
+      botRating: botSeat.botRating,
+    });
+    void (async () => {
+      try {
+        const response = await fetch("/api/chess/bot-stars", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            roomId: room.roomId,
+            token,
+            clientId,
+          }),
+        });
+        if (!response.ok) {
+          console.warn("[ChessRoom] bot-stars award refused", {
+            roomId: room.roomId,
+            status: response.status,
+          });
+          settle("failed");
+          return;
+        }
+        const body = (await response.json()) as {
+          stars?: number | null;
+          awarded?: number;
+          accuracy?: number | null;
+        };
+        console.info("[ChessRoom] bot-stars answered", {
+          roomId: room.roomId,
+          stars: body.stars,
+          awardedOnThisGame: body.awarded,
+        });
+        const earned = body.awarded ?? body.stars ?? null;
+        if (earned === null) {
+          settle("failed");
+          return;
+        }
+        settle("ready", earned, body.accuracy ?? null);
+      } catch (error) {
+        console.warn("[ChessRoom] bot-stars award failed", error);
+        settle("failed");
+      }
+    })();
+  }, [session, hydratedSnapshot, playerColor, botColor]);
 
   // Nothing should still be talking once the player has left the room or turned the
   // setting off. A voice that keeps going after the panel that started it was closed
@@ -3367,8 +3668,9 @@ export function ChessRoom() {
    * gained, or the word for a draw.
    *
    * Nothing is reported while the game runs, because a running game has no result yet
-   * and a number beside a name would be a guess. When the stored rating is missing the
-   * sign of the result is reported on its own, which is all that is honestly known.
+   * and a number beside a name would be a guess. A finished game whose stored rating
+   * cannot be compared with its starting rating reports nothing either: a bare "+" or
+   * "-" is not a rating change, and the room already says the result elsewhere.
    */
   const seatResult = (seatColor: PlayerColor): PlayerStripResult | null => {
     const room = hydratedSnapshot;
@@ -3385,8 +3687,8 @@ export function ChessRoom() {
       current && baseline && current.rating !== baseline.rating
         ? current.rating - baseline.rating
         : null;
-    const sign = change === null ? (won ? "+" : "-") : change > 0 ? "+" : "";
-    const label = change === null ? sign : `${sign}${change}`;
+    if (change === null) return null;
+    const label = `${change > 0 ? "+" : ""}${change}`;
     return { label, tone: won ? "win" : "loss" };
   };
 
@@ -3401,6 +3703,15 @@ export function ChessRoom() {
   const seatIsRunning = (seatColor: PlayerColor) =>
     hydratedSnapshot.status === "active" && hydratedSnapshot.turn === seatColor;
 
+  const seatClockMs = (seatColor: PlayerColor) =>
+    reviewedClocks
+      ? seatColor === "white"
+        ? reviewedClocks.whiteTimeMs
+        : reviewedClocks.blackTimeMs
+      : seatColor === "white"
+        ? hydratedSnapshot.whiteTimeMs
+        : hydratedSnapshot.blackTimeMs;
+
   // No margin at the top: the room starts at the top of the window, so the board sits
   // against it rather than below a band of empty page. The padding it had is kept at
   // the bottom, which is where the controls need room to breathe.
@@ -3409,9 +3720,15 @@ export function ChessRoom() {
   // shell's puzzle tab is: a board on its own light squares sits in a lit navy room as a
   // bright island, and the two player rows either side of it are drawn on near-black
   // already, so a navy ground put a second colour under a band that is already one
-  // object. Above the breakpoint it is the room's own darker navy. */
+  // object. Above the breakpoint it is the room's own darker navy, except against the
+  // bot, where it is the neutral charcoal that sits with the near-black panels and the
+  // room's teal controls rather than a second navy. */
   return (
-    <main className="flex min-h-screen flex-col bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:flex-row lg:pb-2 lg:bg-[#080D1E]">
+    <main
+      className={[
+        "flex min-h-screen flex-col bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:flex-row lg:gap-4 lg:bg-[#262626] lg:pb-2",
+      ].join(" ")}
+    >
       {/* The rail belongs to the room as well as to the home page: a game is where
           somebody realises they want to leave for the puzzles, and making them walk back
           through the home page to get there is the sort of detour that ends with them
@@ -3546,12 +3863,8 @@ export function ChessRoom() {
                 fen={hydratedSnapshot.fen}
                 moves={hydratedSnapshot.moves}
                 lead={materialLead[opponentColor]}
-                remainingMs={
-                  opponentColor === "black"
-                    ? hydratedSnapshot.blackTimeMs
-                    : hydratedSnapshot.whiteTimeMs
-                }
-                activeSince={hydratedSnapshot.activeSince}
+                remainingMs={seatClockMs(opponentColor)}
+                activeSince={reviewedClocks ? null : hydratedSnapshot.activeSince}
                 running={seatIsRunning(opponentColor)}
                 result={seatResult(opponentColor)}
                 testIdPrefix="opponent"
@@ -3563,27 +3876,57 @@ export function ChessRoom() {
                   onDismiss={handleDismissWarning}
                 />
               )}
-              <ChessBoard
-                skinId={boardSkinId}
-                fen={displayedBoardFen}
-                lastMove={reviewMoveIndex === null ? displayedLastMove : null}
-                perspective={(session.color ?? "white") as PlayerColor}
-                selectedSquare={selectedSquare}
-                highlightedMoves={moveTargets}
-                premoveSquares={premoveSquares}
-                premoveTargetSquares={premoveTargetSquares}
-                onSquareClick={handleSquareClick}
-                onSquareContextMenu={handlePremoveContextMenu}
-                disabled={isBoardDisabled}
-                checkSquare={checkSquare}
-                checkmate={
-                  checkmate
-                    ? { square: checkmate, color: liveKingState?.color ?? "w" }
-                    : null
-                }
-                winningKing={winningKing}
-                drawKings={drawnKings}
-              />
+              <div className="flex items-stretch">
+                <div className="relative min-w-0 flex-1">
+                  <ChessBoard
+                    skinId={boardSkinId}
+                    fen={displayedBoardFen}
+                    lastMove={reviewMoveIndex === null ? displayedLastMove : null}
+                    perspective={(session.color ?? "white") as PlayerColor}
+                    selectedSquare={selectedSquare}
+                    highlightedMoves={moveTargets}
+                    premoveSquares={premoveSquares}
+                    premoveTargetSquares={premoveTargetSquares}
+                    onSquareClick={handleSquareClick}
+                    onSquareContextMenu={handlePremoveContextMenu}
+                    disabled={isBoardDisabled}
+                    checkSquare={checkSquare}
+                    checkmate={
+                      checkmate
+                        ? { square: checkmate, color: liveKingState?.color ?? "w" }
+                        : null
+                    }
+                    winningKing={winningKing}
+                    timeoutKings={timeoutKings}
+                    drawKings={drawnKings}
+                    promotionPrompt={
+                      activePromotion
+                        ? {
+                            to: activePromotion.to,
+                            color: (session.color ?? "white") as PlayerColor,
+                            options: activePromotion.options,
+                            onSelect: (piece) => void handlePromotionChoice(piece),
+                            onCancel: () => {
+                              setPendingPromotion(null);
+                              setPendingPremove(null);
+                            },
+                          }
+                        : null
+                    }
+                  />
+                </div>
+                {isBotGame ? (
+                  <EvaluationBar
+                    cp={
+                      reviewMoveIndex === null &&
+                      liveEval?.roomId === hydratedSnapshot.roomId
+                        ? liveEval.evaluationCp
+                        : null
+                    }
+                    className="w-[20px]"
+                  />
+                ) : null}
+              </div>
               {/* Current user info bar below board */}
               <PlayerStrip
                 color={playerColor}
@@ -3603,12 +3946,8 @@ export function ChessRoom() {
                 fen={hydratedSnapshot.fen}
                 moves={hydratedSnapshot.moves}
                 lead={materialLead[playerColor]}
-                remainingMs={
-                  playerColor === "white"
-                    ? hydratedSnapshot.whiteTimeMs
-                    : hydratedSnapshot.blackTimeMs
-                }
-                activeSince={hydratedSnapshot.activeSince}
+                remainingMs={seatClockMs(playerColor)}
+                activeSince={reviewedClocks ? null : hydratedSnapshot.activeSince}
                 running={seatIsRunning(playerColor)}
                 result={seatResult(playerColor)}
                 testIdPrefix="own"
@@ -3674,76 +4013,22 @@ export function ChessRoom() {
             {(() => {
               if (isWaitingForOpponent) return null;
               const message = session.color
-                ? pendingPremove
-                  ? "مهره ارتقا را برای پری‌موو انتخاب کن"
-                  : isPlayerTurn
-                    ? isMakingMove
-                      ? "در حال ارسال حرکت..."
-                      : pendingPromotion
-                        ? "مهره ارتقا را انتخاب کن"
-                        : null
+                ? isPlayerTurn
+                  ? isMakingMove
+                    ? "در حال ارسال حرکت..."
                     : null
+                  : null
                 : "حالت تماشاچی";
               return message ? (
                 <p className="text-sm text-[#bfb9b1]">{message}</p>
               ) : null;
             })()}
-            {activePromotion ? (
-              <section
-                className="w-full rounded-[4px] bg-[#262421] p-3"
-                data-testid="promotion-picker"
-                data-for-premove={pendingPremove ? "true" : undefined}
-              >
-                <p
-                  className="mb-3 text-sm font-semibold text-[#f3efe8]"
-                  data-testid="promotion-picker-title"
-                >
-                  {pendingPremove
-                    ? "مهره ارتقا را برای پری‌موو انتخاب کن:"
-                    : "مهره ارتقا را انتخاب کن:"}
-                </p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {activePromotion.options.map((promotion) => {
-                    return (
-                      <button
-                        key={promotion}
-                        type="button"
-                        onClick={() => void handlePromotionChoice(promotion)}
-                        data-testid={`promotion-option-${promotion}`}
-                        className="flex items-center justify-center rounded-md border border-cyan-400/40 bg-cyan-500/10 px-3 py-2 transition hover:bg-cyan-500/20"
-                      >
-                        <img
-                          src={
-                            PROMOTION_PIECE_IMAGE[session.color ?? "white"][
-                              promotion
-                            ]
-                          }
-                          alt=""
-                          aria-hidden="true"
-                          className="h-11 w-11"
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingPromotion(null);
-                    setPendingPremove(null);
-                  }}
-                  className="mt-3 rounded-md border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
-                >
-                  انصراف
-                </button>
-              </section>
-            ) : null}
           </div>
 
           {/* The same bound and the same centring as the board column, or the panel is
               a different width from the board it belongs to and sits beside it. */}
           <aside
-            className="mx-auto flex w-full flex-col overflow-hidden bg-[#262421] pt-4 lg:order-last lg:pt-0"
+            className="mx-auto flex w-full flex-col overflow-hidden bg-[#1e1e1e] pt-4 lg:order-last lg:pt-0"
             style={{ maxWidth: "min(100%, calc(100dvh - 140px))" }}
           >
             {/* One panel, not two cards with a gap between them. The action row and
@@ -3898,7 +4183,11 @@ export function ChessRoom() {
                   {hydratedSnapshot.status === "active" ||
                   hydratedSnapshot.status === "waiting" ? (
                     <>
-                      {hydratedSnapshot.status === "active" ? (
+                      {/* The draw offer is a request to a person. A bot has no
+                          use for one — a finished bot game is a game the player
+                          can start again for nothing — so the seat stays empty
+                          rather than offering a courtesy to nobody. */}
+                      {hydratedSnapshot.status === "active" && !isBotGame ? (
                         <button
                           type="button"
                           disabled={!session.color || isSendingChat}
@@ -3915,7 +4204,7 @@ export function ChessRoom() {
                             className="h-5 w-5"
                           />
                         </button>
-                      ) : (
+                      ) : hydratedSnapshot.status === "waiting" ? (
                         <button
                           type="button"
                           disabled={isSubmitting || isRetryingMatch}
@@ -3937,7 +4226,7 @@ export function ChessRoom() {
                             <path d="M4 12h16M12 4v16" />
                           </svg>
                         </button>
-                      )}
+                      ) : null}
                       {/* Settings, where the board's appearance and the game's own preferences live.
                           Placed next to
                           the draw offer because that is where the player already goes
@@ -3950,7 +4239,14 @@ export function ChessRoom() {
                           disabled={!session.color || isSubmitting}
                           onClick={() => void handleResign()}
                           data-testid="chat-resign-btn"
-                          className="rounded-[4px] px-2 py-2 transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40"
+                          className={[
+                            "rounded-[4px] px-2 py-2 transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40",
+                            // A bot game has no draw offer, and that button is the
+                            // one carrying the spacer that pushes the game actions
+                            // to the left. Without it here the flag stays in the
+                            // right-hand group with the settings and history.
+                            isBotGame ? "mr-auto" : "",
+                          ].join(" ")}
                           title="انصراف"
                         >
                           <img
@@ -3996,6 +4292,7 @@ export function ChessRoom() {
                             two are drawn from. */}
                         <a
                           href={`/analysis?room=${hydratedSnapshot.roomId}`}
+                          onClick={() => recordFeatureUsage("analysis.open")}
                           data-testid="analyze-game-btn"
                           className="mr-auto rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
                           title="تحلیل حرکت‌به‌حرکت بازی"
@@ -4024,26 +4321,33 @@ export function ChessRoom() {
                       >
                         <RematchIcon />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleNewGame()}
-                        className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
-                        title="بازی جدید"
-                      >
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          className="h-5 w-5"
+                      {/* A finished bot game has its own way forward — the return
+                          to the ladder is the rematch of the bot seats — so the
+                          new-game button, an invitation into a room where the
+                          opponent is unless present, could only start a game the
+                          ladder already handles better by state. */}
+                      {!isBotGame ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleNewGame()}
+                          className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
+                          title="بازی جدید"
                         >
-                          <line x1="12" y1="5" x2="12" y2="19" />
-                          <line x1="5" y1="12" x2="19" y2="12" />
-                        </svg>
-                      </button>
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="h-5 w-5"
+                          >
+                            <line x1="12" y1="5" x2="12" y2="19" />
+                            <line x1="5" y1="12" x2="19" y2="12" />
+                          </svg>
+                        </button>
+                      ) : null}
                     </>
                   )}
                 </div>
@@ -4115,8 +4419,8 @@ export function ChessRoom() {
                         className={[
                           "rounded-md px-2.5 py-1.5 text-xs font-semibold transition",
                           activeComposerTab === "text"
-                            ? "bg-cyan-500/25 text-cyan-100"
-                            : "text-[#bfb9b1] hover:bg-slate-700/35 hover:text-slate-100",
+                            ? "bg-[#3A7D78]/25 text-[#E8E2D4]"
+                            : "text-[#bfb9b1] hover:bg-[#283233]/60 hover:text-[#f0f0f0]",
                         ].join(" ")}
                       >
                         پیام سریع
@@ -4128,8 +4432,8 @@ export function ChessRoom() {
                         className={[
                           "rounded-md px-2.5 py-1.5 text-xs font-semibold transition",
                           activeComposerTab === "sticker"
-                            ? "bg-cyan-500/25 text-cyan-100"
-                            : "text-[#bfb9b1] hover:bg-slate-700/35 hover:text-slate-100",
+                            ? "bg-[#3A7D78]/25 text-[#E8E2D4]"
+                            : "text-[#bfb9b1] hover:bg-[#283233]/60 hover:text-[#f0f0f0]",
                         ].join(" ")}
                       >
                         استیکر
@@ -4194,7 +4498,7 @@ export function ChessRoom() {
                   )}
 
                   {isSendingChat ? (
-                    <p className="text-xs text-cyan-100/80">در حال ارسال...</p>
+                    <p className="text-xs text-[#bfe0dc]/90">در حال ارسال...</p>
                   ) : null}
                 </div>
               ) : null}
@@ -4258,11 +4562,11 @@ export function ChessRoom() {
               <MoveList
                 moves={hydratedSnapshot.moves}
                 showClock={!isBotGame}
-                /* The panel's own grey, so the list is part of the sidebar rather than a
-                   darker box dropped into it, and it fills what the sidebar has left —
-                   this list is the last thing in the panel, so anything it does not use
-                   is bare panel for the length of a game. */
-                surface="#262421"
+                /* The darker panel the rest of the room uses, so the list reads as a
+                   score sheet rather than a grey box, and it fills what the sidebar
+                   has left — this list is the last thing in the panel, so anything it
+                   does not use is bare panel for the length of a game. */
+                surface="#1e1e1e"
                 fill
                 activeIndex={boardMoveIndex}
                 onSelectMove={(index) => {
@@ -4300,33 +4604,34 @@ export function ChessRoom() {
         </section>
       </div>
 
+      {botWinOpen && isBotGame ? (
+        <BotWinModal
+          roomId={hydratedSnapshot.roomId}
+          stars={botWinStars}
+          accuracy={botWinAccuracy}
+          status={botWinStarStatus}
+          // The result card is behind the win card in every bot win; sending
+          // both away together is what "close" means on either.
+          onClose={() => {
+            setBotWinOpen(false);
+            setGameOverModalOpen(false);
+          }}
+        />
+      ) : null}
+
       {/* Game Over Modal */}
-      {gameOverModalOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-          <div className="relative w-40 rounded-[4px] bg-[#262421] p-5">
-            {/* Close button */}
-            <button
-              type="button"
-              onClick={() => setGameOverModalOpen(false)}
-              className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-[#403d39] text-sm font-bold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
-            >
-              ✕
-            </button>
-            {/* A game that ended without being played says so, rather than leaving
-                a bare "0" that reads like a real draw. */}
-            {hydratedSnapshot &&
-            hydratedSnapshot.status !== "active" &&
-            hydratedSnapshot.status !== "waiting" &&
-            hydratedSnapshot.drawReason?.startsWith("aborted:") ? (
-              <p
-                className="text-center text-xs leading-5 text-[#b9b5ae]"
-                data-testid="game-abort-reason"
-              >
-                {gameResultText(hydratedSnapshot)}
-              </p>
-            ) : null}
-          </div>
-        </div>
+      {gameOverModalOpen &&
+      hydratedSnapshot &&
+      // The bot's own win card keeps the screen for its stars when it is up:
+      // two result cards stacked would each be behind the other.
+      !(botWinOpen && isBotGame) ? (
+        <GameOverModal
+          snapshot={hydratedSnapshot}
+          playerColor={session?.color ?? null}
+          onRematch={() => void handleRematchOffer()}
+          onNewGame={() => void handleNewGame()}
+          onClose={() => setGameOverModalOpen(false)}
+        />
       ) : null}
 
       {/* Draw offer received modal */}

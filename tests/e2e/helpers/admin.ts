@@ -3,12 +3,13 @@ import { resolve } from 'node:path'
 import type { Page } from '@playwright/test'
 
 /**
- * Signing in as the administrator, for the tests that need to read the news.
+ * Signing in as the administrator, for the tests that need the desk or a publish.
  *
- * The news section is closed to everyone else, so any test that reads a story has to be
- * signed in first. That is the awkward part of testing a guard: the thing being guarded
- * is needed by the tests that guard something else, and without a way in here those
- * tests would each grow their own private copy of this.
+ * The reader's news page is open to everyone now, but the desk that decides what it
+ * shows is guarded — and the card test needs something published to show. The sign-in
+ * form is the one way in, so this is it: the awkward part of testing a guard is that the
+ * thing being guarded is needed by the tests that guard something else, and without a
+ * way in here those tests would each grow their own private copy of this.
  */
 
 /**

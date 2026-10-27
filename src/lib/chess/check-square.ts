@@ -106,6 +106,32 @@ export function winningKingSquare(fen: string): Square | null {
 }
 
 /**
+ * One king's square, by the colour of the piece.
+ *
+ * Unlike `kingState`, this does not care whether the king is under attack. It is for
+ * the results that are decided off the board, where no position says who lost: a flag
+ * fall marks the king whose clock reached zero, and the other king beside it, and the
+ * caller needs to name which is which.
+ */
+export function kingSquareForColor(
+  fen: string,
+  color: 'w' | 'b',
+): Square | null {
+  if (!fen) return null
+
+  let chess: Chess
+  try {
+    chess = new Chess(fen)
+  } catch {
+    return null
+  }
+
+  const [rankIndex, fileIndex] = findKing(chess, color)
+  if (rankIndex < 0) return null
+  return `${String.fromCharCode(97 + fileIndex)}${8 - rankIndex}` as Square
+}
+
+/**
  * Both kings' squares, or null when the FEN holds neither.
  *
  * The board badges both of them on a draw, because a drawn game ends with two men
