@@ -2414,7 +2414,7 @@ function PuzzleStartLevelIntro({
             <img
               src="/icons/nav/puzzle.png"
               alt=""
-              className="h-16 w-auto"
+              className="h-[72px] w-auto"
             />
           </div>
 
