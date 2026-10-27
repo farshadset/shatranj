@@ -257,6 +257,26 @@ function readStoredPuzzleSession(raw: string | null): StoredPuzzleSession | null
 }
 
 /**
+ * The level the tab asked a new solver for, before serving anything.
+ *
+ * Presence of the key is itself the answer: it covers "همه سطوح", which is a
+ * legitimate choice and must not be asked about a second time. A browser that
+ * cannot store it is asked again on every visit — a nuisance, but a smaller one
+ * than serving a fresh 1500 solver a 2400 board.
+ */
+const START_LEVEL_STORAGE_KEY = 'chilli-puzzle-start-level'
+
+function readStoredStartLevel(): PuzzleDifficultyId | null {
+  if (typeof window === 'undefined') return null
+  const stored = window.localStorage.getItem(START_LEVEL_STORAGE_KEY)?.trim()
+  if (!stored) return null
+  if (stored === 'all') return 'all'
+  return DIFFICULTIES.some((difficulty) => difficulty.id === stored)
+    ? (stored as PuzzleDifficultyId)
+    : null // a value this file no longer knows is a value never given
+}
+
+/**
  * What each of the three buttons does to a rating.
  *
  * Written here rather than in a message under the board because the numbers are
@@ -523,7 +543,22 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
   const settingsPanelRef = useDismissOnOutside(isSettingsOpen, closeSettings, extraSettingsRefs)
   const [database, setDatabase] = useState<PuzzleDatabase | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [difficultyId, setDifficultyId] = useState<PuzzleDifficultyId>('all')
+  /**
+   * The level read back from storage, so a solver who answered the start question
+   * once never sees the question again, and the difficulty row already says what
+   * they chose on the first render that could show it.
+   */
+  const [difficultyId, setDifficultyId] = useState<PuzzleDifficultyId>(
+    () => readStoredStartLevel() ?? 'all'
+  )
+  /**
+   * Whether the start question has been answered. `difficultyId` alone cannot say
+   * it: the fallback for a browser that was never asked is also 'all', and the
+   * two are different facts — one is a choice, the other a silence.
+   */
+  const [startLevelAnswered, setStartLevelAnswered] = useState(
+    () => readStoredStartLevel() !== null
+  )
 
   const [puzzleId, setPuzzleId] = useState<string | null>(null)
   /**
@@ -1076,7 +1111,16 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
 
   // A difficulty change resets the board: the puzzle on it may not even be in the
   // new band any more. The next puzzle arrives from the selection effect.
+  //
+  // The first run is the mount, not a change — and without skipping it this
+  // effect would clear the puzzle the session restore had just written back,
+  // which is exactly the run where holding the board matters most.
+  const difficultyInitialized = useRef(false)
   useEffect(() => {
+    if (!difficultyInitialized.current) {
+      difficultyInitialized.current = true
+      return
+    }
     goToNextPuzzle()
   }, [difficultyId, goToNextPuzzle])
 
@@ -1586,12 +1630,41 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
   const feedbackTone: 'won' | 'error' | 'info' =
     status === 'won' ? 'won' : status === 'revealed' || incorrectMove ? 'error' : 'info'
 
+  /**
+   * Answer the question of what level a new solver is at.
+   *
+   * Written down rather than only set: the memory is what keeps every later
+   * visit from asking again. The choice then flows through the ordinary
+   * difficulty state, so the selection, the level select and the reset all read
+   * the same answer instead of a second, quieter one.
+   */
+  const handleStartLevelPick = (id: PuzzleDifficultyId) => {
+    setStartLevelAnswered(true)
+    setDifficultyId(id)
+    try {
+      window.localStorage.setItem(START_LEVEL_STORAGE_KEY, id)
+    } catch {
+      // Unwritable storage loses the answer, not the session.
+    }
+  }
+
   if (loadError) {
     return (
       <section className="mx-auto w-full max-w-md rounded-2xl border border-red-500/40 bg-red-500/10 p-6 text-center text-sm text-red-200">
         {loadError}
       </section>
     )
+  }
+
+  /**
+   * The start question. A fresh registration and a guest sit at the fallback
+   * rating, which is a guess the server itself calls provisional — so until it
+   * has learned otherwise, the player is asked what level to serve at rather
+   * than being handed the centre band's strongest neighbours as their first
+   * puzzles. An established rating has answered it in play, and is not asked.
+   */
+  if (playerStateSettled && ratingProvisional && !startLevelAnswered) {
+    return <PuzzleStartLevelIntro onPick={handleStartLevelPick} />
   }
 
   // Both gates, deliberately. The catalogue decides whether there is a puzzle at
@@ -2250,6 +2323,53 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
           </div>
         )}
       </div>
+    </section>
+  )
+}
+
+/**
+ * The question a new solver is asked before their first puzzle arrives.
+ *
+ * The bands are the tab's own four, so choosing here means choosing exactly what
+ * the level select beside the board would set — there is no second scale to keep
+ * in step. Drawn on the tab's panel colours rather than the sidebar's blue, which
+ * belongs to the navigator, not to the puzzles.
+ */
+function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) => void }) {
+  return (
+    <section
+      className="mx-auto w-full max-w-md rounded-2xl border border-[#403d39] bg-[#1B1B1F] p-6 text-center"
+      data-testid="puzzle-start-level"
+    >
+      <h2 className="text-sm font-bold text-[#f0f0f0]">سطح خود را انتخاب کنید</h2>
+      <p className="mt-2 text-xs leading-6 text-[#b9b5ae]">
+        پازل‌ها بر پایهٔ همین سطح برای شما داده می‌شوند. بعداً هم می‌توانید از کنترل سطح، همان‌جای
+        صفحه، آن را عوض کنید.
+      </p>
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        {DIFFICULTIES.map((difficulty) => (
+          <button
+            key={difficulty.id}
+            type="button"
+            onClick={() => onPick(difficulty.id)}
+            data-testid={`puzzle-start-level-${difficulty.id}`}
+            className="rounded-xl border border-[#403d39] bg-[#262421] px-3 py-3 text-xs font-bold text-[#f0f0f0] transition hover:bg-[#2f2d2a]"
+          >
+            <span className="block">{difficulty.label}</span>
+            <span className="mt-0.5 block font-mono text-[11px] font-normal text-[#b9b5ae]" dir="ltr">
+              {difficulty.max === Infinity ? `${difficulty.min}+` : `${difficulty.min}–${difficulty.max}`}
+            </span>
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        onClick={() => onPick('all')}
+        data-testid="puzzle-start-level-all"
+        className="mt-2 w-full rounded-xl border border-[#403d39] px-3 py-2 text-xs font-bold text-[#b9b5ae] transition hover:bg-[#262421]"
+      >
+        {ALL_DIFFICULTIES_LABEL} — بر پایهٔ امتیاز من
+      </button>
     </section>
   )
 }
