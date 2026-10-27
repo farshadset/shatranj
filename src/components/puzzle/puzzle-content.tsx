@@ -6,7 +6,8 @@ import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from '@/lib/chess/board-skins'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Chess, Square } from 'chess.js'
-import { Puzzle as PuzzleIcon } from 'lucide-react'
+import { Puzzle as PuzzleIcon, X } from 'lucide-react'
+import { useRouter } from 'next/navigation'
 import { ChessBoard, type PieceCode } from '../chess/chess-board'
 import { PlayerIdentityBar } from '../chess/player-strip'
 import {
@@ -2342,11 +2343,13 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
  * the level select beside the board would set — there is no second scale to keep
  * in step.
  *
- * The overlay takes no dismissal: the puzzle cannot be served sensibly until it
- * is answered, so a click on the darkened page would only leave the tab facing
- * the same question one render later.
+ * The X in the corner is the home tab's own way in — `/?tab=game`, the same
+ * address the sidebar's خانه pushes — because leaving has to land somewhere
+ * recognisable rather than nowhere. A refresh answers it: the door costs nothing,
+ * but the question is asked again next time, since a mimic can read it.
  */
 function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) => void }) {
+  const router = useRouter()
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
@@ -2364,6 +2367,16 @@ function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) =>
           aria-hidden="true"
           className="pointer-events-none absolute -top-24 left-1/2 h-52 w-52 -translate-x-1/2 rounded-[3rem] bg-[#3A7D78]/25 blur-3xl"
         />
+
+        <button
+          type="button"
+          onClick={() => router.push('/?tab=game')}
+          aria-label="بستن و بازگشت به خانه"
+          data-testid="puzzle-start-level-close"
+          className="absolute left-3 top-3 z-10 rounded-full p-1.5 text-[#8f8a84] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
+        >
+          <X className="h-4 w-4" />
+        </button>
 
         <div className="relative px-6 pb-6 pt-8">
           <div
