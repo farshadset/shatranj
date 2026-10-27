@@ -2372,7 +2372,7 @@ function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) =>
           type="button"
           onClick={() => router.push('/?tab=game')}
           aria-label="بستن و بازگشت به خانه"
-          data-testid="puzzle-start-level-close"
+          data-testid="puzzle-start-level-close-x"
           className="absolute left-3 top-3 z-10 rounded-full p-1.5 text-[#8f8a84] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
         >
           <X className="h-4 w-4" />
@@ -2424,6 +2424,14 @@ function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) =>
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={() => router.push('/?tab=game')}
+            data-testid="puzzle-start-level-close"
+            className="mt-3 flex w-full items-center justify-center rounded-[4px] bg-[#403d39] px-3 py-2.5 text-sm font-semibold text-[#e6e2da] shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.6),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#4a4744] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.06),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]"
+          >
+            بستن
+          </button>
         </div>
       </section>
     </div>
