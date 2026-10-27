@@ -205,6 +205,58 @@ function themeLabel(theme: string): string {
 }
 
 /**
+ * The shape of the header counters, needed intact for the read-back below: a
+ * partly-formed record from storage must never end up on the counter row.
+ */
+interface PuzzleStats {
+  solved: number
+  failed: number
+  skipped: number
+  mistakes: number
+  streak: number
+  bestStreak: number
+}
+
+/**
+ * What survives a reload: the puzzle that was on the board, whether it had been
+ * finished, and the counters.
+ *
+ * Keyed by the player identity, so a signed-in player and a guest of the same
+ * browser never hand each other their interrupted puzzle or inflate each other's
+ * counters.
+ *
+ * `finished` is what stops a solved board from coming back as if it were open:
+ * a puzzle that was completed or revealed is a question already answered, and
+ * the next refresh should serve a fresh selection rather than re-ask it.
+ */
+interface StoredPuzzleSession {
+  puzzleId: string | null
+  finished: boolean
+  stats: PuzzleStats
+}
+
+function isPuzzleStats(value: unknown): value is PuzzleStats {
+  if (!value || typeof value !== 'object') return false
+  const record = value as Record<string, unknown>
+  return ['solved', 'failed', 'skipped', 'mistakes', 'streak', 'bestStreak'].every(
+    (key) => typeof record[key] === 'number' && Number.isFinite(record[key])
+  )
+}
+
+function readStoredPuzzleSession(raw: string | null): StoredPuzzleSession | null {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    if (typeof parsed.puzzleId !== 'string' && parsed.puzzleId !== null) return null
+    if (typeof parsed.finished !== 'boolean') return null
+    if (!isPuzzleStats(parsed.stats)) return null
+    return { puzzleId: parsed.puzzleId, finished: parsed.finished, stats: parsed.stats }
+  } catch {
+    return null
+  }
+}
+
+/**
  * What each of the three buttons does to a rating.
  *
  * Written here rather than in a message under the board because the numbers are
@@ -474,6 +526,24 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
   const [difficultyId, setDifficultyId] = useState<PuzzleDifficultyId>('all')
 
   const [puzzleId, setPuzzleId] = useState<string | null>(null)
+  /**
+   * The puzzle a reload must put back. Selection is a throw of the dice over the
+   * unplayed catalogue, which is why the same refresh serves a different board
+   * every time: the only thread the tab can pick back up is one it wrote down.
+   *
+   * Read from storage once the tab has worked out whose player it is serving,
+   * and dropped the moment the player moves on to a different puzzle — solved,
+   * revealed or skipped — because from then on selection itself is the thread.
+   * Kept apart from `puzzleId` so the selection over it stays a simple read of
+   * the player rather than of whatever happens to be on the board.
+   */
+  const [stickyPuzzleId, setStickyPuzzleId] = useState<string | null>(null)
+  /**
+   * False until storage has been read for this player. Governs the write side
+   * only: without it the first render would save its blank slate over exactly
+   * the record the restore has yet to read.
+   */
+  const [puzzleSessionLoaded, setPuzzleSessionLoaded] = useState(false)
   const [appliedCount, setAppliedCount] = useState(1)
   /**
    * How far this puzzle has been walked, and the moves of the game it was cut from.
@@ -691,6 +761,53 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
   }, [ratingKey])
 
   /**
+   * Pick up where the last session left off.
+   *
+   * Counter rows that reset on every reload tell a player nothing, and a fresh
+   * throw of the dice over the unplayed catalogue makes the puzzle they were
+   * staring at unfindable — with no way back to it once the number has changed.
+   * Both come back here. Only an unfinished puzzle is held on the board: when
+   * it had been finished the stored record exists solely for the counters, and
+   * the next puzzle should be a fresh selection, which is what the server's own
+   * seenIds already steer it away from.
+   */
+  useEffect(() => {
+    let cancelled = false
+    const playerKey = buildPlayerIdentity(ratingKey)
+    const storageKey = `chilli-puzzle-session:${playerKey}`
+    const stored = readStoredPuzzleSession(window.localStorage.getItem(storageKey))
+    if (cancelled) return
+    setStickyPuzzleId(stored && !stored.finished && stored.puzzleId ? stored.puzzleId : null)
+    if (stored) setStats(stored.stats)
+    setPuzzleSessionLoaded(true)
+    return () => {
+      cancelled = true
+    }
+  }, [ratingKey])
+
+  /**
+   * Write the session down as it happens.
+   *
+   * Storage is the only record for them, despite the server keeping the rating:
+   * serving history and counters answer different questions and the server has
+   * only been told one of them.
+   */
+  useEffect(() => {
+    if (!puzzleSessionLoaded) return
+    const storageKey = `chilli-puzzle-session:${buildPlayerIdentity(ratingKey)}`
+    const record: StoredPuzzleSession = {
+      puzzleId,
+      finished: status === 'won' || status === 'revealed',
+      stats,
+    }
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(record))
+    } catch {
+      // Quota or private mode takes the memory away; the tab keeps playing.
+    }
+  }, [ratingKey, puzzleSessionLoaded, puzzleId, status, stats])
+
+  /**
    * The catalogue reduced to what selection needs. Held as a Set of ids as well so
    * the seen-check is O(1) rather than a scan of 3000 entries per puzzle.
    */
@@ -715,16 +832,30 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
    * function of the player and not of the frame, or every puzzle served would
    * immediately disqualify itself and the tab could never settle on one.
    */
-  const selection = useMemo(
-    () =>
-      selectPuzzle({
-        catalogue,
-        playedIds: seenIds,
-        difficulty: difficultyId,
-        rating: playerRating,
-      }),
-    [catalogue, seenIds, difficultyId, playerRating]
-  )
+  const selection = useMemo(() => {
+    // The puzzle held over from the last session is served as selection's own
+    // answer, not alongside it: everything downstream — the board's gate, the
+    // serving window — reads this object, and a second thread for it would leave
+    // the gate comparing two answers that disagree. Once dropped, selection is
+    // the ordinary throw of the dice again.
+    const held = stickyPuzzleId
+      ? catalogue.find((entry) => entry.id === stickyPuzzleId) ?? null
+      : null
+    if (held) {
+      return {
+        puzzle: held,
+        window: ratingWindow(playerRating),
+        exhausted: false,
+        available: catalogue.length,
+      }
+    }
+    return selectPuzzle({
+      catalogue,
+      playedIds: seenIds,
+      difficulty: difficultyId,
+      rating: playerRating,
+    })
+  }, [stickyPuzzleId, catalogue, seenIds, difficultyId, playerRating])
 
   const puzzle = useMemo(() => {
     if (!database || !puzzleId) return null
@@ -917,6 +1048,9 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
     setMoveAnimation(null)
     setAppliedCount(1)
     setFurthest({ puzzleId: null, ply: 1 })
+    // The held puzzle has had its turn: the player asked for the next one, so
+    // selection — not what storage wrote down last time — decides the board.
+    setStickyPuzzleId(null)
     // 'ready', not 'playing': the board becomes playable once the player's own
     // rating and history are in. The effect below makes that transition, so a
     // difficulty change cannot skip the wait.
@@ -1467,10 +1601,10 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
   if (status === 'loading' || !playerStateSettled || !chess) {
     return (
       <section
-        className="mx-auto w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900/70 p-6 text-center"
+        className="mx-auto w-full max-w-md rounded-2xl border border-[#403d39] bg-[#1B1B1F] p-6 text-center"
         data-testid="puzzle-loading"
       >
-        <p className="text-sm text-slate-400" data-testid="puzzle-loading-message">
+        <p className="text-sm text-[#E8E2D4]" data-testid="puzzle-loading-message">
           در حال بارگذاری پازل‌ها…
         </p>
       </section>
@@ -1480,10 +1614,10 @@ export function PuzzleContent({ ratingKey = null, playerName = 'مهمان' }: P
   if (!puzzle) {
     return (
       <section
-        className="mx-auto w-full max-w-md space-y-3 rounded-2xl border border-slate-700 bg-slate-900/70 p-6 text-center"
+        className="mx-auto w-full max-w-md space-y-3 rounded-2xl border border-[#403d39] bg-[#1B1B1F] p-6 text-center"
         data-testid="puzzle-empty"
       >
-        <p className="text-sm text-slate-300">
+        <p className="text-sm text-[#E8E2D4]">
           برای سطح «{difficultyLabel(difficultyId)}» در بازهٔ {servedWindow.min} تا{' '}
           {servedWindow.max} پازلی موجود نیست.
         </p>
