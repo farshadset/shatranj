@@ -2,7 +2,6 @@
 
 import {
   BOT_TIERS,
-  HIGHEST_PLAYABLE_RATING,
   botFaceFor,
   type BotTier,
 } from '@/lib/chess/bot-ladder'
@@ -71,10 +70,6 @@ function Stars({ earned }: { earned: number }) {
 export function BotLevelPicker({ onSelect, selectedTierId, disabled = false, starsByTier }: BotLevelPickerProps) {
   return (
     <div className="space-y-3" data-testid="bot-level-picker">
-      <div className="flex items-baseline justify-between gap-2 px-1">
-        <p className="text-xs font-semibold text-slate-300">سطح ربات</p>
-        <p className="text-xs text-slate-500">تا {HIGHEST_PLAYABLE_RATING} قابل بازی</p>
-      </div>
 
 {/* A four-across floor on every width, six where there is room for it.
           The count no longer steps down for the phone: a smaller card is the

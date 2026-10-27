@@ -64,9 +64,9 @@ function subscribe(listener: () => void): () => void {
 }
 
 const toneClasses: Record<ToastTone, string> = {
-  info: "border-cyan-400/40 text-cyan-100",
-  success: "border-emerald-400/50 text-emerald-100",
-  error: "border-rose-400/50 text-rose-100",
+  info: "border-[#306A66]",
+  success: "border-[#306A66]",
+  error: "border-[#306A66]",
 }
 
 export function AppToast() {
@@ -100,7 +100,7 @@ export function AppToast() {
     <div className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4">
       <div
         key={toast.id}
-        className={`toast-in pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border bg-slate-900/95 px-4 py-3 shadow-lg backdrop-blur ${toneClasses[toast.tone]}`}
+        className={`toast-in pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border ${toneClasses[toast.tone]} bg-[#306A66] px-4 py-3 text-white shadow-lg backdrop-blur`}
         data-testid="app-toast-message"
         role="status"
       >

@@ -1259,7 +1259,7 @@ function HomeContent({
               >
                 <span className="text-2xl font-bold leading-tight">Custom</span>
                 <span className="text-sm font-medium uppercase tracking-wide text-[#b9b5ae]">
-                  دقیقه و اینکرمنت دلخواه
+                  Custom minutes &amp; increment
                 </span>
               </button>
             ) : null}
@@ -1281,7 +1281,7 @@ function HomeContent({
               >
                 <span className="text-lg font-bold leading-tight">بستن</span>
                 <span className="text-xs font-medium uppercase tracking-wide text-[#b9b5ae]">
-                  دقیقه و اینکرمنت دلخواه
+                  Custom minutes &amp; increment
                 </span>
               </button>
             </FoldPanel>
@@ -2044,9 +2044,9 @@ function AccountManagementPanel({
         onClick={() => toggleSection("name")}
         aria-expanded={openSection === "name"}
         data-testid="profile-account-rename"
-        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/40 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900/70"
+        className="flex w-full items-center gap-3 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-3 text-right text-[#f0f0f0] transition hover:border-[#CBD5E1] hover:bg-[#262626]"
       >
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#2A2A2A] text-slate-300">
           <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
             <g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="8" r="4" />
@@ -2061,7 +2061,7 @@ function AccountManagementPanel({
 
       {openSection === "name" ? (
       <div
-        className="space-y-3 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3"
+        className="space-y-3 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] p-3"
         data-testid="profile-account-rename-form"
       >
         <p className="text-xs text-slate-400">نام کاربری فعلی</p>
@@ -2073,7 +2073,7 @@ function AccountManagementPanel({
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           data-testid="profile-account-new-username-input"
-          className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-right text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
+          className="w-full rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2 text-right text-sm text-slate-100 outline-none transition placeholder:text-right focus:border-[#CBD5E1]"
           placeholder="نام کاربری جدید"
         />
         {status !== "idle" && !isNameSame ? (
@@ -2114,7 +2114,7 @@ function AccountManagementPanel({
           onClick={() => void submitRename()}
           disabled={!isNameAvailable || isSaving}
           data-testid="profile-account-rename-submit"
-          className="w-full rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed"
         >
           {isSaving ? "در حال تغییر…" : "ثبت نام کاربری جدید"}
         </button>
@@ -2129,9 +2129,9 @@ function AccountManagementPanel({
         onClick={() => toggleSection("avatar")}
         aria-expanded={openSection === "avatar"}
         data-testid="profile-account-avatar"
-        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/40 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900/70"
+        className="flex w-full items-center gap-3 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-3 text-right text-[#f0f0f0] transition hover:border-[#CBD5E1] hover:bg-[#262626]"
       >
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#2A2A2A] text-slate-300">
           <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
             <g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="13" r="3.2" />
@@ -2148,13 +2148,13 @@ function AccountManagementPanel({
 
       {openSection === "avatar" ? (
       <div
-        className="space-y-3 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3"
+        className="space-y-3 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] p-3"
         data-testid="profile-account-avatar-form"
       >
         <div className="flex items-center gap-3">
           {/* The preview is what lands on the account: the square re-encode the
               upload carries, drawn from the picked file the moment it is chosen. */}
-          <span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-lg border border-slate-700 bg-slate-900">
+          <span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-lg border border-[#3A3A3A] bg-[#2A2A2A]">
             {avatarPreviewUrl ? (
               <img
                 src={avatarPreviewUrl}
@@ -2178,14 +2178,14 @@ function AccountManagementPanel({
           accept="image/webp,image/jpeg,image/png,image/*"
           onChange={(event) => handlePickAvatar(event.target.files?.[0] ?? null)}
           data-testid="profile-account-avatar-input"
-          className="w-full cursor-pointer rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-xs text-slate-300 file:me-3 file:rounded-md file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-200"
+          className="w-full cursor-pointer rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2 text-xs text-slate-300 file:me-3 file:rounded-md file:border-0 file:bg-[#1E1E1E] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#f0f0f0]"
         />
         <button
           type="button"
           onClick={() => void submitAvatar()}
           disabled={!pickedAvatar || isUploadingAvatar}
           data-testid="profile-account-avatar-submit"
-          className="w-full rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed"
         >
           {isUploadingAvatar ? "در حال بارگذاری…" : "بارگذاری تصویر"}
         </button>
@@ -2201,9 +2201,9 @@ function AccountManagementPanel({
         onClick={() => toggleSection("presence")}
         aria-expanded={openSection === "presence"}
         data-testid="profile-account-presence"
-        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/40 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900/70"
+        className="flex w-full items-center gap-3 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-3 text-right text-[#f0f0f0] transition hover:border-[#CBD5E1] hover:bg-[#262626]"
       >
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#2A2A2A] text-slate-300">
           <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
             <g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
               <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
@@ -2225,7 +2225,7 @@ function AccountManagementPanel({
 
       {openSection === "presence" ? (
       <div
-        className="space-y-2 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3"
+        className="space-y-2 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] p-3"
         data-testid="profile-account-presence-form"
       >
         {(
@@ -2243,19 +2243,19 @@ function AccountManagementPanel({
             data-testid={`profile-account-presence-${option.value}`}
             className={`flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-right transition ${
               presenceVisibility === option.value
-                ? "border-emerald-400/60 bg-emerald-400/10"
-                : "border-slate-700 bg-slate-900 hover:border-slate-600 hover:bg-slate-800"
+                ? "border-sky-300 bg-sky-300/10"
+                : "border-[#3A3A3A] bg-[#2A2A2A] hover:border-[#CBD5E1] hover:bg-[#262626]"
             }`}
           >
             <span
               className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border ${
                 presenceVisibility === option.value
-                  ? "border-emerald-400"
+                  ? "border-sky-300"
                   : "border-slate-500"
               }`}
             >
               {presenceVisibility === option.value ? (
-                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                <span className="h-2 w-2 rounded-full bg-sky-300" />
               ) : null}
             </span>
             <span className="min-w-0 flex-1">
@@ -2276,9 +2276,9 @@ function AccountManagementPanel({
         onClick={() => toggleSection("password")}
         aria-expanded={openSection === "password"}
         data-testid="profile-account-password"
-        className="flex w-full items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/40 px-3 py-3 text-right text-slate-200 transition hover:border-slate-600 hover:bg-slate-900/70"
+        className="flex w-full items-center gap-3 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-3 text-right text-[#f0f0f0] transition hover:border-[#CBD5E1] hover:bg-[#262626]"
       >
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-800/70 text-slate-300">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#2A2A2A] text-slate-300">
           <KeyIcon />
         </span>
         <span className="min-w-0 flex-1 truncate text-sm font-semibold">
@@ -2295,7 +2295,7 @@ function AccountManagementPanel({
           are; only the characters being typed are Latin. */}
       {openSection === "password" ? (
         <div
-          className="space-y-3 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3"
+          className="space-y-3 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] p-3"
           data-testid="profile-account-password-form"
         >
           <label className="block space-y-2">
@@ -2306,7 +2306,7 @@ function AccountManagementPanel({
               value={currentPassword}
               onChange={(event) => onCurrentPasswordChange(event.target.value)}
               data-testid="profile-current-password-input"
-              className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition placeholder:text-right focus:ring-2"
+              className="w-full rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2 text-left text-sm text-slate-100 outline-none transition placeholder:text-right focus:border-[#CBD5E1]"
               placeholder="رمز فعلی"
             />
           </label>
@@ -2318,7 +2318,7 @@ function AccountManagementPanel({
               value={newPassword}
               onChange={(event) => onNewPasswordChange(event.target.value)}
               data-testid="profile-new-password-input"
-              className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition focus:ring-2"
+              className="w-full rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2 text-left text-sm text-slate-100 outline-none transition focus:border-[#CBD5E1]"
               placeholder="password"
             />
           </label>
@@ -2332,7 +2332,7 @@ function AccountManagementPanel({
                 onConfirmNewPasswordChange(event.target.value)
               }
               data-testid="profile-confirm-new-password-input"
-              className="w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-left text-sm text-slate-100 outline-none ring-cyan-400 transition focus:ring-2"
+              className="w-full rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2 text-left text-sm text-slate-100 outline-none transition focus:border-[#CBD5E1]"
               placeholder="repeatpassword"
             />
           </label>
@@ -2341,7 +2341,7 @@ function AccountManagementPanel({
             onClick={onChangePassword}
             disabled={isSubmitting}
             data-testid="profile-change-password-btn"
-            className="w-full rounded-lg bg-sky-400/85 px-4 py-2 text-sm font-bold text-slate-950 transition hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed"
           >
             تغییر رمز عبور
           </button>
@@ -2878,7 +2878,7 @@ function ProfileContent(props: ProfileContentProps) {
             edge (flex-row-reverse in a right-to-left row) and the name flowing away
             from it, the way the other page frames put their picture at the left. */}
         <div className="flex flex-row-reverse items-center gap-4">
-          <ProfileAvatar name={profileName} version={avatarVersion} />
+          <ProfileAvatar name={profileName} version={avatarVersion} size={96} />
           {/* A two-line identity like a chess.com profile: the name on top and
               the facts — joined, friends, views, online — riding right beneath
               it, so nothing floats between the image and its account. */}
@@ -2886,43 +2886,38 @@ function ProfileContent(props: ProfileContentProps) {
             {/* The name's own line: username at the left, the pencil at its end —
                 so the edit pen lives on the same line as the name instead of
                 floating across the identity block. */}
-            <div dir="ltr" className="flex items-center justify-between gap-2">
+            <div dir="ltr" className="flex items-center gap-2">
               <p
                 className="truncate text-base font-bold text-white"
                 data-testid="profile-username-value"
               >
                 {profileName}
               </p>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onPanelChange("account")}
-                  data-testid="profile-pencil"
-                  aria-label="مدیریت حساب کاربری"
-                  className="shrink-0 rounded-md p-1 text-slate-300 transition hover:text-slate-100"
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5">
-                    <path
-                      d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25ZM20.71 7.04a1 1 0 0 0 0-1.41L18.37 3.3a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.84Z"
-                      fill="currentColor"
-                    ></path>
-                  </svg>
-                </button>
-                {/* The exit rides beside the pencil at the row's far end — in
-                    this right-to-left page the line runs ltr, so after the
-                    pencil is its right side, one glance from the name away. */}
-                <button
-                  type="button"
-                  onClick={onLogout}
-                  data-testid="profile-logout-btn"
-                  aria-label="خروج از حساب"
-                  className="shrink-0"
-                >
-                  <span className="grid h-6 w-6 place-items-center rounded-md bg-rose-500/15 text-rose-300 transition hover:bg-rose-500/25 hover:text-rose-200">
-                    <LogoutIcon small />
-                  </span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => onPanelChange("account")}
+                data-testid="profile-pencil"
+                aria-label="مدیریت حساب کاربری"
+                className="shrink-0 rounded-md p-1 text-slate-300 transition hover:text-slate-100"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5">
+                  <path
+                    d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25ZM20.71 7.04a1 1 0 0 0 0-1.41L18.37 3.3a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.84Z"
+                    fill="currentColor"
+                  ></path>
+                </svg>
+              </button>
+              {/* The exit rides at the row's far end — in this right-to-left page
+                  the line runs ltr, so it takes the end away from the name. */}
+              <button
+                type="button"
+                onClick={onLogout}
+                data-testid="profile-logout-btn"
+                aria-label="خروج از حساب"
+                className="ml-auto flex h-6 w-6 items-center justify-center rounded-[4px] bg-[#8f3b3b] text-[#e8d3d3] shadow-[inset_0_1px_0_rgba(232,211,211,0.14),inset_0_-2px_3px_-2px_rgba(0,0,0,0.4),0_1px_1px_rgba(46,16,16,0.7),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#a04747] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,211,211,0.1),inset_0_-1px_2px_-1px_rgba(0,0,0,0.35),0_1px_2px_rgba(46,16,16,0.45)]"
+              >
+                <LogoutIcon small />
+              </button>
             </div>
             {/* The facts strap: the when and how-many of the account in one
                 quiet row, the way a score sheet repeats its facts. Self presence
@@ -2933,7 +2928,7 @@ function ProfileContent(props: ProfileContentProps) {
                 «عضو از» drifting to the row's far left end, the way a score
                 sheet puts the date away from the counts it qualifies. */}
             <div
-              className="mt-1.5 flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400"
+              className="mt-4 flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400"
               data-testid="profile-joined-banner"
             >
               <span className="flex items-center gap-1.5">
