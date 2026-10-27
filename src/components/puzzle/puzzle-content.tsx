@@ -2396,7 +2396,6 @@ function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) =>
           </h2>
           <p className="mt-3 text-sm leading-6 text-[#b9b5ae]">
             برای شروع یکی از سطوح زیر را انتخاب کنید؛ پازل‌ها برای شما در همان سطح داده می‌شوند.
-            بعداً هم می‌توانید از کنترل سطح، همان‌جای صفحه، آن را عوض کنید.
           </p>
 
           {/* The room's own action buttons: a filled tile that sinks on the press,
