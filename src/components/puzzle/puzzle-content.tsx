@@ -6,7 +6,7 @@ import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from '@/lib/chess/board-skins'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Chess, Square } from 'chess.js'
-import { Puzzle as PuzzleIcon, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { ChessBoard, type PieceCode } from '../chess/chess-board'
 import { PlayerIdentityBar } from '../chess/player-strip'
@@ -2381,11 +2381,17 @@ function PuzzleStartLevelIntro({ onPick }: { onPick: (id: PuzzleDifficultyId) =>
         <div className="relative px-6 pb-6 pt-8">
           <div
             aria-hidden="true"
-            className="mx-auto flex h-20 w-20 items-center justify-center rounded-[20px] bg-gradient-to-b from-[#6fbdb4] via-[#3A7D78] to-[#24514e] text-[#0c1517] shadow-[0_10px_30px_rgba(58,125,120,0.35)]"
+            className="mx-auto flex h-20 w-20 items-center justify-center rounded-[20px] bg-gradient-to-b from-[#6fbdb4] via-[#3A7D78] to-[#24514e] shadow-[0_10px_30px_rgba(58,125,120,0.35)]"
           >
-            <span className="h-9 w-9 [&>svg]:h-full [&>svg]:w-full">
-              <PuzzleIcon />
-            </span>
+            {/* The sidebar's own puzzle mark, not lucide's: the medallion is that
+                entry point's face, so the icon it boots with is the one it wears
+                here. The mark is taller than it is wide, so it is sized by height
+                and left to keep its ratio. */}
+            <img
+              src="/icons/nav/puzzle.png"
+              alt=""
+              className="h-12 w-auto"
+            />
           </div>
 
           <h2
