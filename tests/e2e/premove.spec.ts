@@ -385,7 +385,7 @@ test('a king badge turns to face into the board', () => {
   expect(badgeCornerFor(false, false)).toBe('tr')
   // Against an edge it turns inwards, because the corner beyond the king is off the
   // board and the board clips.
-  expect(badgeCornerFor(true, false)).toBe('br') // top rank
+  expect(badgeCornerFor(true, false)).toBe('bl') // top rank
   expect(badgeCornerFor(false, true)).toBe('tl') // rightmost file
   expect(badgeCornerFor(true, true)).toBe('bl') // both
 })

@@ -734,6 +734,58 @@ export async function seedGuestRating(clientId: string, rating: number): Promise
   if (error) throw new GamePersistenceError(error.message)
 }
 
+/** The categories a signed-in player is rated under in parallel with the global Elo. */
+const PLAYER_CATEGORY_IDS = ['bullet', 'blitz', 'rapid', 'daily'] as const
+
+/**
+ * Seeds a signed-in account's starting rating the same way the guest's is.
+ *
+ * A brand-new account has both places to record: the matchmaking Elo that
+ * `profiles` holds, and the four per-category series the profile cards draw.
+ * Both get the answer. The update carries its own guard — `games_played = 0` —
+ * so the same server with the same admin key cannot hand an established player
+ * a fresh start regardless of what the client claims; a count of zero rows
+ * updated means the account has played, and nothing is written.
+ */
+export async function seedProfileStartingRating(
+  ratingKey: string,
+  rating: number,
+): Promise<void> {
+  const admin = requireAdmin()
+  const playerKey = `u:${ratingKey}`
+  const bounded = Math.max(100, Math.min(3000, Math.round(rating)))
+
+  // `player_category_ratings` is not in the generated types this store reads
+  // through, so the write goes by the same escape hatch the bot-star store uses:
+  // the row shape is asserted by the values it sends, and nowhere else.
+  const guarded = admin.from('profiles').update({ rating: bounded })
+    .eq('rating_key', ratingKey)
+    .eq('games_played', 0)
+    .select('rating_key')
+  const { count, error } = (await guarded) as unknown as {
+    count: number | null
+    error: { message: string } | null
+  }
+  if (error) throw new GamePersistenceError(error.message)
+  if ((count ?? 0) === 0) {
+    // Played already — the ratings are the account's own, not ours to set.
+    return
+  }
+
+  const rows = PLAYER_CATEGORY_IDS.map((category) => ({
+    player_key: playerKey,
+    category,
+    rating: bounded,
+    games_played: 0,
+  }))
+  const { error: categoryError } = await admin
+    .from('player_category_ratings' as never)
+    .upsert(rows as never, { onConflict: 'player_key,category' })
+  if (categoryError) {
+    throw new GamePersistenceError((categoryError as Error).message)
+  }
+}
+
 export interface FirstMoveState {
   /** Milliseconds left, or null when no countdown applies any more. */
   msLeft: number | null

@@ -282,6 +282,39 @@ test.describe('Home actions and profile registration', () => {
     roomIdOf(page)
   })
 
+  test('a fresh account is asked the same question, and the answer is its rating', async ({
+    page,
+    context,
+  }) => {
+    const seed = Date.now()
+    const user = `freshask-${seed}`
+
+    await registerUser(page, user)
+
+    // Not before online play: the question belongs to starting a rated game.
+    await expect(page.getByTestId('guest-level-prompt')).toHaveCount(0)
+
+    await page.getByTestId('online-time-option-3-2').click()
+    await expect(page.getByTestId('guest-level-prompt')).toBeVisible()
+    await page.getByTestId('guest-level-improver').click()
+    await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
+    const roomId = roomIdOf(page)
+    expect(roomId).toBeTruthy()
+    await expect(page.getByTestId('own-rating')).toHaveText('1400')
+    await expect(page.getByTestId('waiting-actions-panel')).toBeVisible()
+
+    // The promise the question made: the account's rating is the answer.
+    const rating = await page.evaluate(async (name: string) => {
+      const response = await fetch(`/api/profile/rating?username=${name}`)
+      if (!response.ok) return null
+      const payload = await response.json()
+      return payload?.rating ?? null
+    }, user)
+    expect(rating).toBe(1400)
+
+    await context.close()
+  })
+
   test('online time control defaults to blitz 3+2 and persists last choice', async ({ page }) => {
     await page.goto('/')
     await page.evaluate(() => localStorage.clear())
@@ -312,6 +345,7 @@ test.describe('Home actions and profile registration', () => {
 
     await registerUser(page, firstUser)
     await page.getByTestId('online-time-option-15-10').click()
+    await answerLevelPromptIfShown(page)
     await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
     const firstRoomId = roomIdOf(page)
     expect(firstRoomId).toBeTruthy()
@@ -324,6 +358,7 @@ test.describe('Home actions and profile registration', () => {
     const secondPage = await secondContext.newPage()
     await registerUser(secondPage, secondUser)
     await secondPage.getByTestId('online-time-option-15-10').click()
+    await answerLevelPromptIfShown(secondPage)
     await expect(secondPage).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
     const secondRoomId = roomIdOf(secondPage)
     expect(secondRoomId).toBe(firstRoomId)
@@ -367,6 +402,7 @@ test.describe('Home actions and profile registration', () => {
 
     await registerUser(page, firstUser)
     await page.getByTestId('online-time-option-3-2').click()
+    await answerLevelPromptIfShown(page)
     await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
 
     const secondContext = await context.browser()?.newContext()
@@ -376,6 +412,7 @@ test.describe('Home actions and profile registration', () => {
     const secondPage = await secondContext.newPage()
     await registerUser(secondPage, secondUser)
     await secondPage.getByTestId('online-time-option-3-2').click()
+    await answerLevelPromptIfShown(secondPage)
     await expect(secondPage).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
 
     // The panel is one space, so it opens on the moves: a game is read by its moves
@@ -399,6 +436,7 @@ test.describe('Home actions and profile registration', () => {
 
     await registerUser(page, firstUser)
     await page.getByTestId('online-time-option-3-2').click()
+    await answerLevelPromptIfShown(page)
     await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
     const roomId = roomIdOf(page)
     expect(roomId).toBeTruthy()
@@ -410,6 +448,7 @@ test.describe('Home actions and profile registration', () => {
     const secondPage = await secondContext.newPage()
     await registerUser(secondPage, secondUser)
     await secondPage.getByTestId('online-time-option-3-2').click()
+    await answerLevelPromptIfShown(secondPage)
     await expect(secondPage).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
 
     await page.getByTestId('chat-toggle-btn').click()
@@ -995,6 +1034,7 @@ test.describe('Home actions and profile registration', () => {
 
     await page.getByTestId('footer-tab-home').click()
     await page.getByTestId('online-time-option-10-2').click()
+    await answerLevelPromptIfShown(page)
     await startOnlinePlay(page)
     await expect(page.getByTestId('waiting-actions-panel')).toBeVisible()
 

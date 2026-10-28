@@ -682,7 +682,7 @@ function FragmentRow({
            The rightmost file by position rather than by name: with the board shown
            from black's seat the files run the other way, and "against the rim" is
            the thing that matters, not the letter. */
-        const againstTop = rank === '8'
+        const againstTop = rowIndex === 0
         const againstRight = colIndex === fileOrder.length - 1
         const badgeCorner = badgeCornerFor(againstTop, againstRight)
         const isSolved = solvedSquare === square

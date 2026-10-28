@@ -6,7 +6,17 @@ import { Play } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import type { HistoryEntry, HistorySource, HistoryTotals } from '@/lib/history/types'
+import {
+  addLikedGame as addLikedGameToStorage,
+  readLikedIds as readLikedIdsFromStorage,
+  readLikedOwner,
+  removeLikedGame as removeLikedGameFromStorage,
+  subscribeLikedGames,
+} from '@/lib/history/liked-games'
 import type { SyncProvider } from '@/lib/sync/types'
+import type { LikedOwner } from '@/lib/history/liked-games'
+
+type Owner = LikedOwner
 import { formatPersianDate, toPersianDigits } from '@/lib/news/format'
 import { findBoardSkin } from '@/lib/chess/board-skins'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
@@ -35,30 +45,7 @@ interface HeadToHeadEntry {
 
 const GUEST_OWNER_STORAGE_KEY = 'chess-sync-guest-owner'
 const OWNER_STORAGE_KEY = 'chess-profile-name'
-/** Liked games, one JSON array of "source:id" keys per owner. */
-const LIKED_GAMES_STORAGE_KEY = 'chess-liked-games'
 
-interface Owner {
-  username: string
-  kind: 'account' | 'guest'
-}
-
-/** The same owner key the sync screen keeps, so every view reads one history. */
-function readOwner(): Owner | null {
-  const storedName = localStorage.getItem(OWNER_STORAGE_KEY)?.trim().toLowerCase() ?? ''
-  if (/^[a-z0-9_]{3,24}$/.test(storedName)) {
-    return { username: storedName, kind: 'account' }
-  }
-
-  let guest = localStorage.getItem(GUEST_OWNER_STORAGE_KEY)?.trim() ?? ''
-  if (!/^guest-[a-z0-9]{8,32}$/.test(guest)) return null
-  return { username: guest, kind: 'guest' }
-}
-
-/** One liked list per owner, so a name change never shows the old likes. */
-function likedStorageKey(owner: Owner | null): string {
-  return owner ? `${LIKED_GAMES_STORAGE_KEY}:${owner.username}` : LIKED_GAMES_STORAGE_KEY
-}
 
 /**
  * The minimum gap between this browser asking one platform to catch itself up.
@@ -74,15 +61,6 @@ const AUTO_CATCH_UP_STORAGE_KEY = 'chill-history-auto-catchup'
 
 function autoCatchUpStorageKey(owner: Owner, provider: SyncProvider): string {
   return `${AUTO_CATCH_UP_STORAGE_KEY}:${owner.username}:${provider}`
-}
-
-function readLikedIds(owner: Owner | null): string[] {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(likedStorageKey(owner)) ?? '[]')
-    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []
-  } catch {
-    return []
-  }
 }
 
 interface HistoryResponse {
@@ -537,23 +515,25 @@ export function GameHistoryPanel({
   const likedSet = useMemo(() => new Set(likedIds), [likedIds])
 
   useEffect(() => {
-    setLikedIds(readLikedIds(owner))
+    setLikedIds(readLikedIdsFromStorage(owner))
   }, [owner])
 
   /** Toggles one game's heart and writes the list back under this owner's key. */
   const toggleLike = (entryKey: string) => {
-    setLikedIds((current) => {
-      const next = current.includes(entryKey)
-        ? current.filter((id) => id !== entryKey)
-        : [...current, entryKey]
-      localStorage.setItem(likedStorageKey(owner), JSON.stringify(next))
-      return next
-    })
+    if (likedSet.has(entryKey)) {
+      removeLikedGameFromStorage(entryKey, owner)
+    } else {
+      addLikedGameToStorage(entryKey, owner)
+    }
   }
 
   useEffect(() => {
-    setOwner(readOwner())
+    setOwner(readLikedOwner())
   }, [])
+
+  // A like added from a room or another tab is heard here too, so the heart on
+  // any row this browser can see follows the same list it belongs to.
+  useEffect(() => subscribeLikedGames(() => setLikedIds(readLikedIdsFromStorage(owner))), [owner])
 
   const load = useCallback(
     async (
@@ -1125,7 +1105,6 @@ function TimeClassIcon({ timeClass }: { timeClass: string | null }) {
   )
 }
 
-/** Kept above the pager so this file stays one screen of concerns. */
 const RESULT_LABELS: Record<HistoryEntry['result'], string> = {
   win: 'برد',
   loss: 'باخت',

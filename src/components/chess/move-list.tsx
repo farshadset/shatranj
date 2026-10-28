@@ -256,10 +256,13 @@ export function MoveList({
             fill ? 'lg:max-h-none lg:min-h-0 lg:flex-1' : '',
           ].join(' ')}
         >
-          {rounds.map((round) => (
+          {rounds.map((round, index) => (
             <div
               key={round.number}
-              className="grid grid-cols-[26px_1fr_1fr] items-center gap-x-1"
+              className={[
+                'grid grid-cols-[26px_1fr_1fr] items-center gap-x-1',
+                index % 2 === 0 ? 'bg-[#1E1E1E]' : 'bg-[#232323]',
+              ].join(' ')}
             >
               <span className="pl-2 text-right text-[#7e766f]">{round.number}.</span>
               <MoveCell

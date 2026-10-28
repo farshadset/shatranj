@@ -62,17 +62,18 @@ export function ReportOpponentControl({
         onClick={() => setOpen((value) => !value)}
         disabled={disabled || sending}
         data-testid="report-opponent-button"
-        className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+        title="گزارش تقلب"
+        aria-label="گزارش تقلب"
+        className="rounded-[4px] p-2 text-[#8f2f2f] transition-colors hover:bg-[#403d39] hover:text-[#b23c3c] disabled:cursor-not-allowed disabled:opacity-40"
       >
-        <Flag aria-hidden className="h-3.5 w-3.5" />
-        گزارش تقلب
+        <Flag aria-hidden className="h-5 w-5" />
       </button>
 
       {open && (
         <div
           role="dialog"
           aria-label="گزارش تقلب"
-          className="absolute bottom-full right-0 z-20 mb-2 w-60 rounded-[4px] bg-[#262421] p-3 text-start shadow-[0_10px_24px_rgba(0,0,0,0.45)]"
+          className="absolute right-0 top-full z-20 mt-2 max-h-[calc(100dvh-8rem)] w-60 overflow-y-auto rounded-[4px] bg-[#262421] p-3 text-start shadow-[0_10px_24px_rgba(0,0,0,0.45)]"
         >
           <p className="mb-2 text-xs leading-relaxed text-[#b9b5ae]">
             اگر فکر می‌کنید حریف شما از موتور شطرنج استفاده کرده، گزارش دهید. گزارش شما

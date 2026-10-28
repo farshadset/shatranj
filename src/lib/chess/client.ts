@@ -614,14 +614,21 @@ export async function submitPuzzleAttempt(input: {
 }
 
 /**
- * Records the answer to the one-off "how strong are you" question for a guest.
- * Rejected by the server once the guest has played a rated game.
+ * Records the answer to the one-off "how strong are you" question.
+ *
+ * A guest's rating lives keyed by their browser, a signed-in player's on their
+ * profile row — the caller says which, and the server refuses either shape once
+ * a rated game has been played against it.
  */
-export async function seedGuestRating(clientId: string, rating: number): Promise<void> {
+export async function seedStartingRating(input: {
+  clientId?: string
+  ratingKey?: string | null
+  rating: number
+}): Promise<void> {
   const response = await fetch(apiUrl('/api/profile/rating'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ clientId, rating }),
+    body: JSON.stringify({ clientId: input.clientId, ratingKey: input.ratingKey ?? undefined, rating: input.rating }),
   })
   await parseApiResponse(response)
 }

@@ -41,6 +41,7 @@ import { GameOverModal } from "./game-over-modal";
 import { EvaluationBar } from "@/components/analysis/evaluation-bar";
 import type { LiveBotEval } from "@/lib/chess/analysis/live-eval";
 import { MoveList } from "./move-list";
+import { RoomLikeShare } from "./room-like-share";
 import { PlayerStrip, PlayerStripResult } from "./player-strip";
 import { materialByColour } from "@/lib/chess/captured";
 import { suggestMaiaMove } from "@/lib/chess/maia/engine";
@@ -4348,6 +4349,16 @@ export function ChessRoom() {
                           </svg>
                         </button>
                       ) : null}
+                      {/* Reading the game back is when a cheating opponent is usually
+                          spotted, and that happens after the result — so the flag has
+                          to outlive the game. The report itself is accepted on a
+                          finished room; it is the result that ends, not the seat. */}
+                      <ReportOpponentControl
+                        roomId={hydratedSnapshot.roomId}
+                        token={session.token}
+                        opponentIsBot={isBotGame}
+                        disabled={isSubmitting}
+                      />
                     </>
                   )}
                 </div>
@@ -4574,6 +4585,9 @@ export function ChessRoom() {
                   setReviewMoveIndex(index + 1);
                 }}
               />
+            ) : null}
+            {sidebarTab === "history" && !isBotGame && hydratedSnapshot?.roomId ? (
+              <RoomLikeShare roomId={hydratedSnapshot.roomId} />
             ) : null}
             {drawOfferOpen ? (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">

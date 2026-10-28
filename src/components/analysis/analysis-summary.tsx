@@ -67,7 +67,7 @@ export function AccuracyOverview({
 
   return (
     <section
-      className="rounded-[4px] bg-[#262421]"
+      className="rounded-[4px] bg-[#1E1E1E]"
       data-testid="accuracy-overview"
     >
       {/* One grid for both rows, not one grid per row: a grid sizes its own `auto`
@@ -239,7 +239,7 @@ export function AnalysisTakeaways({
 
   return (
     <section
-      className="overflow-hidden rounded-[4px] bg-[#262421]"
+      className="overflow-hidden rounded-[4px] bg-[#1E1E1E]"
       data-testid="analysis-takeaways"
     >
       {scored === 0 ? (

@@ -1582,7 +1582,7 @@ export function GameAnalysisView({
   const bottomSeat = perspective === "white" ? whiteSeat : blackSeat;
 
   return (
-    <main className="flex min-h-screen flex-col overflow-y-auto bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:h-screen lg:flex-row lg:overflow-hidden lg:pb-2 lg:bg-[#080D1E]">
+    <main className="flex min-h-screen flex-col overflow-y-auto bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:h-screen lg:flex-row lg:overflow-hidden lg:pb-2 lg:bg-[#262626]">
       <PageRail activeDestinationId="game" />
       <div className="mx-auto flex w-full max-w-none flex-1 flex-col gap-3 lg:min-h-0 lg:min-w-0 lg:flex-1 lg:overflow-hidden">
         {/* The room's own shell, taken verbatim: the board column first — in a
@@ -1607,13 +1607,11 @@ export function GameAnalysisView({
               the grid row and `min-h-0` are what make it a scroll box rather than a
               column that drags the page taller than the window.
 
-              The ground is the panel colour rather than the page's, which is the other
-              half of being the room's sidebar: a column of separate cards with the desk
-              showing between them reads as a stack of objects put on a table, where the
-              room's one panel with air inside it reads as a panel. The air above the
-              first panel is drawn in this column's colour on a narrow screen for the
-              same reason the room draws its board column's. */}
-          <div className="flex w-full flex-col gap-3 overflow-hidden bg-[#262421] pt-4 lg:order-last lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pt-0">
+              The ground is the page's own, so the cards inside it (still drawn in the
+              panel colour) are what read as the panel and the column reads as the desk
+              they sit on. The air above the first card is drawn in this column's colour
+              on a narrow screen for the same reason the room draws its board column's. */}
+          <div className="flex w-full flex-col gap-3 overflow-hidden bg-[#1E1E1E] pt-4 lg:order-last lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pt-0">
             {/* The bar is drawn in the column's own colour and separated by one rule
                 rather than a panel of its own, so the two tabs read as two views of one
                 column instead of two more cards stacked on the desk. */}
@@ -1655,7 +1653,10 @@ export function GameAnalysisView({
               id="analysis-sidebar-panel"
               role="tabpanel"
               aria-labelledby={`analysis-tab-${sidebarTab}`}
-              className="flex flex-col gap-3"
+              className={[
+                "flex flex-col gap-3",
+                sidebarTab === "moves" ? "lg:min-h-0 lg:flex-1" : "",
+              ].join(" ")}
             >
               {/* The arc of the whole game comes before the tally of it. Both summarise the
                   same game and both are read top to bottom, so the shape of what happened

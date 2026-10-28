@@ -22,6 +22,6 @@ export type BadgeCorner = 'tr' | 'tl' | 'br' | 'bl'
  * @param onRightFile Whether the square is on the file drawn rightmost, which clips sideways.
  */
 export function badgeCornerFor(onTopRank: boolean, onRightFile: boolean): BadgeCorner {
-  if (onTopRank) return onRightFile ? 'bl' : 'br'
+  if (onTopRank) return 'bl'
   return onRightFile ? 'tl' : 'tr'
 }

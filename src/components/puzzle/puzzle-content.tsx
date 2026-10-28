@@ -264,12 +264,21 @@ function readStoredPuzzleSession(raw: string | null): StoredPuzzleSession | null
  * legitimate choice and must not be asked about a second time. A browser that
  * cannot store it is asked again on every visit — a nuisance, but a smaller one
  * than serving a fresh 1500 solver a 2400 board.
+ *
+ * The key carries the player's identity, like the session key below it. A single
+ * browser-wide key was read by the next account signed in on that browser, so a
+ * brand-new registration inherited the guest's answer and was never asked — the
+ * exact person the question exists for.
  */
 const START_LEVEL_STORAGE_KEY = 'chilli-puzzle-start-level'
 
-function readStoredStartLevel(): PuzzleDifficultyId | null {
+function startLevelStorageKey(ratingKey: string | null): string {
+  return `${START_LEVEL_STORAGE_KEY}:${buildPlayerIdentity(ratingKey)}`
+}
+
+function readStoredStartLevel(ratingKey: string | null): PuzzleDifficultyId | null {
   if (typeof window === 'undefined') return null
-  const stored = window.localStorage.getItem(START_LEVEL_STORAGE_KEY)?.trim()
+  const stored = window.localStorage.getItem(startLevelStorageKey(ratingKey))?.trim()
   if (!stored) return null
   if (stored === 'all') return 'all'
   return DIFFICULTIES.some((difficulty) => difficulty.id === stored)
@@ -561,7 +570,7 @@ export function PuzzleContent({
    * they chose on the first render that could show it.
    */
   const [difficultyId, setDifficultyId] = useState<PuzzleDifficultyId>(
-    () => readStoredStartLevel() ?? 'all'
+    () => readStoredStartLevel(ratingKey) ?? 'all'
   )
   /**
    * Whether the start question has been answered. `difficultyId` alone cannot say
@@ -569,8 +578,25 @@ export function PuzzleContent({
    * two are different facts — one is a choice, the other a silence.
    */
   const [startLevelAnswered, setStartLevelAnswered] = useState(
-    () => readStoredStartLevel() !== null
+    () => readStoredStartLevel(ratingKey) !== null
   )
+  /** Stops a late identity change from undoing a choice made in this mount. */
+  const startLevelAnsweredHere = useRef(false)
+
+  /**
+   * Read the answer again when the identity arrives or changes.
+   *
+   * The signed-in rating key is fetched after the first render, so the mount can
+   * begin as the guest this browser used to be. Without this second read the
+   * question would be settled by the guest's answer and the account that has just
+   * signed in would never be asked.
+   */
+  useEffect(() => {
+    if (startLevelAnsweredHere.current) return
+    const stored = readStoredStartLevel(ratingKey)
+    setStartLevelAnswered(stored !== null)
+    if (stored) setDifficultyId(stored)
+  }, [ratingKey])
 
   const [puzzleId, setPuzzleId] = useState<string | null>(null)
   /**
@@ -1651,10 +1677,11 @@ export function PuzzleContent({
    * the same answer instead of a second, quieter one.
    */
   const handleStartLevelPick = (id: PuzzleDifficultyId) => {
+    startLevelAnsweredHere.current = true
     setStartLevelAnswered(true)
     setDifficultyId(id)
     try {
-      window.localStorage.setItem(START_LEVEL_STORAGE_KEY, id)
+      window.localStorage.setItem(startLevelStorageKey(ratingKey), id)
     } catch {
       // Unwritable storage loses the answer, not the session.
     }
@@ -1674,19 +1701,13 @@ export function PuzzleContent({
    * has learned otherwise, the player is asked what level to serve at rather
    * than being handed the centre band's strongest neighbours as their first
    * puzzles. An established rating has answered it in play, and is not asked.
+   *
+   * Drawn over the page rather than instead of it: the board behind the question
+   * is the same board the answer will be played on, and returning early here left
+   * a black screen with nothing loaded underneath.
    */
-  if (playerStateSettled && ratingProvisional && !startLevelAnswered) {
-    return (
-      <PuzzleStartLevelIntro
-        onPick={handleStartLevelPick}
-        onLeave={
-          // The fallback is the blunt one — a full trip through the address —
-          // because with no page bell handed in there is nothing quiet to ring.
-          onLeave ?? (() => window.location.assign('/?tab=game'))
-        }
-      />
-    )
-  }
+  const showStartLevelIntro =
+    playerStateSettled && ratingProvisional && !startLevelAnswered
 
   // Both gates, deliberately. The catalogue decides whether there is a puzzle at
   // all; playerStateSettled decides whether this is the right puzzle for this
@@ -2344,6 +2365,17 @@ export function PuzzleContent({
           </div>
         )}
       </div>
+
+      {showStartLevelIntro ? (
+        <PuzzleStartLevelIntro
+          onPick={handleStartLevelPick}
+          onLeave={
+            // The fallback is the blunt one — a full trip through the address —
+            // because with no page bell handed in there is nothing quiet to ring.
+            onLeave ?? (() => window.location.assign('/?tab=game'))
+          }
+        />
+      ) : null}
     </section>
   )
 }

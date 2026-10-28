@@ -3649,6 +3649,13 @@ export function HomeShell() {
   // One Elo per time-control category (bullet/blitz/rapid/daily), as chess.com
   // shows them on the profile; empty until the ratings fetch answers.
   const [ratingCategories, setRatingCategories] = useState<RatingCategoryStat[]>([]);
+  /**
+   * False until the ratings fetch has answered at all, once: the distinction the
+   * new-account test below needs. An untouched list is indistinguishable from a
+   * failed read, and asking an established player "how strong are you" on the
+   * strength of a missing network answer would be worse than not asking.
+   */
+  const [ratingSummaryLoaded, setRatingSummaryLoaded] = useState(false);
   /** How many times other users have visited the signed-in player's profile. */
   const [profileViewCount, setProfileViewCount] = useState(0);
   /** Another account's profile the player opened from the friends surfaces. */
@@ -4045,6 +4052,7 @@ export function HomeShell() {
     if (!isAuthenticated || !username) {
       setRatingKey(null);
       setRatingCategories([]);
+      setRatingSummaryLoaded(false);
       setProfileViewCount(0);
       return;
     }
@@ -4068,6 +4076,9 @@ export function HomeShell() {
             ),
           );
         }
+        // The answer landmark, seen or minus: either way the not-new test can
+        // now be trusted rather than guessed at.
+        setRatingSummaryLoaded(true);
       } catch {
         // Ratings are optional: without the key the player is simply keyed as a guest.
       }
@@ -4450,13 +4461,31 @@ export function HomeShell() {
   );
 
   /**
+   * Whether the one-off strength question still owes this player an answer.
+   *
+   * Two shapes of first-timer stand in front of it: the guest who has never
+   * answered, and the signed-in account that has registered but has yet to play
+   * a rated game — an account age says nothing about who is behind it, so the
+   * latter rests on the games the ratings fetch says it played, never on how
+   * long ago the row was made. The fetch has to have answered before the
+   * question can include an account: an empty list is also what a failed read
+   * leaves, and interrogating an established player on a missing response would
+   * be the wrong kind of eagerness.
+   */
+  const needsStrengthQuestion =
+    (!isAuthenticated && !hasAnsweredLevelQuestion()) ||
+    (isAuthenticated &&
+      ratingSummaryLoaded &&
+      !ratingCategories.some((stat) => stat.gamesPlayed > 0));
+
+  /**
    * Starts a quick match at the remembered time control.
    *
    * The phone's menu keeps its own "بازی آنلاین" button, so the choice is whatever the
    * player last picked there rather than the tile they pressed on the desktop lobby.
    */
   const handleStartOnline = async () => {
-    if (!isAuthenticated && !hasAnsweredLevelQuestion()) {
+    if (needsStrengthQuestion) {
       setPendingTimeControlId(null);
       setIsLevelPromptOpen(true);
       return;
@@ -4479,7 +4508,7 @@ export function HomeShell() {
    */
   const handleStartOnlineAtTimeControl = async (optionId: string) => {
     setPendingTimeControlId(optionId);
-    if (!isAuthenticated && !hasAnsweredLevelQuestion()) {
+    if (needsStrengthQuestion) {
       setIsLevelPromptOpen(true);
       return;
     }
@@ -4519,7 +4548,7 @@ export function HomeShell() {
    */
   const handleStartLobbyGame = async (minutes: number, increment: number) => {
     setPendingLobbyTimeControl({ minutes, increment });
-    if (!isAuthenticated && !hasAnsweredLevelQuestion()) {
+    if (needsStrengthQuestion) {
       setIsLevelPromptOpen(true);
       return;
     }
@@ -4540,7 +4569,7 @@ export function HomeShell() {
    */
   const handleStartCorrespondenceGame = async (minutes: number) => {
     setPendingLobbyTimeControl({ minutes, increment: 0, correspondence: true });
-    if (!isAuthenticated && !hasAnsweredLevelQuestion()) {
+    if (needsStrengthQuestion) {
       setIsLevelPromptOpen(true);
       return;
     }
@@ -5701,6 +5730,7 @@ export function HomeShell() {
       {/* Answering starts the game that opened the question. */}
       <GuestLevelPrompt
         open={isLevelPromptOpen}
+        ratingKey={isAuthenticated ? ratingKey : null}
         onDismiss={handleLevelPromptDone}
       />
     </main>

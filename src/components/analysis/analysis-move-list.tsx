@@ -76,7 +76,7 @@ export function AnalysisMoveList({
 
   if (moves.length === 0) {
     return (
-      <div className="rounded-[4px] bg-[#262421] px-3 py-4 text-center text-sm text-[#7e766f]">
+      <div className="rounded-[4px] bg-[#1E1E1E] px-3 py-4 text-center text-sm text-[#7e766f]">
         این بازی هیچ حرکتی ندارد.
       </div>
     )
@@ -103,12 +103,12 @@ export function AnalysisMoveList({
 
   return (
     <div
-      className="overflow-hidden rounded-[4px] bg-[#262421]"
+      className="overflow-hidden rounded-[4px] bg-[#1E1E1E] lg:flex lg:min-h-0 lg:flex-1 lg:flex-col"
       data-testid="analysis-move-list"
     >
       {/* Names the two halves before any row is read, which is what the pairing
           otherwise leaves to be inferred from the piece colours. */}
-      <div className="flex items-center gap-1 border-b border-[#3f3b38] px-2 py-1.5 text-xs text-[#8f8a84]">
+      <div className="flex shrink-0 items-center gap-1 border-b border-[#3f3b38] px-2 py-1.5 text-xs text-[#8f8a84]">
         <span className="w-[20px] shrink-0 text-right">#</span>
         <span className="min-w-0 flex-1">سفید</span>
         <span className="min-w-0 flex-1 border-s border-[#3f3b38] ps-2">مشکی</span>
@@ -120,7 +120,10 @@ export function AnalysisMoveList({
          against: with the containing block further up, every one of them reached past
          the bottom of this scroller and past the bottom of the page, and the review grew
          a document 450px taller than the window it was supposed to fill. */}
-        <div ref={scrollerRef} className="relative max-h-[46vh] overflow-y-auto">
+        <div
+          ref={scrollerRef}
+          className="relative max-h-[46vh] overflow-y-auto lg:max-h-none lg:min-h-0 lg:flex-1"
+        >
         {pairs.map((pair, index) => (
           <div
             key={pair.number}
@@ -130,7 +133,7 @@ export function AnalysisMoveList({
               // own background rather than by a rule under it: two moves of the same
               // colour beside each other are otherwise one grey field. Indexed by pair
               // because the pair is the row.
-              index % 2 === 0 ? 'bg-[#272522]' : 'bg-[#2B2926]',
+              index % 2 === 0 ? 'bg-[#1E1E1E]' : 'bg-[#232323]',
             ].join(' ')}
           >
             <span className="w-[20px] shrink-0 text-right text-xs tabular-nums text-[#969493]">

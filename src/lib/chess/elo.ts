@@ -148,7 +148,7 @@ export const STARTING_LEVELS: StartingLevel[] = [
   { id: 'casual', label: 'گاهی بازی می‌کنم', rating: 1100 },
   { id: 'improver', label: 'جدی بازی می‌کنم', rating: 1400 },
   { id: 'experienced', label: 'بازیکن با تجربه', rating: 1700 },
-  { id: 'strong', label: 'قوی هستم', rating: 2000 },
+  { id: 'strong', label: 'افسانه‌ای', rating: 2000 },
 ]
 
 export const DEFAULT_STARTING_LEVEL_ID = 'improver'

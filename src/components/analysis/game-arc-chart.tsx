@@ -348,7 +348,7 @@ export function GameArcChart({
   const plotRight = points[points.length - 1].x
 
   return (
-    <div ref={boxRef} className="relative rounded-[4px] bg-[#262421] p-3" data-testid="game-arc">
+    <div ref={boxRef} className="relative rounded-[4px] bg-[#1E1E1E] p-3" data-testid="game-arc">
       {width > 0 ? (
         <svg
           viewBox={`0 0 ${width} ${HEIGHT}`}

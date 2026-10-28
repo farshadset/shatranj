@@ -1,6 +1,9 @@
 import { asApiError, jsonResponse, parseJson } from '@/lib/chess/http'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
-import { seedGuestRating } from '@/lib/chess/supabase-game-store'
+import {
+  seedGuestRating,
+  seedProfileStartingRating,
+} from '@/lib/chess/supabase-game-store'
 import { DEFAULT_STARTING_RATING } from '@/lib/chess/elo'
 
 /**
@@ -13,11 +16,16 @@ import { DEFAULT_STARTING_RATING } from '@/lib/chess/elo'
  */
 export async function POST(request: Request): Promise<Response> {
   try {
-    const body = await parseJson<{ clientId?: string; rating?: number }>(request)
+    const body = await parseJson<{
+      clientId?: string
+      ratingKey?: string
+      rating?: number
+    }>(request)
     const clientId = (body.clientId ?? '').trim()
+    const ratingKey = (body.ratingKey ?? '').trim()
     const rating = Number(body.rating)
 
-    if (clientId.length < 3) {
+    if (clientId.length < 3 && !ratingKey) {
       return jsonResponse({ ok: false, reason: 'INVALID_CLIENT' }, 400)
     }
     if (!Number.isFinite(rating) || rating < 100 || rating > 3000) {
@@ -29,7 +37,15 @@ export async function POST(request: Request): Promise<Response> {
       return jsonResponse({ ok: false, reason: 'PERSISTENCE_UNAVAILABLE' }, 200)
     }
 
-    await seedGuestRating(clientId, rating)
+    // A signed-in account answers identically, but its rating lives on the
+    // profile, keyed by the rating key, so the seed goes where the Elo it starts
+    // actually sits. The seat the seed refuses is checked server-side: either
+    // path can only take effect before a rated game.
+    if (ratingKey) {
+      await seedProfileStartingRating(ratingKey, rating)
+    } else {
+      await seedGuestRating(clientId, rating)
+    }
     return jsonResponse({ ok: true }, 200)
   } catch (error: unknown) {
     const apiError = asApiError(error)
