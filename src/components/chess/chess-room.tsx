@@ -791,6 +791,9 @@ export function ChessRoom() {
   const botWinRoomRef = useRef<string | null>(null);
   const botStarsAwardedRef = useRef<string | null>(null);
   const [drawOfferOpen, setDrawOfferOpen] = useState(false);
+  /* The resign button asks first: a single stray click on the icon arrow
+     should not walk away from a game that could still be won. */
+  const [resignConfirmOpen, setResignConfirmOpen] = useState(false);
   const [gameOverModalOpen, setGameOverModalOpen] = useState(false);
   const [rematchOfferOpen, setRematchOfferOpen] = useState(false);
   const [rematchReceived, setRematchReceived] = useState<{
@@ -4238,7 +4241,7 @@ export function ChessRoom() {
                         <button
                           type="button"
                           disabled={!session.color || isSubmitting}
-                          onClick={() => void handleResign()}
+                          onClick={() => setResignConfirmOpen(true)}
                           data-testid="chat-resign-btn"
                           className={[
                             "rounded-[4px] px-2 py-2 transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40",
@@ -4601,6 +4604,34 @@ export function ChessRoom() {
                     ) : null
                   }
                 />
+              </div>
+            ) : null}
+            {resignConfirmOpen ? (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
+                <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
+                  <p className="mb-4 text-center text-sm font-semibold text-[#f3efe8]">
+                    مطمئنید میخواهید انصراف دهید؟
+                  </p>
+                  <div className="flex items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResignConfirmOpen(false);
+                        void handleResign();
+                      }}
+                      className="rounded-[4px] bg-[#df3c2c] px-5 py-2 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#c53a2b]"
+                    >
+                      انصراف
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setResignConfirmOpen(false)}
+                      className="rounded-[4px] bg-[#403d39] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
+                    >
+                      لغو
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : null}
             {drawOfferOpen ? (
