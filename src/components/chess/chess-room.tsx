@@ -2848,7 +2848,7 @@ export function ChessRoom() {
       snapshot.roomId === ownOfferRoomRef.current
     ) {
       showAppToast(
-        "حریف درخواست بازی مجدد را رد کرد؛ برای ادامه، کاربر جدید پیدا کنید.",
+        "حریف درخواست بازی مجدد شما را رد کرد.",
         "error"
       );
     }
