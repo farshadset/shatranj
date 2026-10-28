@@ -77,6 +77,12 @@ export interface GameOverModalProps {
    * frozen at whatever it read when the offer was made.
    */
   rematchPendingSecondsLeft?: number | null;
+  /**
+   * The other seat is known to be empty — the server said so the last time a
+   * rematch was asked for. Asked again it would be refused the same way, so the
+   * control is drawn off instead of armed for another no.
+   */
+  rematchLocked?: boolean;
   onRematch: () => void;
   onNewGame: () => void;
   onClose: () => void;
@@ -101,6 +107,7 @@ export function GameOverModal({
   playerColor,
   rematchPending = false,
   rematchPendingSecondsLeft = null,
+  rematchLocked = false,
   onRematch,
   onNewGame,
   onClose,
@@ -221,16 +228,28 @@ export function GameOverModal({
                   <LineChart className="h-5 w-5 shrink-0" />
                   تحلیل بازی
                 </a>
-                {rematchPending ? (
+                {rematchPending || rematchLocked ? (
                   <button
                     type="button"
                     disabled
                     data-testid="game-over-rematch-btn"
+                    title={
+                      rematchLocked
+                        ? "حریف شما از اتاق بازی خارج شده است."
+                        : undefined
+                    }
                     className={`${SECONDARY_BUTTON} cursor-not-allowed opacity-60`}
                   >
-                    <RefreshCw className="h-5 w-5 shrink-0 animate-spin" />
-                    در انتظار پاسخ حریف
-                    {rematchPendingSecondsLeft !== null
+                    <RefreshCw
+                      className={`h-5 w-5 shrink-0 ${
+                        rematchPending ? "animate-spin" : ""
+                      }`}
+                    />
+                    {rematchLocked
+                      ? "حریف خارج شده است"
+                      : "در انتظار پاسخ حریف"}
+                    {!rematchLocked &&
+                    rematchPendingSecondsLeft !== null
                       ? ` (${toPersianDigits(String(rematchPendingSecondsLeft))} ثانیه)`
                       : ""}
                   </button>

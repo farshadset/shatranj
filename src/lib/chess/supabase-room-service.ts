@@ -9,7 +9,8 @@ import {
   abortFirstMoveByPlayer,
   applyGameMove,
   applyRatedResult,
-  clientHoldsSeat,
+   clientHoldsSeat,
+  readSessionPresence,
   closePreviousBotGames,
   createGame,
   findClientLobbyRoomIds,
@@ -43,6 +44,16 @@ import type {
 } from "./types";
 import { ChessApiError } from "./api-error";
 import { REMATCH_OFFER_TTL_MS } from "./types";
+
+/**
+ * How long a seat may be unheard of before its player counts as gone.
+ *
+ * A session rewrites `last_seen_at` on every poll it makes, so a page that is
+ * still on the room reports in every few seconds. Beyond this window — a page
+ * closed, navigated away, or left in the background for many minutes — the seat
+ * has nobody behind it to press بله or خیر.
+ */
+const OPPONENT_ABSENT_MS = 45_000;
 
 /**
  * A click can already be on the wire when the prompt's own timer hides it, so the
@@ -1229,6 +1240,28 @@ export class SupabaseRoomService {
     }
     const color = requiredColor(session.color);
     assertPlayerMayRematch(row, session.player_id, color);
+
+    // A seat whose session has stopped reporting is a seat nobody sits in any
+    // more: their page left and last_seen_at froze. Offering into that seat is
+    // offering into silence — nobody is there to press بله — so it is refused
+    // here, which is the same moment the asking button is told to go dark.
+    if (!row.opponent_is_bot) {
+      const opponentId =
+        row.white_player_id === session.player_id
+          ? row.black_player_id
+          : row.white_player_id;
+      const presence = await readSessionPresence(input.roomId, opponentId);
+      const seenAgeMs = presence.lastSeenAt
+        ? Date.now() - presence.lastSeenAt.getTime()
+        : Infinity;
+      if (!presence.present || seenAgeMs > OPPONENT_ABSENT_MS) {
+        throw new ChessApiError(
+          409,
+          "OPPONENT_LEFT",
+          "حریف شما از اتاق بازی خارج شده است.",
+        );
+      }
+    }
 
     const offer = {
       fromPlayerId: session.player_id,

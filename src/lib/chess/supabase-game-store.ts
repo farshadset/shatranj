@@ -390,6 +390,36 @@ export async function clientHoldsSeat(roomId: string, clientId: string): Promise
 }
 
 /**
+ * How recently the player at this seat was last known to be at the board.
+ *
+ * `last_seen_at` is rewritten by every authenticated read a session makes, so a
+ * poll-aged value is the cheapest form of presence there is: a seat whose
+ * timestamp is recent has somebody still listening to this room, and one whose
+ * timestamp froze had their page leave and never come back. Null means there is
+ * no session row at all — a seat that was never entered, or an entry this
+ * browser can no longer prove.
+ */
+export async function readSessionPresence(
+  roomId: string,
+  playerId: string | null,
+): Promise<{ present: boolean; lastSeenAt: Date | null }> {
+  if (!playerId) return { present: false, lastSeenAt: null }
+  const admin = requireAdmin()
+  const { data, error } = await admin
+    .from('game_sessions')
+    .select('last_seen_at')
+    .eq('room_id', roomId)
+    .eq('player_id', playerId)
+    .maybeSingle()
+  if (error) throw new GamePersistenceError(error.message)
+  if (!data) return { present: false, lastSeenAt: null }
+  return {
+    present: true,
+    lastSeenAt: data.last_seen_at ? new Date(data.last_seen_at) : null,
+  }
+}
+
+/**
  * Releases a waiting room this client created and is giving up, deleting the room
  * outright because a `waiting` game has no moves, no clock running and no second
  * player: nothing about it is worth preserving.

@@ -822,6 +822,12 @@ export function ChessRoom() {
   /** Read at the render, so a standing offer past its window is noticed between polls. */
   const [rematchSelfTick, setRematchSelfTick] = useState(0);
   /**
+   * The server refused a rematch because the other seat is no longer occupied —
+   * its page left and never reported in again. Once known, the rematch button is
+   * put out of the way instead of being asked again.
+   */
+  const [opponentLeftRoom, setOpponentLeftRoom] = useState(false);
+  /**
    * Set the moment this side takes its own offer back — expiry, or the page
    * leaving — so the poll that later reports the offer gone does not read as a
    * خیر nobody clicked.
@@ -1833,6 +1839,7 @@ export function ChessRoom() {
       setError(null);
       setGameOverModalOpen(false);
       setRematchReceived(null);
+      setOpponentLeftRoom(false);
       setReviewMoveIndex(null);
       setIsAutoPlaying(false);
       setLiveEval(null);
@@ -2725,6 +2732,14 @@ export function ChessRoom() {
       setSnapshot(response.snapshot);
       setRematchOfferOpen(true);
     } catch (cause) {
+      if (cause instanceof ChessApiError && cause.code === "OPPONENT_LEFT") {
+        // The other seat is empty: the offer cannot be asked twice, so the
+        // button goes out of the way and what happened is said once, plainly.
+        setOpponentLeftRoom(true);
+        setRematchError(null);
+        showAppToast("حریف شما از اتاق بازی خارج شده است.", "error");
+        return;
+      }
       const msg = describeError(cause, "Could not offer rematch.");
       setRematchError(msg);
       // The room state refuses in words the button's look cannot, so the
@@ -4521,7 +4536,7 @@ export function ChessRoom() {
                       <button
                         type="button"
                         onClick={() => void handleRematchOffer()}
-                        disabled={isSubmitting || Boolean(ownRematchOffer)}
+                        disabled={isSubmitting || Boolean(ownRematchOffer) || opponentLeftRoom}
                         className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
                         title="بازی مجدد"
                       >
@@ -4898,6 +4913,7 @@ export function ChessRoom() {
           snapshot={hydratedSnapshot}
           playerColor={session?.color ?? null}
           rematchPending={Boolean(ownRematchOffer)}
+          rematchLocked={opponentLeftRoom}
           rematchPendingSecondsLeft={
             ownRematchOffer
               ? Math.max(
