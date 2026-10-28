@@ -212,13 +212,15 @@ export function HomeSidebar({
         {isAuthenticated ? (
           <>
             <div className="flex items-center gap-2 px-3 pb-2">
-              <ProfileAvatar name={username} size={36} />
               <p
                 className="text-xs text-slate-400"
                 data-testid="sidebar-auth-username"
               >
                 {username}
               </p>
+              <div className="ms-auto flex">
+                <ProfileAvatar name={username} size={36} />
+              </div>
             </div>
             <button
               type="button"
