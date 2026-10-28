@@ -1237,6 +1237,36 @@ export class SupabaseRoomService {
   }
 
   /**
+   * The offered player declines. The offer is cleared rather than left standing,
+   * which was the old bug: the dead offer kept the sender's state alive on the
+   * server and let the prompt jump back up on every reload.
+   */
+  async declineRematch(input: {
+    roomId: string;
+    token: string;
+  }): Promise<RoomSnapshot> {
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
+    if (!row) {
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
+    }
+    assertPlayerIsSeated(row, session.player_id, requiredColor(session.color));
+
+    const offer = (row.rematch_offer ?? null) as { fromPlayerId?: string } | null;
+    if (!offer?.fromPlayerId || offer.fromPlayerId === session.player_id) {
+      return this.hydrate(row);
+    }
+
+    const updated = await setGameOffer({
+      roomId: input.roomId,
+      kind: "rematch",
+      offer: null,
+      expectedVersion: row.version,
+    });
+    return this.hydrate(updated);
+  }
+
+  /**
    * Both players are seated and both session tokens are re-pointed inside a single
    * SQL transaction, so neither side can observe a half-created rematch room.
    * Colours swap: whoever accepted takes white.

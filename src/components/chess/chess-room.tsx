@@ -23,6 +23,7 @@ import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from "@/lib/chess/board-skins";
 import { usePremovePreference } from "@/lib/chess/premove-preference";
 import { useVoicePreference } from "@/lib/chess/voice-preference";
 import { useAnnouncePreference } from "@/lib/chess/announce-preference";
+import { showAppToast } from "@/components/ui/app-toast";
 import { describeMove, describeOutcome } from "@/lib/chess/move-announcer";
 import { speechTag, useSpeechLanguages } from "@/lib/chess/speech-language";
 import {
@@ -79,6 +80,7 @@ import {
   offerDraw,
   offerRematch,
   acceptRematch,
+  declineRematch,
   recordFeatureUsage,
   resign,
   abortFirstMove,
@@ -2677,6 +2679,9 @@ export function ChessRoom() {
     } catch (cause) {
       const msg = describeError(cause, "Could not offer rematch.");
       setRematchError(msg);
+      // The room state refuses in words the button's look cannot, so the
+      // player knows exactly which part of the offer is not theirs.
+      showAppToast(msg);
     }
   };
 
@@ -2700,8 +2705,43 @@ export function ChessRoom() {
   };
 
   const handleDeclineRematch = () => {
+    const room = snapshot;
+    const token = session?.token;
+
     setRematchReceived(null);
+    if (!room || !token) return;
+    // The decline is sent to the server so the offer dies everywhere — the
+    // offered side, the offerer's poll, and any reload between.
+    void declineRematch({ roomId: room.roomId, token }).catch(() => {
+      console.warn("[rematch] decline did not reach the server");
+    });
   };
+
+  /* The offerer's side of the decline. An offer of mine standing, that a later
+     poll reports gone from a finished room, is the opponent's answer — the
+     button unlocks, and the answer becomes a toast so the click never has to
+     guess why the rematch did not start. */
+  const ownRematchOfferLive =
+    snapshot?.rematchOffer?.fromPlayerId === session?.playerId && !!session;
+  const ownRematchOfferLiveRef = useRef(false);
+  useEffect(() => {
+    if (ownRematchOfferLive) {
+      ownRematchOfferLiveRef.current = true;
+      return;
+    }
+    if (!ownRematchOfferLiveRef.current) return;
+    ownRematchOfferLiveRef.current = false;
+    setRematchOfferOpen(false);
+    if (
+      snapshot?.status &&
+      ["checkmate", "draw", "timeout"].includes(snapshot.status)
+    ) {
+      showAppToast(
+        "حریف درخواست بازی مجدد را رد کرد؛ برای ادامه، کاربر جدید پیدا کنید.",
+        "error"
+      );
+    }
+  }, [ownRematchOfferLive, snapshot?.status]);
 
   const isWaitingForOpponent =
     hydratedSnapshot?.status === "waiting" && session?.color === "white";
@@ -4311,7 +4351,7 @@ export function ChessRoom() {
                       <button
                         type="button"
                         onClick={() => void handleRematchOffer()}
-                        disabled={isSubmitting || rematchOfferOpen}
+                        disabled={isSubmitting || ownRematchOfferLive}
                         className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
                         title="بازی مجدد"
                       >

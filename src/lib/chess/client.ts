@@ -808,6 +808,16 @@ export async function offerRematch(input: { roomId: string; token: string }): Pr
   return parseApiResponse<SnapshotResponse>(response)
 }
 
+/** The offered player clears the standing rematch offer. */
+export async function declineRematch(input: { roomId: string; token: string }): Promise<SnapshotResponse> {
+  const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/rematch/decline`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: input.token }),
+  })
+  return parseApiResponse<SnapshotResponse>(response)
+}
+
 export async function acceptRematch(input: { roomId: string; token: string }): Promise<SessionResponse> {
   const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/rematch/accept`), {
     method: 'POST',
