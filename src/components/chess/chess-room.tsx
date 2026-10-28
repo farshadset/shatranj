@@ -4576,6 +4576,12 @@ export function ChessRoom() {
               <div className="mt-auto">
                 <RoomLikeShare
                   roomId={hydratedSnapshot.roomId}
+                  locked={
+                    !(
+                      hydratedSnapshot.status === "active" ||
+                      ["checkmate", "draw", "timeout"].includes(hydratedSnapshot.status)
+                    )
+                  }
                   trailing={
                     session ? (
                       <ReportOpponentControl
