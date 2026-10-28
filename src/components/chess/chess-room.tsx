@@ -70,6 +70,7 @@ import type { RatingSummary } from "@/lib/chess/client";
 import {
   cancelLobbyRoom,
   createRoom,
+  declineDraw,
   fetchRoom,
   fetchRoomRatings,
   getGuestName,
@@ -796,7 +797,18 @@ export function ChessRoom() {
     useState<BotWinStarStatus>("pending");
   const botWinRoomRef = useRef<string | null>(null);
   const botStarsAwardedRef = useRef<string | null>(null);
-  const [drawOfferOpen, setDrawOfferOpen] = useState(false);
+  /**
+   * This side's own standing draw offer (`drawOffer.fromPlayerId === this seat`)
+   * is what the sender counts on between sending and hearing back.
+   */
+  const ownDrawOfferLiveRef = useRef(false);
+  const ownDrawOfferRoomRef = useRef<string | null>(null);
+  /**
+   * Set when the offer is expected to die because of what this side did —
+   * moving a piece clears the standing offer server-side — so the poll that
+   * reports it gone is not mistaken for the opponent having said خیر.
+   */
+  const drawOfferSelfClearedRef = useRef(false);
   /* The resign button asks first: a single stray click on the icon arrow
      should not walk away from a game that could still be won. */
   const [resignConfirmOpen, setResignConfirmOpen] = useState(false);
@@ -1466,6 +1478,16 @@ export function ChessRoom() {
   const submitMove = useCallback(
     async (move: { from: Square; to: Square; promotion?: PromotionPiece }) => {
       if (!snapshot || !session) return;
+      // A move also declines this side's standing draw offer — the move write
+      // clears it server-side. Marked before the round trip so the snapshot
+      // that reports the offer gone reads as something this side did, not as
+      // the opponent having said خیر.
+      if (
+        snapshot.status === "active" &&
+        snapshot.drawOffer?.fromPlayerId === session.playerId
+      ) {
+        drawOfferSelfClearedRef.current = true;
+      }
       console.info("[ChessRoom] submitMove", {
         roomId: snapshot.roomId,
         from: move.from,
@@ -2637,7 +2659,9 @@ export function ChessRoom() {
         token: session.token,
       });
       setSnapshot(response.snapshot);
-      setDrawOfferOpen(false);
+      // The offer lives in the room now, its prompt on the opponent's screen.
+      // What happens next reaches this side through the room's own turns.
+      showAppToast("درخواست برای حریف فرستاده شد.");
     } catch (cause) {
       reportError(cause, "Could not offer draw.");
     }
@@ -2658,9 +2682,17 @@ export function ChessRoom() {
   };
 
   const handleDeclineDraw = () => {
+    const room = snapshot;
+    const token = session?.token;
     setSnapshot((current) =>
       current ? { ...current, drawOffer: undefined } : current,
     );
+    if (!room || !token) return;
+    // The خیر is sent to the server so the offer dies everywhere — the sender's
+    // poll hears it as the offer going out, and any reload between agrees.
+    void declineDraw({ roomId: room.roomId, token }).catch(() => {
+      console.warn("[draw] decline did not reach the server");
+    });
   };
 
   const handleNewGame = async () => {
@@ -2927,6 +2959,40 @@ export function ChessRoom() {
       takeOfferBack(false);
     };
   }, []);
+
+  /**
+   * This side's own standing draw offer, felt only while the room is asking.
+   */
+  const ownDrawOfferStanding =
+    snapshot?.status === "active" &&
+    !!session &&
+    snapshot.drawOffer?.fromPlayerId === session.playerId;
+
+  /**
+   * The sender's side of the draw offer dying.
+   *
+   * An offer of mine standing, reported gone from the same active room, is the
+   * opponent's خیر — said with the button and delivered from the server, not
+   * inferred from anything local. Two other ways the offer can vanish are not refusals:
+   * this side moved a piece (which clears a standing offer with the move itself), and
+   * the room finishing (where the result card is the answer, not a refusal).
+   */
+  useEffect(() => {
+    if (ownDrawOfferStanding) {
+      if (!ownDrawOfferLiveRef.current) {
+        ownDrawOfferRoomRef.current = snapshot?.roomId ?? null;
+        drawOfferSelfClearedRef.current = false;
+      }
+      ownDrawOfferLiveRef.current = true;
+      return;
+    }
+    if (!ownDrawOfferLiveRef.current) return;
+    ownDrawOfferLiveRef.current = false;
+    if (!snapshot || snapshot.status !== "active") return;
+    if (snapshot.roomId !== ownDrawOfferRoomRef.current) return;
+    if (drawOfferSelfClearedRef.current) return;
+    showAppToast("درخواست شما رد شد.", "error");
+  }, [ownDrawOfferStanding, snapshot?.status]);
 
   const isWaitingForOpponent =
     hydratedSnapshot?.status === "waiting" && session?.color === "white";
@@ -4420,7 +4486,7 @@ export function ChessRoom() {
                         <button
                           type="button"
                           disabled={!session.color || isSendingChat}
-                          onClick={() => setDrawOfferOpen(true)}
+                          onClick={() => void handleDrawOffer()}
                           data-testid="chat-draw-btn"
                           className="mr-auto rounded-[4px] px-2 py-2 transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40"
                           title="درخواست مساوی"
@@ -4859,32 +4925,7 @@ export function ChessRoom() {
                 </div>
               </div>
             ) : null}
-            {drawOfferOpen ? (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-                <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
-                  <p className="mb-4 text-center text-sm font-semibold text-[#f3efe8]">
-                    درخواست مساوی را تایید میکنید؟
-                  </p>
-                  <div className="flex items-center justify-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => void handleDrawOffer()}
-                      className="rounded-[4px] bg-[#81b64c] px-5 py-2 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#95cf5b]"
-                    >
-                      بله، مساوی
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDrawOfferOpen(false)}
-                      className="rounded-[4px] bg-[#403d39] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
-                    >
-                      لغو
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </aside>
+           </aside>
         </section>
       </div>
 

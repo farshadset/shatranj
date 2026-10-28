@@ -1229,6 +1229,43 @@ export class SupabaseRoomService {
     return this.hydrate(finished ?? row);
   }
 
+  /**
+   * The offered player declines the draw offer in words, not by moving a piece.
+   *
+   * One offer is the room-wide asking state, so clearing it here is what carries
+   * the خیر to the sender: a decline kept on the offered side only would leave
+   * the sender waiting for an answer somebody already gave.
+   */
+  async declineDraw(input: {
+    roomId: string;
+    token: string;
+  }): Promise<RoomSnapshot> {
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
+    if (!row) {
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
+    }
+    assertPlayerIsSeated(row, session.player_id, requiredColor(session.color));
+    if (row.status !== "active") {
+      return this.hydrate(row);
+    }
+
+    const offer = (row.draw_offer ?? null) as { fromPlayerId?: string } | null;
+    // Not theirs to answer, or nothing standing: idempotent, because a click on a
+    // prompt the room has outlived must not surface as an error.
+    if (!offer?.fromPlayerId || offer.fromPlayerId === session.player_id) {
+      return this.hydrate(row);
+    }
+
+    const updated = await setGameOffer({
+      roomId: input.roomId,
+      kind: "draw",
+      offer: null,
+      expectedVersion: row.version,
+    });
+    return this.hydrate(updated);
+  }
+
   async offerRematch(input: {
     roomId: string;
     token: string;

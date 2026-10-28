@@ -799,6 +799,16 @@ export async function offerDraw(
   return parseApiResponse<SnapshotResponse>(response)
 }
 
+/** The offered player clears the standing draw offer, which is how the خیر reaches its sender. */
+export async function declineDraw(input: { roomId: string; token: string }): Promise<SnapshotResponse> {
+  const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/draw/decline`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: input.token }),
+  })
+  return parseApiResponse<SnapshotResponse>(response)
+}
+
 export async function offerRematch(input: { roomId: string; token: string }): Promise<SnapshotResponse> {
   const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/rematch`), {
     method: 'POST',
