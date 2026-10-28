@@ -127,6 +127,8 @@ export interface RoomSnapshot {
     fromPlayerName: string
     timeControlMs: number
     incrementMs: number
+    /** Server clock at the moment the offer was written. Absent on offers from before the ttl existed. */
+    createdAtMs?: number
   }
   drawOffer?: {
     fromPlayerId: string
@@ -170,4 +172,38 @@ export interface LobbyGame {
    * rather than offering a seat that would fail.
    */
   isOwn: boolean
+}
+
+/**
+ * How long a rematch offer stays answerable.
+ *
+ * Sent from the server clock (`createdAtMs` on the offer) so both sides are
+ * measuring the same dead line, and only ever ended by an answer: a silently
+ * expired offer is not a decline — the offered player read it, did nothing,
+ * and the prompt simply went away.
+ */
+export const REMATCH_OFFER_TTL_MS = 15_000
+
+/** When an offer stops being answerable, in the same clock that stamped it. */
+export function rematchOfferExpiresAt(
+  offer: { createdAtMs?: unknown } | null | undefined,
+  now = Date.now(),
+): number {
+  return (
+    (typeof offer?.createdAtMs === "number" ? offer.createdAtMs : now) +
+    REMATCH_OFFER_TTL_MS
+  )
+}
+
+/** Whether an offer has outlived its validity window and must go unanswered. */
+export function isRematchOfferExpired(
+  offer: { createdAtMs?: unknown } | null | undefined,
+  now = Date.now(),
+): boolean {
+  // Offers from before the ttl existed carried no stamp; answering them was always
+  // possible, so they are treated as fresh rather than as already dead.
+  return (
+    typeof offer?.createdAtMs === "number" &&
+    offer.createdAtMs + REMATCH_OFFER_TTL_MS <= now
+  )
 }

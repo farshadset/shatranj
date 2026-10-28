@@ -42,6 +42,15 @@ import type {
   LobbyGame,
 } from "./types";
 import { ChessApiError } from "./api-error";
+import { REMATCH_OFFER_TTL_MS } from "./types";
+
+/**
+ * A click can already be on the wire when the prompt's own timer hides it, so the
+ * server answers accepts with a second of slack past the client's dead line. Not
+ * on the client — the prompt really must disappear at 15s — only here, so a
+ * legitimate بله is never refused for being a few hundred milliseconds late.
+ */
+const EXPIRED_ACCEPT_GRACE_MS = 1_000;
 import { getBotDisplayName, getBotTier } from "./bot-ladder";
 import { resolveOutcome, type MoveOutcome } from "./outcome";
 
@@ -1226,6 +1235,9 @@ export class SupabaseRoomService {
       fromPlayerName: session.player_name,
       timeControlMs: row.time_control_ms,
       incrementMs: row.increment_ms,
+      // The offer's own dead line is written on the server clock, so a client's
+      // local time cannot stretch or shorten it.
+      createdAtMs: Date.now(),
     };
     const updated = await setGameOffer({
       roomId: input.roomId,
@@ -1267,6 +1279,42 @@ export class SupabaseRoomService {
   }
 
   /**
+   * The offering player takes their own offer back.
+   *
+   * A decline is the offered player's word; this is the offerer's, and it must be
+   * distinguishable on the other side — someone withdrawing (typically by walking
+   * out of the room before an answer arrives) is nothing for the opponent to
+   * report as a rejected offer.
+   */
+  async withdrawRematch(input: {
+    roomId: string;
+    token: string;
+  }): Promise<RoomSnapshot> {
+    const session = await requireSession(input.roomId, input.token);
+    const row = await readGame(input.roomId);
+    if (!row) {
+      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
+    }
+    assertPlayerIsSeated(row, session.player_id, requiredColor(session.color));
+
+    const offer = (row.rematch_offer ?? null) as { fromPlayerId?: string } | null;
+    // Not theirs, or nothing there: a withdraw is idempotent, because the page
+    // closing can race the offer being answered and must not turn that into
+    // an error the caller cannot do anything about.
+    if (!offer?.fromPlayerId || offer.fromPlayerId !== session.player_id) {
+      return this.hydrate(row);
+    }
+
+    const updated = await setGameOffer({
+      roomId: input.roomId,
+      kind: "rematch",
+      offer: null,
+      expectedVersion: row.version,
+    });
+    return this.hydrate(updated);
+  }
+
+  /**
    * Both players are seated and both session tokens are re-pointed inside a single
    * SQL transaction, so neither side can observe a half-created rematch room.
    * Colours swap: whoever accepted takes white.
@@ -1289,12 +1337,38 @@ export class SupabaseRoomService {
       fromPlayerId?: string;
       timeControlMs?: number;
       incrementMs?: number;
+      createdAtMs?: number;
     } | null;
     if (!offer?.fromPlayerId || offer.fromPlayerId === session.player_id) {
       throw new ChessApiError(
         400,
         "NO_REMATCH_OFFER",
         "There is no rematch offer to accept.",
+      );
+    }
+    if (
+      typeof offer.createdAtMs === "number" &&
+      Date.now() >
+        offer.createdAtMs + REMATCH_OFFER_TTL_MS + EXPIRED_ACCEPT_GRACE_MS
+    ) {
+      // Past its 15 second window the prompt is gone on the offered side too, so
+      // this click can only be a stale page racing its own timer. Nothing is
+      // recorded — silence past the window was never an answer — and the dead
+      // offer is cleared so it cannot be asked about again.
+      try {
+        await setGameOffer({
+          roomId: input.roomId,
+          kind: "rematch",
+          offer: null,
+          expectedVersion: row.version,
+        });
+      } catch (error) {
+        console.warn("[rematch] could not clear an expired offer", error);
+      }
+      throw new ChessApiError(
+        400,
+        "NO_REMATCH_OFFER",
+        "The rematch offer has expired.",
       );
     }
 

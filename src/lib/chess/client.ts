@@ -818,6 +818,27 @@ export async function declineRematch(input: { roomId: string; token: string }): 
   return parseApiResponse<SnapshotResponse>(response)
 }
 
+/**
+ * The offering player takes their own offer back.
+ *
+ * With keepalive the request survives the page leaving, which is the case that
+ * needs it: a tab closed with an offer standing must not strand the opponent in
+ * front of a prompt whose only answer would have been silence.
+ */
+export async function withdrawRematch(
+  input: { roomId: string; token: string },
+  keepalive = false,
+): Promise<SnapshotResponse> {
+  const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/rematch/withdraw`), {
+    method: 'POST',
+    cache: 'no-store',
+    keepalive,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: input.token }),
+  })
+  return parseApiResponse<SnapshotResponse>(response)
+}
+
 export async function acceptRematch(input: { roomId: string; token: string }): Promise<SessionResponse> {
   const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/rematch/accept`), {
     method: 'POST',

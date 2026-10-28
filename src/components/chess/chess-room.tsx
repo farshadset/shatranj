@@ -81,6 +81,7 @@ import {
   offerRematch,
   acceptRematch,
   declineRematch,
+  withdrawRematch,
   recordFeatureUsage,
   resign,
   abortFirstMove,
@@ -96,6 +97,9 @@ import {
   RoomSession,
   RoomSnapshot,
   RoomStatus,
+  REMATCH_OFFER_TTL_MS,
+  isRematchOfferExpired,
+  rematchOfferExpiresAt,
 } from "@/lib/chess/types";
 import { ChessApiError } from "@/lib/chess/api-error";
 import { formatClock } from "@/lib/chess/clock-format";
@@ -800,7 +804,31 @@ export function ChessRoom() {
   const [rematchOfferOpen, setRematchOfferOpen] = useState(false);
   const [rematchReceived, setRematchReceived] = useState<{
     timeControlMs: number;
+    /** The server-stamped moment the prompt closes itself; after it the offer asks nothing. */
+    expiresAtMs: number;
   } | null>(null);
+  /**
+   * The offer showing in the prompt, kept beside the state so "the offer I was
+   * asked about is no longer in the room" can be told apart from "this poll
+   * belongs to another room".
+   */
+  const receivedRematchOfferRef = useRef<{
+    roomId: string;
+    fromPlayerId: string;
+    createdAtMs: number | null;
+  } | null>(null);
+  /** How much of the received prompt's 15 second window is left, for its countdown. */
+  const [rematchMsLeft, setRematchMsLeft] = useState(REMATCH_OFFER_TTL_MS);
+  /** Read at the render, so a standing offer past its window is noticed between polls. */
+  const [rematchSelfTick, setRematchSelfTick] = useState(0);
+  /**
+   * Set the moment this side takes its own offer back — expiry, or the page
+   * leaving — so the poll that later reports the offer gone does not read as a
+   * خیر nobody clicked.
+   */
+  const selfWithdrewRematchRef = useRef(false);
+  /** The room the standing offer lives in, so a snapshot from another room cannot be misread. */
+  const ownOfferRoomRef = useRef<string | null>(null);
   const [rematchError, setRematchError] = useState<string | null>(null);
   /**
    * This player's own anti-cheat warning for this room.
@@ -1738,14 +1766,30 @@ export function ChessRoom() {
           setSession(updatedSession);
         }
 
-        // A rematch offer from the opponent surfaces as a prompt.
+        // A rematch offer from the opponent surfaces as a prompt, and only while
+        // it is answerable: past its 15 second window it is not shown again, and
+        // a reader who let the window lapse has said nothing that reaches the
+        // offerer as a decline.
         if (
           nextSnapshot.rematchOffer &&
           nextSnapshot.rematchOffer.fromPlayerId !== currentSession.playerId
         ) {
-          setRematchReceived({
-            timeControlMs: nextSnapshot.rematchOffer.timeControlMs,
-          });
+          receivedRematchOfferRef.current = {
+            roomId: nextSnapshot.roomId,
+            fromPlayerId: nextSnapshot.rematchOffer.fromPlayerId,
+            createdAtMs:
+              typeof nextSnapshot.rematchOffer.createdAtMs === "number"
+                ? nextSnapshot.rematchOffer.createdAtMs
+                : null,
+          };
+          if (!isRematchOfferExpired(nextSnapshot.rematchOffer)) {
+            setRematchReceived({
+              timeControlMs: nextSnapshot.rematchOffer.timeControlMs,
+              expiresAtMs: rematchOfferExpiresAt(nextSnapshot.rematchOffer),
+            });
+          } else {
+            setRematchReceived(null);
+          }
         }
       };
 
@@ -2635,6 +2679,10 @@ export function ChessRoom() {
 
   const handleRematchOffer = async () => {
     if (!snapshot || !session) return;
+    // One offer at a time: a standing, still answerable offer is already in the
+    // room, and offering again here would re-stamp it and restart the opponent's
+    // 15 second window — the prompt would never run out.
+    if (ownRematchOffer) return;
     // A bot cannot answer a rematch offer, so the button starts a fresh game against
     // the same rung instead of leaving an offer nobody will accept. The strength is
     // read from the seat, which is how a reload keeps the opponent it was played.
@@ -2717,31 +2765,153 @@ export function ChessRoom() {
     });
   };
 
-  /* The offerer's side of the decline. An offer of mine standing, that a later
-     poll reports gone from a finished room, is the opponent's answer — the
-     button unlocks, and the answer becomes a toast so the click never has to
-     guess why the rematch did not start. */
-  const ownRematchOfferLive =
-    snapshot?.rematchOffer?.fromPlayerId === session?.playerId && !!session;
+  /**
+   * This side's own standing offer, felt only while it is answerable.
+   *
+   * An offer past its window is the same as no offer: it asks nothing of the
+   * opponent, and it must not keep this side's button locked either.
+   */
+  const ownRematchOffer =
+    snapshot?.rematchOffer &&
+    session &&
+    snapshot.rematchOffer.fromPlayerId === session.playerId &&
+    !isRematchOfferExpired(snapshot.rematchOffer)
+      ? snapshot.rematchOffer
+      : null;
+
+  /**
+   * Time between the offer's window quietly ending and the next poll noticing it.
+   * The tick makes that transition happen at the window's edge, which is also
+   * when the offer is withdrawn server-side and the button comes back.
+   */
+  useEffect(() => {
+    if (!ownRematchOffer) return;
+    const timer = window.setInterval(
+      () => setRematchSelfTick((previous) => previous + 1),
+      250,
+    );
+    return () => window.clearInterval(timer);
+  }, [ownRematchOffer]);
+
   const ownRematchOfferLiveRef = useRef(false);
   useEffect(() => {
-    if (ownRematchOfferLive) {
+    if (ownRematchOffer) {
+      if (!ownRematchOfferLiveRef.current) {
+        selfWithdrewRematchRef.current = false;
+        ownOfferRoomRef.current = snapshot?.roomId ?? null;
+      }
       ownRematchOfferLiveRef.current = true;
       return;
     }
     if (!ownRematchOfferLiveRef.current) return;
     ownRematchOfferLiveRef.current = false;
     setRematchOfferOpen(false);
+
+    // The offer is still IN the room but no longer answerable: it expired. That
+    // is nobody's خیر — it is taken back without a word, and the toast that
+    // follows a real decline must not sound here.
+    if (
+      snapshot?.rematchOffer &&
+      snapshot.roomId === ownOfferRoomRef.current &&
+      snapshot.rematchOffer.fromPlayerId === session?.playerId
+    ) {
+      selfWithdrewRematchRef.current = true;
+      if (session) {
+        void withdrawRematch({ roomId: snapshot.roomId, token: session.token }).catch(() => {
+          console.warn("[rematch] expired offer could not be withdrawn");
+        });
+      }
+      return;
+    }
+
+    // We took it back ourselves (left the room, or the page closed): the room
+    // reporting the offer gone says nothing about anyone else's answer.
+    if (selfWithdrewRematchRef.current) return;
     if (
       snapshot?.status &&
-      ["checkmate", "draw", "timeout"].includes(snapshot.status)
+      ["checkmate", "draw", "timeout"].includes(snapshot.status) &&
+      snapshot.roomId === ownOfferRoomRef.current
     ) {
       showAppToast(
         "حریف درخواست بازی مجدد را رد کرد؛ برای ادامه، کاربر جدید پیدا کنید.",
         "error"
       );
     }
-  }, [ownRematchOfferLive, snapshot?.status]);
+  }, [ownRematchOffer, snapshot?.status]);
+
+  /**
+   * The receiver's side of the offer going away without a خیر.
+   *
+   * The prompt is open, this player has not answered, and the room no longer
+   * carries the offer: whoever it belonged to took it back — almost always
+   * because they left the game. A prompt that had already gone stale when it
+   * vanished was the expiry crossing instead, and it closes silently.
+   */
+  useEffect(() => {
+    if (!rematchReceived) return;
+    const shown = receivedRematchOfferRef.current;
+    if (!shown || !snapshot || snapshot.roomId !== shown.roomId) return;
+    const standing =
+      snapshot.rematchOffer?.fromPlayerId === shown.fromPlayerId;
+    if (standing) return;
+    const expiredOnRecord =
+      shown.createdAtMs !== null &&
+      shown.createdAtMs + REMATCH_OFFER_TTL_MS <= Date.now();
+    setRematchReceived(null);
+    if (!expiredOnRecord) {
+      showAppToast("حریف از اتاق بازی خارج شد.", "error");
+    }
+  }, [rematchReceived, snapshot]);
+
+  /**
+   * The prompt closes itself at the edge of its window. Nothing is sent to the
+   * room on the way out and nothing is said: a reader who did not touch the
+   * prompt has not answered it, and silence must never be recorded as خیر.
+   */
+  useEffect(() => {
+    const expiresAtMs = rematchReceived?.expiresAtMs;
+    if (!expiresAtMs) return;
+    const tick = () =>
+      setRematchMsLeft(Math.max(0, expiresAtMs - Date.now()));
+    tick();
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [rematchReceived?.expiresAtMs]);
+
+  useEffect(() => {
+    if (rematchReceived && rematchMsLeft <= 0) {
+      setRematchReceived(null);
+    }
+  }, [rematchReceived, rematchMsLeft]);
+
+  /**
+   * Leaving the room with an offer standing takes the offer with it.
+   *
+   * Whether the page is closed outright (pagehide) or navigated away from
+   * within the app (unmount), the opponent must not be left facing a prompt
+   * whose only honest answer would be silence. The withdraw is best effort: the
+   * token may already have moved to a rematch room, in which case the old room
+   * is not this player's to sweep and the refusal is ignored.
+   */
+  useEffect(() => {
+    const takeOfferBack = (keepalive: boolean) => {
+      const snap = snapshotRef.current;
+      const currentSession = sessionRef.current;
+      if (!snap || !currentSession) return;
+      const offer = snap.rematchOffer;
+      if (!offer || offer.fromPlayerId !== currentSession.playerId) return;
+      if (isRematchOfferExpired(offer)) return;
+      void withdrawRematch({ roomId: snap.roomId, token: currentSession.token }, keepalive).catch(() => {
+        console.warn("[rematch] standing offer could not be withdrawn");
+      });
+    };
+    const onPageHide = () => takeOfferBack(true);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      takeOfferBack(false);
+    };
+  }, []);
 
   const isWaitingForOpponent =
     hydratedSnapshot?.status === "waiting" && session?.color === "white";
@@ -4351,7 +4521,7 @@ export function ChessRoom() {
                       <button
                         type="button"
                         onClick={() => void handleRematchOffer()}
-                        disabled={isSubmitting || ownRematchOfferLive}
+                        disabled={isSubmitting || Boolean(ownRematchOffer)}
                         className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
                         title="بازی مجدد"
                       >
@@ -4727,6 +4897,18 @@ export function ChessRoom() {
         <GameOverModal
           snapshot={hydratedSnapshot}
           playerColor={session?.color ?? null}
+          rematchPending={Boolean(ownRematchOffer)}
+          rematchPendingSecondsLeft={
+            ownRematchOffer
+              ? Math.max(
+                  0,
+                  Math.ceil(
+                    (rematchOfferExpiresAt(ownRematchOffer) - Date.now()) /
+                      1000,
+                  ),
+                )
+              : null
+          }
           onRematch={() => void handleRematchOffer()}
           onNewGame={() => void handleNewGame()}
           onClose={() => setGameOverModalOpen(false)}
@@ -4768,8 +4950,15 @@ export function ChessRoom() {
       {rematchReceived ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
           <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
-            <p className="mb-4 text-center text-sm font-semibold text-[#f3efe8]">
+            <p className="mb-1 text-center text-sm font-semibold text-[#f3efe8]">
               حریف درخواست بازی مجدد را دارد. می‌پذیرید؟
+            </p>
+            <p className="mb-4 text-center text-xs text-[#8f8a84]">
+              این درخواست پس از{" "}
+              <span className="tabular-nums text-[#b9b5ae]">
+                {toPersianDigits(String(Math.ceil(rematchMsLeft / 1000)))}
+              </span>{" "}
+              ثانیه منقضی می‌شود.
             </p>
             <div className="flex items-center justify-center gap-3">
               <button

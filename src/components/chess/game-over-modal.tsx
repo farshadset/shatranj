@@ -69,6 +69,14 @@ export interface GameOverModalProps {
   snapshot: RoomSnapshot;
   /** The seat this browser holds, from which the result is named. */
   playerColor: "white" | "black" | null;
+  /** True while this side's own rematch offer is standing and still answerable. */
+  rematchPending?: boolean;
+  /**
+   * Seconds the standing offer has left. Locked to `rematchPending` being true;
+   * the two arrive together so the countdown on the button is live rather than
+   * frozen at whatever it read when the offer was made.
+   */
+  rematchPendingSecondsLeft?: number | null;
   onRematch: () => void;
   onNewGame: () => void;
   onClose: () => void;
@@ -91,6 +99,8 @@ const SECONDARY_BUTTON =
 export function GameOverModal({
   snapshot,
   playerColor,
+  rematchPending = false,
+  rematchPendingSecondsLeft = null,
   onRematch,
   onNewGame,
   onClose,
@@ -211,15 +221,30 @@ export function GameOverModal({
                   <LineChart className="h-5 w-5 shrink-0" />
                   تحلیل بازی
                 </a>
-                <button
-                  type="button"
-                  onClick={onRematch}
-                  data-testid="game-over-rematch-btn"
-                  className={SECONDARY_BUTTON}
-                >
-                  <RefreshCw className="h-5 w-5 shrink-0" />
-                  بازی مجدد
-                </button>
+                {rematchPending ? (
+                  <button
+                    type="button"
+                    disabled
+                    data-testid="game-over-rematch-btn"
+                    className={`${SECONDARY_BUTTON} cursor-not-allowed opacity-60`}
+                  >
+                    <RefreshCw className="h-5 w-5 shrink-0 animate-spin" />
+                    در انتظار پاسخ حریف
+                    {rematchPendingSecondsLeft !== null
+                      ? ` (${toPersianDigits(String(rematchPendingSecondsLeft))} ثانیه)`
+                      : ""}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onRematch}
+                    data-testid="game-over-rematch-btn"
+                    className={SECONDARY_BUTTON}
+                  >
+                    <RefreshCw className="h-5 w-5 shrink-0" />
+                    بازی مجدد
+                  </button>
+                )}
               </>
             ) : null}
             <button
