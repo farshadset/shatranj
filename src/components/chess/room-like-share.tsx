@@ -88,7 +88,7 @@ export function RoomLikeShare({
               ? 'حذف از مورد علاقه‌ها'
               : 'افزودن به مورد علاقه‌ها'
         }
-        className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40 ${
+        className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
           liked ? 'bg-[#403d39] text-rose-400' : 'text-[#b9b5ae]'
         }`}
       >
@@ -111,7 +111,7 @@ export function RoomLikeShare({
         data-testid="room-share-btn"
         disabled={!roomId}
         title={roomId ? 'اشتراک‌گذاری بازی' : 'هنوز اتاقی باز نشده'}
-        className="flex h-10 w-10 items-center justify-center rounded-xl text-[#b9b5ae] transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex h-10 w-10 items-center justify-center rounded-xl text-[#b9b5ae] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
       >
         <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <circle cx="18" cy="5" r="3" />

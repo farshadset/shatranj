@@ -76,7 +76,7 @@ export function ReportOpponentControl({
         data-testid="report-opponent-button"
         title={locked ? "بعد از شروع بازی قابل انتخاب است" : "گزارش تقلب"}
         aria-label="گزارش تقلب"
-        className={`rounded-[4px] p-2 transition-colors hover:bg-[#403d39] hover:text-[#b23c3c] ${
+        className={`rounded-[4px] p-2 transition-colors hover:text-[#b23c3c] ${
           gated ? "text-[#5e4a4a]" : "text-[#8f2f2f]"
         }`}
       >
