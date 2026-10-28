@@ -16,10 +16,14 @@ import {
  * The heart writes the same "site:<room id>" key the history panel's favourites
  * tab reads, so liking here and liking there are the same act.
  */
-export function RoomLikeShare({ roomId }: { roomId: string }) {
+export function RoomLikeShare({ roomId }: { roomId: string | null }) {
   const [liked, setLiked] = useState(false)
 
   useEffect(() => {
+    if (!roomId) {
+      setLiked(false)
+      return
+    }
     const sync = () => {
       setLiked(readLikedIds(readLikedOwner()).includes(likedKeyOf('site', roomId)))
     }
@@ -28,6 +32,7 @@ export function RoomLikeShare({ roomId }: { roomId: string }) {
   }, [roomId])
 
   const toggleLike = () => {
+    if (!roomId) return
     const owner = readLikedOwner()
     const key = likedKeyOf('site', roomId)
     if (liked) {
@@ -38,7 +43,8 @@ export function RoomLikeShare({ roomId }: { roomId: string }) {
   }
 
   const share = async () => {
-    const url = `${window.location.origin}/game/site/${encodeURIComponent(roomId)}`
+    if (!roomId) return
+    const url = `${window.location.origin}/online?room=${encodeURIComponent(roomId)}`
     try {
       if (navigator.share) {
         await navigator.share({ url, title: 'بازی چیل‌شس' })
@@ -57,8 +63,9 @@ export function RoomLikeShare({ roomId }: { roomId: string }) {
         onClick={toggleLike}
         aria-pressed={liked}
         data-testid="room-like-btn"
-        title={liked ? 'حذف از مورد علاقه‌ها' : 'افزودن به مورد علاقه‌ها'}
-        className={`flex h-10 flex-1 items-center justify-center gap-2 rounded-xl transition-colors hover:bg-[#403d39] ${
+        disabled={!roomId}
+        title={!roomId ? 'هنوز اتاقی باز نشده' : liked ? 'حذف از مورد علاقه‌ها' : 'افزودن به مورد علاقه‌ها'}
+        className={`flex h-10 flex-1 items-center justify-center gap-2 rounded-xl transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40 ${
           liked ? 'bg-[#403d39] text-rose-400' : 'text-[#b9b5ae]'
         }`}
       >
@@ -80,8 +87,9 @@ export function RoomLikeShare({ roomId }: { roomId: string }) {
         type="button"
         onClick={() => void share()}
         data-testid="room-share-btn"
-        title="اشتراک‌گذاری بازی"
-        className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl text-[#b9b5ae] transition-colors hover:bg-[#403d39]"
+        disabled={!roomId}
+        title={roomId ? 'اشتراک‌گذاری بازی' : 'هنوز اتاقی باز نشده'}
+        className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl text-[#b9b5ae] transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40"
       >
         <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <circle cx="18" cy="5" r="3" />

@@ -4586,9 +4586,9 @@ export function ChessRoom() {
                 }}
               />
             ) : null}
-            {sidebarTab === "history" && !isBotGame && hydratedSnapshot?.roomId ? (
-              <RoomLikeShare roomId={hydratedSnapshot.roomId} />
-            ) : null}
+            {/* Always at the bottom: the like and share belong to the room,
+                not to any one tab, so every sidebar view keeps the row under it. */}
+            {hydratedSnapshot ? <RoomLikeShare roomId={hydratedSnapshot.roomId} /> : null}
             {drawOfferOpen ? (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
                 <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
