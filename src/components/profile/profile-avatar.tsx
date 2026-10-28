@@ -37,7 +37,7 @@ export function ProfileAvatar({
   return (
     <span
       aria-hidden="true"
-      className="grid shrink-0 place-items-center overflow-hidden rounded-2xl bg-[#3A3A3A]"
+      className="grid shrink-0 place-items-center overflow-hidden rounded-[4px] bg-[#3A3A3A]"
       style={{ width: size, height: size }}
     >
       {avatarSrc && !failed ? (
