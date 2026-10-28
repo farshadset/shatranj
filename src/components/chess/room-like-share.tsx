@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   addLikedGame,
   likedKeyOf,
@@ -16,7 +16,14 @@ import {
  * The heart writes the same "site:<room id>" key the history panel's favourites
  * tab reads, so liking here and liking there are the same act.
  */
-export function RoomLikeShare({ roomId }: { roomId: string | null }) {
+export function RoomLikeShare({
+  roomId,
+  trailing,
+}: {
+  roomId: string | null
+  /** Ride along in the row's end, as the report control does. */
+  trailing?: ReactNode
+}) {
   const [liked, setLiked] = useState(false)
 
   useEffect(() => {
@@ -100,6 +107,7 @@ export function RoomLikeShare({ roomId }: { roomId: string | null }) {
         </svg>
         <span className="text-xs font-semibold">اشتراک‌گذاری</span>
       </button>
+      {trailing ? <div className="shrink-0">{trailing}</div> : null}
     </div>
   )
 }

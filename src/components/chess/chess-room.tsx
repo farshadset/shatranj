@@ -4272,16 +4272,8 @@ export function ChessRoom() {
                           <RematchIcon />
                         </button>
                       )}
-                      {hydratedSnapshot.status === "active" && (
-                        <ReportOpponentControl
-                          roomId={hydratedSnapshot.roomId}
-                          token={session.token}
-                          opponentIsBot={isBotGame}
-                          disabled={isSubmitting}
-                        />
-                      )}
-                    </>
-                  ) : (
+                     </>
+                   ) : (
 <>
                         {/* The review of a finished game, as a picture rather than a
                             word. The two controls either side of it are the rematch and
@@ -4327,40 +4319,30 @@ export function ChessRoom() {
                           new-game button, an invitation into a room where the
                           opponent is unless present, could only start a game the
                           ladder already handles better by state. */}
-                      {!isBotGame ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleNewGame()}
-                          className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
-                          title="بازی جدید"
-                        >
-                          <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            className="h-5 w-5"
-                          >
-                            <line x1="12" y1="5" x2="12" y2="19" />
-                            <line x1="5" y1="12" x2="19" y2="12" />
-                          </svg>
-                        </button>
-                      ) : null}
-                      {/* Reading the game back is when a cheating opponent is usually
-                          spotted, and that happens after the result — so the flag has
-                          to outlive the game. The report itself is accepted on a
-                          finished room; it is the result that ends, not the seat. */}
-                      <ReportOpponentControl
-                        roomId={hydratedSnapshot.roomId}
-                        token={session.token}
-                        opponentIsBot={isBotGame}
-                        disabled={isSubmitting}
-                      />
-                    </>
-                  )}
+                       {!isBotGame ? (
+                         <button
+                           type="button"
+                           onClick={() => void handleNewGame()}
+                           className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+                           title="بازی جدید"
+                         >
+                           <svg
+                             xmlns="http://www.w3.org/2000/svg"
+                             viewBox="0 0 24 24"
+                             fill="none"
+                             stroke="currentColor"
+                             strokeWidth="2"
+                             strokeLinecap="round"
+                             strokeLinejoin="round"
+                             className="h-5 w-5"
+                           >
+                             <line x1="12" y1="5" x2="12" y2="19" />
+                             <line x1="5" y1="12" x2="19" y2="12" />
+                           </svg>
+                         </button>
+                       ) : null}
+                     </>
+                   )}
                 </div>
               </div>
               {hasChat && sidebarTab === "chat" ? (
@@ -4588,8 +4570,28 @@ export function ChessRoom() {
             ) : null}
             {/* Always at the bottom: the like and share belong to the room,
                 not to any one tab, so every sidebar view keeps the row under it.
-                mt-auto pins it to the aside's foot when the move list is short. */}
-            {hydratedSnapshot ? <div className="mt-auto"><RoomLikeShare roomId={hydratedSnapshot.roomId} /></div> : null}
+                mt-auto pins it to the aside's foot when the move list is short.
+                The report control rides its end, on the share's left. */}
+            {hydratedSnapshot ? (
+              <div className="mt-auto">
+                <RoomLikeShare
+                  roomId={hydratedSnapshot.roomId}
+                  trailing={
+                    hydratedSnapshot.status === "active" ||
+                    ["checkmate", "draw", "timeout"].includes(hydratedSnapshot.status)
+                      ? session && (
+                          <ReportOpponentControl
+                            roomId={hydratedSnapshot.roomId}
+                            token={session.token}
+                            opponentIsBot={isBotGame}
+                            disabled={isSubmitting}
+                          />
+                        )
+                      : null
+                  }
+                />
+              </div>
+            ) : null}
             {drawOfferOpen ? (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
                 <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
