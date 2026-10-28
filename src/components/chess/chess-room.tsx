@@ -99,6 +99,7 @@ import {
   RoomSnapshot,
   RoomStatus,
   REMATCH_OFFER_TTL_MS,
+  DRAW_OFFER_DECLINE_LIMIT,
   isRematchOfferExpired,
   rematchOfferExpiresAt,
 } from "@/lib/chess/types";
@@ -2663,9 +2664,25 @@ export function ChessRoom() {
       // What happens next reaches this side through the room's own turns.
       showAppToast("درخواست برای حریف فرستاده شد.");
     } catch (cause) {
+      if (cause instanceof ChessApiError && cause.code === "DRAW_OFFER_LIMIT") {
+        // The server's count is the truth even if this browser's snapshot is a
+        // breath behind it; the answer is said in the button's own words.
+        showAppToast("نمیتوان بیشتر از سه درخواست فرستاد.");
+        return;
+      }
       reportError(cause, "Could not offer draw.");
     }
   };
+
+  /**
+   * The button is spent by refusals, not by sends: three خیر from the opponent
+   * and the asking stops. After that the control answers clicks in place —
+   * silently faded, but never mute — so a player who taps a spent button is told
+   * why rather than shown a takeover that looks broken.
+   */
+  const drawOfferLocked =
+    !!session?.color &&
+    (snapshot?.drawDeclines?.[session.color] ?? 0) >= DRAW_OFFER_DECLINE_LIMIT;
 
   const handleAcceptDraw = async () => {
     if (!snapshot || !session) return;
@@ -4486,9 +4503,18 @@ export function ChessRoom() {
                         <button
                           type="button"
                           disabled={!session.color || isSendingChat}
-                          onClick={() => void handleDrawOffer()}
+                          onClick={() => {
+                            if (drawOfferLocked) {
+                              showAppToast("نمیتوان بیشتر از سه درخواست فرستاد.");
+                              return;
+                            }
+                            void handleDrawOffer();
+                          }}
                           data-testid="chat-draw-btn"
-                          className="mr-auto rounded-[4px] px-2 py-2 transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40"
+                          className={[
+                            "mr-auto rounded-[4px] px-2 py-2 transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40",
+                            drawOfferLocked ? "cursor-not-allowed opacity-40" : "",
+                          ].join(" ")}
                           title="درخواست مساوی"
                         >
                           <img

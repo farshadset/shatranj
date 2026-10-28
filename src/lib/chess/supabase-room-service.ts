@@ -43,7 +43,7 @@ import type {
   LobbyGame,
 } from "./types";
 import { ChessApiError } from "./api-error";
-import { REMATCH_OFFER_TTL_MS } from "./types";
+import { REMATCH_OFFER_TTL_MS, DRAW_OFFER_DECLINE_LIMIT } from "./types";
 
 /**
  * How long a seat may be unheard of before its player counts as gone.
@@ -1196,6 +1196,20 @@ export class SupabaseRoomService {
     assertPlayerMayAct(row, session.player_id, color);
 
     if (!input.accept) {
+      // The spend is refused offers, and the column outlives each individual
+      // offer so that one more decline can always be counted after the one
+      // that filled it.
+      const declines = (row.draw_declines ?? null) as {
+        white?: number;
+        black?: number;
+      } | null;
+      if ((declines?.[color] ?? 0) >= DRAW_OFFER_DECLINE_LIMIT) {
+        throw new ChessApiError(
+          409,
+          "DRAW_OFFER_LIMIT",
+          "نمیتوان بیشتر از سه درخواست فرستاد.",
+        );
+      }
       const offer = {
         fromPlayerId: session.player_id,
         fromPlayerName: session.player_name,
@@ -1257,13 +1271,60 @@ export class SupabaseRoomService {
       return this.hydrate(row);
     }
 
-    const updated = await setGameOffer({
-      roomId: input.roomId,
-      kind: "draw",
-      offer: null,
-      expectedVersion: row.version,
-    });
-    return this.hydrate(updated);
+    // One write clears the offer and counts the refusal, version-guarded the way
+    // a move write is: a decline that lost a race to something else on the row
+    // must not both re-clear it and quietly miscount.
+    const offererColor: PlayerColor =
+      row.white_player_id === offer.fromPlayerId ? "white" : "black";
+    const declines = (row.draw_declines ?? null) as {
+      white?: number;
+      black?: number;
+    } | null;
+    const counted = {
+      white: (declines?.white ?? 0) + (offererColor === "white" ? 1 : 0),
+      black: (declines?.black ?? 0) + (offererColor === "black" ? 1 : 0),
+    };
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      throw new ChessApiError(
+        500,
+        "PERSISTENCE_UNAVAILABLE",
+        "The game database is unavailable.",
+      );
+    }
+    const { data: clearedRows, error: clearanceError } = await admin
+      .from("games")
+      .update({
+        draw_offer: null,
+        draw_declines: counted,
+        version: row.version + 1,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("room_id", input.roomId)
+      .eq("version", row.version)
+      .select("room_id");
+    if (clearanceError) {
+      console.warn("[draw] decline update failed", clearanceError);
+    }
+    if (clearanceError || !clearedRows || clearedRows.length === 0) {
+      // Something else wrote first. The prompt must still close; the count may
+      // miss one refusal, which is the rare double-خیر, never a lock-out.
+      try {
+        const updated = await setGameOffer({
+          roomId: input.roomId,
+          kind: "draw",
+          offer: null,
+        });
+        return this.hydrate(updated);
+      } catch (error) {
+        console.warn("[draw] decline could not clear the offer", error);
+        return this.hydrate(row);
+      }
+    }
+
+    const clearedRow = await readGame(input.roomId);
+    notifyRoomChanged(input.roomId);
+    return this.hydrate(clearedRow ?? row);
   }
 
   async offerRematch(input: {

@@ -942,6 +942,7 @@ export function gameRowToSnapshotParts(row: GameRow): {
   version: number
   rematchOffer: RoomSnapshot['rematchOffer']
   drawOffer: RoomSnapshot['drawOffer']
+  drawDeclines: RoomSnapshot['drawDeclines']
 } {
   return {
     status: row.status as RoomSnapshot['status'],
@@ -961,5 +962,6 @@ export function gameRowToSnapshotParts(row: GameRow): {
     version: row.version,
     rematchOffer: (row.rematch_offer as RoomSnapshot['rematchOffer']) ?? undefined,
     drawOffer: (row.draw_offer as RoomSnapshot['drawOffer']) ?? undefined,
+    drawDeclines: (row.draw_declines as RoomSnapshot['drawDeclines']) ?? undefined,
   }
 }

@@ -134,6 +134,11 @@ export interface RoomSnapshot {
     fromPlayerId: string
     fromPlayerName: string
   }
+  /**
+   * How many draw offers each colour has had refused in this game — what the
+   * send button is spent against. Absent on snapshots from before counting.
+   */
+  drawDeclines?: { white: number; black: number }
   /** Opening countdown. Absent on snapshots from before this feature existed. */
   firstMove?: FirstMoveTimer
 }
@@ -183,6 +188,12 @@ export interface LobbyGame {
  * and the prompt simply went away.
  */
 export const REMATCH_OFFER_TTL_MS = 15_000
+
+/**
+ * How many draw offers one seat may have refused by the opponent before the
+ * button stops asking. The count is declined offers, not sends.
+ */
+export const DRAW_OFFER_DECLINE_LIMIT = 3
 
 /** When an offer stops being answerable, in the same clock that stamped it. */
 export function rematchOfferExpiresAt(

@@ -338,6 +338,7 @@ export type Database = {
           created_at: string
           draw_offer: Json | null
           draw_reason: string | null
+          draw_declines: Json
           fen: string
           increment_ms: number
           last_move: Json | null
@@ -374,6 +375,7 @@ export type Database = {
           ended_at?: string | null
           created_at?: string
           draw_offer?: Json | null
+          draw_declines?: Json
           draw_reason?: string | null
           fen: string
           increment_ms?: number
@@ -421,6 +423,7 @@ export type Database = {
           rating_black_delta?: number
           rating_white_delta?: number
           draw_offer?: Json | null
+          draw_declines?: Json
           draw_reason?: string | null
           fen?: string
           increment_ms?: number
