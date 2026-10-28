@@ -88,7 +88,6 @@ export function RoomLikeShare({
             d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
           />
         </svg>
-        <span className="text-xs font-semibold">{liked ? 'مورد علاقه' : 'پسندیدن'}</span>
       </button>
       <button
         type="button"
@@ -105,7 +104,6 @@ export function RoomLikeShare({
           <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
           <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
         </svg>
-        <span className="text-xs font-semibold">اشتراک‌گذاری</span>
       </button>
       {trailing ? <div className="shrink-0">{trailing}</div> : null}
     </div>
