@@ -4577,17 +4577,22 @@ export function ChessRoom() {
                 <RoomLikeShare
                   roomId={hydratedSnapshot.roomId}
                   trailing={
-                    hydratedSnapshot.status === "active" ||
-                    ["checkmate", "draw", "timeout"].includes(hydratedSnapshot.status)
-                      ? session && (
-                          <ReportOpponentControl
-                            roomId={hydratedSnapshot.roomId}
-                            token={session.token}
-                            opponentIsBot={isBotGame}
-                            disabled={isSubmitting}
-                          />
-                        )
-                      : null
+                    session ? (
+                      <ReportOpponentControl
+                        roomId={hydratedSnapshot.roomId}
+                        token={session.token}
+                        opponentIsBot={isBotGame}
+                        disabled={isSubmitting}
+                        /* A room still waiting for its first move has nothing
+                           to report yet: the flag shows, the click explains. */
+                        locked={
+                          !(
+                            hydratedSnapshot.status === "active" ||
+                            ["checkmate", "draw", "timeout"].includes(hydratedSnapshot.status)
+                          )
+                        }
+                      />
+                    ) : null
                   }
                 />
               </div>

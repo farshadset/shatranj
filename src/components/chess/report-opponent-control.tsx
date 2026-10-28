@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Flag } from "lucide-react";
 import { REPORT_REASONS, reportOpponent } from "@/lib/chess/client";
 import type { ReportReasonId } from "@/lib/chess/client";
+import { showAppToast } from "@/components/ui/app-toast";
 
 /**
  * The control a player uses to report their opponent.
@@ -24,11 +25,14 @@ export function ReportOpponentControl({
   token,
   opponentIsBot,
   disabled,
+  locked,
 }: {
   roomId: string;
   token: string;
   opponentIsBot: boolean;
   disabled?: boolean;
+  /** The game has not begun: the flag shows, but a click only explains itself. */
+  locked?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<ReportReasonId | "">("");
@@ -36,7 +40,7 @@ export function ReportOpponentControl({
   const [sent, setSent] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  if (opponentIsBot || sent) return null;
+  const gated = opponentIsBot || locked || sent;
 
   const submit = async () => {
     if (sending) return;
@@ -59,12 +63,22 @@ export function ReportOpponentControl({
     <div className="relative">
       <button
         type="button"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (gated) {
+            if (locked) {
+              showAppToast("بعد از شروع بازی میتوان روی این گزینه را انتخاب کرد.");
+            }
+            return;
+          }
+          setOpen((value) => !value);
+        }}
         disabled={disabled || sending}
         data-testid="report-opponent-button"
-        title="گزارش تقلب"
+        title={locked ? "بعد از شروع بازی قابل انتخاب است" : "گزارش تقلب"}
         aria-label="گزارش تقلب"
-        className="rounded-[4px] p-2 text-[#8f2f2f] transition-colors hover:bg-[#403d39] hover:text-[#b23c3c] disabled:cursor-not-allowed disabled:opacity-40"
+        className={`rounded-[4px] p-2 transition-colors hover:bg-[#403d39] hover:text-[#b23c3c] ${
+          gated ? "text-[#5e4a4a]" : "text-[#8f2f2f]"
+        }`}
       >
         <Flag aria-hidden className="h-5 w-5" />
       </button>
