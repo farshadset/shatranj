@@ -67,6 +67,8 @@ export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
  * from it, and importing across the boundary would couple the rail to the whole profile
  * view for the sake of two words.
  */
+import { ProfileAvatar } from "@/components/profile/profile-avatar"
+
 export type AuthFormMode = 'login' | 'register'
 
 /** The mobile bar's drawings, reused here so both bars carry one identical icon. */
@@ -209,12 +211,15 @@ export function HomeSidebar({
       >
         {isAuthenticated ? (
           <>
-            <p
-              className="px-3 pb-2 text-xs text-slate-400"
-              data-testid="sidebar-auth-username"
-            >
-              {username}
-            </p>
+            <div className="flex items-center gap-2 px-3 pb-2">
+              <ProfileAvatar name={username} size={36} />
+              <p
+                className="text-xs text-slate-400"
+                data-testid="sidebar-auth-username"
+              >
+                {username}
+              </p>
+            </div>
             <button
               type="button"
               onClick={onLogout}
