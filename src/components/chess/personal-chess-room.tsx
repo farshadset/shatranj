@@ -7,6 +7,17 @@ import { MoveList } from './move-list'
 import { MoveNavButton, MoveNavIcon, RematchIcon } from './move-nav'
 import { MoveHistoryEntry, PieceCode, PlayerColor, RoomSnapshot } from '@/lib/chess/types'
 import { bothKingSquares, kingState } from '@/lib/chess/check-square'
+import { GameSettingsPanel } from '@/components/chess/game-settings-panel'
+import { useBoardSkin } from '@/lib/chess/board-skin-preference'
+import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
+import { useReviewDepth } from '@/hooks/use-review-depth'
+import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from '@/lib/chess/board-skins'
+import { usePremovePreference } from '@/lib/chess/premove-preference'
+import { useVoicePreference } from '@/lib/chess/voice-preference'
+import { useAnnouncePreference } from '@/lib/chess/announce-preference'
+import { useSpeechLanguages } from '@/lib/chess/speech-language'
+import { isSpeechRecognitionSupported } from '@/lib/chess/speech-recognition'
+import { isSpeechSynthesisSupported } from '@/lib/chess/speech-synthesis'
 import { PageRail } from "@/components/home/page-rail";
 
 const PERSONAL_ROOM_ID = 'PERSONAL'
@@ -107,6 +118,27 @@ export function PersonalChessRoom() {
    */
   const [reviewMoveIndex, setReviewMoveIndex] = useState<number | null>(null)
   const [isAutoPlaying, setIsAutoPlaying] = useState(false)
+  const [sidebarTab, setSidebarTab] = useState<'history' | 'settings'>('history')
+  const [resignConfirmOpen, setResignConfirmOpen] = useState(false)
+
+  const { skinId: boardSkinId, setSkinId: setBoardSkinId } = useBoardSkin()
+  const { skinId: pieceSkinId, setSkinId: setPieceSkinId } = usePieceSkin()
+  const { depth: reviewDepth, setDepth: setReviewDepth } = useReviewDepth()
+  const activeBoardSkin =
+    BOARD_SKINS.find((skin) => skin.id === boardSkinId) ??
+    BOARD_SKINS.find((skin) => skin.id === DEFAULT_BOARD_SKIN_ID) ??
+    BOARD_SKINS[0]!
+  const { enabled: premoveEnabled, setEnabled: setPremoveEnabled } = usePremovePreference()
+  const { enabled: voiceEnabled, setEnabled: setVoiceEnabled } = useVoicePreference()
+  const { enabled: announceEnabled, setEnabled: setAnnounceEnabled } = useAnnouncePreference()
+  const {
+    input: voiceLanguage,
+    setInput: setVoiceLanguage,
+    output: announceLanguage,
+    setOutput: setAnnounceLanguage,
+  } = useSpeechLanguages()
+  const voiceSupported = useMemo(() => isSpeechRecognitionSupported(), [])
+  const announceSupported = useMemo(() => isSpeechSynthesisSupported(), [])
 
   const chessState = useMemo(() => new Chess(snapshot.fen), [snapshot.fen])
   const moveCount = snapshot.moves.length
@@ -261,6 +293,27 @@ export function PersonalChessRoom() {
     setPendingPromotion(null)
   }
 
+  /**
+   * Ends the game the way the online room's own resign does: the seat to move lays
+   * its king down, the other side wins and the reason names who resigned — the same
+   * status, winner pair and English reason string the room store writes, so anything
+   * that reads a result later reads both games the same way.
+   */
+  const handleResign = () => {
+    if (snapshot.status !== 'active') return
+    const resigning = snapshot.turn
+    setSnapshot({
+      ...snapshot,
+      status: 'checkmate',
+      winner: resigning === 'white' ? 'black' : 'white',
+      drawReason: `${snapshot.players[resigning]?.name ?? resigning} resigned`,
+      activeSince: null,
+      updatedAt: Date.now(),
+    })
+    clearSelection()
+    setPendingPromotion(null)
+  }
+
   return (
     <main className="flex min-h-screen flex-col bg-[#101831] text-[#f0f0f0] lg:flex-row lg:bg-[#302e2c]">
       <PageRail activeDestinationId="game" />
@@ -320,10 +373,140 @@ export function PersonalChessRoom() {
           </div>
 
           <aside className="flex w-full flex-col overflow-hidden bg-[#1e1e1e] pt-4 lg:pt-0">
-            <MoveList moves={snapshot.moves} fill />
+            <section className="border-b border-[#3f3b38] px-3 pb-2 pt-2">
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSidebarTab((current) => (current === 'settings' ? 'history' : 'settings'))}
+                    aria-pressed={sidebarTab === 'settings'}
+                    aria-expanded={sidebarTab === 'settings'}
+                    aria-label="تنظیمات بازی"
+                    data-testid="game-settings-btn"
+                    className={[
+                      'rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]',
+                      sidebarTab === 'settings' ? 'bg-[#403d39] text-[#f0f0f0]' : '',
+                    ].join(' ')}
+                    title="تنظیمات بازی"
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={1.8}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                      className="h-5 w-5"
+                    >
+                      <circle cx="12" cy="12" r="3" />
+                      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                    </svg>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSidebarTab('history')}
+                  aria-pressed={sidebarTab === 'history'}
+                  title="تاریخچه بازی"
+                  aria-label="تاریخچه بازی"
+                  data-testid="history-toggle-btn"
+                  className={[
+                    'rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]',
+                    sidebarTab === 'history' ? 'bg-[#403d39] text-[#f0f0f0]' : '',
+                  ].join(' ')}
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.8}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    className="h-5 w-5"
+                  >
+                    <path d="M8 6h13M8 12h13M8 18h13" />
+                    <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  disabled={snapshot.status !== 'active'}
+                  onClick={() => setResignConfirmOpen(true)}
+                  data-testid="chat-resign-btn"
+                  className="mr-auto rounded-[4px] px-2 py-2 transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40"
+                  title="انصراف"
+                >
+                  <img
+                    src="/icons/enseraf.webp"
+                    alt="resign"
+                    width={20}
+                    height={20}
+                    className="h-5 w-5"
+                  />
+                </button>
+              </div>
+            </section>
+            {sidebarTab === 'settings' ? (
+              <GameSettingsPanel
+                premoveEnabled={premoveEnabled}
+                onPremoveChange={setPremoveEnabled}
+                voiceEnabled={voiceEnabled}
+                onVoiceChange={setVoiceEnabled}
+                voiceSupported={voiceSupported}
+                voiceLanguage={voiceLanguage}
+                onVoiceLanguageChange={setVoiceLanguage}
+                announceLanguage={announceLanguage}
+                onAnnounceLanguageChange={setAnnounceLanguage}
+                announceEnabled={announceEnabled}
+                onAnnounceChange={setAnnounceEnabled}
+                announceSupported={announceSupported}
+                selectedSkinId={boardSkinId}
+                onSelectSkin={setBoardSkinId}
+                selectedPieceSkinId={pieceSkinId}
+                onSelectPieceSkin={setPieceSkinId}
+                boardLight={activeBoardSkin.light}
+                boardDark={activeBoardSkin.dark}
+                reviewDepth={reviewDepth}
+                onReviewDepthChange={setReviewDepth}
+              />
+            ) : (
+              <MoveList moves={snapshot.moves} fill />
+            )}
           </aside>
         </section>
       </div>
+      {resignConfirmOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
+          <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
+            <p className="mb-4 text-center text-sm font-semibold text-[#f3efe8]">
+              مطمئنید میخواهید انصراف دهید؟
+            </p>
+            <div className="flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setResignConfirmOpen(false)
+                  handleResign()
+                }}
+                className="rounded-[4px] bg-[#df3c2c] px-5 py-2 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#c53a2b]"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                onClick={() => setResignConfirmOpen(false)}
+                className="rounded-[4px] bg-[#403d39] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
+              >
+                لغو
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </main>
   )
 }
