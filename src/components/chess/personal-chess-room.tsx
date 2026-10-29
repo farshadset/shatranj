@@ -5,6 +5,8 @@ import { Chess, Square } from 'chess.js'
 import { ChessBoard } from './chess-board'
 import { MoveList } from './move-list'
 import { MoveNavButton, MoveNavIcon, RematchIcon } from './move-nav'
+import { PlayerStrip, type PlayerStripResult } from './player-strip'
+import { materialByColour } from '@/lib/chess/captured'
 import { MoveHistoryEntry, PieceCode, PlayerColor, RoomSnapshot } from '@/lib/chess/types'
 import { bothKingSquares, kingState } from '@/lib/chess/check-square'
 import { GameSettingsPanel } from '@/components/chess/game-settings-panel'
@@ -86,8 +88,8 @@ function formatSnapshot(chess: Chess, lastMove: RoomSnapshot['lastMove'], moves:
     chatMessages: [],
     moves,
     players: {
-      white: { id: 'personal-white', name: 'White Player', color: 'white' },
-      black: { id: 'personal-black', name: 'Black Player', color: 'black' },
+      white: { id: 'personal-white', name: 'بازیکن سفید', color: 'white' },
+      black: { id: 'personal-black', name: 'بازیکن سیاه', color: 'black' },
     },
     spectatorCount: 0,
     timeControlMs: 0,
@@ -172,6 +174,54 @@ export function PersonalChessRoom() {
       ? 'white'
       : 'black'
     : 'white'
+  const topColor: PlayerColor = perspective === 'white' ? 'black' : 'white'
+
+  /** This seat's material lead, the one figure the room draws before stripping the
+   *  other side's tally off the board again. Reviewed positions draw the live count;
+   *  a personal game is short enough that the difference is past caring. */
+  const materialLead = useMemo(() => {
+    const points = materialByColour(snapshot.fen, snapshot.moves)
+    return {
+      white: points.white - points.black,
+      black: points.black - points.white,
+    }
+  }, [snapshot])
+
+  /** Result word beside a seat's name, the room's own three: بردها به برنده، باخت به
+   *  بازنده، و مساوی به هر دو. A resigned game ends as مات with a reason, so the
+   *  winner's seat still gets برد. */
+  const seatResult = (seatColor: PlayerColor): PlayerStripResult | null => {
+    if (snapshot.status === 'draw') return { label: 'مساوی', tone: 'draw' }
+    if (
+      (snapshot.status === 'checkmate' || snapshot.status === 'timeout') &&
+      snapshot.winner
+    ) {
+      return snapshot.winner === seatColor
+        ? { label: 'برد', tone: 'win' }
+        : { label: 'باخت', tone: 'loss' }
+    }
+    return null
+  }
+
+  const renderSeatStrip = (seatColor: PlayerColor, testIdPrefix: 'own' | 'opponent') => (
+    <PlayerStrip
+      color={seatColor}
+      name={snapshot.players[seatColor]?.name ?? ''}
+      playerId={snapshot.players[seatColor]?.id ?? null}
+      rating={null}
+      deviation={null}
+      isBot={false}
+      fen={snapshot.fen}
+      moves={snapshot.moves}
+      lead={materialLead[seatColor]}
+      remainingMs={0}
+      activeSince={null}
+      running={snapshot.status === 'active' && snapshot.turn === seatColor}
+      result={seatResult(seatColor)}
+      testIdPrefix={testIdPrefix}
+      showClock={false}
+    />
+  )
   const king = reviewMoveIndex === null ? kingState(snapshot.fen) : null
   const checkSquare = king?.square ?? null
   const checkmateSquare = king?.checkmate ? king.square : null
@@ -451,6 +501,7 @@ const resetGame = () => {
             leaving it stacked at the top of a taller grid box. */}
         <section className="grid flex-1 gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:gap-y-5">
           <div className="flex min-h-0 flex-col items-center gap-4">
+            {renderSeatStrip(topColor, 'opponent')}
             <ChessBoard
               fen={reviewBoardFen}
               lastMove={displayedLastMove}
@@ -464,6 +515,7 @@ const resetGame = () => {
               }
               drawKings={drawnKings}
             />
+            {renderSeatStrip(perspective, 'own')}
             {pendingPromotion ? (
               <section className="w-full rounded-[4px] bg-[#262421] p-3">
                 <p className="mb-3 text-sm font-semibold text-[#f0f0f0]" data-testid="personal-promotion-picker-title">
