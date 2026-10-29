@@ -572,7 +572,7 @@ const resetGame = () => {
   }
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#302e2c] text-[#f0f0f0] lg:flex-row">
+    <main className="flex min-h-screen flex-col bg-[#262626] text-[#f0f0f0] lg:flex-row">
       <PageRail activeDestinationId="game" />
       {/* بالا بدون فاصله: نوار بازیکن از امتداد خود صفحه شروع می‌شود و تهیِ
           بین نوار و لبه‌ی بالای سایت نمی‌ماند — حاشیه‌ها فقط پایین و کناره‌ها
