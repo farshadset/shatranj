@@ -344,6 +344,33 @@ useEffect(() => {
   setPendingPromotion(null)
 }, [reviewMoveIndex])
 
+/**
+ * The arrow keys walk the line, the way they walk a game on every video player.
+ *
+ * The same keys the online room answers to, and the same guards: no modifier (the
+ * browser's own chords stay the browser's), and no field in focus (an arrow typed
+ * into a form belongs to the field). In this room the keys can read a game only —
+ * they never play one.
+ */
+useEffect(() => {
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.altKey || event.metaKey || event.ctrlKey) return
+    const target = event.target as HTMLElement | null
+    if (target && /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName)) return
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      goToPreviousMove()
+      return
+    }
+    if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      goToNextMove()
+    }
+  }
+  window.addEventListener('keydown', onKeyDown)
+  return () => window.removeEventListener('keydown', onKeyDown)
+}, [goToNextMove, goToPreviousMove])
+
 const canGoFirstOrPrevious = moveCount > 0 && (reviewMoveIndex === null || reviewMoveIndex > 0)
 const canGoNextOrLast = moveCount > 0 && reviewMoveIndex !== null && reviewMoveIndex < moveCount
 const canAutoPlay = canGoNextOrLast
