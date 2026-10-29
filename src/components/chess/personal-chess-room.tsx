@@ -417,7 +417,6 @@ const resetGame = () => {
               fen={snapshot.fen}
               lastMove={snapshot.lastMove}
               perspective={perspective}
-              mirrorPieces={snapshot.turn === 'black'}
               selectedSquare={selectedSquare}
               highlightedMoves={moveTargets}
               onSquareClick={handleSquareClick}
