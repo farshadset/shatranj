@@ -419,8 +419,8 @@ const resetGame = () => {
         <section className="grid flex-1 gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:gap-y-5">
           <div className="flex min-h-0 flex-col items-center gap-4">
             <ChessBoard
-              fen={snapshot.fen}
-              lastMove={snapshot.lastMove}
+              fen={reviewBoardFen}
+              lastMove={displayedLastMove}
               perspective={perspective}
               selectedSquare={selectedSquare}
               highlightedMoves={moveTargets}
@@ -609,7 +609,15 @@ const resetGame = () => {
                 onReviewDepthChange={setReviewDepth}
               />
             ) : (
-              <MoveList moves={snapshot.moves} fill />
+              <MoveList
+                moves={snapshot.moves}
+                fill
+                activeIndex={boardMoveIndex}
+                onSelectMove={(index) => {
+                  stopAutoPlay()
+                  setReviewMoveIndex(index + 1)
+                }}
+              />
             )}
           </aside>
         </section>
