@@ -243,6 +243,12 @@ export function PersonalChessRoom() {
   }
 
   const handleSquareClick = (square: Square) => {
+    // The past is read-only: a board stepped back shows a position that had already
+    // been played, and the live `chessState` underneath it holds none of it. Playing
+    // from there would not touch the reviewed position — it would mutate the live
+    // game invisibly instead — so the walk is the only thing that answers clicks
+    // while it is away from the end of the line.
+    if (reviewMoveIndex !== null) return
     if (snapshot.status !== 'active' || pendingPromotion) return
 
     if (!selectedSquare) {
