@@ -411,8 +411,13 @@ const resetGame = () => {
       <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-2 py-4 sm:px-4 sm:py-5 lg:min-w-0">
         {error ? <p className="rounded-[4px] bg-[#b91b1b]/40 px-4 py-3 text-sm text-red-100">{error}</p> : null}
 
-        <section className="grid gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-y-5">
-          <div className="flex flex-col items-center gap-4">
+        {/* `flex-1` on a `min-h-screen` column is what gives the sidebar its full
+            height: the page's own room does the same, and without a definite height
+            the row is only as tall as the board, so the list stops short of the page's
+            end. The `1fr` row is what hands that height to the aside rather than
+            leaving it stacked at the top of a taller grid box. */}
+        <section className="grid flex-1 gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:gap-y-5">
+          <div className="flex min-h-0 flex-col items-center gap-4">
             <ChessBoard
               fen={snapshot.fen}
               lastMove={snapshot.lastMove}
