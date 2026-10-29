@@ -24,6 +24,8 @@ import { useBoardRotationPreference } from '@/lib/chess/board-rotation-preferenc
 import { PageRail } from "@/components/home/page-rail";
 
 const PERSONAL_ROOM_ID = 'PERSONAL'
+/** 10 دقیقه برای هر مهره، همان پیش‌فرضی که یک بازی واقعی را بازی می‌کند. */
+const PERSONAL_TIME_CONTROL_MS = 10 * 60_000
 type PromotionPiece = 'q' | 'r' | 'b' | 'n'
 
 interface PendingPromotion {
@@ -62,7 +64,19 @@ function describeDraw(chess: Chess): string {
   return 'Draw'
 }
 
-function formatSnapshot(chess: Chess, lastMove: RoomSnapshot['lastMove'], moves: MoveHistoryEntry[]): RoomSnapshot {
+/**
+ * ساعتی که استریپ‌ها نشان می‌دهند.
+ *
+ * `activeSince` لنگرِ زمانِ واقعی است — همان قرارداد اتاق آنلاین: LiveClock الان را از
+ * همین لحظه کم می‌کند، پس عدد مانده باید همراه با انقضای نوبت از پیش کم شده باشد.
+ */
+interface PersonalClock {
+  whiteTimeMs: number
+  blackTimeMs: number
+  activeSince: number | null
+}
+
+function formatSnapshot(chess: Chess, lastMove: RoomSnapshot['lastMove'], moves: MoveHistoryEntry[], clock?: PersonalClock): RoomSnapshot {
   const now = Date.now()
   let status: RoomSnapshot['status'] = 'active'
   let winner: RoomSnapshot['winner'] = null
@@ -92,11 +106,12 @@ function formatSnapshot(chess: Chess, lastMove: RoomSnapshot['lastMove'], moves:
       black: { id: 'personal-black', name: 'بازیکن سیاه', color: 'black' },
     },
     spectatorCount: 0,
-    timeControlMs: 0,
+    timeControlMs: PERSONAL_TIME_CONTROL_MS,
     incrementMs: 0,
-    whiteTimeMs: 0,
-    blackTimeMs: 0,
-    activeSince: null,
+    whiteTimeMs: clock?.whiteTimeMs ?? PERSONAL_TIME_CONTROL_MS,
+    blackTimeMs: clock?.blackTimeMs ?? PERSONAL_TIME_CONTROL_MS,
+    // بازی که تمام شده ساعتش هم ایستاده است؛ نوبت‌دار از همین لحظه می‌سوزد.
+    activeSince: status === 'active' ? (clock?.activeSince ?? now) : null,
     createdAt: now,
     updatedAt: now,
   }
@@ -203,6 +218,15 @@ export function PersonalChessRoom() {
     return null
   }
 
+  const seatRemainingMs = (seatColor: PlayerColor): number =>
+    reviewedEntry
+      ? seatColor === 'white'
+        ? reviewedEntry.whiteTimeMs
+        : reviewedEntry.blackTimeMs
+      : seatColor === 'white'
+        ? snapshot.whiteTimeMs
+        : snapshot.blackTimeMs
+
   const renderSeatStrip = (seatColor: PlayerColor, testIdPrefix: 'own' | 'opponent') => (
     <PlayerStrip
       color={seatColor}
@@ -214,12 +238,18 @@ export function PersonalChessRoom() {
       fen={snapshot.fen}
       moves={snapshot.moves}
       lead={materialLead[seatColor]}
-      remainingMs={0}
-      activeSince={null}
-      running={snapshot.status === 'active' && snapshot.turn === seatColor}
+      remainingMs={seatRemainingMs(seatColor)}
+      // زمان واقعی فقط تا وقتی زنده است لنگر دارد؛ مرور گذشته از ذخیره‌ی ورودیه‌ها
+      // می‌خواند، همان ساعتی که لنگرش ایستاده.
+      activeSince={reviewMoveIndex === null ? snapshot.activeSince : null}
+      running={
+        reviewMoveIndex === null &&
+        snapshot.status === 'active' &&
+        snapshot.turn === seatColor
+      }
       result={seatResult(seatColor)}
       testIdPrefix={testIdPrefix}
-      showClock={false}
+      showClock
     />
   )
   const king = reviewMoveIndex === null ? kingState(snapshot.fen) : null
@@ -248,6 +278,12 @@ export function PersonalChessRoom() {
   /** Which move in the list the board is currently showing, or -1 when none match. */
   const boardMoveIndex = reviewMoveIndex === null ? moveCount - 1 : reviewMoveIndex - 1
 
+  /** The history entry the reviewed position belongs to: its stored clocks are what
+   *  the strips show while the past is on the board, since the live snapshot's have
+   *  kept burning since. */
+  const reviewedEntry =
+    reviewMoveIndex !== null && reviewMoveIndex > 0 ? snapshot.moves[reviewMoveIndex - 1] : null
+
   const clearSelection = () => {
     setSelectedSquare(null)
     setMoveTargets([])
@@ -265,6 +301,20 @@ export function PersonalChessRoom() {
       setPendingPromotion(null)
       return
     }
+    const now = Date.now()
+    // نوبتی که تمام شده از ساعت مهره‌اش کم شده است؛ انقضای نوبت قبل از این حرکت به
+    // حساب می‌آید، و ساعت بعدی از لحظه‌ی ثبت این حرکت دوباره می‌سوزد.
+    const elapsedSinceTurnStart = snapshot.activeSince ? now - snapshot.activeSince : 0
+    const moverIsWhite = snapshot.turn === 'white'
+    const moverRemaining = Math.max(
+      0,
+      (moverIsWhite ? snapshot.whiteTimeMs : snapshot.blackTimeMs) - elapsedSinceTurnStart
+    )
+    const nextClock: PersonalClock = {
+      whiteTimeMs: moverIsWhite ? moverRemaining : snapshot.whiteTimeMs,
+      blackTimeMs: moverIsWhite ? snapshot.blackTimeMs : moverRemaining,
+      activeSince: now,
+    }
     const nextMoves = [
       ...snapshot.moves,
       {
@@ -272,15 +322,16 @@ export function PersonalChessRoom() {
         to: moveResult.to,
         san: moveResult.san,
         piece: `${moveResult.color}${moveResult.piece}` as PieceCode,
-        createdAt: Date.now(),
-        whiteTimeMs: snapshot.whiteTimeMs,
-        blackTimeMs: snapshot.blackTimeMs,
+        createdAt: now,
+        whiteTimeMs: nextClock.whiteTimeMs,
+        blackTimeMs: nextClock.blackTimeMs,
       },
     ]
     const nextSnapshot = formatSnapshot(
       chessState,
       { from: moveResult.from, to: moveResult.to, san: moveResult.san },
-      nextMoves
+      nextMoves,
+      nextClock
     )
     setSnapshot(nextSnapshot)
     // A move played while the past was being read returns the reader to live,
@@ -457,6 +508,38 @@ useEffect(() => {
   return () => window.clearTimeout(timer)
 }, [isAutoPlaying, moveCount, reviewMoveIndex])
 
+/**
+ * پرچم افتاده است و بازی تمام است.
+ *
+ * ساعتِ هیچ‌کس بلاتکلیف نمی‌ماند: ساعتی که به صفر رسیده، نوبت دارش را می‌بازد، همان
+ * `status: 'timeout'` با برنده‌ی طرف دیگر که اتاق آنلاین می‌نویسد. تایمر تا لحظه‌ی
+ * پرچم برنامه‌ریزی می‌شود چون هیچ تیک دیگری نیست که آن لحظه را ببیند — و گارد
+ * `updatedAt` جای خالی‌ای است که با یک اسنپ‌شات تازه‌تر رقابت نکند.
+ */
+useEffect(() => {
+  if (snapshot.status !== 'active') return
+  const remaining = snapshot.turn === 'white' ? snapshot.whiteTimeMs : snapshot.blackTimeMs
+  const elapsed = snapshot.activeSince ? Date.now() - snapshot.activeSince : 0
+  const msLeft = remaining - elapsed
+  const flagSnapshot = () => setSnapshot((current) => {
+    if (current.updatedAt !== snapshot.updatedAt) return current
+    return {
+      ...current,
+      status: 'timeout',
+      winner: current.turn === 'white' ? 'black' : 'white',
+      drawReason: 'Flag fell',
+      activeSince: null,
+      updatedAt: Date.now(),
+    }
+  })
+  if (msLeft <= 0) {
+    flagSnapshot()
+    return
+  }
+  const timer = window.setTimeout(flagSnapshot, msLeft)
+  return () => window.clearTimeout(timer)
+}, [snapshot])
+
 const resetGame = () => {
   stopAutoPlay()
   const chess = new Chess()
@@ -501,21 +584,29 @@ const resetGame = () => {
             leaving it stacked at the top of a taller grid box. */}
         <section className="grid flex-1 gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:gap-y-5">
           <div className="flex min-h-0 flex-col items-center gap-4">
-            {renderSeatStrip(topColor, 'opponent')}
-            <ChessBoard
-              fen={reviewBoardFen}
-              lastMove={displayedLastMove}
-              perspective={perspective}
-              selectedSquare={selectedSquare}
-              highlightedMoves={moveTargets}
-              onSquareClick={handleSquareClick}
-              checkSquare={checkSquare}
-              checkmate={
-                checkmateSquare ? { square: checkmateSquare, color: king?.color ?? 'w' } : null
-              }
-              drawKings={drawnKings}
-            />
-            {renderSeatStrip(perspective, 'own')}
+            {/* نوارهای بازیکن هم‌عرض تخته‌اند و به آن چسبیده‌اند: هر سه در یک جعبه
+                با همان سقف عرضِ ارتفاع صفحه‌اند، همان قابی که اتاق آنلاین به کار
+                می‌برد و نوار و تخته و پنل‌های زیرش را روی یک لبه نگه می‌دارد. */}
+            <div
+              className="relative mx-auto w-full"
+              style={{ maxWidth: 'min(100%, calc(100dvh - 140px))' }}
+            >
+              {renderSeatStrip(topColor, 'opponent')}
+              <ChessBoard
+                fen={reviewBoardFen}
+                lastMove={displayedLastMove}
+                perspective={perspective}
+                selectedSquare={selectedSquare}
+                highlightedMoves={moveTargets}
+                onSquareClick={handleSquareClick}
+                checkSquare={checkSquare}
+                checkmate={
+                  checkmateSquare ? { square: checkmateSquare, color: king?.color ?? 'w' } : null
+                }
+                drawKings={drawnKings}
+              />
+              {renderSeatStrip(perspective, 'own')}
+            </div>
             {pendingPromotion ? (
               <section className="w-full rounded-[4px] bg-[#262421] p-3">
                 <p className="mb-3 text-sm font-semibold text-[#f0f0f0]" data-testid="personal-promotion-picker-title">
