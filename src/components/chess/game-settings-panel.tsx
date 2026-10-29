@@ -26,6 +26,8 @@ import { REVIEW_DEPTHS, type ReviewDepth } from '@/lib/chess/review-depth'
  * so its note changes rather than sitting there being true or false forever.
  */
 export function GameSettingsPanel({
+  boardRotationEnabled,
+  onBoardRotationChange,
   premoveEnabled,
   onPremoveChange,
   voiceEnabled,
@@ -47,6 +49,10 @@ export function GameSettingsPanel({
   reviewDepth,
   onReviewDepthChange,
 }: {
+  /** Whether the board turns to face whoever has the move. Wired by the personal
+   *  room only, so the row is drawn only where the switch actually turns something. */
+  boardRotationEnabled?: boolean
+  onBoardRotationChange?: (enabled: boolean) => void
   premoveEnabled: boolean
   onPremoveChange: (enabled: boolean) => void
   voiceEnabled: boolean
@@ -82,6 +88,27 @@ export function GameSettingsPanel({
       data-testid="game-settings-panel"
     >
       <p className="text-base font-semibold text-[#ffffff]">تنظیمات بازی</p>
+
+      {onBoardRotationChange ? (
+        <label
+          className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-[4px] p-1.5 transition hover:bg-[#403d39]"
+          data-testid="board-rotation-toggle-label"
+        >
+          <input
+            type="checkbox"
+            checked={boardRotationEnabled ?? true}
+            onChange={(event) => onBoardRotationChange(event.target.checked)}
+            data-testid="board-rotation-checkbox"
+            className="mt-0.5 h-[18px] w-[18px] shrink-0 accent-[#81b64c]"
+          />
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold text-[#ffffff]">چرخیدن صفحه</span>
+            <span className="mt-0.5 block text-xs leading-5 text-[#ffffff]">
+              بعد از هر حرکت صفحه می‌چرخد تا بازیکنی که نوبت اوست مهره‌هایش را پایین صفحه ببیند. با خاموش کردنش صفحه سر جایش می‌ماند.
+            </span>
+          </span>
+        </label>
+      ) : null}
 
       <label
         className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-[4px] p-1.5 transition hover:bg-[#403d39]"

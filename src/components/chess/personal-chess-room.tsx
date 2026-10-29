@@ -18,6 +18,7 @@ import { useAnnouncePreference } from '@/lib/chess/announce-preference'
 import { useSpeechLanguages } from '@/lib/chess/speech-language'
 import { isSpeechRecognitionSupported } from '@/lib/chess/speech-recognition'
 import { isSpeechSynthesisSupported } from '@/lib/chess/speech-synthesis'
+import { useBoardRotationPreference } from '@/lib/chess/board-rotation-preference'
 import { PageRail } from "@/components/home/page-rail";
 
 const PERSONAL_ROOM_ID = 'PERSONAL'
@@ -123,6 +124,8 @@ export function PersonalChessRoom() {
 
   const { skinId: boardSkinId, setSkinId: setBoardSkinId } = useBoardSkin()
   const { skinId: pieceSkinId, setSkinId: setPieceSkinId } = usePieceSkin()
+  const { enabled: boardRotationEnabled, setEnabled: setBoardRotationEnabled } =
+    useBoardRotationPreference()
   const { depth: reviewDepth, setDepth: setReviewDepth } = useReviewDepth()
   const activeBoardSkin =
     BOARD_SKINS.find((skin) => skin.id === boardSkinId) ??
@@ -161,9 +164,14 @@ export function PersonalChessRoom() {
 
   // Read off the FEN rather than through chess.js: the position on the board decides
   // the viewpoint, and this room's viewpoint follows the seat to move — played live
-  // or walked back to.
+  // or walked back to. Rotation is a choice, though: turned off, the board keeps
+  // white at the bottom and stops following the move.
   const displayedTurn = reviewBoardFen.split(' ')[1] === 'b' ? 'b' : 'w'
-  const perspective: PlayerColor = displayedTurn === 'w' ? 'white' : 'black'
+  const perspective: PlayerColor = boardRotationEnabled
+    ? displayedTurn === 'w'
+      ? 'white'
+      : 'black'
+    : 'white'
   const king = reviewMoveIndex === null ? kingState(snapshot.fen) : null
   const checkSquare = king?.square ?? null
   const checkmateSquare = king?.checkmate ? king.square : null
@@ -573,6 +581,8 @@ const resetGame = () => {
             </section>
             {sidebarTab === 'settings' ? (
               <GameSettingsPanel
+                boardRotationEnabled={boardRotationEnabled}
+                onBoardRotationChange={setBoardRotationEnabled}
                 premoveEnabled={premoveEnabled}
                 onPremoveChange={setPremoveEnabled}
                 voiceEnabled={voiceEnabled}
