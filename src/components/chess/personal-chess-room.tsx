@@ -574,7 +574,10 @@ const resetGame = () => {
   return (
     <main className="flex min-h-screen flex-col bg-[#302e2c] text-[#f0f0f0] lg:flex-row">
       <PageRail activeDestinationId="game" />
-      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-2 py-4 sm:px-4 sm:py-5 lg:min-w-0">
+      {/* بالا بدون فاصله: نوار بازیکن از امتداد خود صفحه شروع می‌شود و تهیِ
+          بین نوار و لبه‌ی بالای سایت نمی‌ماند — حاشیه‌ها فقط پایین و کناره‌ها
+          نفس می‌گیرند. */}
+      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-2 pb-4 sm:px-4 sm:pb-5 lg:min-w-0">
         {error ? <p className="rounded-[4px] bg-[#b91b1b]/40 px-4 py-3 text-sm text-red-100">{error}</p> : null}
 
         {/* `flex-1` on a `min-h-screen` column is what gives the sidebar its full
