@@ -21,7 +21,12 @@ export function gameResultText(snapshot: RoomSnapshot): string {
   }
   if (snapshot.status === "checkmate") {
     if (snapshot.drawReason?.includes("resigned")) {
-      return snapshot.drawReason;
+      // The stored reason is English ("farshad7 resigned") because site-games
+      // classifies it by that substring; only the display is Persian.
+      const name = snapshot.drawReason
+        .replace(/\s*resigned\s*$/i, "")
+        .trim();
+      return `${name} انصراف داد.`;
     }
     return `${snapshot.winner === "white" ? "سفید" : "مشکی"} با مات برنده شد`;
   }
