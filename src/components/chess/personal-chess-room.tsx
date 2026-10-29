@@ -225,6 +225,10 @@ export function PersonalChessRoom() {
       nextMoves
     )
     setSnapshot(nextSnapshot)
+    // A move played while the past was being read returns the reader to live,
+    // and the walk's autoplay does not ride over a game that changed under it.
+    stopAutoPlay()
+    setReviewMoveIndex(null)
     setError(null)
     clearSelection()
     setPendingPromotion(null)
@@ -285,13 +289,92 @@ export function PersonalChessRoom() {
     })
   }
 
-  const resetGame = () => {
-    const chess = new Chess()
-    setSnapshot(formatSnapshot(chess, null, []))
-    setError(null)
-    clearSelection()
-    setPendingPromotion(null)
+/**
+ * The five steps of the walk, offered on the same tiles the room walks a game with.
+ *
+ * This room's review index counts the moves shown, so it runs from zero — the empty
+ * board — to `moveCount`; live is null. Stepping down stops the autoplay first, the
+ * way a tap into the line stops the tape it was riding.
+ */
+const stopAutoPlay = useCallback(() => {
+  setIsAutoPlaying(false)
+}, [])
+
+const goToFirstMove = useCallback(() => {
+  stopAutoPlay()
+  setReviewMoveIndex(0)
+}, [stopAutoPlay])
+
+const goToPreviousMove = useCallback(() => {
+  stopAutoPlay()
+  setReviewMoveIndex((current) => {
+    const start = current === null ? moveCount : current
+    return Math.max(0, start - 1)
+  })
+}, [moveCount, stopAutoPlay])
+
+const goToNextMove = useCallback(() => {
+  stopAutoPlay()
+  setReviewMoveIndex((current) => {
+    if (current === null) return null
+    const next = current + 1
+    return next >= moveCount ? null : next
+  })
+}, [moveCount, stopAutoPlay])
+
+const goToLastMove = useCallback(() => {
+  stopAutoPlay()
+  setReviewMoveIndex(null)
+}, [stopAutoPlay])
+
+// Stepping back is reading, not playing: anything agreed on the live board — a
+// selection, its targets, a promotion question — leaves the past position empty.
+useEffect(() => {
+  if (reviewMoveIndex === null) return
+  setSelectedSquare(null)
+  setMoveTargets([])
+  setPendingPromotion(null)
+}, [reviewMoveIndex])
+
+const canGoFirstOrPrevious = moveCount > 0 && (reviewMoveIndex === null || reviewMoveIndex > 0)
+const canGoNextOrLast = moveCount > 0 && reviewMoveIndex !== null && reviewMoveIndex < moveCount
+const canAutoPlay = canGoNextOrLast
+
+const handleToggleAutoPlay = useCallback(() => {
+  if (isAutoPlaying) {
+    stopAutoPlay()
+    return
   }
+  if (!canAutoPlay) return
+  goToNextMove()
+  setIsAutoPlaying(true)
+}, [canAutoPlay, goToNextMove, isAutoPlaying, stopAutoPlay])
+
+useEffect(() => {
+  if (!isAutoPlaying || reviewMoveIndex === null) return
+  const timer = window.setTimeout(() => {
+    setReviewMoveIndex((current) => {
+      if (current === null) return null
+      const next = current + 1
+      if (next >= moveCount) {
+        setIsAutoPlaying(false)
+        return null
+      }
+      return next
+    })
+  }, 2000)
+  return () => window.clearTimeout(timer)
+}, [isAutoPlaying, moveCount, reviewMoveIndex])
+
+const resetGame = () => {
+  stopAutoPlay()
+  const chess = new Chess()
+  setSnapshot(formatSnapshot(chess, null, []))
+  setReviewMoveIndex(null)
+  setError(null)
+  clearSelection()
+  setPendingPromotion(null)
+}
 
   /**
    * Ends the game the way the online room's own resign does: the seat to move lays
@@ -373,8 +456,46 @@ export function PersonalChessRoom() {
           </div>
 
           <aside className="flex w-full flex-col overflow-hidden bg-[#1e1e1e] pt-4 lg:pt-0">
-            <section className="border-b border-[#3f3b38] px-3 pb-2 pt-2">
-              <div className="flex items-center gap-2">
+            <section className="border-b border-[#3f3b38] px-3 pb-4 pt-2">
+              <div className="flex w-full items-center justify-center gap-2" dir="ltr">
+                <MoveNavButton
+                  onClick={goToFirstMove}
+                  disabled={!canGoFirstOrPrevious}
+                  title="حرکت اول"
+                  icon={<MoveNavIcon name="first" />}
+                  testId="game-first"
+                />
+                <MoveNavButton
+                  onClick={goToPreviousMove}
+                  disabled={!canGoFirstOrPrevious}
+                  title="حرکت قبلی"
+                  icon={<MoveNavIcon name="prev" />}
+                  testId="game-prev"
+                />
+                <MoveNavButton
+                  onClick={handleToggleAutoPlay}
+                  disabled={!canAutoPlay}
+                  title={isAutoPlaying ? 'توقف پخش خودکار' : 'پخش خودکار تا آخر'}
+                  icon={<MoveNavIcon name={isAutoPlaying ? 'pause' : 'play'} />}
+                  active={isAutoPlaying}
+                  testId="game-autoplay"
+                />
+                <MoveNavButton
+                  onClick={goToNextMove}
+                  disabled={!canGoNextOrLast}
+                  title="حرکت بعدی"
+                  icon={<MoveNavIcon name="next" />}
+                  testId="game-next"
+                />
+                <MoveNavButton
+                  onClick={goToLastMove}
+                  disabled={!canGoNextOrLast}
+                  title="حرکت آخر"
+                  icon={<MoveNavIcon name="last" />}
+                  testId="game-last"
+                />
+              </div>
+              <div className="mt-3 flex items-center gap-2">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
