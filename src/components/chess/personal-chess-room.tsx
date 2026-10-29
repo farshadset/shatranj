@@ -577,7 +577,7 @@ const resetGame = () => {
       {/* بالا بدون فاصله: نوار بازیکن از امتداد خود صفحه شروع می‌شود و تهیِ
           بین نوار و لبه‌ی بالای سایت نمی‌ماند — حاشیه‌ها فقط پایین و کناره‌ها
           نفس می‌گیرند. */}
-      <div className="mx-auto flex w-full flex-1 flex-col gap-5 px-2 pb-4 sm:px-4 sm:pb-5 lg:px-0 lg:min-w-0">
+      <div className="mx-auto flex w-full flex-1 flex-col gap-5 px-2 pb-4 sm:px-4 sm:pb-5 lg:px-0 lg:pb-0 lg:min-w-0">
         {error ? <p className="rounded-[4px] bg-[#b91b1b]/40 px-4 py-3 text-sm text-red-100">{error}</p> : null}
 
         {/* `flex-1` on a `min-h-screen` column is what gives the sidebar its full
