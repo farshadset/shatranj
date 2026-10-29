@@ -2465,6 +2465,18 @@ export function ChessRoom() {
     const roomId = hydratedSnapshot?.roomId;
     if (!roomId || recoveringSeatRef.current) return;
     if (leftQueueRef.current === roomId) return;
+    // A finished game owes nobody a seat, so there is nothing to take back: the room
+    // on screen is a record now, and a reader reviewing it — or starting their next
+    // game of their own accord some minutes later — must not be pushed out of it by a
+    // banner. joinRoom on a finished room is refused regardless, so attempting it can
+    // only end in exactly that banner.
+    if (
+      hydratedSnapshot.status === "checkmate" ||
+      hydratedSnapshot.status === "draw" ||
+      hydratedSnapshot.status === "timeout"
+    ) {
+      return;
+    }
     recoveringSeatRef.current = true;
     try {
       clearStoredSession(roomId);
