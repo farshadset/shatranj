@@ -565,6 +565,19 @@ const resetGame = () => {
                     <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" />
                   </svg>
                 </button>
+                {/* The retry of a game that has nobody to ask: one person sits both
+                    sides, so the rematch is not an offer to another seat but a fresh
+                    board for the same two. `mr-auto` stays on the resign beside it,
+                    which is what pins the pair to the far end of the row together. */}
+                <button
+                  type="button"
+                  onClick={resetGame}
+                  data-testid="personal-rematch-btn"
+                  className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+                  title="بازی مجدد"
+                >
+                  <RematchIcon />
+                </button>
                 <button
                   type="button"
                   disabled={snapshot.status !== 'active'}
