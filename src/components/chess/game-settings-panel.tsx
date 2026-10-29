@@ -104,7 +104,7 @@ export function GameSettingsPanel({
           <span className="min-w-0">
             <span className="block text-sm font-semibold text-[#ffffff]">چرخیدن صفحه</span>
             <span className="mt-0.5 block text-xs leading-5 text-[#ffffff]">
-              بعد از هر حرکت صفحه می‌چرخد تا بازیکنی که نوبت اوست مهره‌هایش را پایین صفحه ببیند. با خاموش کردنش صفحه سر جایش می‌ماند.
+              بعد از هر حرکت صفحه شطرنج می‌چرخد.
             </span>
           </span>
         </label>
