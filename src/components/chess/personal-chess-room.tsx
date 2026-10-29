@@ -1,12 +1,13 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Chess, Square } from 'chess.js'
 import { ChessBoard } from './chess-board'
 import { MoveList } from './move-list'
+import { MoveNavButton, MoveNavIcon, RematchIcon } from './move-nav'
 import { MoveHistoryEntry, PieceCode, PlayerColor, RoomSnapshot } from '@/lib/chess/types'
 import { bothKingSquares, kingState } from '@/lib/chess/check-square'
-import { MobileTabBar } from "@/components/home/mobile-tab-bar";
+import { PageRail } from "@/components/home/page-rail";
 
 const PERSONAL_ROOM_ID = 'PERSONAL'
 type PromotionPiece = 'q' | 'r' | 'b' | 'n'
@@ -96,17 +97,66 @@ export function PersonalChessRoom() {
   const [moveTargets, setMoveTargets] = useState<Square[]>([])
   const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [perspective, setPerspective] = useState<PlayerColor>('white')
+  /**
+   * Which move the board is showing, counted from zero, or null while live.
+   *
+   * The room is played by one person on both sides, so there is no opponent to keep
+   * the game moving underneath a reader who has stepped back into it — but the walk
+   * itself is the same one the online room offers, for the same reason: a move played
+   * a moment ago is the one a player wants to look at again.
+   */
+  const [reviewMoveIndex, setReviewMoveIndex] = useState<number | null>(null)
+  const [isAutoPlaying, setIsAutoPlaying] = useState(false)
 
   const chessState = useMemo(() => new Chess(snapshot.fen), [snapshot.fen])
-  const king = kingState(snapshot.fen)
+  const moveCount = snapshot.moves.length
+
+  /**
+   * The position the board draws.
+   *
+   * While live it is the snapshot's own; while a past move is reviewed it is replayed
+   * from the start, because only the SANs are stored and a FEN for every move never
+   * was.
+   */
+  const reviewBoardFen = useMemo(() => {
+    if (reviewMoveIndex === null) return snapshot.fen
+    const chess = new Chess()
+    snapshot.moves.slice(0, reviewMoveIndex).forEach((move) => {
+      chess.move(move.san)
+    })
+    return chess.fen()
+  }, [snapshot, reviewMoveIndex])
+
+  // Read off the FEN rather than through chess.js: the position on the board decides
+  // the viewpoint, and this room's viewpoint follows the seat to move — played live
+  // or walked back to.
+  const displayedTurn = reviewBoardFen.split(' ')[1] === 'b' ? 'b' : 'w'
+  const perspective: PlayerColor = displayedTurn === 'w' ? 'white' : 'black'
+  const king = reviewMoveIndex === null ? kingState(snapshot.fen) : null
   const checkSquare = king?.square ?? null
   const checkmateSquare = king?.checkmate ? king.square : null
   // A draw is badged on both kings at once: neither side lost, and a mark on one of
-  // them would say somebody did.
-  const drawnKings = snapshot.status === 'draw' ? bothKingSquares(snapshot.fen) : null
+  // them would say somebody did. Withheld while a past move is reviewed, for the same
+  // reason the mate's is: the board is showing a position that had not been drawn yet.
+  const drawnKings =
+    snapshot.status === 'draw' && reviewMoveIndex === null ? bothKingSquares(snapshot.fen) : null
   const currentTurn = snapshot.turn
   const turnColor = currentTurn === 'white' ? 'w' : 'b'
+
+  /**
+   * The last move the board is showing, which belongs to the position it shows and
+   * not to the game's real last move: stepped back one, the move before the reviewed
+   * one is what lights up; stepped back to the start, nothing does.
+   */
+  const displayedLastMove = useMemo(() => {
+    if (reviewMoveIndex === null) return snapshot.lastMove
+    if (reviewMoveIndex === 0) return null
+    const move = snapshot.moves[reviewMoveIndex - 1]
+    return { from: move.from, to: move.to, san: move.san }
+  }, [snapshot, reviewMoveIndex])
+
+  /** Which move in the list the board is currently showing, or -1 when none match. */
+  const boardMoveIndex = reviewMoveIndex === null ? moveCount - 1 : reviewMoveIndex - 1
 
   const clearSelection = () => {
     setSelectedSquare(null)
@@ -143,7 +193,6 @@ export function PersonalChessRoom() {
       nextMoves
     )
     setSnapshot(nextSnapshot)
-    setPerspective(perspective === 'white' ? 'black' : 'white')
     setError(null)
     clearSelection()
     setPendingPromotion(null)
@@ -213,8 +262,9 @@ export function PersonalChessRoom() {
   }
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#101831] py-4 text-[#f0f0f0] sm:py-5 lg:bg-[#302e2c]">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-2 sm:px-4">
+    <main className="flex min-h-screen flex-col bg-[#101831] text-[#f0f0f0] lg:flex-row lg:bg-[#302e2c]">
+      <PageRail activeDestinationId="game" />
+      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-2 py-4 sm:px-4 sm:py-5 lg:min-w-0">
         {error ? <p className="rounded-[4px] bg-[#b91b1b]/40 px-4 py-3 text-sm text-red-100">{error}</p> : null}
 
         <section className="grid gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-y-5">
@@ -274,7 +324,6 @@ export function PersonalChessRoom() {
           </aside>
         </section>
       </div>
-      <MobileTabBar />
     </main>
   )
 }
