@@ -1,9 +1,11 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { PageRail } from '@/components/home/page-rail'
+import { readAnyStoredPersonalGame } from '@/lib/chess/personal-game-storage'
+import type { RoomSnapshot } from '@/lib/chess/types'
 
 interface MinutePool {
   id: string
@@ -49,11 +51,35 @@ function poolTimeLabel(pool: MinutePool) {
     : `${pool.minutes} min`
 }
 
+/** برچسب کنترلِ زمانِ بازیِ ذخیره‌شده، با همان زبانِ حافظه‌های خود صفحه: روزهای
+ *  مکاتبه به روز، بقیه به «دقیقه|افزایش» یا «n min». */
+function storedGameControlLabel(snapshot: RoomSnapshot): string {
+  const minutes = snapshot.timeControlMs / 60_000
+  if (minutes >= 1440 && Number.isInteger(minutes / 1440)) {
+    return `${minutes / 1440}d`
+  }
+  return snapshot.incrementMs > 0
+    ? `${minutes}|${snapshot.incrementMs / 1000}`
+    : `${minutes} min`
+}
+
 export function PersonalSetup() {
   const router = useRouter()
   const [isCustomOpen, setIsCustomOpen] = useState(false)
   const [customMinutes, setCustomMinutes] = useState(5)
   const [customIncrement, setCustomIncrement] = useState(3)
+  /**
+   * بازیِ نیمه‌کاره‌ای که همین مرورگر در اسلاتِ خود دارد.
+   *
+   * `localStorage` فقط سمت کلاینت است، پس بعد از آب‌شدن خوانده می‌شود تا اولین
+   * رندر سازگار بماند. خالی‌بودن یعنی هیچ کارتِ ادامه‌ای عرضه نمی‌شود — نه این‌که
+   * بازی‌ای گم شود.
+   */
+  const [resumable, setResumable] = useState<RoomSnapshot | null>(null)
+  useEffect(() => {
+    const stored = readAnyStoredPersonalGame()
+    setResumable(stored && stored.status === 'active' ? stored : null)
+  }, [])
 
   const start = (minutes: number, increment: number) => {
     router.push(`/personal?minutes=${minutes}&increment=${increment}`)
@@ -130,6 +156,29 @@ export function PersonalSetup() {
             زمان بازی را انتخاب کنید
           </p>
         </div>
+
+        {resumable ? (
+          <div className="mx-auto w-full max-w-3xl">
+            <button
+              type="button"
+              onClick={() => router.push('/personal')}
+              data-testid="personal-resume-card"
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#4d5969] bg-[#36404c] px-4 py-4 text-right text-[#f0f4f9] transition hover:border-[#5d6d7e] hover:bg-[#404c59]"
+            >
+              <span className="flex min-w-0 flex-col">
+                <span className="text-base font-semibold">ادامه بازی</span>
+                <span className="text-sm text-[#b9b5ae]">
+                  {resumable.moves.length > 0
+                    ? `${resumable.moves.length} حرکت بازی شده`
+                    : 'هنوز حرکتی بازی نشده'}
+                </span>
+              </span>
+              <span className="text-2xl font-bold" dir="ltr">
+                {storedGameControlLabel(resumable)}
+              </span>
+            </button>
+          </div>
+        ) : null}
 
         <section className="mx-auto w-full max-w-3xl p-5">
           <div className="hidden space-y-3 lg:block" data-testid="personal-time-pools-desktop">

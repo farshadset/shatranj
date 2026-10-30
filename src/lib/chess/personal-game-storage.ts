@@ -67,13 +67,29 @@ function hasValidMoves(value: unknown): value is MoveHistoryEntry[] {
  */
 function isValidSnapshot(
   value: unknown,
-  timeControl: StoredTimeControl
+  timeControl: StoredTimeControl | null
 ): value is RoomSnapshot {
   if (value === null || typeof value !== 'object') return false
   const snapshot = value as Partial<RoomSnapshot>
   if (snapshot.roomId !== PERSONAL_ROOM_ID) return false
-  if (snapshot.timeControlMs !== timeControl.timeControlMs) return false
-  if (snapshot.incrementMs !== timeControl.incrementMs) return false
+  if (timeControl === null) {
+    // A time-control-blind read still refuses nonsense numbers, but accepts any
+    // control the snapshot carries: the slot may hold a game the URL did not ask
+    // for, and that game is the one this browser is in the middle of.
+    if (
+      typeof snapshot.timeControlMs !== 'number' ||
+      !Number.isFinite(snapshot.timeControlMs) ||
+      snapshot.timeControlMs < 0 ||
+      typeof snapshot.incrementMs !== 'number' ||
+      !Number.isFinite(snapshot.incrementMs) ||
+      snapshot.incrementMs < 0
+    ) {
+      return false
+    }
+  } else {
+    if (snapshot.timeControlMs !== timeControl.timeControlMs) return false
+    if (snapshot.incrementMs !== timeControl.incrementMs) return false
+  }
   if (typeof snapshot.fen !== 'string') return false
   if (!ROOM_STATUSES.includes(snapshot.status as RoomStatus)) return false
   if (snapshot.turn !== 'white' && snapshot.turn !== 'black') return false
@@ -129,6 +145,27 @@ export function readStoredPersonalGame(
     return isValidSnapshot(parsed.snapshot, timeControl) ? parsed.snapshot : null
   } catch {
     // A game this browser cannot read is a game it does not have.
+    return null
+  }
+}
+
+/**
+ * The stored game without asking it to match a time control.
+ *
+ * A player who left a seven-day game overnight comes back by whatever link they
+ * had — often `/personal` with no parameters at all. The slot is one game, so the
+ * game it holds is the game they are in, whichever control it was opened with; the
+ * caller decides whether that answer fits the page it landed on.
+ */
+export function readAnyStoredPersonalGame(): RoomSnapshot | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.localStorage.getItem(PERSONAL_GAME_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as StoredPersonalGame
+    if (parsed?.version !== STORAGE_VERSION) return null
+    return isValidSnapshot(parsed.snapshot, null) ? parsed.snapshot : null
+  } catch {
     return null
   }
 }

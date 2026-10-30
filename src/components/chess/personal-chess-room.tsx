@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, Square } from 'chess.js'
 import { ChessBoard } from './chess-board'
 import { MoveList } from './move-list'
@@ -22,6 +22,7 @@ import { isSpeechRecognitionSupported } from '@/lib/chess/speech-recognition'
 import { isSpeechSynthesisSupported } from '@/lib/chess/speech-synthesis'
 import { useBoardRotationPreference } from '@/lib/chess/board-rotation-preference'
 import {
+  readAnyStoredPersonalGame,
   readStoredPersonalGame,
   writeStoredPersonalGame,
 } from '@/lib/chess/personal-game-storage'
@@ -140,20 +141,47 @@ function freshSnapshot(timeControl: PersonalTimeControl): RoomSnapshot {
 }
 
 export function PersonalChessRoom({
-  timeControlMinutes = PERSONAL_TIME_CONTROL_MS / 60_000,
+  timeControlMinutes,
   incrementSeconds = 0,
 }: {
-  /** Minutes each side starts with. Defaults to the room's own 10. */
+  /**
+   * Minutes each side starts with. Undefined means the URL did not pin one, so the
+   * room opens at its own 10 — and, importantly, arriving without a pinned control
+   * counts as coming back for the game this browser already has.
+   */
   timeControlMinutes?: number
   /** Seconds added to the mover's clock after each move. */
   incrementSeconds?: number
 }) {
+  /** True only when the URL pinned a time control: `?minutes=` was present and usable. */
+  const timeControlPinned = timeControlMinutes !== undefined && timeControlMinutes > 0
   const timeControl: PersonalTimeControl = {
-    timeControlMs: Math.max(0, Math.round(timeControlMinutes * 60_000)),
-    incrementMs: Math.max(0, Math.round(incrementSeconds * 1000)),
+    timeControlMs: Math.max(
+      0,
+      Math.round((timeControlPinned ? timeControlMinutes : PERSONAL_TIME_CONTROL_MS / 60_000) * 60_000)
+    ),
+    incrementMs: Math.max(0, Math.round((incrementSeconds ?? 0) * 1000)),
   }
+  /** The control the game on the board actually plays with.
+   *
+   * Usually the URL's own, but a `/personal` visit without parameters may land on
+   * the stored game of another control — the seven-day game opened three days ago —
+   * and every clock decision after that must follow the game's control, not the
+   * URL's default, or the increment is granted by the wrong clock. */
+  const [activeTimeControl, setActiveTimeControl] = useState<PersonalTimeControl>(timeControl)
   const [snapshot, setSnapshot] = useState<RoomSnapshot>(() => freshSnapshot(timeControl))
   const [storageReady, setStorageReady] = useState(false)
+  /**
+   * True while the game on the board is one that was never really played: a fresh
+   * board put up by this visit, or by the rematch button.
+   *
+   * An untouched board is not a game yet, so it must not be written to the slot —
+   * writing it would throw away the unfinished game the slot already holds, and a
+   * player who came back tomorrow for that game would find only an empty start
+   * position. The flag drops the moment a move is played or a resignation signed;
+   * from then on the game on the board is the game that is kept.
+   */
+  const freshOriginRef = useRef(true)
   /**
    * Put the stored game back after hydration, never during render: the server has no
    * `localStorage`, and reading it in the initializer would make the first client
@@ -162,14 +190,37 @@ export function PersonalChessRoom({
    */
   useEffect(() => {
     const nextTimeControl: PersonalTimeControl = {
-      timeControlMs: Math.max(0, Math.round(timeControlMinutes * 60_000)),
-      incrementMs: Math.max(0, Math.round(incrementSeconds * 1000)),
+      timeControlMs: Math.max(
+        0,
+        Math.round(
+          (timeControlPinned ? timeControlMinutes : PERSONAL_TIME_CONTROL_MS / 60_000) * 60_000
+        )
+      ),
+      incrementMs: Math.max(0, Math.round((incrementSeconds ?? 0) * 1000)),
     }
-    const stored = readStoredPersonalGame(nextTimeControl)
+    let stored = readStoredPersonalGame(nextTimeControl)
+    // A visit without a pinned control is coming back for the stored game, not
+    // asking for a room at the default ten minutes. If the slot's control differs
+    // — the browser last played a seven-day, or a one-minute — that game is the
+    // one to hand back, unfinished games only: a finished one belongs to a control
+    // the visitor can still name exactly.
+    if (!stored && !timeControlPinned) {
+      const any = readAnyStoredPersonalGame()
+      if (any && any.status === 'active') stored = any
+    }
+    freshOriginRef.current = stored === null
+    if (stored) {
+      setActiveTimeControl({
+        timeControlMs: stored.timeControlMs,
+        incrementMs: stored.incrementMs,
+      })
+    } else {
+      setActiveTimeControl(nextTimeControl)
+    }
     setSnapshot(stored ?? freshSnapshot(nextTimeControl))
     setStorageReady(true)
     // A new time control is a new game, so the restore repeats with its own slot.
-  }, [timeControlMinutes, incrementSeconds])
+  }, [timeControlMinutes, incrementSeconds, timeControlPinned])
 
   /**
    * Save every change of the snapshot: a move, a flag, a resignation, a reset. The
@@ -179,12 +230,16 @@ export function PersonalChessRoom({
    */
   useEffect(() => {
     if (!storageReady) return
+    // A board that was never played is not worth a slot: writing it would replace
+    // the unfinished game the slot holds with an empty start position. Until a move
+    // is played or a resignation signed, the board exists only for this visit.
+    if (freshOriginRef.current) return
     // While a time-control change is being restored, the snapshot still belongs to
     // the previous game. Writing it now would overwrite the slot the restore is about
     // to read.
     if (
-      snapshot.timeControlMs !== timeControl.timeControlMs ||
-      snapshot.incrementMs !== timeControl.incrementMs
+      snapshot.timeControlMs !== activeTimeControl.timeControlMs ||
+      snapshot.incrementMs !== activeTimeControl.incrementMs
     ) {
       return
     }
@@ -192,8 +247,8 @@ export function PersonalChessRoom({
   }, [
     snapshot,
     storageReady,
-    timeControl.timeControlMs,
-    timeControl.incrementMs,
+    activeTimeControl.timeControlMs,
+    activeTimeControl.incrementMs,
   ])
 
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null)
@@ -380,11 +435,13 @@ export function PersonalChessRoom({
     // حساب می‌آید، و ساعت بعدی از لحظه‌ی ثبت این حرکت دوباره می‌سوزد.
     const elapsedSinceTurnStart = snapshot.activeSince ? now - snapshot.activeSince : 0
     const moverIsWhite = snapshot.turn === 'white'
+    // افزایش از بازیِ روی صفحه می‌آید نه از URL: بازی جای‌گزین‌شده ممکن است با
+    // کنترلی غیر از همین بازدید باز شده باشد.
     const moverRemaining = Math.max(
       0,
       (moverIsWhite ? snapshot.whiteTimeMs : snapshot.blackTimeMs) -
         elapsedSinceTurnStart
-    ) + timeControl.incrementMs
+    ) + activeTimeControl.incrementMs
     const nextClock: PersonalClock = {
       whiteTimeMs: moverIsWhite ? moverRemaining : snapshot.whiteTimeMs,
       blackTimeMs: moverIsWhite ? snapshot.blackTimeMs : moverRemaining,
@@ -407,9 +464,11 @@ export function PersonalChessRoom({
       { from: moveResult.from, to: moveResult.to, san: moveResult.san },
       nextMoves,
       nextClock,
-      timeControl
+      activeTimeControl
     )
     setSnapshot(nextSnapshot)
+    // A move makes the board a game: from here on it belongs in the slot.
+    freshOriginRef.current = false
     // A move played while the past was being read returns the reader to live,
     // and the walk's autoplay does not ride over a game that changed under it.
     stopAutoPlay()
@@ -591,12 +650,15 @@ useEffect(() => {
  * `status: 'timeout'` با برنده‌ی طرف دیگر که اتاق آنلاین می‌نویسد. تایمر تا لحظه‌ی
  * پرچم برنامه‌ریزی می‌شود چون هیچ تیک دیگری نیست که آن لحظه را ببیند — و گارد
  * `updatedAt` جای خالی‌ای است که با یک اسنپ‌شات تازه‌تر رقابت نکند.
+ *
+ * بازی‌های چندروزه از سقفِ `setTimeout` (حدود ۲۴٫۸ روز) فراتر نمی‌روند، ولی اگر
+ * کنترلی عمداً بیشتر از آن تنظیم شود، تایمر زنجیر می‌شود تا پرچم بیفتد و موتور
+ * مرورگر آن را زودتر از موعد نپراند.
  */
 useEffect(() => {
   if (snapshot.status !== 'active') return
   const remaining = snapshot.turn === 'white' ? snapshot.whiteTimeMs : snapshot.blackTimeMs
-  const elapsed = snapshot.activeSince ? Date.now() - snapshot.activeSince : 0
-  const msLeft = remaining - elapsed
+  const anchor = snapshot.activeSince
   const flagSnapshot = () => setSnapshot((current) => {
     if (current.updatedAt !== snapshot.updatedAt) return current
     return {
@@ -608,17 +670,38 @@ useEffect(() => {
       updatedAt: Date.now(),
     }
   })
-  if (msLeft <= 0) {
-    flagSnapshot()
-    return
+  const MAX_TIMEOUT_MS = 2_147_000_000
+  let timer = 0
+  // A move (a new snapshot) restarts this effect with the new clock; a chain still
+  // pending from the old one must not re-arm itself. Each ring checks this and the
+  // cancelled chain dies on the spot.
+  let cancelled = false
+  const checkFlag = () => {
+    if (cancelled) return
+    const elapsed = anchor ? Date.now() - anchor : 0
+    const msLeft = remaining - elapsed
+    if (msLeft <= 0) {
+      flagSnapshot()
+      return
+    }
+    // بالای سقفِ تایمر مرورگر، زنجیر می‌شود: هر حلقه تا سقف می‌سوزد و ادامه‌ی
+    // زمان را دوباره برنامه‌ریزی می‌کند.
+    timer = window.setTimeout(checkFlag, Math.min(msLeft, MAX_TIMEOUT_MS))
   }
-  const timer = window.setTimeout(flagSnapshot, msLeft)
-  return () => window.clearTimeout(timer)
+  checkFlag()
+  return () => {
+    cancelled = true
+    window.clearTimeout(timer)
+  }
 }, [snapshot])
 
 const resetGame = () => {
   stopAutoPlay()
-  setSnapshot(freshSnapshot(timeControl))
+  // موارد تازه دوباره «بازیِ اجرانشده»اند: تا اولین حرکت‌شان نوشته نمی‌شوند.
+  freshOriginRef.current = true
+  // بازی مجدد با کنترل خودِ بازی روی صفحه ادامه می‌یابد، نه کنترل URL: بازیِ
+  // هفت‌روزه‌ای که بدون پارامتر بازگشته، دوباره هفت‌روزه باز می‌شود.
+  setSnapshot(freshSnapshot(activeTimeControl))
   setReviewMoveIndex(null)
   setError(null)
   clearSelection()
@@ -634,6 +717,9 @@ const resetGame = () => {
   const handleResign = () => {
     if (snapshot.status !== 'active') return
     const resigning = snapshot.turn
+    // انصراف تصمیم صریح بازیکن است: نتیجه‌اش مثل یک حرکت، بازیِ روی صفحه را
+    // «اجراشده» می‌کند و حق نوشتن به اسلات می‌دهد.
+    freshOriginRef.current = false
     setSnapshot({
       ...snapshot,
       status: 'checkmate',
