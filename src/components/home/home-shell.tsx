@@ -1162,6 +1162,37 @@ function HomeContent({
     </button>
   );
 
+  const renderPlayModeButtons = (testIdPrefix: string) => (
+    <>
+      <button
+        type="button"
+        onClick={onOpenFriendPlay}
+        data-testid={`${testIdPrefix}friend-play-btn`}
+        className="w-full rounded-xl border border-[#749bbf]/50 bg-[#749bbf]/10 px-4 py-3 text-base font-semibold text-[#E8E2D4] transition hover:bg-[#749bbf]/20"
+      >
+        بازی با دوست
+      </button>
+      <button
+        type="button"
+        onClick={onOpenBotOpponentPicker}
+        onPointerEnter={onWarmBotModel}
+        onFocus={onWarmBotModel}
+        data-testid={`${testIdPrefix}offline-play-btn`}
+        className="w-full rounded-xl border border-[#749bbf]/50 bg-[#749bbf]/10 px-4 py-3 text-base font-semibold text-[#E8E2D4] transition hover:bg-[#749bbf]/20"
+      >
+        بازی با ربات
+      </button>
+      <button
+        type="button"
+        onClick={onStartPersonalGame}
+        data-testid={`${testIdPrefix}personal-play-btn`}
+        className="w-full rounded-xl border border-[#749bbf]/50 bg-[#749bbf]/10 px-4 py-3 text-base font-semibold text-[#E8E2D4] transition hover:bg-[#749bbf]/20"
+      >
+        بازی شخصی
+      </button>
+    </>
+  );
+
   const desktopLobby = (
     <section className="mx-auto w-full max-w-3xl rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
       {/* Centered with a shoulder of air between the labels: tighter than the
@@ -1309,6 +1340,7 @@ function HomeContent({
           />
         </div>
       )}
+      <div className="mt-4 space-y-3">{renderPlayModeButtons("")}</div>
     </section>
   );
 
@@ -1665,32 +1697,7 @@ function HomeContent({
                 />
               </div>
             )}
-            <button
-              type="button"
-              onClick={onOpenFriendPlay}
-              data-testid="friend-play-btn"
-              className="w-full rounded-xl border border-[#749bbf]/50 bg-[#749bbf]/10 px-4 py-3 text-base font-semibold text-[#E8E2D4] transition hover:bg-[#749bbf]/20"
-            >
-              بازی با دوست
-            </button>
-            <button
-              type="button"
-              onClick={onOpenBotOpponentPicker}
-              onPointerEnter={onWarmBotModel}
-              onFocus={onWarmBotModel}
-              data-testid="offline-play-btn"
-              className="w-full rounded-xl border border-[#749bbf]/50 bg-[#749bbf]/10 px-4 py-3 text-base font-semibold text-[#E8E2D4] transition hover:bg-[#749bbf]/20"
-            >
-              بازی با ربات
-            </button>
-            <button
-              type="button"
-              onClick={onStartPersonalGame}
-              data-testid="personal-play-btn"
-              className="w-full rounded-xl border border-[#749bbf]/50 bg-[#749bbf]/10 px-4 py-3 text-base font-semibold text-[#E8E2D4] transition hover:bg-[#749bbf]/20"
-            >
-              بازی شخصی
-            </button>
+            {renderPlayModeButtons("mobile-")}
           </div>
         </section>
       </div>
@@ -4658,7 +4665,7 @@ export function HomeShell() {
       return;
     }
 
-    router.push("/personal");
+    router.push("/personal/setup");
   };
 
   const handleOpenFriendPlay = () => {

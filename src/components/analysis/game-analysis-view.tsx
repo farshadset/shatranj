@@ -1124,20 +1124,41 @@ export function GameAnalysisView({
   const liveOpinion = engineBest?.fen === boardFen ? engineBest.opinion : null;
 
   /**
+   * The last evaluation the engine actually computed, and the position it was asked
+   * about.
+   *
+   * While a search for a newly played free move is in flight, the board is ahead of the
+   * answers, and something must hold the bar in place for the frames between the move
+   * and its search. The played game's value is not that something: at the start of the
+   * game it is zero, which the bar draws as the middle, so a free move would be read
+   * first as "even" and then as winning — two verdicts, one of which was never made. The
+   * previous position's own answer is one move away from the board rather than a whole
+   * branch away from the game, so it is what the bar waits on.
+   */
+  const lastLiveCpRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (liveOpinion) lastLiveCpRef.current = liveOpinion.evaluationCp;
+  }, [liveOpinion]);
+
+  /**
    * What the bar is drawn with.
    *
    * One question, one source: the engine's evaluation of the position being shown. While
    * the engine's own line is playing, the number is the one that search already gave for
    * the position its move produced — the same answer the line came out of, so the bar
-   * and the board cannot be describing different games. The played game's own value is
-   * the fallback for positions the engine has not answered yet, and it is a fallback
-   * rather than a guess: it is the review's reading of that exact move.
+   * and the board cannot be describing different games. On the reader's own line, the
+   * last computed value holds until the new one lands, and the bar moves once, from
+   * where it stands to what the new position is worth. The played game's own value is
+   * the fallback for positions on the game the engine has not answered yet, which is
+   * the review's reading of that exact move.
    */
   const displayedEvalCp = showBestLine
     ? walkEval
     : liveOpinion
       ? liveOpinion.evaluationCp
-      : currentEvalCp;
+      : freeMoves.length > 0 && lastLiveCpRef.current !== null
+        ? lastLiveCpRef.current
+        : currentEvalCp;
 
   /**
    * The one arrow, and the colour it is drawn in.
@@ -1582,7 +1603,7 @@ export function GameAnalysisView({
   const bottomSeat = perspective === "white" ? whiteSeat : blackSeat;
 
   return (
-    <main className="flex min-h-screen flex-col overflow-y-auto bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:h-screen lg:flex-row lg:overflow-hidden lg:pb-2 lg:bg-[#262626]">
+    <main className="flex h-[100dvh] flex-col overflow-y-auto bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:h-screen lg:flex-row lg:overflow-hidden lg:pb-2 lg:bg-[#262626]">
       <PageRail activeDestinationId="game" />
       <div className="mx-auto flex w-full max-w-none flex-1 flex-col gap-3 lg:min-h-0 lg:min-w-0 lg:flex-1 lg:overflow-hidden">
         {/* The room's own shell, taken verbatim: the board column first — in a

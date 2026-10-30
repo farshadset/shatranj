@@ -1,5 +1,24 @@
 import { PersonalChessRoom } from '@/components/chess/personal-chess-room'
 
-export default function PersonalPage() {
-  return <PersonalChessRoom />
+function readNumber(value: string | string[] | undefined): number | undefined {
+  const raw = Array.isArray(value) ? value[0] : value
+  if (raw === undefined || raw.trim() === '') return undefined
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+export default function PersonalPage({
+  searchParams,
+}: {
+  searchParams?: { [key: string]: string | string[] | undefined }
+}) {
+  const minutes = readNumber(searchParams?.minutes)
+  const increment = readNumber(searchParams?.increment)
+
+  return (
+    <PersonalChessRoom
+      timeControlMinutes={minutes !== undefined && minutes > 0 ? minutes : undefined}
+      incrementSeconds={increment !== undefined && increment >= 0 ? increment : undefined}
+    />
+  )
 }

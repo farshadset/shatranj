@@ -495,17 +495,28 @@ test.describe('Home actions and profile registration', () => {
     await expect(page).toHaveURL(/\/bot$/)
     await expect(page.getByTestId('bot-level-picker')).toBeVisible()
 
+    // Personal play asks for a clock first; choosing one is what opens the board.
+    await page.goto('/')
+    await expect(page.getByTestId('personal-play-btn')).toContainText('بازی شخصی')
+    await page.getByTestId('personal-play-btn').click()
+    await expect(page).toHaveURL(/\/personal\/setup$/)
+    await page.getByTestId('personal-time-option-10-0').click()
+    await expect(page).toHaveURL(/\/personal\?minutes=10&increment=0$/)
+    await expect(page.getByTestId('chess-square-e2')).toBeVisible()
+
     await page.setViewportSize({ width: 430, height: 900 })
     await page.goto('/')
-    await expect(page.getByTestId('offline-play-btn')).toContainText('بازی با ربات')
-    await page.getByTestId('offline-play-btn').click()
+    await expect(page.getByTestId('mobile-offline-play-btn')).toContainText('بازی با ربات')
+    await page.getByTestId('mobile-offline-play-btn').click()
     await expect(page).toHaveURL(/\/bot$/)
     await expect(page.getByTestId('bot-level-picker')).toBeVisible()
 
     await page.goto('/')
-    await expect(page.getByTestId('personal-play-btn')).toContainText('بازی شخصی')
-    await page.getByTestId('personal-play-btn').click()
-    await expect(page).toHaveURL(/\/personal$/)
+    await expect(page.getByTestId('mobile-personal-play-btn')).toContainText('بازی شخصی')
+    await page.getByTestId('mobile-personal-play-btn').click()
+    await expect(page).toHaveURL(/\/personal\/setup$/)
+    await page.getByTestId('personal-mobile-time-option-10-0').click()
+    await expect(page).toHaveURL(/\/personal\?minutes=10&increment=0$/)
     await expect(page.getByTestId('chess-square-e2')).toBeVisible()
   })
 

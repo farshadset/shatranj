@@ -971,7 +971,13 @@ function FragmentRow({
                 data-move-class={moveClassBadge.moveClass}
                 data-badge-corner={badgeCorner}
                 className={[
-                  'pointer-events-none absolute z-10 aspect-square w-[44%]',
+                  /* Both dimensions are percentages of the square rather than a width
+                     plus `aspect-square`: Safari resolves a percentage height on the
+                     svg against a parent whose height is still coming from
+                     `aspect-ratio`, falls back to the svg's own 256px height, and
+                     draws the badge stretched. A definite height here removes the
+                     circular dependency. */
+                  'pointer-events-none absolute z-10 h-[44%] w-[44%]',
                   /* The icon is handed a size in pixels, which is the wrong unit here:
                      the square it sits on is a fraction of a board that is itself sized
                      by the window. Without this the SVG's own width and height win and
@@ -1224,7 +1230,7 @@ function SolvedBadge({ corner }: { corner: BadgeCorner }) {
       aria-hidden="true"
       data-testid="chess-solved-badge"
       className={[
-        'pointer-events-none absolute z-10 aspect-square w-[30%] rounded-full',
+        'pointer-events-none absolute z-10 h-[30%] w-[30%] rounded-full',
         ...badgeCornerClasses(corner),
       ].join(' ')}
       style={{
@@ -1313,7 +1319,7 @@ function KingBadge({
          is measured against the whole board: the mark is over every square, not
          just the one it belongs to. */
       className={[
-        'pointer-events-none absolute z-10 aspect-square w-[44%] rounded-full',
+        'pointer-events-none absolute z-10 h-[44%] w-[44%] rounded-full',
         ...badgeCornerClasses(corner),
       ].join(' ')}
       style={{

@@ -288,12 +288,15 @@ export function GameArcChart({
   const spanPlies = totalPlies
 
   const geometry = useMemo(() => {
-    const plotWidth = Math.max(1, width - PLOT_LEFT)
+    // A dot's radius off the right edge, so the last move is whole: the plot runs to the
+    // last ply now rather than one step short of it, and a mark sitting exactly on the
+    // edge would be drawn as a semicircle.
+    const plotWidth = Math.max(1, width - PLOT_LEFT - DOT_RADIUS)
     const span = Math.max(1, spanPlies)
     return {
       plotWidth,
       span,
-      xFor: (ply: number) => PLOT_LEFT + ((ply - 1) / span) * plotWidth,
+      xFor: (ply: number) => PLOT_LEFT + (ply / span) * plotWidth,
       yFor: (cp: number) => {
         const clamped = Math.max(-SCALE_CP, Math.min(SCALE_CP, cp))
         return PLOT_TOP + PLOT_HEIGHT / 2 - (clamped / SCALE_CP) * (PLOT_HEIGHT / 2)
@@ -313,7 +316,7 @@ export function GameArcChart({
     if (!box || box.width === 0) return null
     const x = clientX - box.left - PLOT_LEFT
     const fraction = x / geometry.plotWidth
-    const ply = Math.round(fraction * geometry.span) + 1
+    const ply = Math.round(fraction * geometry.span)
     return Math.max(1, Math.min(geometry.span, ply))
   }
 
@@ -332,7 +335,7 @@ export function GameArcChart({
   // point is already a pawn up still shows where it came from. Without it the chart
   // begins in the middle of the air.
   const points = [
-    { x: geometry.xFor(1), y: PLOT_TOP + PLOT_HEIGHT / 2 },
+    { x: geometry.xFor(0), y: PLOT_TOP + PLOT_HEIGHT / 2 },
     ...data.map((point) => ({ x: geometry.xFor(point.ply), y: geometry.yFor(point.cp) })),
   ]
   const line = spline(points)

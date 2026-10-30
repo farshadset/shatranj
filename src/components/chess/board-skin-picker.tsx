@@ -19,7 +19,9 @@ import { FoldPanel } from '@/components/ui/fold-panel'
  * player actually spends the game looking at.
  */
 
-const PREVIEW_SIZE = 4
+const PREVIEW_COLUMNS = 4
+/** Only the rows that carry a piece plus the wash below: empty rows were padding. */
+const PREVIEW_ROWS = 2
 
 export function BoardSkinPicker({
   selectedSkinId,
@@ -154,9 +156,9 @@ function SkinPreview({ skin }: { skin: BoardSkin }) {
 
   return (
     <span className="block overflow-hidden rounded-[3px]" aria-hidden="true">
-      {Array.from({ length: PREVIEW_SIZE }, (_, row) => (
+      {Array.from({ length: PREVIEW_ROWS }, (_, row) => (
         <span key={row} className="flex">
-          {Array.from({ length: PREVIEW_SIZE }, (_, col) => {
+          {Array.from({ length: PREVIEW_COLUMNS }, (_, col) => {
             const isLight = (row + col) % 2 === 0
             return (
               <span

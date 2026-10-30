@@ -64,9 +64,9 @@ function subscribe(listener: () => void): () => void {
 }
 
 const toneClasses: Record<ToastTone, string> = {
-  info: "border-[#306A66]",
-  success: "border-[#306A66]",
-  error: "border-[#306A66]",
+  info: "border-[#3A7D78]",
+  success: "border-[#5E8C2E]",
+  error: "border-[#A93A3A]",
 }
 
 export function AppToast() {
@@ -100,7 +100,7 @@ export function AppToast() {
     <div className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4">
       <div
         key={toast.id}
-        className={`toast-in pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border ${toneClasses[toast.tone]} bg-[#306A66] px-4 py-3 text-white shadow-lg backdrop-blur`}
+        className={`toast-in pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border ${toneClasses[toast.tone]} bg-[#E8E2D4] px-4 py-3 text-[#1E1E1E] shadow-lg backdrop-blur`}
         data-testid="app-toast-message"
         role="status"
       >
@@ -110,7 +110,7 @@ export function AppToast() {
           onClick={dismissAppToast}
           aria-label="بستن پیام"
           data-testid="app-toast-close"
-          className="shrink-0 rounded-full border border-slate-600 px-2 text-xs font-bold leading-5 text-slate-300 transition hover:border-slate-400 hover:text-slate-100"
+          className="shrink-0 rounded-full border border-[#bdb6a8] px-2 text-xs font-bold leading-5 text-[#5b564d] transition hover:border-[#8a8377] hover:text-[#1E1E1E]"
         >
           ×
         </button>

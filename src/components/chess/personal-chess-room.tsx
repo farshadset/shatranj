@@ -21,12 +21,21 @@ import { useSpeechLanguages } from '@/lib/chess/speech-language'
 import { isSpeechRecognitionSupported } from '@/lib/chess/speech-recognition'
 import { isSpeechSynthesisSupported } from '@/lib/chess/speech-synthesis'
 import { useBoardRotationPreference } from '@/lib/chess/board-rotation-preference'
+import {
+  readStoredPersonalGame,
+  writeStoredPersonalGame,
+} from '@/lib/chess/personal-game-storage'
 import { PageRail } from "@/components/home/page-rail";
 
 const PERSONAL_ROOM_ID = 'PERSONAL'
 /** 10 دقیقه برای هر مهره، همان پیش‌فرضی که یک بازی واقعی را بازی می‌کند. */
 const PERSONAL_TIME_CONTROL_MS = 10 * 60_000
 type PromotionPiece = 'q' | 'r' | 'b' | 'n'
+
+interface PersonalTimeControl {
+  timeControlMs: number
+  incrementMs: number
+}
 
 interface PendingPromotion {
   from: Square
@@ -76,7 +85,16 @@ interface PersonalClock {
   activeSince: number | null
 }
 
-function formatSnapshot(chess: Chess, lastMove: RoomSnapshot['lastMove'], moves: MoveHistoryEntry[], clock?: PersonalClock): RoomSnapshot {
+function formatSnapshot(
+  chess: Chess,
+  lastMove: RoomSnapshot['lastMove'],
+  moves: MoveHistoryEntry[],
+  clock?: PersonalClock,
+  timeControl: PersonalTimeControl = {
+    timeControlMs: PERSONAL_TIME_CONTROL_MS,
+    incrementMs: 0,
+  }
+): RoomSnapshot {
   const now = Date.now()
   let status: RoomSnapshot['status'] = 'active'
   let winner: RoomSnapshot['winner'] = null
@@ -106,10 +124,10 @@ function formatSnapshot(chess: Chess, lastMove: RoomSnapshot['lastMove'], moves:
       black: { id: 'personal-black', name: 'بازیکن سیاه', color: 'black' },
     },
     spectatorCount: 0,
-    timeControlMs: PERSONAL_TIME_CONTROL_MS,
-    incrementMs: 0,
-    whiteTimeMs: clock?.whiteTimeMs ?? PERSONAL_TIME_CONTROL_MS,
-    blackTimeMs: clock?.blackTimeMs ?? PERSONAL_TIME_CONTROL_MS,
+    timeControlMs: timeControl.timeControlMs,
+    incrementMs: timeControl.incrementMs,
+    whiteTimeMs: clock?.whiteTimeMs ?? timeControl.timeControlMs,
+    blackTimeMs: clock?.blackTimeMs ?? timeControl.timeControlMs,
     // بازی که تمام شده ساعتش هم ایستاده است؛ نوبت‌دار از همین لحظه می‌سوزد.
     activeSince: status === 'active' ? (clock?.activeSince ?? now) : null,
     createdAt: now,
@@ -117,11 +135,67 @@ function formatSnapshot(chess: Chess, lastMove: RoomSnapshot['lastMove'], moves:
   }
 }
 
-export function PersonalChessRoom() {
-  const [snapshot, setSnapshot] = useState<RoomSnapshot>(() => {
-    const chess = new Chess()
-    return formatSnapshot(chess, null, [])
-  })
+function freshSnapshot(timeControl: PersonalTimeControl): RoomSnapshot {
+  return formatSnapshot(new Chess(), null, [], undefined, timeControl)
+}
+
+export function PersonalChessRoom({
+  timeControlMinutes = PERSONAL_TIME_CONTROL_MS / 60_000,
+  incrementSeconds = 0,
+}: {
+  /** Minutes each side starts with. Defaults to the room's own 10. */
+  timeControlMinutes?: number
+  /** Seconds added to the mover's clock after each move. */
+  incrementSeconds?: number
+}) {
+  const timeControl: PersonalTimeControl = {
+    timeControlMs: Math.max(0, Math.round(timeControlMinutes * 60_000)),
+    incrementMs: Math.max(0, Math.round(incrementSeconds * 1000)),
+  }
+  const [snapshot, setSnapshot] = useState<RoomSnapshot>(() => freshSnapshot(timeControl))
+  const [storageReady, setStorageReady] = useState(false)
+  /**
+   * Put the stored game back after hydration, never during render: the server has no
+   * `localStorage`, and reading it in the initializer would make the first client
+   * paint disagree with the server's. The fresh board shows for a frame; the stored
+   * position replaces it before anything can be clicked.
+   */
+  useEffect(() => {
+    const nextTimeControl: PersonalTimeControl = {
+      timeControlMs: Math.max(0, Math.round(timeControlMinutes * 60_000)),
+      incrementMs: Math.max(0, Math.round(incrementSeconds * 1000)),
+    }
+    const stored = readStoredPersonalGame(nextTimeControl)
+    setSnapshot(stored ?? freshSnapshot(nextTimeControl))
+    setStorageReady(true)
+    // A new time control is a new game, so the restore repeats with its own slot.
+  }, [timeControlMinutes, incrementSeconds])
+
+  /**
+   * Save every change of the snapshot: a move, a flag, a resignation, a reset. The
+   * clocks keep ticking inside `LiveClock` rather than the snapshot, and `activeSince`
+   * is the anchor, so a reload can subtract the time that passed without a write per
+   * tick.
+   */
+  useEffect(() => {
+    if (!storageReady) return
+    // While a time-control change is being restored, the snapshot still belongs to
+    // the previous game. Writing it now would overwrite the slot the restore is about
+    // to read.
+    if (
+      snapshot.timeControlMs !== timeControl.timeControlMs ||
+      snapshot.incrementMs !== timeControl.incrementMs
+    ) {
+      return
+    }
+    writeStoredPersonalGame(snapshot)
+  }, [
+    snapshot,
+    storageReady,
+    timeControl.timeControlMs,
+    timeControl.incrementMs,
+  ])
+
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null)
   const [moveTargets, setMoveTargets] = useState<Square[]>([])
   const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null)
@@ -308,8 +382,9 @@ export function PersonalChessRoom() {
     const moverIsWhite = snapshot.turn === 'white'
     const moverRemaining = Math.max(
       0,
-      (moverIsWhite ? snapshot.whiteTimeMs : snapshot.blackTimeMs) - elapsedSinceTurnStart
-    )
+      (moverIsWhite ? snapshot.whiteTimeMs : snapshot.blackTimeMs) -
+        elapsedSinceTurnStart
+    ) + timeControl.incrementMs
     const nextClock: PersonalClock = {
       whiteTimeMs: moverIsWhite ? moverRemaining : snapshot.whiteTimeMs,
       blackTimeMs: moverIsWhite ? snapshot.blackTimeMs : moverRemaining,
@@ -331,7 +406,8 @@ export function PersonalChessRoom() {
       chessState,
       { from: moveResult.from, to: moveResult.to, san: moveResult.san },
       nextMoves,
-      nextClock
+      nextClock,
+      timeControl
     )
     setSnapshot(nextSnapshot)
     // A move played while the past was being read returns the reader to live,
@@ -542,8 +618,7 @@ useEffect(() => {
 
 const resetGame = () => {
   stopAutoPlay()
-  const chess = new Chess()
-  setSnapshot(formatSnapshot(chess, null, []))
+  setSnapshot(freshSnapshot(timeControl))
   setReviewMoveIndex(null)
   setError(null)
   clearSelection()
@@ -572,12 +647,12 @@ const resetGame = () => {
   }
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#262626] text-[#f0f0f0] lg:flex-row">
+    <main className="flex min-h-screen flex-col bg-[#1E1E1E] text-[#f0f0f0] lg:flex-row lg:bg-[#262626]">
       <PageRail activeDestinationId="game" />
       {/* بالا بدون فاصله: نوار بازیکن از امتداد خود صفحه شروع می‌شود و تهیِ
           بین نوار و لبه‌ی بالای سایت نمی‌ماند — حاشیه‌ها فقط پایین و کناره‌ها
           نفس می‌گیرند. */}
-      <div className="mx-auto flex w-full flex-1 flex-col gap-5 px-2 pb-4 sm:px-4 sm:pb-5 lg:px-0 lg:pb-0 lg:min-w-0">
+      <div className="mx-auto flex w-full flex-1 flex-col gap-5 px-0.5 pb-4 sm:px-4 sm:pb-5 lg:px-0 lg:pb-0 lg:min-w-0">
         {error ? <p className="rounded-[4px] bg-[#b91b1b]/40 px-4 py-3 text-sm text-red-100">{error}</p> : null}
 
         {/* `flex-1` on a `min-h-screen` column is what gives the sidebar its full
@@ -585,7 +660,7 @@ const resetGame = () => {
             the row is only as tall as the board, so the list stops short of the page's
             end. The `1fr` row is what hands that height to the aside rather than
             leaving it stacked at the top of a taller grid box. */}
-        <section className="grid flex-1 gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:gap-y-5">
+        <section className="grid flex-1 grid-rows-[auto_1fr] gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:gap-y-5">
           <div className="flex min-h-0 flex-col items-center gap-4">
             {/* نوارهای بازیکن هم‌عرض تخته‌اند و به آن چسبیده‌اند: هر سه در یک جعبه
                 با همان سقف عرضِ ارتفاع صفحه‌اند، همان قابی که اتاق آنلاین به کار

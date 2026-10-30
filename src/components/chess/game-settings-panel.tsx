@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { BoardSkinPicker } from '@/components/chess/board-skin-picker'
 import { PieceSkinPicker } from '@/components/chess/piece-skin-picker'
+import { FoldPanel } from '@/components/ui/fold-panel'
 import {
   VOICE_COMMAND_EXAMPLES,
   VOICE_COMMAND_EXAMPLES_EN,
@@ -78,10 +79,13 @@ export function GameSettingsPanel({
   reviewDepth: ReviewDepth
   onReviewDepthChange: (depth: ReviewDepth) => void
 }) {
-  // Collapsed unless the reader asks, the way the two pickers below run themselves:
-  // the panel carries the whole game's settings, and depth is not a control anyone
-  // reaches for during a game.
-  const [depthOpen, setDepthOpen] = useState(false)
+  // One section at a time: opening another folds the previous one shut, so the panel
+  // never grows past the height of the section the reader is actually looking at.
+  // `depth` is collapsed unless asked for, the way it always was — it is not a control
+  // anyone reaches for during a game.
+  const [openSection, setOpenSection] = useState<'depth' | 'board' | 'piece' | null>(null)
+  const toggleSection = (section: 'depth' | 'board' | 'piece') =>
+    setOpenSection((current) => (current === section ? null : section))
   return (
     <div
       className="max-h-[70vh] overflow-y-auto p-3"
@@ -263,8 +267,8 @@ export function GameSettingsPanel({
       <div className="rounded-[4px] p-1.5" data-testid="review-depth-group">
         <button
           type="button"
-          onClick={() => setDepthOpen((prev) => !prev)}
-          aria-expanded={depthOpen}
+          onClick={() => toggleSection('depth')}
+          aria-expanded={openSection === 'depth'}
           data-testid="review-depth-toggle"
           className="flex w-full items-center justify-between gap-2 rounded-[4px] p-1.5 text-right transition hover:bg-[#403d39]"
         >
@@ -274,7 +278,7 @@ export function GameSettingsPanel({
           <span
             aria-hidden="true"
             className={`shrink-0 text-[#ffffff] transition-transform duration-200 ${
-              depthOpen ? 'rotate-180' : ''
+              openSection === 'depth' ? 'rotate-180' : ''
             }`}
           >
             <svg
@@ -291,7 +295,7 @@ export function GameSettingsPanel({
             </svg>
           </span>
         </button>
-        {depthOpen ? (
+        <FoldPanel open={openSection === 'depth'}>
           <div className="mt-1 flex gap-1.5" role="radiogroup" aria-label="دقت تحلیل بازی">
             {REVIEW_DEPTHS.map((step) => (
               <button
@@ -313,12 +317,17 @@ export function GameSettingsPanel({
               </button>
             ))}
           </div>
-        ) : null}
+        </FoldPanel>
       </div>
 
       <hr className="my-3 border-[#3f3b38]" />
 
-      <BoardSkinPicker selectedSkinId={selectedSkinId} onSelect={onSelectSkin} />
+      <BoardSkinPicker
+        selectedSkinId={selectedSkinId}
+        onSelect={onSelectSkin}
+        open={openSection === 'board'}
+        onToggle={() => toggleSection('board')}
+      />
 
       {/* Under the board colours and not beside them: the two are one decision about how
           the board looks, and the second one only means something once the first is
@@ -328,6 +337,8 @@ export function GameSettingsPanel({
         onSelect={onSelectPieceSkin}
         light={boardLight}
         dark={boardDark}
+        open={openSection === 'piece'}
+        onToggle={() => toggleSection('piece')}
       />
     </div>
   )

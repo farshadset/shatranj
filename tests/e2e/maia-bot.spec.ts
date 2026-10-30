@@ -318,7 +318,7 @@ test.describe("maia bot opponent", () => {
 
     await page.setViewportSize({ width: 430, height: 900 });
     await page.goto("/");
-    await page.getByTestId("offline-play-btn").click();
+    await page.getByTestId("mobile-offline-play-btn").click();
     await expect(page).toHaveURL(/\/bot$/, { timeout: 30_000 });
     await expect(page.getByTestId("bot-level-picker")).toBeVisible();
   });
@@ -327,6 +327,13 @@ test.describe("maia bot opponent", () => {
     page,
   }) => {
     const roomId = await startBotGame(page, "1100");
+
+    // Liking, sharing and reporting belong to a game with another person in it: a
+    // bot game has no room to share in the history, no saved result to keep and
+    // nobody to report. The row is not drawn at all rather than drawn disabled.
+    await expect(page.getByTestId("room-like-btn")).toHaveCount(0);
+    await expect(page.getByTestId("room-share-btn")).toHaveCount(0);
+    await expect(page.getByTestId("report-opponent-button")).toHaveCount(0);
 
     // The opponent must not be mistaken for a person. The bot portrait at the end of
     // its row is what says so; the name beside it is the rung that was chosen, and

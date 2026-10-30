@@ -4903,8 +4903,10 @@ export function ChessRoom() {
             {/* Always at the bottom: the like and share belong to the room,
                 not to any one tab, so every sidebar view keeps the row under it.
                 mt-auto pins it to the aside's foot when the move list is short.
-                The report control rides its end, on the share's left. */}
-            {hydratedSnapshot ? (
+                The report control rides its end, on the share's left.
+                Bot games have no room to share, no result worth liking in the
+                history and nobody to report, so the row is human games only. */}
+            {hydratedSnapshot && !isBotGame ? (
               <div className="mt-auto">
                 <RoomLikeShare
                   roomId={hydratedSnapshot.roomId}
