@@ -2833,11 +2833,20 @@ function ProfileContent(props: ProfileContentProps) {
           {/* A two-line identity like a chess.com profile: the name on top and
               the facts — joined, friends, views, online — riding right beneath
               it, so nothing floats between the image and its account. */}
-          <div className="min-w-0 flex-1">
+          {/* On the phone the strap leads and the name follows it: the column
+              is a flex stack there, so `order` can put the facts first, and
+              from lg up it returns to plain block flow, where the name comes
+              back on top and `order` no longer applies. */}
+          <div className="min-w-0 flex-1 flex flex-col lg:block">
             {/* The name's own line: username at the left, the pencil at its end —
                 so the edit pen lives on the same line as the name instead of
-                floating across the identity block. */}
-            <div dir="ltr" className="flex items-center gap-2">
+                floating across the identity block. Under the strap on the
+                phone, so the four facts answer «who is this» first and the
+                name introduces itself beneath them. */}
+            <div
+              dir="ltr"
+              className="mt-4 flex items-center gap-2 lg:mt-0"
+            >
               <p
                 className="truncate text-base font-bold text-white"
                 data-testid="profile-username-value"
@@ -2858,28 +2867,60 @@ function ProfileContent(props: ProfileContentProps) {
                   ></path>
                 </svg>
               </button>
+              {/* The phone rides «عضو از» beside the name on its line married
+                  to the strap beneath: the whole identity block sits below the
+                  facts now, but the name and its witnesses stay one row. From
+                  lg up (the rail's breakpoint) the copy in the facts strap
+                  resumes hosting it — this one disappears — and the exit keeps
+                  its place at the far end there, so its auto margin is the
+                  rail-width one. */}
+              <span
+                dir="rtl"
+                className="ms-auto flex items-baseline gap-1.5 text-xs text-slate-400 lg:hidden"
+              >
+                عضو از{" "}
+                <span className="font-semibold text-slate-200">
+                  {joinedAt
+                    ? new Intl.DateTimeFormat("fa-IR", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      }).format(new Date(joinedAt))
+                    : "—"}
+                </span>
+              </span>
               {/* The exit rides at the row's far end — in this right-to-left page
-                  the line runs ltr, so it takes the end away from the name. */}
+                  the line runs ltr, so it takes the end away from the name. On
+                  the phone the strap above holds the row's end and the exit
+                  keeps its place under the name line, so the margin waits for
+                  lg. */}
               <button
                 type="button"
                 onClick={onLogout}
                 data-testid="profile-logout-btn"
                 aria-label="خروج از حساب"
-                className="ml-auto flex h-6 w-6 items-center justify-center rounded-[4px] bg-[#8f3b3b] text-[#e8d3d3] shadow-[inset_0_1px_0_rgba(232,211,211,0.14),inset_0_-2px_3px_-2px_rgba(0,0,0,0.4),0_1px_1px_rgba(46,16,16,0.7),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#a04747] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,211,211,0.1),inset_0_-1px_2px_-1px_rgba(0,0,0,0.35),0_1px_2px_rgba(46,16,16,0.45)]"
+                className="lg:ml-auto flex h-6 w-6 items-center justify-center rounded-[4px] bg-[#8f3b3b] text-[#e8d3d3] shadow-[inset_0_1px_0_rgba(232,211,211,0.14),inset_0_-2px_3px_-2px_rgba(0,0,0,0.4),0_1px_1px_rgba(46,16,16,0.7),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#a04747] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,211,211,0.1),inset_0_-1px_2px_-1px_rgba(0,0,0,0.35),0_1px_2px_rgba(46,16,16,0.45)]"
               >
                 <LogoutIcon small />
               </button>
             </div>
-            {/* The facts strap: the when and how-many of the account in one
-                quiet row, the way a score sheet repeats its facts. Self presence
-                is always online — the reader is the proof. A small top gap —
-                not none — so the strap is its own line, not a shadow of the name. */}
-            {/* The facts strap: the three live figures pinned to the row's right
-                edge — in a right-to-left row justify-start is that edge — and
-                «عضو از» drifting to the row's far left end, the way a score
-                sheet puts the date away from the counts it qualifies. */}
+            {/* The facts strap leads the column on the phone — order-first in
+                the flex stack — and sits under the name from lg up, where
+                plain block flow takes the column back and order falls away.
+                When and how-many of the account in one quiet row, the way a
+                score sheet repeats its facts. Self presence is always online —
+                the reader is the proof. The gap that used to sit between the
+                name area and the strap moves with the order: the name row owns
+                it on the phone, the strap owns it from lg up. */}
+            {/* The three live figures pinned to the row's right edge — in a
+                right-to-left row justify-start is that edge — and «عضو از»
+                drifting to the row's far left end only from lg up, where the
+                rail makes room for it the way a score sheet puts the date away
+                from the counts it qualifies. On the phone it lives on the
+                name's own line instead (the copy below, hidden here), so the
+                strap carries the counts alone. */}
             <div
-              className="mt-4 flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400"
+              className="order-first mt-0 flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400 lg:mt-4"
               data-testid="profile-joined-banner"
             >
               <span className="flex items-center gap-1.5">
@@ -2901,7 +2942,7 @@ function ProfileContent(props: ProfileContentProps) {
                 </span>{" "}
                 بازدید
               </span>
-              <span className="ms-auto">
+              <span className="hidden lg:flex ms-auto">
                 عضو از{" "}
                 {/* The date keeps the page's own right-to-left flow: a Persian
                     date loses its day-month-year order inside a forced-left

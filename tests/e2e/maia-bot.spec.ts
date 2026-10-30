@@ -306,14 +306,10 @@ test.describe("maia bot opponent", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
-  test("both ways into the ladder lead to the ladder", async ({ page }) => {
-    // On a wide window the home screen shows the lobby rather than the menu, so the
-    // rail is the way in; the button on the menu is the way in from a narrow one.
-    // Both are checked because neither is the only route a player has.
-    await page.goto("/");
-    await expect(page.getByTestId("home-sidebar")).toBeVisible();
-    await page.getByTestId("sidebar-item-bot").click();
-    await expect(page).toHaveURL(/\/bot$/, { timeout: 30_000 });
+  test("the ladder page still leads to the ladder", async ({ page }) => {
+    // The sidebar entry into the ladder is gone; /bot itself remains the route in
+    // from a wide window, and the narrow-viewport button on the menu is the other.
+    await page.goto("/bot");
     await expect(page.getByTestId("bot-level-picker")).toBeVisible();
 
     await page.setViewportSize({ width: 430, height: 900 });

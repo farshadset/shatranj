@@ -6,7 +6,7 @@ import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from '@/lib/chess/board-skins'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Chess, Square } from 'chess.js'
-import { X } from 'lucide-react'
+
 import { ChessBoard, type PieceCode } from '../chess/chess-board'
 import { PlayerIdentityBar } from '../chess/player-strip'
 import {
@@ -99,6 +99,20 @@ const DIFFICULTIES: Difficulty[] = [
   { id: 'hard', label: 'سخت', min: 1800, max: 2399 },
   { id: 'expert', label: 'خیلی سخت', min: 2400, max: Infinity },
 ]
+
+/**
+ * The one rating shown under a band's label.
+ *
+ * A reader comparing "0–1199" against their own rating has to subtract in their
+ * head, and the zero edge of the easier band reads as empty rather than as
+ * easy. Each bounded band instead shows a single rounded midpoint of its span
+ * (the band edges continue to drive the picker itself); the open band keeps
+ * "2400+" because it has no midpoint to round.
+ */
+function difficultyRatingHint(difficulty: Difficulty): string {
+  if (difficulty.max === Infinity) return `${difficulty.min}+`
+  return `${Math.round(((difficulty.min + difficulty.max + 1) / 2) / 100) * 100}`
+}
 
 /**
  * Where a solver's rating starts when nothing has been persisted, and the
@@ -2424,16 +2438,6 @@ function PuzzleStartLevelIntro({
           className="pointer-events-none absolute -top-24 left-1/2 h-52 w-52 -translate-x-1/2 rounded-[3rem] bg-[#3A7D78]/25 blur-3xl"
         />
 
-        <button
-          type="button"
-          onClick={() => onLeave()}
-          aria-label="بستن و بازگشت به خانه"
-          data-testid="puzzle-start-level-close-x"
-          className="absolute left-3 top-3 z-10 rounded-full p-1.5 text-[#8f8a84] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"
-        >
-          <X className="h-4 w-4" />
-        </button>
-
         <div className="relative px-6 pb-6 pt-8">
           <div
             aria-hidden="true"
@@ -2457,7 +2461,7 @@ function PuzzleStartLevelIntro({
             سطح خود را انتخاب کنید
           </h2>
           <p className="mt-3 text-sm leading-6 text-[#b9b5ae]">
-            برای شروع یکی از سطوح زیر را انتخاب کنید؛ پازل‌ها برای شما در همان سطح داده می‌شوند.
+            برای شروع یکی از سطوح زیر را انتخاب کنید.
           </p>
 
           {/* The room's own action buttons: a filled tile that sinks on the press,
@@ -2478,9 +2482,7 @@ function PuzzleStartLevelIntro({
                   className="font-mono text-[10px] font-normal text-[#a8cdc9]"
                   dir="ltr"
                 >
-                  {difficulty.max === Infinity
-                    ? `${difficulty.min}+`
-                    : `${difficulty.min}–${difficulty.max}`}
+                  {difficultyRatingHint(difficulty)}
                 </span>
               </button>
             ))}
@@ -2491,7 +2493,7 @@ function PuzzleStartLevelIntro({
             data-testid="puzzle-start-level-close"
             className="mt-3 flex w-full items-center justify-center rounded-[4px] bg-[#403d39] px-3 py-2.5 text-sm font-semibold text-[#e6e2da] shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.6),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#4a4744] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.06),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]"
           >
-            بستن
+            بازگشت
           </button>
         </div>
       </section>

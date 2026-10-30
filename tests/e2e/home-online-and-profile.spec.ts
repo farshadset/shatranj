@@ -486,12 +486,9 @@ test.describe('Home actions and profile registration', () => {
   })
 
   test('home shows bot and personal options', async ({ page }) => {
-    // On a wide window the home screen shows the lobby rather than the menu, so the
-    // rail is the way into the ladder; the button lives on the menu, which is what
-    // a narrow window gets. Both are checked because both are real routes in.
-    await page.goto('/')
-    await expect(page.getByTestId('sidebar-item-bot')).toBeVisible()
-    await page.getByTestId('sidebar-item-bot').click()
+    // The ladder page is still reachable at /bot; the sidebar entry into it is gone,
+    // so a direct navigation is what remains to check the page itself.
+    await page.goto('/bot')
     await expect(page).toHaveURL(/\/bot$/)
     await expect(page.getByTestId('bot-level-picker')).toBeVisible()
 

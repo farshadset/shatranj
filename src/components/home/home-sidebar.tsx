@@ -28,10 +28,9 @@ export interface SidebarDestination {
    * in the profile section, and which one opens is decided by the panel, so without this
    * the items would be the same button twice.
    *
-   * `href` is set for the destinations that are their own page rather than a section
-   * of this one. Choosing them navigates; nothing is mounted here. The bot ladder and
-   * the news feed both have their own screens, because both are somewhere to go rather
-   * than a mode of playing.
+    * `href` is set for the destinations that are their own page rather than a section
+    * of this one. Choosing them navigates; nothing is mounted here. The news feed has
+    * its own screen, because it is somewhere to go rather than a mode of playing.
    */
   tab: 'home' | 'puzzle' | 'news' | 'profile'
   panel?: 'friends' | 'notifications' | 'games'
@@ -46,7 +45,6 @@ export interface SidebarDestination {
  */
 export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
   { id: 'game', label: 'خانه', tab: 'home' },
-  { id: 'bot', label: 'بازی با ربات', tab: 'home', href: '/bot' },
   { id: 'puzzle', label: 'پازل', tab: 'puzzle' },
   { id: 'learn', label: 'آموزش', tab: 'home', href: '/learn' },
   { id: 'news', label: 'اخبار', tab: 'news', href: '/news' },
@@ -91,7 +89,6 @@ const DRAWN_ICONS: Record<
   string,
   { src: string; canvasWidth: number; canvasHeight: number; drawnPx: number }
 > = {
-  bot: { src: '/icons/nav/bot.png', canvasWidth: 724, canvasHeight: 1080, drawnPx: 317 },
   learn: { src: '/icons/nav/learn.png', canvasWidth: 806, canvasHeight: 1080, drawnPx: 514 },
   news: { src: '/icons/nav/news.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 352 },
   sync: { src: '/icons/nav/sync.png', canvasWidth: 806, canvasHeight: 1080, drawnPx: 458 },
