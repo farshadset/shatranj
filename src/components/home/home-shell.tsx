@@ -5405,9 +5405,11 @@ export function HomeShell() {
       // The profile page asks for a warmer ground behind it than the other
       // tabs, so its swap is picked by the tab rather than a second surface.
       // The puzzle tab asks for the room's lighter charcoal behind its board;
-      // every other tab keeps the near-black page ground.
+      // every other tab keeps the near-black page ground. The phone keeps the
+      // room charcoal; the desktop asks for a step above it, so the two shells
+      // split at the rail's breakpoint.
       activeTab === "puzzle"
-        ? "bg-[#1E1E1E]"
+        ? "bg-[#1E1E1E] lg:bg-[#262626]"
         : // The signed-out profile is the site's front door: it wears the
           // chess wallpaper instead of the flat charcoal.
           activeTab === "profile" && !isAuthenticated
