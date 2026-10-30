@@ -5407,7 +5407,7 @@ export function HomeShell() {
       // The puzzle tab asks for the room's lighter charcoal behind its board;
       // every other tab keeps the near-black page ground.
       activeTab === "puzzle"
-        ? "bg-[#262626]"
+        ? "bg-[#1E1E1E]"
         : // The signed-out profile is the site's front door: it wears the
           // chess wallpaper instead of the flat charcoal.
           activeTab === "profile" && !isAuthenticated
