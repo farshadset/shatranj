@@ -1805,7 +1805,16 @@ export function PuzzleContent({
           in the room's band from lg up, and this tab is that room. `self-start` so the
           band is as tall as the board and its rows and stops there, which is what stops
           the colour carrying on past the foot of the board. */}
-      <div className="w-full min-w-0 space-y-3 lg:self-start lg:bg-[#1E1E1E]">
+      {/* Width left at auto rather than `w-full` on purpose: in this right-to-left
+          page a 100% width beside two negative margins is over-constrained, and
+          the engine resolves it by recomputing the line's far end — the bleed
+          would stick out only on one side. Auto width pays both -margins. */}
+      <div className="min-w-0 space-y-3 -mx-4 lg:mx-0 lg:self-start lg:bg-[#1E1E1E]">
+      {/* The -mx-4 is the phone's bezel: the shell keeps a `px-4` around this tab
+          so its standalone cards never touch the glass, and the board band bleeds
+          back over that padding so the board runs edge to edge, the way the bot
+          room's board does on the same phone. From lg up the room's grid takes
+          the column over and the bleed falls away. */}
       {/* The solver's own player row, in the same language as the one below the
           board: a dark bar, the side to move as its portrait, the identity in the
           bright white and everything else in the grey the row uses for it. Two bars

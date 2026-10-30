@@ -5459,8 +5459,11 @@ export function HomeShell() {
           own content column carries no horizontal padding — the board band and the
           sidebar run to the window's edge on both sides — so this tab's sixteen pixels
           of `px-4` were the one thing still standing between the move panel and the left
-          edge of the page. A phone keeps them: there the two are stacked, and the
-          padding is what stops the board touching the bezel. */}
+          edge           of the page. A phone keeps them: there the two are stacked, and the
+          padding is what stops the tab's own cards touching the bezel. The
+          board band bleeds back over that padding from inside the puzzle tab
+          (a `-mx-4` in PuzzleContent), so the board itself runs edge to edge
+          the way the bot room's board does. */}
       <div
         className={[
           "flex flex-1 justify-center",
