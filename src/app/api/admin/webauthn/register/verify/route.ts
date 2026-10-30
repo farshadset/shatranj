@@ -43,7 +43,11 @@ export async function POST(request: Request) {
     if (clientData.challenge !== verified.challenge) return jsonResponse({ error: { message: 'Invalid challenge' } }, 400)
 
     const admin = requireClient()
-    const { error } = await admin.from('admin_passkeys').upsert({
+    const { error } = await (admin as unknown as {
+      from: (table: string) => {
+        upsert: (values: Record<string, unknown>, options?: Record<string, unknown>) => Promise<{ error: { message: string } | null }>
+      }
+    }).from('admin_passkeys').upsert({
       credential_id: credential.id,
       public_key: Buffer.from(credential.response?.publicKey || ''),
       device_name: deviceName || 'Platform Authenticator',

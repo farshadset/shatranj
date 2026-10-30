@@ -20,8 +20,12 @@ export async function GET() {
   const allowCredentials: any[] = []
   try {
     const admin = requireClient()
-    const { data } = await admin.from('admin_passkeys').select('credential_id')
-    for (const row of data || []) {
+    // The generated client's table union does not list admin_passkeys yet, so the
+    // read is typed through the same escape site-games.ts uses for its ladder table.
+    const { data } = await admin
+      .from('admin_passkeys' as never)
+      .select('credential_id')
+    for (const row of ((data ?? []) as unknown) as Array<{ credential_id: string }>) {
       allowCredentials.push({ id: row.credential_id, type: 'public-key', transports: [] })
     }
   } catch {}

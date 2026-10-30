@@ -20,8 +20,11 @@ export async function GET() {
   const excludeCredentials: any[] = []
   try {
     const admin = requireClient()
-    const { data } = await admin.from('admin_passkeys').select('credential_id')
-    for (const row of data || []) {
+    // Same escape as auth/options: admin_passkeys is ahead of the generated types.
+    const { data } = await admin
+      .from('admin_passkeys' as never)
+      .select('credential_id')
+    for (const row of ((data ?? []) as unknown) as Array<{ credential_id: string }>) {
       excludeCredentials.push({ id: row.credential_id, type: 'public-key', transports: [] })
     }
   } catch {}

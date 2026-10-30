@@ -48,10 +48,20 @@ export async function POST(request: Request) {
     if (clientData.challenge !== verified.challenge) return jsonResponse({ error: { message: 'Invalid challenge' } }, 400)
 
     const admin = requireClient()
-    const { data } = await admin.from('admin_passkeys').select('*').eq('credential_id', credential.id).maybeSingle()
-    if (!data) return jsonResponse({ error: { message: 'Not registered' } }, 401)
+    // admin_passkeys is ahead of the generated types; reads and writes here keep
+    // their column contracts local, the way site-games.ts types its ladder rows.
+    const { data } = await admin
+      .from('admin_passkeys' as never)
+      .select('*')
+      .eq('credential_id', credential.id)
+      .maybeSingle()
+    const passkey = data as { id: string } | null
+    if (!passkey) return jsonResponse({ error: { message: 'Not registered' } }, 401)
 
-    await admin.from('admin_passkeys').update({ last_used_at: new Date().toISOString() }).eq('id', data.id)
+    await admin
+      .from('admin_passkeys' as never)
+      .update({ last_used_at: new Date().toISOString() } as never)
+      .eq('id', passkey.id)
 
     const token = await createAdminToken()
     if (!token) return jsonResponse({ error: { message: 'Failed' } }, 500)
