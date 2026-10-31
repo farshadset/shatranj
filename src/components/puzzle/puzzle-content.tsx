@@ -2188,7 +2188,8 @@ export function PuzzleContent({
             <span className="shrink-0 text-sm text-[#b9b5ae]">
               (<span data-testid="puzzle-player-rating" className="font-semibold text-[#f0f0f0]">
                 {playerRating}
-              </span>)
+              </span>
+              {ratingProvisional ? "?" : ""})
             </span>
             {/* Not shown: whether the rating has settled is a detail of how the number is
                 worked out. Kept in the DOM for the tests that assert it is still

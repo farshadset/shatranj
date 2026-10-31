@@ -415,7 +415,10 @@ export function PlayerIdentityBar({
           // The parentheses belong to the label, not to the number: the number is
           // read on its own by the rating tests and by anything comparing numbers.
           <span className="shrink-0 text-sm text-[#b9b5ae]">
-            (<span data-testid={ratingTestId}>{rating}</span>)
+            (<span data-testid={ratingTestId}>{rating}</span>
+            {/* A provisional estimate (too few rated results behind it) wears a
+                question mark — the 1500 is a default guess, not a standing. */}
+            {provisional ? "?" : ""})
           </span>
         )}
         {/* Not shown: whether the rating has settled is a detail of how the number
