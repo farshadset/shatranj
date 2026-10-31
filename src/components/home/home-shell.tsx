@@ -3465,7 +3465,7 @@ function ProfileContent(props: ProfileContentProps) {
   return (
     <section className="mx-auto w-full max-w-md rounded-2xl border border-[#3A3A3A] bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-lg">
       <div
-        className="overflow-hidden transition-[height] duration-300 ease-out motion-reduce:transition-none"
+        className="-mx-[3px] overflow-hidden px-[3px] transition-[height] duration-300 ease-out motion-reduce:transition-none"
         style={{ height: authFormHeight ?? undefined }}
       >
         <div ref={authFormRef} className="space-y-4">
