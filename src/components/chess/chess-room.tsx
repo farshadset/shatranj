@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-import { PageRail } from "@/components/home/page-rail";
+import {
+  PageRail,
+  type NavigationGuardTarget,
+} from "@/components/home/page-rail";
 import {
   clearStoredSession,
   readStoredSession,
@@ -32,10 +35,10 @@ import {
   stopSpeaking,
 } from "@/lib/chess/speech-synthesis";
 import { isSpeechRecognitionSupported } from "@/lib/chess/speech-recognition";
-import type { VoiceMoveIntent } from "@/lib/chess/voice-command";
+import type { VoiceIntent } from "@/lib/chess/voice-command";
 import { VoiceControl } from "@/components/chess/voice-control";
 import { toPersianDigits } from "@/lib/news/format";
-import { Chess, SQUARES, Square } from "chess.js";
+import { Chess, SQUARES, Square, type Move } from "chess.js";
 import { ChessBoard } from "./chess-board";
 import { BotWinModal, type BotWinStarStatus } from "./bot-win-modal";
 import { GameOverModal } from "./game-over-modal";
@@ -791,6 +794,18 @@ export function ChessRoom() {
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [liveEval, setLiveEval] = useState<LiveBotEval | null>(null);
   const liveEvalRequestRef = useRef<string | null>(null);
+  /**
+   * The engine's evaluation of every position this game has shown, keyed by the
+   * number of plies played to reach it.
+   *
+   * The bar beside a bot board has to answer for the position the pieces are in, not
+   * for the newest one: stepping back through the moves leaves the analysis on the
+   * middle until this map has the older reading. Each live answer carries the
+   * position before its move as well as the one after, so one request fills two
+   * entries and walking history backwards normally finds its number already here.
+   */
+  const [evalByPly, setEvalByPly] = useState<Record<number, number>>({});
+  const reviewEvalRequestRef = useRef<string | null>(null);
   const [botWinOpen, setBotWinOpen] = useState(false);
   const [botWinStars, setBotWinStars] = useState<number | null>(null);
   const [botWinAccuracy, setBotWinAccuracy] = useState<number | null>(null);
@@ -813,6 +828,14 @@ export function ChessRoom() {
   /* The resign button asks first: a single stray click on the icon arrow
      should not walk away from a game that could still be won. */
   const [resignConfirmOpen, setResignConfirmOpen] = useState(false);
+  /* Leaving the room while a real-time game is running is the forfeit itself, so
+     the navigation out of here is held until the player answers for the game. The
+     question arrives from the rail and the tab bar, and the answer is handed back
+     to them through the resolver: the navigation itself stays theirs, so a guard
+     that says yes does not need a second copy of where the reader wanted to go. */
+  const [leaveGuardAsk, setLeaveGuardAsk] =
+    useState<NavigationGuardTarget | null>(null);
+  const leaveGuardResolveRef = useRef<((allowed: boolean) => void) | null>(null);
   const [gameOverModalOpen, setGameOverModalOpen] = useState(false);
   const [rematchOfferOpen, setRematchOfferOpen] = useState(false);
   const [rematchReceived, setRematchReceived] = useState<{
@@ -1867,6 +1890,8 @@ export function ChessRoom() {
       setIsAutoPlaying(false);
       setLiveEval(null);
       liveEvalRequestRef.current = null;
+      setEvalByPly({});
+      reviewEvalRequestRef.current = null;
       setBotWinOpen(false);
       setBotWinStars(null);
       setBotWinAccuracy(null);
@@ -2285,7 +2310,7 @@ export function ChessRoom() {
    * the server's refusal and the put-back all behave as they always do.
    */
   const handleVoiceMove = useCallback(
-    async (intent: VoiceMoveIntent) => {
+    async (intent: VoiceIntent) => {
       if (!snapshot || !session?.color) return;
       if (snapshot.status !== "active") return;
       if (reviewMoveIndex !== null) return;
@@ -2295,13 +2320,31 @@ export function ChessRoom() {
         snapshot.turn === session.color ? reconstructedChess : premoveChess;
       if (!board) return;
 
-      // The origin, if the piece can legally get to the square that was named. Only
-      // a legal route counts, so a spoken square that is now blocked is refused here
-      // rather than being sent to the server to refuse on our behalf.
-      const candidates = board
-        .moves({ verbose: true })
-        .filter((move) => move.to === intent.to && move.piece === intent.piece)
-        .filter((move) => intent.from === null || move.from === intent.from);
+      // A castling command names a side, not a square, so the board is asked which
+      // castling move is legal. "auto" is a player who said only "castle": the side
+      // that can be played is the side they meant.
+      const legal = board.moves({ verbose: true });
+      let candidates: Move[];
+      if ("castle" in intent) {
+        const castles = legal.filter(
+          (move) => move.san === "O-O" || move.san === "O-O-O",
+        );
+        if (intent.castle === "auto") {
+          const preferred =
+            castles.find((move) => move.san === "O-O") ?? castles[0];
+          candidates = preferred ? [preferred] : [];
+        } else {
+          const san = intent.castle === "queenside" ? "O-O-O" : "O-O";
+          candidates = castles.filter((move) => move.san === san);
+        }
+      } else {
+        // The origin, if the piece can legally get to the square that was named. Only
+        // a legal route counts, so a spoken square that is now blocked is refused here
+        // rather than being sent to the server to refuse on our behalf.
+        candidates = legal
+          .filter((move) => move.to === intent.to && move.piece === intent.piece)
+          .filter((move) => intent.from === null || move.from === intent.from);
+      }
 
       console.info("[ChessRoom] voice move", {
         intent,
@@ -2421,9 +2464,12 @@ export function ChessRoom() {
   /** Empties the whole queue, for a player who would rather start again than trim it. */
   const clearPremoves = useCallback(() => setPremoves([]), []);
 
-  const handleResign = async () => {
-    if (!snapshot || !session) return;
-    if (!session.color) return;
+  /** Resigns. Answers true when the game was actually given up, so the leave
+   *  guard below can withhold the navigation it promised when the resign itself
+   *  failed — leaving then would be a walk-out rather than the forfeit it claims. */
+  const handleResign = async (): Promise<boolean> => {
+    if (!snapshot || !session) return false;
+    if (!session.color) return false;
     setIsSubmitting(true);
     setError(null);
     try {
@@ -2432,8 +2478,10 @@ export function ChessRoom() {
         token: session.token,
       });
       setSnapshot(response.snapshot);
+      return true;
     } catch (cause) {
       reportError(cause, "Could not resign.");
+      return false;
     } finally {
       setIsSubmitting(false);
     }
@@ -3083,6 +3131,74 @@ export function ChessRoom() {
   const isBotGame = botColor !== null;
 
   /**
+   * The reading the bar shows: the evaluation of the position the pieces are in.
+   *
+   * The index is the number of plies applied to the board — the reviewed move count
+   * while stepping through history, the whole game while live. A live answer is used
+   * only when its ply is exactly that index, so a request still answering for an older
+   * position cannot leave its number over a newer one.
+   */
+  const displayedEvaluationCp = useMemo(() => {
+    if (!isBotGame || !hydratedSnapshot) return null;
+    const index =
+      reviewMoveIndex === null ? hydratedSnapshot.moves.length : reviewMoveIndex;
+    if (
+      reviewMoveIndex === null &&
+      liveEval &&
+      liveEval.roomId === hydratedSnapshot.roomId &&
+      liveEval.ply === index
+    ) {
+      return liveEval.evaluationCp;
+    }
+    return evalByPly[index] ?? null;
+  }, [isBotGame, hydratedSnapshot, reviewMoveIndex, liveEval, evalByPly]);
+
+  /**
+   * Who the leave guard is for: a seated player inside a real-time game that is
+   * still being played, where walking out is the forfeit itself.
+   *
+   * A bot game is left freely — it has no clock, it waits where it stands and the
+   * ladder offers it back on return. A correspondence game goes on without the
+   * reader for days by design; leaving it is not a decision about the game at
+   * all. A seat still waiting for an opponent is asked about by its own panel.
+   * None of those is a forfeit, so none of them is held for an answer.
+   */
+  const leaveNeedsAnAnswer = Boolean(
+    session?.color &&
+      hydratedSnapshot &&
+      hydratedSnapshot.status === "active" &&
+      !isBotGame &&
+      !isCorrespondenceTimeControlMs(hydratedSnapshot.timeControlMs),
+  );
+
+  /**
+   * Settles the open ask. The navigation itself is the rail's or the bar's to
+   * make: the resolver is their promise, so "yes" sends them on their way to
+   * wherever they had tapped for and "no" leaves the room exactly as it was.
+   */
+  const answerLeaveGuard = useCallback((allowed: boolean) => {
+    const resolve = leaveGuardResolveRef.current;
+    leaveGuardResolveRef.current = null;
+    setLeaveGuardAsk(null);
+    resolve?.(allowed);
+  }, []);
+
+  const guardLeaveDestination = useCallback(
+    (target: NavigationGuardTarget): Promise<boolean> | boolean => {
+      if (!leaveNeedsAnAnswer) return true;
+      // A second tap while one ask is still open replaces it — the latest tap is
+      // the one the reader is looking at, and the first resolver is answered no
+      // so its navigation never half-fires later.
+      leaveGuardResolveRef.current?.(false);
+      return new Promise<boolean>((resolve) => {
+        leaveGuardResolveRef.current = resolve;
+        setLeaveGuardAsk(target);
+      });
+    },
+    [leaveNeedsAnAnswer],
+  );
+
+  /**
    * The opening countdown, as chess.com shows it: once both players are seated
    * they each get a short window to make their first move, and if nobody moves
    * the game is abandoned rather than decided. It is not on the game clocks,
@@ -3447,6 +3563,14 @@ export function ChessRoom() {
           return;
         }
         const body = (await response.json()) as LiveBotEval;
+        // Both ends of the move are positions the board can be showing, so both are
+        // kept: the move after this one reaches the same square the next request
+        // asks about, and walking back one ply finds its eval from here.
+        setEvalByPly((previous) => ({
+          ...previous,
+          [body.ply]: body.evaluationCp,
+          [body.ply - 1]: body.evalBeforeCp,
+        }));
         setLiveEval((previous) =>
           previous && previous.roomId === body.roomId && previous.ply > body.ply
             ? previous
@@ -3460,6 +3584,66 @@ export function ChessRoom() {
       }
     })();
   }, [hydratedSnapshot, isBotGame, isMakingMove, session?.token]);
+
+  const reviewRoomId = hydratedSnapshot?.roomId ?? null;
+  const reviewMoveCount = hydratedSnapshot?.moves.length ?? 0;
+
+  /**
+   * The evaluation for the position a reader has stepped back to.
+   *
+   * The live effect above only ever asks about the newest ply, so a game opened
+   * halfway through — or one stepped back further than the answers kept in memory —
+   * has no reading for the position on the board. The bar belongs to the pieces, not
+   * to the newest move: this asks for the ply being shown, or for the first move when
+   * the board is on the starting position, whose "before" is that position.
+   */
+  useEffect(() => {
+    if (!isBotGame || reviewMoveIndex === null || !reviewRoomId) return;
+    const token = session?.token;
+    if (!token || reviewMoveCount === 0) return;
+    if (evalByPly[reviewMoveIndex] !== undefined) return;
+    const ply = Math.max(1, reviewMoveIndex);
+    if (ply > reviewMoveCount) return;
+    const key = `${reviewRoomId}:${ply}`;
+    if (reviewEvalRequestRef.current === key) return;
+    reviewEvalRequestRef.current = key;
+    void (async () => {
+      try {
+        const response = await fetch("/api/chess/bot-live-review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ roomId: reviewRoomId, token, ply }),
+        });
+        if (!response.ok) {
+          console.warn("[ChessRoom] bot review refused for reviewed ply", {
+            roomId: reviewRoomId,
+            ply,
+            status: response.status,
+          });
+          return;
+        }
+        const body = (await response.json()) as LiveBotEval;
+        setEvalByPly((previous) => ({
+          ...previous,
+          [body.ply]: body.evaluationCp,
+          [body.ply - 1]: body.evalBeforeCp,
+        }));
+      } catch (error) {
+        console.warn("[ChessRoom] bot review failed for reviewed ply", error);
+      } finally {
+        if (reviewEvalRequestRef.current === key) {
+          reviewEvalRequestRef.current = null;
+        }
+      }
+    })();
+  }, [
+    isBotGame,
+    reviewMoveIndex,
+    reviewRoomId,
+    reviewMoveCount,
+    session?.token,
+    evalByPly,
+  ]);
 
   /**
    * The result of a won bot game.
@@ -4068,7 +4252,10 @@ export function ChessRoom() {
           and pointing it at «بازی» instead sent the player to a section they had
           left. Decided from the seats, so a reload or a shared link still lands on
           the right row. */}
-      <PageRail activeDestinationId={isBotGame ? "bot" : "game"} />
+      <PageRail
+        activeDestinationId={isBotGame ? "bot" : "game"}
+        onNavigateAttempt={guardLeaveDestination}
+      />
       <div className="mx-auto flex w-full max-w-none flex-1 flex-col gap-3 lg:min-w-0 lg:flex-1 lg:overflow-y-auto">
         {error ? (
           error === SESSION_GONE_MESSAGE ? (
@@ -4240,15 +4427,7 @@ export function ChessRoom() {
                   />
                 </div>
                 {isBotGame ? (
-                  <EvaluationBar
-                    cp={
-                      reviewMoveIndex === null &&
-                      liveEval?.roomId === hydratedSnapshot.roomId
-                        ? liveEval.evaluationCp
-                        : null
-                    }
-                    className="w-[20px]"
-                  />
+                  <EvaluationBar cp={displayedEvaluationCp} className="w-[20px]" />
                 ) : null}
               </div>
               {/* Current user info bar below board */}
@@ -4935,6 +5114,50 @@ export function ChessRoom() {
                     ) : null
                   }
                 />
+              </div>
+            ) : null}
+            {leaveGuardAsk ? (
+              <div
+                className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 px-4"
+                data-testid="leave-guard-modal"
+              >
+                <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
+                  <p
+                    className="mb-2 text-center text-sm font-semibold text-[#f3efe8]"
+                    data-testid="leave-guard-message"
+                  >
+                    آیا از خروج بازی اطمینان دارید؟
+                  </p>
+                  <p className="mb-4 text-center text-xs text-[#b9b5ae]">
+                    خروج از بازی به منزلهٔ انصراف تلقی می‌شود.
+                  </p>
+                  <div className="flex items-center justify-center gap-3">
+                    {/* Leaving settles the game first: the resign is sent and the
+                        navigation is only released if it actually landed. A resign
+                        that failed releases nothing, so the game cannot end up
+                        running on with a player the UI told it was gone. */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleResign().then((resigned) => {
+                          answerLeaveGuard(resigned);
+                        });
+                      }}
+                      data-testid="leave-guard-leave"
+                      className="rounded-[4px] bg-[#df3c2c] px-5 py-2 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#c53a2b]"
+                    >
+                      خروج و انصراف
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => answerLeaveGuard(false)}
+                      data-testid="leave-guard-stay"
+                      className="rounded-[4px] bg-[#403d39] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
+                    >
+                      ماندن در بازی
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : null}
             {resignConfirmOpen ? (

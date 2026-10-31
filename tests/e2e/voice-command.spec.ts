@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 
 import {
   parseVoiceMove,
+  parseVoiceIntent,
   parseVoiceCommand,
   voiceFailureMessage,
   VOICE_COMMAND_EXAMPLES,
@@ -126,5 +127,256 @@ test.describe('voice commands', () => {
     // A phrase with no piece in it is somebody talking, and the right answer is silence.
     expect(voiceFailureMessage(reasonOf('ببخشید') as VoiceParseFailure)).toBe('')
     expect(voiceFailureMessage(reasonOf('') as VoiceParseFailure)).toBe('')
+  })
+
+  test('reads the many ways a player can ask for the same move', () => {
+    // One case per phrasing a player has been heard to use. The parser is not a list
+    // of these sentences — it reads a piece and a square from anywhere in them — but
+    // every sentence here is a way it could stop working, so each is pinned.
+    const cases: Array<[string, { piece: string; to: string; from: string | null }]> = [
+      // Standard Persian, with and without a house word.
+      ['فیل به a6', { piece: 'b', to: 'a6', from: null }],
+      ['رخ به b7', { piece: 'r', to: 'b7', from: null }],
+      ['اسب به c3', { piece: 'n', to: 'c3', from: null }],
+      ['وزیر به d5', { piece: 'q', to: 'd5', from: null }],
+      ['شاه به e2', { piece: 'k', to: 'e2', from: null }],
+      ['سرباز به e4', { piece: 'p', to: 'e4', from: null }],
+      ['قلعه به a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل به خانه a6', { piece: 'b', to: 'a6', from: null }],
+      ['رخ به مربع b7', { piece: 'r', to: 'b7', from: null }],
+      ['اسب به خونه c3', { piece: 'n', to: 'c3', from: null }],
+
+      // Colloquial Persian.
+      ['فیل برو a6', { piece: 'b', to: 'a6', from: null }],
+      ['رخ رو ببر b7', { piece: 'r', to: 'b7', from: null }],
+      ['اسب رو بذار c3', { piece: 'n', to: 'c3', from: null }],
+      ['وزیر رو ببر d5', { piece: 'q', to: 'd5', from: null }],
+      ['شاه رو ببر e2', { piece: 'k', to: 'e2', from: null }],
+      ['سرباز برو e4', { piece: 'p', to: 'e4', from: null }],
+      ['قلعه برو a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل رو ببر خونه a6', { piece: 'b', to: 'a6', from: null }],
+
+      // Persian with a different verb.
+      ['فیل حرکت کن به a6', { piece: 'b', to: 'a6', from: null }],
+      ['رخ برو به b7', { piece: 'r', to: 'b7', from: null }],
+      ['اسب جابه‌جا شو به c3', { piece: 'n', to: 'c3', from: null }],
+      ['وزیر رو حرکت بده به d5', { piece: 'q', to: 'd5', from: null }],
+      ['شاه رو ببر به e2', { piece: 'k', to: 'e2', from: null }],
+      ['سرباز رو جلو ببر e4', { piece: 'p', to: 'e4', from: null }],
+      ['قلعه کن به a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل رو بذار روی a6', { piece: 'b', to: 'a6', from: null }],
+
+      // Mixed Persian and English, which is how many players actually speak.
+      ['rook به b7', { piece: 'r', to: 'b7', from: null }],
+      ['queen به d5', { piece: 'q', to: 'd5', from: null }],
+      ['pawn به e4', { piece: 'p', to: 'e4', from: null }],
+      ['castle به a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل to a6', { piece: 'b', to: 'a6', from: null }],
+
+      // English, standard and colloquial.
+      ['rook to a6', { piece: 'r', to: 'a6', from: null }],
+      ['rook get h4', { piece: 'r', to: 'h4', from: null }],
+      ['bishop to b7', { piece: 'b', to: 'b7', from: null }],
+      ['knight to c3', { piece: 'n', to: 'c3', from: null }],
+      ['queen to d5', { piece: 'q', to: 'd5', from: null }],
+      ['king to e2', { piece: 'k', to: 'e2', from: null }],
+      ['pawn to e4', { piece: 'p', to: 'e4', from: null }],
+      ['castle to a6', { piece: 'r', to: 'a6', from: null }],
+      ['bishop takes a6', { piece: 'b', to: 'a6', from: null }],
+      ['bishop captures a6', { piece: 'b', to: 'a6', from: null }],
+      ['rook go a6', { piece: 'r', to: 'a6', from: null }],
+      ['rook move to h4', { piece: 'r', to: 'h4', from: null }],
+      ['bishop go b7', { piece: 'b', to: 'b7', from: null }],
+      ['knight jump c3', { piece: 'n', to: 'c3', from: null }],
+      ['queen move d5', { piece: 'q', to: 'd5', from: null }],
+      ['king go e2', { piece: 'k', to: 'e2', from: null }],
+      ['pawn forward e4', { piece: 'p', to: 'e4', from: null }],
+      ['castle now a6', { piece: 'r', to: 'a6', from: null }],
+      ['rook get h4', { piece: 'r', to: 'h4', from: null }],
+      ['bishop take a6', { piece: 'b', to: 'a6', from: null }],
+
+      // English with the verb first.
+      ['move rook to a6', { piece: 'r', to: 'a6', from: null }],
+      ['put rook on h4', { piece: 'r', to: 'h4', from: null }],
+      ['send bishop to b7', { piece: 'b', to: 'b7', from: null }],
+      ['bring knight to c3', { piece: 'n', to: 'c3', from: null }],
+      ['place queen at d5', { piece: 'q', to: 'd5', from: null }],
+      ['move king to e2', { piece: 'k', to: 'e2', from: null }],
+      ['push pawn to e4', { piece: 'p', to: 'e4', from: null }],
+      ['rook goes to h4', { piece: 'r', to: 'h4', from: null }],
+
+      // Telegraphic: a piece and a square, no verb at all.
+      ['فیل a6', { piece: 'b', to: 'a6', from: null }],
+      ['رخ b7', { piece: 'r', to: 'b7', from: null }],
+      ['اسب c3', { piece: 'n', to: 'c3', from: null }],
+      ['وزیر d5', { piece: 'q', to: 'd5', from: null }],
+      ['شاه e2', { piece: 'k', to: 'e2', from: null }],
+      ['سرباز e4', { piece: 'p', to: 'e4', from: null }],
+      ['قلعه a6', { piece: 'r', to: 'a6', from: null }],
+      ['rook a6', { piece: 'r', to: 'a6', from: null }],
+      ['rook h4', { piece: 'r', to: 'h4', from: null }],
+      ['bishop b7', { piece: 'b', to: 'b7', from: null }],
+
+      // A square spelled out as a file name and a rank word.
+      ['فیل به a شش', { piece: 'b', to: 'a6', from: null }],
+      ['رخ به b هفت', { piece: 'r', to: 'b7', from: null }],
+      ['اسب به c سه', { piece: 'n', to: 'c3', from: null }],
+      ['وزیر به d پنج', { piece: 'q', to: 'd5', from: null }],
+      ['شاه به e دو', { piece: 'k', to: 'e2', from: null }],
+      ['سرباز به e چهار', { piece: 'p', to: 'e4', from: null }],
+      ['قلعه به a شش', { piece: 'r', to: 'a6', from: null }],
+      ['rook to a six', { piece: 'r', to: 'a6', from: null }],
+      ['bishop to b seven', { piece: 'b', to: 'b7', from: null }],
+      ['knight to c three', { piece: 'n', to: 'c3', from: null }],
+
+      // The Persian names of the files, which is what a fa-IR recogniser returns.
+      ['فیل به آ شش', { piece: 'b', to: 'a6', from: null }],
+      ['رخ به بی هفت', { piece: 'r', to: 'b7', from: null }],
+      ['اسب به سی سه', { piece: 'n', to: 'c3', from: null }],
+      ['وزیر به دی پنج', { piece: 'q', to: 'd5', from: null }],
+      ['شاه به ای دو', { piece: 'k', to: 'e2', from: null }],
+      ['سرباز به ای چهار', { piece: 'p', to: 'e4', from: null }],
+      ['قلعه به آ شش', { piece: 'r', to: 'a6', from: null }],
+      ['rook to آ شش', { piece: 'r', to: 'a6', from: null }],
+
+      // A square written with a hyphen, which the recogniser sometimes returns.
+      ['rook to a-6', { piece: 'r', to: 'a6', from: null }],
+      ['rook get h-4', { piece: 'r', to: 'h4', from: null }],
+
+      // A house or a square word before the coordinates.
+      ['rook to square a6', { piece: 'r', to: 'a6', from: null }],
+      ['bishop to house b7', { piece: 'b', to: 'b7', from: null }],
+
+      // Two squares: the origin as well as the destination.
+      ['فیل از c4 به a6', { piece: 'b', to: 'a6', from: 'c4' }],
+      ['رخ از a1 به b7', { piece: 'r', to: 'b7', from: 'a1' }],
+      ['اسب از b1 به c3', { piece: 'n', to: 'c3', from: 'b1' }],
+      ['وزیر از d1 به d5', { piece: 'q', to: 'd5', from: 'd1' }],
+      ['شاه از e1 به e2', { piece: 'k', to: 'e2', from: 'e1' }],
+      ['سرباز از e2 به e4', { piece: 'p', to: 'e4', from: 'e2' }],
+      ['قلعه از a1 به a6', { piece: 'r', to: 'a6', from: 'a1' }],
+      ['rook from a1 to a6', { piece: 'r', to: 'a6', from: 'a1' }],
+      ['bishop from c4 to b7', { piece: 'b', to: 'b7', from: 'c4' }],
+      ['bishop to a6 from c4', { piece: 'b', to: 'a6', from: 'c4' }],
+
+      // The square first, the piece last.
+      ['به a6 فیل', { piece: 'b', to: 'a6', from: null }],
+      ['به b7 رخ', { piece: 'r', to: 'b7', from: null }],
+      ['to a6 rook', { piece: 'r', to: 'a6', from: null }],
+      ['to h4 rook', { piece: 'r', to: 'h4', from: null }],
+      ['a6 rook', { piece: 'r', to: 'a6', from: null }],
+
+      // Commands with a check, a capture or a "now" attached.
+      ['فیل a6 کیش', { piece: 'b', to: 'a6', from: null }],
+      ['رخ b7 مات', { piece: 'r', to: 'b7', from: null }],
+      ['اسب c3 گرفت', { piece: 'n', to: 'c3', from: null }],
+      ['وزیر d5 بزن', { piece: 'q', to: 'd5', from: null }],
+      ['شاه e2 برو', { piece: 'k', to: 'e2', from: null }],
+      ['سرباز e4 بگیر', { piece: 'p', to: 'e4', from: null }],
+      ['قلعه a6 کن', { piece: 'r', to: 'a6', from: null }],
+      ['rook a6 check', { piece: 'r', to: 'a6', from: null }],
+      ['bishop b7 mate', { piece: 'b', to: 'b7', from: null }],
+      ['rook capture a6', { piece: 'r', to: 'a6', from: null }],
+      ['bishop take b7', { piece: 'b', to: 'b7', from: null }],
+      ['فیل a6 رو بگیر', { piece: 'b', to: 'a6', from: null }],
+      ['rook a6 now', { piece: 'r', to: 'a6', from: null }],
+
+      // Movement words that carry no meaning beyond "go there".
+      ['فیل به سمت a6', { piece: 'b', to: 'a6', from: null }],
+      ['rook toward a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل روی a6', { piece: 'b', to: 'a6', from: null }],
+      ['rook on a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل از a6', { piece: 'b', to: 'a6', from: null }],
+      ['rook from a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل برو به سمت a6', { piece: 'b', to: 'a6', from: null }],
+      ['rook go toward a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل برو روی a6', { piece: 'b', to: 'a6', from: null }],
+      ['rook go on a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل برو تو a6', { piece: 'b', to: 'a6', from: null }],
+      ['rook go into a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل بزن به a6', { piece: 'b', to: 'a6', from: null }],
+      ['rook hit to a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل بگیر به a6', { piece: 'b', to: 'a6', from: null }],
+      ['rook catch to a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل کیش کن به a6', { piece: 'b', to: 'a6', from: null }],
+      ['rook check to a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل مات کن به a6', { piece: 'b', to: 'a6', from: null }],
+      ['rook mate to a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل رو بگیر a6', { piece: 'b', to: 'a6', from: null }],
+      ['capture rook a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل رو بزن a6', { piece: 'b', to: 'a6', from: null }],
+      ['hit rook a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل رو حرکت بده a6', { piece: 'b', to: 'a6', from: null }],
+      ['move rook a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل رو ببر a6', { piece: 'b', to: 'a6', from: null }],
+      ['take rook a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل رو بیار a6', { piece: 'b', to: 'a6', from: null }],
+      ['bring rook a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل رو بذار a6', { piece: 'b', to: 'a6', from: null }],
+      ['put rook a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل رو قرار بده a6', { piece: 'b', to: 'a6', from: null }],
+      ['place rook a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل رو انتقال بده a6', { piece: 'b', to: 'a6', from: null }],
+      ['transfer rook a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل رو جابه‌جا کن a6', { piece: 'b', to: 'a6', from: null }],
+      ['relocate rook a6', { piece: 'r', to: 'a6', from: null }],
+      ['حرکت فیل رو کن a6', { piece: 'b', to: 'a6', from: null }],
+      ['do rook move a6', { piece: 'r', to: 'a6', from: null }],
+      ['فیل جلو برو a6', { piece: 'b', to: 'a6', from: null }],
+      ['رخ عقب برو b7', { piece: 'r', to: 'b7', from: null }],
+      ['rook forward a6', { piece: 'r', to: 'a6', from: null }],
+      ['bishop backward b7', { piece: 'b', to: 'b7', from: null }],
+      ['فیل چپ برو a6', { piece: 'b', to: 'a6', from: null }],
+      ['رخ راست برو b7', { piece: 'r', to: 'b7', from: null }],
+      ['rook left a6', { piece: 'r', to: 'a6', from: null }],
+      ['bishop right b7', { piece: 'b', to: 'b7', from: null }],
+      ['فیل بالا برو a6', { piece: 'b', to: 'a6', from: null }],
+      ['رخ پایین برو b7', { piece: 'r', to: 'b7', from: null }],
+      ['rook up a6', { piece: 'r', to: 'a6', from: null }],
+      ['bishop down b7', { piece: 'b', to: 'b7', from: null }],
+    ]
+
+    for (const [phrase, expected] of cases) {
+      expect(parseVoiceMove(phrase), phrase).toEqual(expected)
+    }
+  })
+
+  test('shows only the part of a sentence that was a move', () => {
+    // A microphone left open hears greetings, asides and the rest of the room. The
+    // move is what should be echoed back, not the sentence it arrived in.
+    const result = parseVoiceCommand('سلام، فیل به a6، ممنون')
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.heard).toBe('فیل به a6')
+  })
+
+  test('reads real castling, which has no destination square', () => {
+    // «قلعه» is the rook piece when a square follows it, but a castling phrase has
+    // no square. These are checked before the piece list so the two cannot be
+    // confused; "castle to a6" below is still the rook.
+    expect(parseVoiceIntent('قلعه کوچک')).toEqual({ castle: 'kingside' })
+    expect(parseVoiceIntent('قلعه کوتاه')).toEqual({ castle: 'kingside' })
+    expect(parseVoiceIntent('قلعه راست')).toEqual({ castle: 'kingside' })
+    expect(parseVoiceIntent('قلعه بزرگ')).toEqual({ castle: 'queenside' })
+    expect(parseVoiceIntent('قلعه بلند')).toEqual({ castle: 'queenside' })
+    expect(parseVoiceIntent('قلعه چپ')).toEqual({ castle: 'queenside' })
+    expect(parseVoiceIntent('castle kingside')).toEqual({ castle: 'kingside' })
+    expect(parseVoiceIntent('castle short')).toEqual({ castle: 'kingside' })
+    expect(parseVoiceIntent('castle queenside')).toEqual({ castle: 'queenside' })
+    expect(parseVoiceIntent('castle long')).toEqual({ castle: 'queenside' })
+    expect(parseVoiceIntent('O-O')).toEqual({ castle: 'kingside' })
+    expect(parseVoiceIntent('O-O-O')).toEqual({ castle: 'queenside' })
+
+    // No side named: the board decides which side is legal.
+    expect(parseVoiceIntent('قلعه برو')).toEqual({ castle: 'auto' })
+    expect(parseVoiceIntent('قلعه کن')).toEqual({ castle: 'auto' })
+    expect(parseVoiceIntent('castle')).toEqual({ castle: 'auto' })
+    expect(parseVoiceIntent('castle now')).toEqual({ castle: 'auto' })
+
+    // A square makes it a rook move again, exactly as before.
+    expect(parseVoiceIntent('قلعه به a6')).toEqual({ piece: 'r', to: 'a6', from: null })
+    expect(parseVoiceIntent('castle to a6')).toEqual({ piece: 'r', to: 'a6', from: null })
+
+    // The narrow helper stays a move helper: castling is not a piece plus square.
+    expect(parseVoiceMove('قلعه کوچک')).toBeNull()
   })
 })

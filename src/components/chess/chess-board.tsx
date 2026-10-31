@@ -1,6 +1,14 @@
 'use client'
 
-import { Fragment, memo, useEffect, useMemo, useState } from 'react'
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import { Chess, Square } from 'chess.js'
 
 import { pieceImagesFor } from '@/lib/chess/piece-skins'
@@ -364,6 +372,144 @@ function ChessBoardComponent({
     return nextPieceMap
   }, [fen])
 
+  /* Drag and drop is layered over the click contract instead of beside it: a drag
+     starts by selecting the piece through the same `onSquareClick` a click uses and
+     finishes by handing it the square under the pointer. Every board that already
+     answers clicks — live room, offline game, puzzle, lesson — therefore answers
+     dragging too, and promotion and pre-move logic are not duplicated here. */
+  const boardRef = useRef<HTMLDivElement>(null)
+  const ghostRef = useRef<HTMLSpanElement | null>(null)
+  const suppressClickUntilRef = useRef(0)
+  const dragRef = useRef<{
+    pointerId: number
+    square: Square
+    piece: PieceCode
+    startX: number
+    startY: number
+    size: number
+    active: boolean
+  } | null>(null)
+  const [dragGhost, setDragGhost] = useState<{
+    square: Square
+    piece: PieceCode
+    size: number
+    x: number
+    y: number
+  } | null>(null)
+
+  /* The window listeners below are installed once, so they read the current props
+     through this ref: a drag lasts longer than the render it started in, and the
+     destination square has to be judged against the selection as it is on drop. */
+  const latestRef = useRef({ selectedSquare, onSquareClick, disabled, highlightedSet })
+  latestRef.current = { selectedSquare, onSquareClick, disabled, highlightedSet }
+
+  useEffect(() => {
+    const placeGhost = (x: number, y: number) => {
+      const drag = dragRef.current
+      if (!drag || !ghostRef.current) return
+      const half = drag.size / 2
+      ghostRef.current.style.transform = `translate3d(${x - half}px, ${y - half}px, 0)`
+    }
+
+    const onPointerMove = (event: PointerEvent) => {
+      const drag = dragRef.current
+      if (!drag || event.pointerId !== drag.pointerId) return
+      if (!drag.active) {
+        const travelled = Math.hypot(
+          event.clientX - drag.startX,
+          event.clientY - drag.startY
+        )
+        if (travelled < DRAG_THRESHOLD_PX) return
+        drag.active = true
+        const half = drag.size / 2
+        setDragGhost({
+          square: drag.square,
+          piece: drag.piece,
+          size: drag.size,
+          x: event.clientX - half,
+          y: event.clientY - half,
+        })
+        if (latestRef.current.selectedSquare !== drag.square) {
+          latestRef.current.onSquareClick(drag.square)
+        }
+      }
+      // The piece under the pointer cannot be what a touch pans the page with.
+      event.preventDefault()
+      placeGhost(event.clientX, event.clientY)
+    }
+
+    const finishDrag = (event: PointerEvent, dropped: boolean) => {
+      const drag = dragRef.current
+      if (!drag || event.pointerId !== drag.pointerId) return
+      dragRef.current = null
+      setDragGhost(null)
+      if (!drag.active) return
+      /* A browser still dispatches the click that follows the pointerup. Without
+         this guard the drop would reach the board twice, the second time as a click
+         on the destination after the move has already been played. */
+      suppressClickUntilRef.current = Date.now() + DRAG_CLICK_SUPPRESS_MS
+      if (!dropped) return
+      // The selection not taking means the board refused the piece (wrong turn,
+      // reviewing, an opponent's man): there is no move to complete.
+      if (latestRef.current.selectedSquare !== drag.square) return
+      const element = document.elementFromPoint(event.clientX, event.clientY)
+      const target = element?.closest('[data-square]') as HTMLElement | null
+      const targetSquare = target?.dataset.square as Square | undefined
+      if (!targetSquare || targetSquare === drag.square) return
+      latestRef.current.onSquareClick(targetSquare)
+    }
+
+    const onPointerUp = (event: PointerEvent) => finishDrag(event, true)
+    const onPointerCancel = (event: PointerEvent) => finishDrag(event, false)
+    // A pointerup released outside the window is not always delivered; losing the
+    // window is the one signal that the drag cannot still be happening.
+    const onBlur = () => {
+      dragRef.current = null
+      setDragGhost(null)
+    }
+
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerCancel)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerCancel)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (disabled || event.button !== 0 || dragRef.current) return
+    const element = event.target as HTMLElement | null
+    const target = element?.closest('[data-square]') as HTMLElement | null
+    const square = target?.dataset.square as Square | undefined
+    if (!square) return
+    const piece = pieceBySquare.get(square)
+    if (!piece) return
+    // A square already offered as a destination belongs to the click that selected
+    // it: grabbing there would turn an aimed capture into a drag.
+    if (selectedSquare !== square && highlightedSet.has(square)) return
+    const rect = boardRef.current?.getBoundingClientRect()
+    if (!rect) return
+    dragRef.current = {
+      pointerId: event.pointerId,
+      square,
+      piece,
+      startX: event.clientX,
+      startY: event.clientY,
+      size: rect.width / 8,
+      active: false,
+    }
+  }
+
+  // The click that trails a drag is the drag's own echo. Everything else is a click.
+  const handleSquareClick = (square: Square) => {
+    if (Date.now() < suppressClickUntilRef.current) return
+    onSquareClick(square)
+  }
+
   return (
     // The board is a CSS grid, and an RTL ancestor reverses its column order,
     // which cancels the file/rank flipping below and renders the board transposed
@@ -408,7 +554,11 @@ function ChessBoardComponent({
           mirrorPieces={mirrorPieces}
         />
       ) : null}
-      <div className="grid grid-cols-8 overflow-hidden">
+      <div
+        ref={boardRef}
+        className="grid grid-cols-8 overflow-hidden"
+        onPointerDown={handlePointerDown}
+      >
         {orientedRanks.map((rank, rowIndex) => (
           <FragmentRow
             key={`rank-${rank}`}
@@ -425,7 +575,13 @@ function ChessBoardComponent({
             /* The square the slide is landing on holds its piece back out of the grid
                for the length of the flight, or the board would show the piece standing
                on its destination while a copy of it is still walking there. */
-            suppressPieceSquare={isAnimationRunning && animatedMove ? animatedMove.to : null}
+            suppressPieceSquare={
+              dragGhost
+                ? dragGhost.square
+                : isAnimationRunning && animatedMove
+                  ? animatedMove.to
+                  : null
+            }
             incorrectMove={incorrectMove}
             checkSquare={checkSquare}
             checkmate={checkmate}
@@ -439,12 +595,32 @@ function ChessBoardComponent({
             premoveSet={premoveSet}
             premoveTargetSet={premoveTargetSet}
             perspective={perspective}
-            onSquareClick={onSquareClick}
+            onSquareClick={handleSquareClick}
             onSquareContextMenu={onSquareContextMenu}
             disabled={disabled}
           />
         ))}
       </div>
+      {dragGhost ? (
+        <span
+          ref={ghostRef}
+          aria-hidden="true"
+          data-testid="chess-drag-ghost"
+          className="pointer-events-none fixed left-0 top-0 z-[60] will-change-transform"
+          style={{
+            width: dragGhost.size,
+            height: dragGhost.size,
+            transform: `translate3d(${dragGhost.x}px, ${dragGhost.y}px, 0)`,
+          }}
+        >
+          <img
+            src={PIECE_IMAGES[dragGhost.piece]}
+            alt=""
+            draggable={false}
+            className={`h-full w-full ${mirrorPieces ? 'scale-x-[-1]' : ''}`}
+          />
+        </span>
+      ) : null}
       {/* The four choices, as a column on the square the pawn arrived on.
           Anchored by the square's own oriented column and row, so a black-seated
           board anchors it on the square the reader can see rather than on the
@@ -717,6 +893,7 @@ function FragmentRow({
             }
             disabled={disabled}
             aria-label={square}
+            data-square={square}
             data-testid={`chess-square-${square}`}
             // The three states a square can carry are exposed as data attributes
             // rather than only as classes: the highlights are painted by overlay
@@ -732,7 +909,13 @@ function FragmentRow({
             data-premove={isPremove ? 'true' : undefined}
             data-premove-target={isPremoveTarget ? 'true' : undefined}
             data-selected={isSelected ? 'true' : undefined}
-            style={{ backgroundColor: isLight ? skin.light : skin.dark }}
+            style={{
+              backgroundColor: isLight ? skin.light : skin.dark,
+              /* A touch that starts on a piece is a drag, not a page scroll. Empty
+                 squares keep letting the page pan, so the board is still reachable
+                 on a phone held in one hand. */
+              touchAction: piece && !disabled ? 'none' : undefined,
+            }}
             className={[
               'cc-square relative aspect-square w-full touch-manipulation select-none',
               isLight ? 'bg-[#eeeed2]' : 'bg-[#769656]',
@@ -1123,6 +1306,18 @@ function arrowPoint(
  *  520ms and autoplay walks every 650ms, so a slide shorter than both is one that
  *  never overlaps the next one waiting. */
 const MOVE_ANIMATION_MS = 260
+
+/**
+ * How far a pointer must travel before a press on a piece becomes a drag.
+ *
+ * Large enough that the hand tremor of a click does not turn it into a grab — which
+ * would swallow the click the square is waiting for — and small enough that a drag
+ * feels like it started under the piece rather than after it.
+ */
+const DRAG_THRESHOLD_PX = 6
+
+/** How long the click that trails a drag is ignored, in milliseconds. */
+const DRAG_CLICK_SUPPRESS_MS = 400
 
 /**
  * A copy of the piece that made the move, walking its own flight.

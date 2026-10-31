@@ -22,7 +22,11 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from './board-skins'
 
-const BOARD_SKIN_STORAGE_KEY = 'realtime-chess-board-skin'
+// Bumped from `realtime-chess-board-skin` so the old value cannot outrank the new
+// petrol default: every browser that still had `olive` saved from the classic era
+// would otherwise keep painting classic and the default would never be seen. The
+// next choice each player makes is stored under this key and honoured as before.
+const BOARD_SKIN_STORAGE_KEY = 'realtime-chess-board-skin:v2'
 
 /** Null until something reads it, so the value comes from storage rather than a guess. */
 let currentSkinId: string | null = null

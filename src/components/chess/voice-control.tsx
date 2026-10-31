@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 import {
   parseVoiceCommand,
   voiceFailureMessage,
-  type VoiceMoveIntent,
+  type VoiceIntent,
 } from "@/lib/chess/voice-command";
 import {
   getSpeechRecognition,
@@ -37,7 +37,7 @@ export function VoiceControl({
   language,
   className,
 }: {
-  onMove: (intent: VoiceMoveIntent) => void;
+  onMove: (intent: VoiceIntent) => void;
   language: SpeechLanguage;
   className?: string;
 }) {
@@ -50,6 +50,62 @@ export function VoiceControl({
   const onMoveRef = useRef(onMove);
   onMoveRef.current = onMove;
 
+  // The browser finalises a phrase when it hears a pause, but interim results are
+  // what let this decide on its own. A phrase is only acted on once it has been
+  // quiet for this long, which is the "when the player stops talking" the feature
+  // promises rather than an arbitrary timer that fires mid-sentence.
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingTranscriptRef = useRef("");
+  const lastHandledRef = useRef<{ key: string; at: number } | null>(null);
+
+  const clearSilenceTimer = useCallback(() => {
+    if (silenceTimerRef.current !== null) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  }, []);
+
+  /**
+   * Everything the microphone heard passes through here, and only a phrase with a
+   * piece and a square gets as far as the board. The rest — a cough, a sentence to
+   * somebody in the room, a half-finished thought — is dropped without being shown,
+   * because a listener that repeats every stray word is one a player turns off.
+   */
+  const handlePhrase = useCallback((phrase: string) => {
+    const cleaned = phrase.trim();
+    if (!cleaned) return;
+
+    const result = parseVoiceCommand(cleaned);
+    const key = result.ok
+      ? "castle" in result.intent
+        ? `castle:${result.intent.castle}`
+        : `move:${result.intent.piece}:${result.intent.from ?? ""}:${result.intent.to}`
+      : `fail:${result.reason}:${cleaned}`;
+    const now = Date.now();
+    const last = lastHandledRef.current;
+    // Interim and final results describe the same utterance. Acting on both moved
+    // the piece twice; this drops the second one while still allowing the same move
+    // again after a pause.
+    if (last && last.key === key && now - last.at < 2500) return;
+    lastHandledRef.current = { key, at: now };
+
+    if (result.ok) {
+      // A move that worked clears the last complaint, so the sentence about not
+      // being understood does not stay on screen over a board that has moved.
+      setHint(null);
+      setLastHeard(result.heard || cleaned);
+      onMoveRef.current(result.intent);
+      return;
+    }
+
+    // Silent for the common case — somebody talking, a cough, a message to the
+    // room. Loud only when a piece was heard and the square was not, because that is
+    // the one where saying something changes what they do next.
+    if (result.reason === "no-square") {
+      setHint(voiceFailureMessage(result.reason) || null);
+    }
+  }, []);
+
   const stop = useCallback(() => {
     const recognition = recognitionRef.current;
     // Dropped before the microphone is told to stop, and `abort` rather than
@@ -59,12 +115,16 @@ export function VoiceControl({
     // frame later — the button went back to idle and the microphone came straight
     // back on, which is the one thing this control has to be able to promise.
     recognitionRef.current = null;
+    clearSilenceTimer();
+    pendingTranscriptRef.current = "";
+    lastHandledRef.current = null;
     recognition?.abort();
     setStatus("idle");
-  }, []);
+  }, [clearSilenceTimer]);
 
   const start = useCallback(() => {
     setHint(null);
+    lastHandledRef.current = null;
     const Recognition = getSpeechRecognition();
     if (!Recognition) {
       setStatus("error");
@@ -86,41 +146,53 @@ export function VoiceControl({
     const recognition = new Recognition();
     recognition.lang = speechTag(language, "input");
     recognition.continuous = true;
-    recognition.interimResults = false;
+    recognition.interimResults = true;
     recognition.maxAlternatives = 1;
+
+    const scheduleSilenceCheck = () => {
+      clearSilenceTimer();
+      silenceTimerRef.current = setTimeout(() => {
+        silenceTimerRef.current = null;
+        const pending = pendingTranscriptRef.current.trim();
+        pendingTranscriptRef.current = "";
+        if (pending) handlePhrase(pending);
+      }, 1000);
+    };
 
     recognition.onstart = () => setStatus("listening");
     recognition.onresult = (event) => {
-      // Only the newest phrase, and only a final one. An interim result is the
-      // recogniser thinking out loud, and acting on it would move a piece twice.
+      // An interim result is the recogniser thinking out loud. It is not acted on
+      // immediately, but it is kept: when it goes quiet, the last thing heard is
+      // checked even if the browser never marked it final. The final result, when it
+      // arrives, goes through the same handler and the duplicate is dropped there.
+      let interim = "";
       for (
         let index = event.resultIndex;
         index < event.results.length;
         index += 1
       ) {
         const heard = event.results[index];
-        if (!heard.isFinal) continue;
         const phrase = heard[0]?.transcript?.trim() ?? "";
         if (!phrase) continue;
-        setLastHeard(phrase);
-        const result = parseVoiceCommand(phrase);
-        if (result.ok) {
-          // A move that worked clears the last complaint, so the sentence about not
-          // being understood does not stay on screen over a board that has moved.
-          setHint(null);
-          onMoveRef.current(result.intent);
-          return;
+        if (heard.isFinal) {
+          pendingTranscriptRef.current = "";
+          clearSilenceTimer();
+          handlePhrase(phrase);
+        } else {
+          interim = phrase;
         }
-        // Silent for the common case — somebody talking, a cough, a message to the
-        // room. Loud only when a piece was heard and the square was not, because
-        // that is the one where saying something changes what they do next.
-        setHint(voiceFailureMessage(result.reason) || null);
+      }
+      if (interim) {
+        pendingTranscriptRef.current = interim;
+        scheduleSilenceCheck();
       }
     };
     recognition.onerror = (event) => {
       // `no-speech` and `aborted` are what a browser says when a person simply stops
       // talking or presses stop, and neither is a failure worth showing anyone.
       if (event.error === "no-speech" || event.error === "aborted") return;
+      clearSilenceTimer();
+      pendingTranscriptRef.current = "";
       setStatus("error");
     };
     recognition.onend = () => {
@@ -130,6 +202,12 @@ export function VoiceControl({
         setStatus("idle");
         return;
       }
+      // A session can end while an interim phrase is still pending. That phrase was
+      // heard, so it is checked before the microphone is resumed.
+      const pending = pendingTranscriptRef.current.trim();
+      pendingTranscriptRef.current = "";
+      clearSilenceTimer();
+      if (pending) handlePhrase(pending);
       // The browser ends the session on its own after a pause. Listening again is
       // what the player asked for when they switched this on, so it is resumed
       // rather than treated as the end of anything.
@@ -148,16 +226,17 @@ export function VoiceControl({
     } catch {
       setStatus("error");
     }
-  }, [language]);
+  }, [language, clearSilenceTimer, handlePhrase]);
 
   // The microphone must not outlive the page. A listener left running in a closed tab
   // is a microphone left on, which is the one thing this feature must never do.
   useEffect(() => {
     return () => {
+      clearSilenceTimer();
       recognitionRef.current?.abort();
       recognitionRef.current = null;
     };
-  }, []);
+  }, [clearSilenceTimer]);
 
   const isActive = status === "listening" || status === "starting";
 

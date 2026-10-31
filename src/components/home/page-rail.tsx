@@ -33,14 +33,29 @@ import {
  * What it does keep is who is signed in, read from the same place the home page writes
  * it, so the rail does not offer to create an account to someone who already has one.
  */
+/**
+ * Where an attempted navigation wants to go. `href` is the address already resolved —
+ * `destination.href` when the destination is a page of its own, `/?tab=` otherwise — so
+ * a guard that allows the navigation does not have to rebuild it.
+ */
+export type NavigationGuardTarget = {
+  id: string;
+  href: string;
+};
+
 export function PageRail({
   /** The destination the rail should show as open on this page. */
   activeDestinationId,
   /** Friend requests waiting, for the badge. Zero when the page does not know. */
   friendsBadge = 0,
+  /** Asked before the rail navigates away; `false` keeps the reader on this page. */
+  onNavigateAttempt,
 }: {
   activeDestinationId: string;
   friendsBadge?: number;
+  onNavigateAttempt?: (
+    target: NavigationGuardTarget,
+  ) => Promise<boolean> | boolean;
 }) {
   const router = useRouter();
   const [username, setUsername] = useState<string | null>(null);
@@ -60,17 +75,22 @@ export function PageRail({
   }, []);
 
   const goToHome = useCallback(
-    (destination: SidebarDestination) => {
+    async (destination: SidebarDestination) => {
+      const href = destination.href ?? `/?tab=${destination.id}`;
+      // The ask happens before anything moves: a guard that answers no leaves
+      // the reader exactly where they were.
+      if (
+        onNavigateAttempt &&
+        !(await onNavigateAttempt({ id: destination.id, href }))
+      ) {
+        return;
+      }
       // A destination that is its own page is not a section of the home page, so it is
       // not opened through `?tab=`: sending it there would land on whatever the home
       // page defaults to and look like the button did nothing.
-      if (destination.href) {
-        router.push(destination.href);
-        return;
-      }
-      router.push(`/?tab=${destination.id}`);
+      router.push(href);
     },
-    [router],
+    [router, onNavigateAttempt],
   );
 
   /**
@@ -114,7 +134,10 @@ export function PageRail({
           onSelect={goToHome}
         />
       </div>
-      <MobileTabBar activeTab={activeTabForDestination} />
+      <MobileTabBar
+        activeTab={activeTabForDestination}
+        onNavigateAttempt={onNavigateAttempt}
+      />
     </>
   );
 }

@@ -21,6 +21,10 @@ export function gameOverOutcome(
   playerColor: "white" | "black" | null,
 ): GameOverOutcome {
   if (snapshot.drawReason?.startsWith("aborted:")) return "aborted";
+  // A timeout with no winner was not a flag fall — the room was closed without a
+  // result. Calling that a draw put a «مساوی» title over a reason that named a
+  // winner, which is the contradiction this guard removes.
+  if (snapshot.status === "timeout" && !snapshot.winner) return "aborted";
   if (!snapshot.winner || !playerColor) return "drawn";
   return snapshot.winner === playerColor ? "won" : "lost";
 }

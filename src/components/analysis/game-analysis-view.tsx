@@ -1603,7 +1603,7 @@ export function GameAnalysisView({
   const bottomSeat = perspective === "white" ? whiteSeat : blackSeat;
 
   return (
-    <main className="flex h-[100dvh] flex-col overflow-y-auto bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:h-screen lg:flex-row lg:overflow-hidden lg:pb-2 lg:bg-[#262626]">
+    <main className="flex h-[100dvh] flex-col overflow-x-hidden overflow-y-auto bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:h-screen lg:flex-row lg:overflow-hidden lg:pb-2 lg:bg-[#262626]">
       <PageRail activeDestinationId="game" />
       <div className="mx-auto flex w-full max-w-none flex-1 flex-col gap-3 lg:min-h-0 lg:min-w-0 lg:flex-1 lg:overflow-hidden">
         {/* The room's own shell, taken verbatim: the board column first — in a
@@ -1616,7 +1616,15 @@ export function GameAnalysisView({
             makes the two pages behave alike: the room is a fixed window with the board
             sized to the height it has, and a review that grows a page-wide scrollbar
             turns the board into something the reader has to scroll back to. */}
-        <section className="grid flex-1 grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[minmax(0,1fr)] lg:gap-y-4">
+        {/* The one-column grid is explicit here rather than left to the implicit
+            `auto` track. An auto track takes its width from its contents, and the best
+            move key's answer is nowrap text inside the board column: as the engine's
+            line grew, its max-content width grew the track past the window. The board
+            is sized as a share of that track, so it stretched with it and could be
+            panned sideways — a phone reads that as a zoomed page, and it stayed that
+            way until the key was switched off. `minmax(0, 1fr)` is what the wide layout
+            already uses; a one-column stack needs it just as much. */}
+        <section className="grid flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[minmax(0,1fr)] lg:gap-y-4">
           {/* Read top to bottom in the order the questions arrive: what happened in the
               game, then how each side did, then the list to pick a move from. A panel
               describing the selected move used to sit between the two, and it repeated

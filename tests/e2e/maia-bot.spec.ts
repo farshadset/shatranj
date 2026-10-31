@@ -84,7 +84,7 @@ const gameRow = async (roomId: string) => {
   const url = supabaseEnv("SUPABASE_URL");
   const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
   const response = await fetch(
-    `${url}/rest/v1/games?room_id=eq.${roomId}&select=status,turn,fen,opponent_is_bot,bot_rating,rated_applied,black_player_id,version`,
+    `${url}/rest/v1/games?room_id=eq.${roomId}&select=status,turn,fen,opponent_is_bot,bot_rating,rated_applied,black_player_id,version,winner,draw_reason`,
     { headers: { apikey: key, Authorization: `Bearer ${key}` } },
   );
   const rows = (await response.json()) as Record<string, unknown>[];
@@ -649,5 +649,32 @@ test.describe("maia bot opponent", () => {
     ).json()) as { white: { rating: number; gamesPlayed: number } | null };
     expect(ratings.white?.rating ?? 1400).toBe(1400);
     expect(ratings.white?.gamesPlayed ?? 0).toBe(0);
+  });
+
+  test("starting another bot game cancels the previous one instead of timing it out", async ({
+    page,
+  }) => {
+    // A bot game has no clock, so its history must never read as a flag fall.
+    // The old close wrote `timeout` with no winner, and the result card then
+    // showed a drawn title over "black won on time" — the contradiction this
+    // pins shut.
+    const firstRoomId = await startBotGame(page, "1100");
+
+    // The same browser identity, a different rung: this is the click that closes
+    // the previous game through `close_previous_bot_games`.
+    await page.goto("/bot");
+    await page.getByTestId("bot-level-1300").click();
+    await expect(page).toHaveURL(/\/online\?room=/, { timeout: 60_000 });
+    const secondRoomId = new URL(page.url()).searchParams.get("room") ?? "";
+    CREATED_ROOMS.add(secondRoomId);
+    await expect(page.getByTestId("chess-square-e2")).toBeVisible({
+      timeout: 60_000,
+    });
+
+    // The replaced game is a cancellation — never a timeout, never a winner.
+    const row = await gameRow(firstRoomId);
+    expect(row.status).toBe("draw");
+    expect(row.winner).toBeNull();
+    expect(row.draw_reason).toBe("aborted: replaced by a new bot game");
   });
 });

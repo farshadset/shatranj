@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { BOARD_SKINS, type BoardSkin } from '@/lib/chess/board-skins'
+import { pieceFileName, pieceImagePath } from '@/lib/chess/piece-skins'
 import { FoldPanel } from '@/components/ui/fold-panel'
 
 /**
@@ -160,15 +161,16 @@ function SkinPreview({ skin }: { skin: BoardSkin }) {
         <span key={row} className="flex">
           {Array.from({ length: PREVIEW_COLUMNS }, (_, col) => {
             const isLight = (row + col) % 2 === 0
+            const pieceCode = pieces[`${row}-${col}`]
             return (
               <span
                 key={col}
                 className="relative flex aspect-square w-1/4 items-center justify-center"
                 style={{ backgroundColor: isLight ? skin.light : skin.dark }}
               >
-                {pieces[`${row}-${col}`] ? (
+                {pieceCode ? (
                   <img
-                    src={`/chess/pieces/cburnett/${pieces[`${row}-${col}`]}.svg`}
+                    src={pieceImagePath('cburnett', pieceFileName(pieceCode))}
                     alt=""
                     className="h-[78%] w-[78%]"
                   />

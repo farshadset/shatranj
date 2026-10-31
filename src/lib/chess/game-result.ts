@@ -4,6 +4,9 @@ import type { RoomSnapshot } from "@/lib/chess/types";
 // opposed to the window simply running out on its own.
 export const FIRST_MOVE_ABORT_REASON = "aborted: nobody made the first move";
 export const FIRST_MOVE_CONCEDED_REASON = "aborted: opening conceded";
+// A bot game is abandoned when the player starts another one against a different
+// rung. It has no clock, so it must never be recorded as a timeout.
+export const BOT_REPLACED_REASON = "aborted: replaced by a new bot game";
 
 export function gameResultText(snapshot: RoomSnapshot): string {
   if (snapshot.status === "draw") {
@@ -14,9 +17,24 @@ export function gameResultText(snapshot: RoomSnapshot): string {
     if (snapshot.drawReason === FIRST_MOVE_CONCEDED_REASON) {
       return "بازی لغو شد — یکی از بازیکنان انصراف داد. ریتینگ تغییری نکرد.";
     }
+    if (snapshot.drawReason === BOT_REPLACED_REASON) {
+      return "بازی لغو شد — بازی با ربات دیگری شروع شد.";
+    }
+    if (snapshot.drawReason?.startsWith("aborted:")) {
+      return "بازی لغو شد — بازی بدون نتیجه بسته شد.";
+    }
     return snapshot.drawReason ? `تساوی — ${snapshot.drawReason}` : "تساوی";
   }
   if (snapshot.status === "timeout") {
+    // A timeout without a winner is not a flag fall: the room was closed without a
+    // result — an abandoned game, or a bot game replaced by a new one. Naming a
+    // winner here is what produced the drawn title over "black won on time".
+    if (!snapshot.winner) {
+      if (snapshot.drawReason?.includes("replaced by a new bot game")) {
+        return "بازی لغو شد — بازی با ربات دیگری شروع شد.";
+      }
+      return "بازی لغو شد — بازی بدون نتیجه بسته شد.";
+    }
     return `${snapshot.winner === "white" ? "سفید" : "مشکی"} برنده شد (پایان زمان)`;
   }
   if (snapshot.status === "checkmate") {

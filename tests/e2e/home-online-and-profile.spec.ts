@@ -369,6 +369,131 @@ test.describe('Home actions and profile registration', () => {
     await secondContext.close()
   })
 
+  /**
+   * Leaving a running real-time game is the forfeit itself, so the navigation out
+   * of the room is held behind the guard question. The leaving player resigns
+   * first, the result is recorded, and only then does the address change.
+   */
+  test('leaving a running game asks first, and leaving is the forfeiture', async ({ page, context }) => {
+    test.setTimeout(240_000)
+    // Registration happens on the phone bar, which is the only place the tab
+    // buttons exist; the first seat is then widened so its way out is the rail.
+    await page.setViewportSize({ width: 390, height: 844 })
+    const seed = Date.now()
+    const firstUser = `leave-guard-a-${seed}`
+    const secondUser = `leave-guard-b-${seed}`
+    const url = supabaseEnv('SUPABASE_URL')
+    const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
+    if (!url || !key) {
+      test.skip()
+      return
+    }
+    const headers = { apikey: key, Authorization: `Bearer ${key}` }
+    const readRow = async () => {
+      const response = await fetch(
+        `${url}/rest/v1/games?room_id=eq.${roomId}&select=fen,status,winner,draw_reason`,
+        { headers, signal: AbortSignal.timeout(30_000) }
+      )
+      expect(response.ok).toBe(true)
+      const rows: Array<{ fen: string, status: string, winner: string | null, draw_reason: string | null }> = await response.json()
+      expect(rows.length).toBe(1)
+      return rows[0]
+    }
+    const boardOf = async () => (await readRow()).fen.split(' ')[0]
+    const expectBoard = async (part: string, timeout = 20_000) => {
+      await expect.poll(boardOf, { timeout, intervals: [500] }).toContain(part)
+    }
+
+    await registerUser(page, firstUser)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.getByTestId('online-time-option-15-10').click()
+    await answerLevelPromptIfShown(page)
+    await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
+    const roomId = roomIdOf(page)
+    expect(roomId).toBeTruthy()
+
+    // The second player arrives from a phone-sized context, so the resign path
+    // here is the tab bar rather than the rail.
+    const secondContext = await context.browser()?.newContext({ viewport: { width: 390, height: 844 } })
+    if (!secondContext) {
+      throw new Error('Could not create second browser context')
+    }
+    const secondPage = await secondContext.newPage()
+    await registerUser(secondPage, secondUser)
+    await secondPage.getByTestId('mobile-online-time-option-15-10').click()
+    await answerLevelPromptIfShown(secondPage)
+    await expect(secondPage).toHaveURL(new RegExp(`room=${roomId}`), { timeout: ROOM_URL_TIMEOUT })
+    await expect(secondPage.getByTestId('waiting-actions-panel')).toHaveCount(0, { timeout: 15000 })
+    await expect(page.getByTestId('waiting-actions-panel')).toHaveCount(0, { timeout: 15000 })
+    expect(roomIdOf(secondPage)).toBe(roomId)
+
+    // The guard's forfeit only counts once a game is actually being played:
+    // giving up inside the opening is an abort instead. Two real moves are made
+    // first. Which seat is white is not known here, so one player tries the pawn
+    // move — if the board never moves, that click was black clicking nothing and
+    // the other player is white.
+    const initialBoard = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR'
+    const pawnMove = async (target: Page) => {
+      await target.getByTestId('chess-square-e2').click()
+      await target.getByTestId('chess-square-e4').click()
+    }
+    const boardMovesOn = async () => (await boardOf()) !== initialBoard
+    const whenTrue = async (
+      predicate: () => Promise<boolean>,
+      timeout = 10_000,
+    ): Promise<boolean> => {
+      const deadline = Date.now() + timeout
+      while (Date.now() < deadline) {
+        if (await predicate()) return true
+        await page.waitForTimeout(400)
+      }
+      return false
+    }
+
+    // A black seat clicking e2 clicks an opposing piece, which is nothing — so
+    // the attempt is harmless whichever seat `page` holds.
+    await pawnMove(page)
+    let whiteSide: Page
+    if (await whenTrue(boardMovesOn)) {
+      whiteSide = page
+    } else {
+      whiteSide = secondPage
+    }
+    await pawnMove(whiteSide)
+    expect(await whenTrue(boardMovesOn), 'no seat managed the first pawn move').toBe(true)
+    await expectBoard('4P3')
+    const blackSide = whiteSide === page ? secondPage : page
+    const blackMove = async (target: Page) => {
+      await target.getByTestId('chess-square-e7').click()
+      await target.getByTestId('chess-square-e5').click()
+    }
+    await blackMove(blackSide)
+    await expectBoard('4p3/4P3')
+
+    // The phone bar asks first too.
+    await secondPage.getByTestId('footer-tab-home').click()
+    await expect(secondPage.getByTestId('leave-guard-modal')).toBeVisible()
+    await expect(secondPage.getByTestId('leave-guard-message')).toContainText('آیا از خروج بازی اطمینان دارید؟')
+    await expect(secondPage.getByTestId('leave-guard-modal')).toContainText('خروج از بازی به منزلهٔ انصراف تلقی می‌شود.')
+    await secondPage.getByTestId('leave-guard-stay').click()
+    await expect(secondPage.getByTestId('leave-guard-modal')).toHaveCount(0)
+    await expect(secondPage).toHaveURL(new RegExp(`room=${roomId}`))
+
+    // The rail asks, and "yes" settles the game before going anywhere.
+    await page.getByTestId('sidebar-item-game').click()
+    await expect(page.getByTestId('leave-guard-modal')).toBeVisible()
+    await page.getByTestId('leave-guard-leave').click()
+    await expect(page.getByTestId('online-time-option-3-2')).toBeVisible({ timeout: 30_000 })
+    await expect
+      .poll(async () => (await readRow()).status, { timeout: 20_000 })
+      .not.toBe('active')
+    const finished = await readRow()
+    expect(finished.winner).toBeTruthy()
+    expect(finished.draw_reason).toContain('resigned')
+
+    await secondContext.close()
+  })
+
   test('waiting actions panel appears with retry and share options', async ({ page }) => {
     // Quick match claims any waiting room that already exists, and this database is
     // shared with real players, so a room someone else left open would seat us as
@@ -1009,6 +1134,10 @@ test.describe('Home actions and profile registration', () => {
 
     // Send request again and accept it on B.
     await page.getByTestId(`friends-send-request-${userB}`).click()
+    await expect(secondPage.getByTestId('app-toast-message')).toContainText(
+      `${userA} برای شما درخواست دوستی فرستاد.`,
+      { timeout: 10000 }
+    )
     await expect(secondPage.getByTestId(`friends-incoming-row-${userA}`)).toBeVisible({ timeout: 10000 })
     await secondPage.getByTestId(`friends-accept-${userA}`).click()
     await expect(secondPage.getByTestId('friends-list')).toContainText(userA)

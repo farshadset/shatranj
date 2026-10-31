@@ -10,8 +10,15 @@ import {
   FOOTER_ICONS,
   useAdminFooterItems,
 } from "@/components/home/footer-items";
-import { SIDEBAR_DESTINATIONS } from "@/components/home/home-sidebar";
+import {
+  SIDEBAR_DESTINATIONS,
+} from "@/components/home/home-sidebar";
 import type { FooterTab } from "@/components/home/footer-items";
+import type { NavigationGuardTarget } from "@/components/home/page-rail";
+
+type NavigationAttempt = (
+  target: NavigationGuardTarget,
+) => Promise<boolean> | boolean;
 
 /**
  * The phone's bottom bar.
@@ -36,6 +43,7 @@ import type { FooterTab } from "@/components/home/footer-items";
 export function MobileTabBar({
   activeTab,
   onSelect,
+  onNavigateAttempt,
 }: {
   /** Which tab is lit. A string rather than the union so a page can pass what it was
    *  handed, and optional so a page with no tab of its own can pass nothing. */
@@ -58,6 +66,9 @@ export function MobileTabBar({
    * is right on a page that is entirely its own thing and wrong on one that is not.
    */
   onSelect?: (tab: FooterTab) => void;
+  /** Imports the same ask-the-page-first hook the rail carries, so a phone tap is
+   *  held to the same "the game asks before it lets you go" rule the desktop rail is. */
+  onNavigateAttempt?: NavigationAttempt;
 }) {
   const router = useRouter();
   const items = useAdminFooterItems();
@@ -97,7 +108,7 @@ export function MobileTabBar({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   // A page that owns its own sections says where to go; everything else
                   // is a page of its own, so a navigation is the whole of it.
                   if (onSelect) {
@@ -111,9 +122,17 @@ export function MobileTabBar({
                     (candidate) =>
                       candidate.tab === item.id && !candidate.panel,
                   );
-                  router.push(
-                    destination?.href ?? `/?tab=${item.id}`,
-                  );
+                  const href = destination?.href ?? `/?tab=${item.id}`;
+                  // The room's ask-before-you-leave hook, when the page has given
+                  // one. A no keeps the reader on this page, which is exactly
+                  // what the tap then did — nothing.
+                  if (
+                    onNavigateAttempt &&
+                    !(await onNavigateAttempt({ id: item.id, href }))
+                  ) {
+                    return;
+                  }
+                  router.push(href);
                 }}
                 data-testid={`footer-tab-${item.id}`}
                 aria-current={isActive ? "page" : undefined}

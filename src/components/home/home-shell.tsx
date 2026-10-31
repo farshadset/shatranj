@@ -2833,11 +2833,24 @@ function ProfileContent(props: ProfileContentProps) {
           {/* A two-line identity like a chess.com profile: the name on top and
               the facts — joined, friends, views, online — riding right beneath
               it, so nothing floats between the image and its account. */}
-          {/* On the phone the strap leads and the name follows it: the column
-              is a flex stack there, so `order` can put the facts first, and
-              from lg up it returns to plain block flow, where the name comes
-              back on top and `order` no longer applies. */}
-          <div className="min-w-0 flex-1 flex flex-col lg:block">
+          {/* On the phone the exit leads, the strap follows it and the name
+              comes last: the column is a flex stack there, so `order` can lift
+              the exit and the facts above the name, and from lg up it returns
+              to plain block flow, where the name comes back on top and `order`
+              no longer applies. */}
+          <div className="relative min-w-0 flex-1 flex flex-col lg:block">
+            {/* On the phone the exit leads the column, above the facts strap;
+                from lg up it leaves the flow and sits at the name line's far
+                end, where the row keeps room for it with its right padding. */}
+            <button
+              type="button"
+              onClick={onLogout}
+              data-testid="profile-logout-btn"
+              aria-label="خروج از حساب"
+              className="order-first mb-2 self-start flex h-6 w-6 items-center justify-center rounded-[4px] bg-[#8f3b3b] text-[#e8d3d3] shadow-[inset_0_1px_0_rgba(232,211,211,0.14),inset_0_-2px_3px_-2px_rgba(0,0,0,0.4),0_1px_1px_rgba(46,16,16,0.7),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#a04747] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,211,211,0.1),inset_0_-1px_2px_-1px_rgba(0,0,0,0.35),0_1px_2px_rgba(46,16,16,0.45)] lg:absolute lg:top-0 lg:right-0 lg:mb-0"
+            >
+              <LogoutIcon small />
+            </button>
             {/* The name's own line: username at the left, the pencil at its end —
                 so the edit pen lives on the same line as the name instead of
                 floating across the identity block. Under the strap on the
@@ -2845,7 +2858,7 @@ function ProfileContent(props: ProfileContentProps) {
                 name introduces itself beneath them. */}
             <div
               dir="ltr"
-              className="mt-4 flex items-center gap-2 lg:mt-0"
+              className="mt-4 flex items-center gap-2 lg:mt-0 lg:pr-8"
             >
               <p
                 className="truncate text-base font-bold text-white"
@@ -2871,9 +2884,7 @@ function ProfileContent(props: ProfileContentProps) {
                   to the strap beneath: the whole identity block sits below the
                   facts now, but the name and its witnesses stay one row. From
                   lg up (the rail's breakpoint) the copy in the facts strap
-                  resumes hosting it — this one disappears — and the exit keeps
-                  its place at the far end there, so its auto margin is the
-                  rail-width one. */}
+                  resumes hosting it — this one disappears. */}
               <span
                 dir="rtl"
                 className="ms-auto flex items-baseline gap-1.5 text-xs text-slate-400 lg:hidden"
@@ -2889,20 +2900,6 @@ function ProfileContent(props: ProfileContentProps) {
                     : "—"}
                 </span>
               </span>
-              {/* The exit rides at the row's far end — in this right-to-left page
-                  the line runs ltr, so it takes the end away from the name. On
-                  the phone the strap above holds the row's end and the exit
-                  keeps its place under the name line, so the margin waits for
-                  lg. */}
-              <button
-                type="button"
-                onClick={onLogout}
-                data-testid="profile-logout-btn"
-                aria-label="خروج از حساب"
-                className="lg:ml-auto flex h-6 w-6 items-center justify-center rounded-[4px] bg-[#8f3b3b] text-[#e8d3d3] shadow-[inset_0_1px_0_rgba(232,211,211,0.14),inset_0_-2px_3px_-2px_rgba(0,0,0,0.4),0_1px_1px_rgba(46,16,16,0.7),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#a04747] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,211,211,0.1),inset_0_-1px_2px_-1px_rgba(0,0,0,0.35),0_1px_2px_rgba(46,16,16,0.45)]"
-              >
-                <LogoutIcon small />
-              </button>
             </div>
             {/* The facts strap leads the column on the phone — order-first in
                 the flex stack — and sits under the name from lg up, where
@@ -3089,60 +3086,63 @@ function ProfileContent(props: ProfileContentProps) {
               ) : null}
             </div>
 
-            {incomingRequests.length > 0 ? (
-              <div className="space-y-2">
-                <p className="text-xs text-slate-200">درخواست‌های دریافتی</p>
-                {incomingRequests.map((requester) => (
-                  <div
-                    key={requester}
-                    className="flex items-center justify-between rounded-md border border-[#3A3A3A] bg-[#1E1E1E] px-2 py-1.5"
-                    data-testid={`friends-incoming-row-${requester}`}
-                  >
-                    <p className="text-sm text-slate-100">
-                      {requester} درخواست دوستی ارسال کرده است.
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onRespondFriendRequest(requester, "accept")
-                        }
-                        disabled={friendsLoading}
-                        data-testid={`friends-accept-${requester}`}
-                        className="inline-flex items-center justify-center rounded-md bg-emerald-500 p-1.5 text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
-                        aria-label={`تایید درخواست ${requester}`}
-                      >
-                        <CheckIcon />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onRespondFriendRequest(requester, "reject")
-                        }
-                        disabled={friendsLoading}
-                        data-testid={`friends-reject-${requester}`}
-                        className="inline-flex items-center justify-center rounded-md bg-rose-500 p-1.5 text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
-                        aria-label={`رد درخواست ${requester}`}
-                      >
-                        <CrossIcon />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-
             <div className="space-y-2">
               <p className="text-xs text-slate-200">لیست دوستان</p>
-              {friends.length === 0 ? (
+              {/* A pending request belongs in the same list as an accepted
+                  friend: it is the only place the receiver can answer it, and a
+                  request that lives only under نوتیف‌ها reads as news rather
+                  than as something waiting on them. */}
+              {incomingRequests.length > 0 ? (
+                <div className="space-y-1" data-testid="friends-incoming-list">
+                  <p className="text-xs text-rose-200">درخواست‌های دریافتی</p>
+                  {incomingRequests.map((requester) => (
+                    <div
+                      key={requester}
+                      className="flex items-center justify-between rounded-md border border-rose-400/40 bg-[#1E1E1E] px-2 py-1.5"
+                      data-testid={`friends-incoming-row-${requester}`}
+                    >
+                      <p className="min-w-0 flex-1 truncate text-sm text-slate-100">
+                        {requester} درخواست دوستی ارسال کرده است.
+                      </p>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRespondFriendRequest(requester, "accept")
+                          }
+                          disabled={friendsLoading}
+                          data-testid={`friends-accept-${requester}`}
+                          className="inline-flex items-center justify-center rounded-md bg-emerald-500 p-1.5 text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+                          aria-label={`تایید درخواست ${requester}`}
+                        >
+                          <CheckIcon />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRespondFriendRequest(requester, "reject")
+                          }
+                          disabled={friendsLoading}
+                          data-testid={`friends-reject-${requester}`}
+                          className="inline-flex items-center justify-center rounded-md bg-rose-500 p-1.5 text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+                          aria-label={`رد درخواست ${requester}`}
+                        >
+                          <CrossIcon />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {friends.length === 0 && incomingRequests.length === 0 ? (
                 <p
                   className="text-xs text-slate-300"
                   data-testid="friends-list-empty"
                 >
                   هنوز دوستی اضافه نشده است.
                 </p>
-              ) : (
+              ) : null}
+              {friends.length > 0 ? (
                 <div className="space-y-1" data-testid="friends-list">
                   {friends.map((friend) => (
                     <div
@@ -3170,7 +3170,7 @@ function ProfileContent(props: ProfileContentProps) {
                     </div>
                   ))}
                 </div>
-              )}
+              ) : null}
             </div>
 
             <label className="block max-w-xs space-y-2">
