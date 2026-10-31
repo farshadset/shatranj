@@ -3132,7 +3132,7 @@ function ProfileContent(props: ProfileContentProps) {
                       data-testid={`friends-incoming-row-${requester}`}
                     >
                       <p className="min-w-0 flex-1 truncate text-sm text-slate-100">
-                        {requester} درخواست دوستی ارسال کرده است.
+                        درخواست دوستی {requester} را قبول می‌کنید؟
                       </p>
                       <div className="flex shrink-0 items-center gap-2">
                         <button
