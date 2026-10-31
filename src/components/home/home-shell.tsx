@@ -2819,6 +2819,36 @@ function ProfileContent(props: ProfileContentProps) {
     return () => observer.disconnect();
   }, [activePanel]);
 
+  // The login/register form grows when the register-only fields appear. Measure
+  // the live form and ease the wrapper's height, matching the authenticated
+  // pane's tab swap, so the card's bottom edge moves instead of snapping.
+  const authFormRef = useRef<HTMLDivElement>(null);
+  const authFormHeightRef = useRef<number | null>(null);
+  const [authFormHeight, setAuthFormHeight] = useState<number | null>(null);
+  useEffect(() => {
+    if (isAuthenticated) {
+      authFormHeightRef.current = null;
+      setAuthFormHeight(null);
+      return;
+    }
+    const form = authFormRef.current;
+    if (!form) {
+      return;
+    }
+    const measure = () => {
+      const next = form.offsetHeight;
+      if (authFormHeightRef.current === next) {
+        return;
+      }
+      authFormHeightRef.current = next;
+      setAuthFormHeight(next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(form);
+    return () => observer.disconnect();
+  }, [isAuthenticated]);
+
   if (isAuthenticated) {
     return (
       <section className="w-full space-y-5 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
@@ -3424,7 +3454,12 @@ function ProfileContent(props: ProfileContentProps) {
   }
 
   return (
-    <section className="mx-auto w-full max-w-md space-y-4 rounded-2xl border border-[#3A3A3A] bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-lg">
+    <section className="mx-auto w-full max-w-md rounded-2xl border border-[#3A3A3A] bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-lg">
+      <div
+        className="overflow-hidden transition-[height] duration-300 ease-out motion-reduce:transition-none"
+        style={{ height: authFormHeight ?? undefined }}
+      >
+        <div ref={authFormRef} className="space-y-4">
       <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#2A2A2A] p-1">
         <button
           type="button"
@@ -3607,6 +3642,8 @@ function ProfileContent(props: ProfileContentProps) {
           نام ذخیره شده: {profileName}
         </p>
       ) : null}
+        </div>
+      </div>
     </section>
   );
 }
@@ -5413,7 +5450,7 @@ export function HomeShell() {
         : // The signed-out profile is the site's front door: it wears the
           // chess wallpaper instead of the flat charcoal.
           activeTab === "profile" && !isAuthenticated
-          ? "bg-[#161616] bg-[url('/paszamine-shatrang.jpg')] bg-cover bg-center bg-no-repeat"
+          ? "bg-[#161616] bg-[url('/paszamine-shatrang-mobile.jpg')] lg:bg-[url('/paszamine-shatrang-desktop.jpg')] bg-cover bg-center bg-no-repeat"
           : "bg-[#161616]",
       // (The profile ground matches the other tabs again: one near-black page
       // ground everywhere instead of the warmer one the profile carried.)
