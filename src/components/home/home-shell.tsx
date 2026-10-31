@@ -5450,7 +5450,7 @@ export function HomeShell() {
         : // The signed-out profile is the site's front door: it wears the
           // chess wallpaper instead of the flat charcoal.
           activeTab === "profile" && !isAuthenticated
-          ? "bg-[#161616] bg-[url('/paszamine-shatrang-mobile.jpg')] lg:bg-[url('/paszamine-shatrang-desktop.jpg')] bg-cover bg-center bg-no-repeat"
+          ? "bg-[#161616]"
           : "bg-[#161616]",
       // (The profile ground matches the other tabs again: one near-black page
       // ground everywhere instead of the warmer one the profile carried.)
@@ -5506,6 +5506,13 @@ export function HomeShell() {
       <div
         className={[
           "flex flex-1 justify-center",
+          // The signed-out profile wallpaper lives on this column rather than on
+          // `main`: the card is centred in the column, so centring the image here
+          // puts the picture's middle exactly behind the card's middle. On `main`
+          // the 240px sidebar dragged the page's centre away from it.
+          activeTab === "profile" && !isAuthenticated
+            ? "bg-[url('/paszamine-shatrang-mobile.jpg')] lg:bg-[url('/paszamine-shatrang-desktop.jpg')] bg-cover bg-center bg-no-repeat"
+            : "",
           activeTab === "puzzle"
             ? "px-4 items-start pt-0 lg:items-stretch lg:px-0"
             : (activeTab === "profile" && isAuthenticated)
