@@ -2917,7 +2917,7 @@ function ProfileContent(props: ProfileContentProps) {
                   resumes hosting it — this one disappears. */}
               <span
                 dir="rtl"
-                className="ms-auto flex items-baseline gap-1.5 text-xs text-slate-400 lg:hidden"
+                className="ms-auto flex shrink-0 items-baseline gap-1.5 whitespace-nowrap text-xs text-slate-400 lg:hidden"
               >
                 عضو از{" "}
                 <span className="font-semibold text-slate-200">
