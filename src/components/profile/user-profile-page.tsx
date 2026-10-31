@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { GameHistoryPanel } from '@/components/profile/game-history-panel'
 import { ProfileAvatar } from '@/components/profile/profile-avatar'
 import {
@@ -9,7 +10,11 @@ import {
   type RatingCategory,
   type RatingCategoryStat,
 } from '@/components/profile/rating-cards'
+import { HomeSidebar } from '@/components/home/home-sidebar'
+import { MobileTabBar } from '@/components/home/mobile-tab-bar'
 import { PROFILE_USERNAME_STORAGE_KEY } from '@/lib/profile/constants'
+import { clearAllStoredSessions } from '@/lib/chess/session-storage'
+import { showAppToast } from '@/components/ui/app-toast'
 
 /**
  * Another player's profile, as a page.
@@ -66,8 +71,16 @@ function readViewerName(): string {
 }
 
 export function UserProfilePage({ target }: { target: string }) {
+  const router = useRouter()
   const [activePanel, setActivePanel] = useState<ProfilePanel>('overview')
   const viewer = useMemo(readViewerName, [])
+  // The sidebar's signed-in state is read after mount rather than during the
+  // server render: the server has no localStorage to ask, and a name guessed
+  // there would not match the one hydration reads.
+  const [viewerName, setViewerName] = useState('')
+  useEffect(() => {
+    setViewerName(viewer)
+  }, [viewer])
   const trimmedTarget = target.trim()
 
   const [notFound, setNotFound] = useState(false)
@@ -182,22 +195,66 @@ export function UserProfilePage({ target }: { target: string }) {
       )
     : '—'
 
-  if (notFound) {
-    return (
-      <main className="mx-auto w-full max-w-xl px-4 py-16">
-        <section className="rounded-2xl border border-[#3A3A3A] bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-6 text-center">
-          <p className="text-sm font-semibold text-slate-200">کاربر پیدا نشد</p>
-          <p className="mt-2 text-xs leading-6 text-slate-400">
-            حسابی با نام «{trimmedTarget}» اینجا نیست.
-          </p>
-        </section>
-      </main>
-    )
+  /**
+   * The sidebar's exit, adapted to a page that does not own the shell's state:
+   * the session lives in this browser's storage alone, so clearing it is the
+   * whole of leaving, and the reader lands back on the profile section to sign
+   * in again — which is where the rail's own two buttons would take them.
+   */
+  const handleSidebarLogout = () => {
+    localStorage.removeItem(PROFILE_USERNAME_STORAGE_KEY)
+    clearAllStoredSessions()
+    setViewerName('')
+    showAppToast('با موفقیت از حساب کاربری خارج شدید.')
+    router.push('/?tab=profile')
   }
 
   return (
-    <main className="mx-auto w-full max-w-xl px-4 pb-12 pt-6">
-      <section className="space-y-5 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
+    <main className="flex min-h-[100dvh] flex-col text-slate-100 lg:flex-row bg-[#161616]">
+      {/* The rail is on screen from the first paint, exactly as the home page
+          mounts it: `lg:contents` keeps it a direct flex child, so its own
+          `hidden` times it to the rail's breakpoint. */}
+      <div className="hidden lg:contents">
+        <HomeSidebar
+          activeDestinationId="profile"
+          isAuthenticated={viewerName.length > 0}
+          username={viewerName}
+          onOpenAuthForm={(mode) => router.push(`/?tab=profile&auth=${mode}`)}
+          onLogout={handleSidebarLogout}
+          onSelect={(destination) => {
+            if (destination.href) {
+              router.push(destination.href)
+              return
+            }
+            router.push(`/?tab=${destination.id}`)
+          }}
+        />
+      </div>
+
+      <div className="flex flex-1 items-start justify-center">{content()}</div>
+
+      {/* The phone's bottom bar navigates on its own — its taps push the same
+          routes the rail's rows push — and its `order-last` holds it at the
+          foot of the column the way it sits on every other page. */}
+      <MobileTabBar activeTab="profile" />
+    </main>
+  )
+
+  function content() {
+    if (notFound) {
+      return (
+        <div className="w-full max-w-xl px-4 py-16">
+          <section className="rounded-2xl border border-[#3A3A3A] bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-6 text-center">
+            <p className="text-sm font-semibold text-slate-200">کاربر پیدا نشد</p>
+            <p className="mt-2 text-xs leading-6 text-slate-400">
+              حسابی با نام «{trimmedTarget}» اینجا نیست.
+            </p>
+          </section>
+        </div>
+      )
+    }
+    return (<>
+      <section className="w-full max-w-xl space-y-5 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
         {/* The identity row, drawn from the reader's own profile: the picture at
             the left edge and the name flowing away from it. What is taken off is
             what belongs to the owner — the exit button and the account pencil —
@@ -346,6 +403,8 @@ export function UserProfilePage({ target }: { target: string }) {
           </div>
         ) : null}
       </section>
-    </main>
+    </>
   )
+}
+
 }
