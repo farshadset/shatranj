@@ -1,0 +1,351 @@
+'use client'
+
+import { useEffect, useMemo, useState } from 'react'
+import { GameHistoryPanel } from '@/components/profile/game-history-panel'
+import { ProfileAvatar } from '@/components/profile/profile-avatar'
+import {
+  ProfileRatingCard,
+  RATING_CATEGORY_IDS,
+  type RatingCategory,
+  type RatingCategoryStat,
+} from '@/components/profile/rating-cards'
+import { PROFILE_USERNAME_STORAGE_KEY } from '@/lib/profile/constants'
+
+/**
+ * Another player's profile, as a page.
+ *
+ * The reader arrives here by opening a name from the friends places — the search
+ * rows, the friends list — and reads the account the way the account's owner
+ * reads their own: identity, the joined facts, the Elo cards, the games. What
+ * the owner's page has and a visitor's does not follows from ownership: no exit
+ * button, no account management, and none of the panels that answer to the
+ * account itself (friends, notifications), because acquaintances and news are
+ * private things. Only «نمای کلی» and «بازی‌ها» answer.
+ */
+
+type ProfilePanel = 'overview' | 'games'
+
+interface FriendsOverviewResponse {
+  username?: string
+  friends?: string[]
+  friendPresence?: Array<{ username: string; online: boolean }>
+  joinedAt?: number
+}
+
+interface RatingResponse {
+  categories?: Array<{
+    category: string
+    rating: number
+    gamesPlayed: number
+    change: number
+    history: number[]
+    historyDates: string[]
+  }>
+  views?: number
+}
+
+interface CategoryEntry {
+  category: string
+  rating: number
+  gamesPlayed: number
+  change: number
+  history: number[]
+  historyDates: string[]
+}
+
+/**
+ * This browser's signed-in name, the one key the rest of the site keeps. Lower
+ * case, trimmed, and dropped the moment it stops looking like a username — the
+ * visitor is then treated as signed out, and a signed-out look at a profile
+ * records nothing.
+ */
+function readViewerName(): string {
+  if (typeof window === 'undefined') return ''
+  const stored = localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim().toLowerCase() ?? ''
+  return /^[a-z0-9_]{3,24}$/.test(stored) ? stored : ''
+}
+
+export function UserProfilePage({ target }: { target: string }) {
+  const [activePanel, setActivePanel] = useState<ProfilePanel>('overview')
+  const viewer = useMemo(readViewerName, [])
+  const trimmedTarget = target.trim()
+
+  const [notFound, setNotFound] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
+  const [joinedAt, setJoinedAt] = useState<number | null>(null)
+  const [friendsCount, setFriendsCount] = useState(0)
+  /** What the account on screen allows its friends to see; the presence chip below. */
+  const [targetOnline, setTargetOnline] = useState<boolean | null>(null)
+  const [viewsCount, setViewsCount] = useState<number | null>(null)
+  const [ratingCategories, setRatingCategories] = useState<RatingCategoryStat[]>([])
+
+  /**
+   * The account's own facts, joined date and friends count ride the same friends
+   * overview the owner's panel reads. The presence chip rides the *viewer's* own
+   * overview: the store answers presence only for the reader's friends, and this
+   * page has no other honest source for it — a non-friend visitor from another
+   * account simply sees no online dot, which is the account's stance speaking.
+   */
+  useEffect(() => {
+    let cancelled = false
+    setIsLoading(true)
+    setNotFound(false)
+    setRatingCategories([])
+    setViewsCount(null)
+    setTargetOnline(null)
+    void (async () => {
+      try {
+        const [overviewResponse, ratingResponse, viewerOverviewResponse] = await Promise.all([
+          fetch(`/api/profile?action=friends&username=${encodeURIComponent(trimmedTarget)}`),
+          fetch(`/api/profile/rating?username=${encodeURIComponent(trimmedTarget)}`),
+          viewer
+            ? fetch(`/api/profile?action=friends&username=${encodeURIComponent(viewer)}`)
+            : null,
+        ])
+        if (cancelled) return
+        if (overviewResponse.status === 404) {
+          setNotFound(true)
+          setIsLoading(false)
+          return
+        }
+        if (!overviewResponse.ok) {
+          setIsLoading(false)
+          return
+        }
+        const overview = (await overviewResponse.json().catch(() => ({}))) as FriendsOverviewResponse
+        setJoinedAt(typeof overview.joinedAt === 'number' ? overview.joinedAt : null)
+        setFriendsCount(Array.isArray(overview.friends) ? overview.friends.length : 0)
+
+        if (viewerOverviewResponse?.ok) {
+          const viewerOverview = (await viewerOverviewResponse
+            .json()
+            .catch(() => ({}))) as FriendsOverviewResponse
+          const entry = (viewerOverview.friendPresence ?? []).find(
+            (presence) => presence.username.trim().toLowerCase() === trimmedTarget.toLowerCase(),
+          )
+          if (entry) setTargetOnline(entry.online)
+        }
+
+        if (ratingResponse.ok) {
+          const payload = (await ratingResponse.json().catch(() => ({}))) as RatingResponse
+          setViewsCount(typeof payload.views === 'number' ? payload.views : 0)
+          setRatingCategories(
+            Array.isArray(payload.categories)
+              ? payload.categories
+                  .filter((entry): entry is CategoryEntry =>
+                    Boolean(entry) &&
+                    RATING_CATEGORY_IDS.includes(entry?.category as RatingCategory),
+                  )
+                  .map((entry) => ({
+                    category: entry.category as RatingCategory,
+                    rating: typeof entry.rating === 'number' ? entry.rating : 1200,
+                    gamesPlayed: typeof entry.gamesPlayed === 'number' ? entry.gamesPlayed : 0,
+                    change: Number.isFinite(entry.change) ? entry.change : 0,
+                    history: Array.isArray(entry.history) ? entry.history : [],
+                    historyDates: Array.isArray(entry.historyDates) ? entry.historyDates : [],
+                  }))
+              : [],
+          )
+        }
+        setIsLoading(false)
+      } catch {
+        if (!cancelled) setIsLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [trimmedTarget, viewer])
+
+  /**
+   * The visit is recorded, once per mount, the same POST the peek used — the
+   * count on the facts strap above is fed by it. Self-views and anonymous looks
+   * are refused by the route itself.
+   */
+  useEffect(() => {
+    if (!viewer || !trimmedTarget) return
+    void fetch('/api/profile/views', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        profileUsername: trimmedTarget,
+        viewerUsername: viewer,
+      }),
+    }).catch(() => null)
+    // Fired on the target's name only: restarting on other state would push the
+    // visited player's count off with every refresh this tab lives through.
+  }, [trimmedTarget, viewer])
+
+  const joinedLabel = joinedAt
+    ? new Intl.DateTimeFormat('fa-IR', { day: 'numeric', month: 'short', year: 'numeric' }).format(
+        new Date(joinedAt),
+      )
+    : '—'
+
+  if (notFound) {
+    return (
+      <main className="mx-auto w-full max-w-xl px-4 py-16">
+        <section className="rounded-2xl border border-[#3A3A3A] bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-6 text-center">
+          <p className="text-sm font-semibold text-slate-200">کاربر پیدا نشد</p>
+          <p className="mt-2 text-xs leading-6 text-slate-400">
+            حسابی با نام «{trimmedTarget}» اینجا نیست.
+          </p>
+        </section>
+      </main>
+    )
+  }
+
+  return (
+    <main className="mx-auto w-full max-w-xl px-4 pb-12 pt-6">
+      <section className="space-y-5 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
+        {/* The identity row, drawn from the reader's own profile: the picture at
+            the left edge and the name flowing away from it. What is taken off is
+            what belongs to the owner — the exit button and the account pencil —
+            and nothing else: the facts strap keeps reading who is this. */}
+        <div className="flex flex-row-reverse items-center gap-4">
+          <ProfileAvatar name={trimmedTarget} size={96} />
+          <div className="relative min-w-0 flex-1 flex flex-col lg:block">
+            <div dir="ltr" className="lg:pr-8">
+              <p
+                className="truncate text-base font-bold text-white"
+                data-testid="profile-username-value"
+              >
+                {trimmedTarget}
+              </p>
+              <span
+                dir="rtl"
+                className="ml-auto flex shrink-0 items-baseline gap-1.5 whitespace-nowrap text-xs text-slate-400 lg:hidden"
+              >
+                عضو از <span className="font-semibold text-slate-200">{joinedLabel}</span>
+              </span>
+            </div>
+            {/* The same facts strap the owner's profile reads from, minus the
+                online dot's certainty: here the account decides who sees it
+                online, so the chip appears only when the visitor is told. When
+                it is absent the strap starts with the counts, reading the same
+                from lg up. */}
+            <div
+              className="flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400 lg:mt-4"
+              data-testid="profile-joined-banner"
+            >
+              {isLoading ? null : targetOnline === null ? (
+                viewer === trimmedTarget ? (
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className="h-2 w-2 rounded-full bg-[#80B84B]"
+                      aria-hidden="true"
+                    />
+                    آنلاین
+                  </span>
+                ) : null
+              ) : (
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={`h-2 w-2 rounded-full ${targetOnline ? 'bg-[#80B84B]' : 'bg-[#565650]'}`}
+                    aria-hidden="true"
+                  />
+                  {targetOnline ? 'آنلاین' : 'آفلاین'}
+                </span>
+              )}
+              <span data-testid="profile-friends-count-banner">
+                <span className="font-semibold text-slate-200">{friendsCount}</span> دوست
+              </span>
+              {viewsCount !== null ? (
+                <span data-testid="profile-views-count-banner">
+                  <span className="font-semibold text-slate-200">{viewsCount}</span> بازدید
+                </span>
+              ) : null}
+              <span className="hidden lg:flex ms-auto">
+                عضو از <span className="font-semibold text-slate-200">{joinedLabel}</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Two tabs, drawn like the owner's own tab row: one full-width rule with
+            the heavy underline sitting on the live one. Friends and notifications
+            are the owner's private panels and have no place on a visit. */}
+        <div
+          className="flex border-b border-[#3A3A3A]"
+          role="tablist"
+          aria-label="بخش‌های پروفایل"
+          data-testid="profile-tabs"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePanel === 'overview'}
+            onClick={() => setActivePanel('overview')}
+            data-testid="profile-tab-overview"
+            className={
+              activePanel === 'overview'
+                ? '-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white'
+                : '-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200'
+            }
+          >
+            نمای کلی
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePanel === 'games'}
+            onClick={() => setActivePanel('games')}
+            data-testid="profile-tab-games"
+            className={
+              activePanel === 'games'
+                ? '-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white'
+                : '-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200'
+            }
+          >
+            بازی‌ها
+          </button>
+        </div>
+
+        {activePanel === 'overview' ? (
+          <div className="profile-tab-pane" data-testid="profile-pane-overview">
+            {!isLoading ? (
+              <>
+                <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                  {RATING_CATEGORY_IDS.map((category) => {
+                    const stat = ratingCategories.find((entry) => entry.category === category)
+                    return (
+                      <ProfileRatingCard
+                        key={category}
+                        category={category}
+                        rating={stat?.rating ?? 1200}
+                        gamesPlayed={stat?.gamesPlayed ?? 0}
+                        change={stat?.change ?? 0}
+                        history={stat?.history ?? []}
+                        historyDates={stat?.historyDates ?? []}
+                      />
+                    )
+                  })}
+                </div>
+                <div className="mt-2 space-y-2">
+                  <p className="text-sm font-semibold text-slate-200">اخیر</p>
+                  <GameHistoryPanel
+                    limit={10}
+                    compact
+                    ownerOverride={{ username: trimmedTarget.toLowerCase(), kind: 'account' }}
+                  />
+                </div>
+              </>
+            ) : (
+              <p className="text-xs text-slate-400" data-testid="profile-visit-loading">
+                در حال خواندن پروفایل…
+              </p>
+            )}
+          </div>
+        ) : null}
+
+        {activePanel === 'games' ? (
+          <div className="profile-tab-pane">
+            <GameHistoryPanel
+              ownerOverride={{ username: trimmedTarget.toLowerCase(), kind: 'account' }}
+            />
+          </div>
+        ) : null}
+      </section>
+    </main>
+  )
+}

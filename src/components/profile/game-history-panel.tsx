@@ -494,13 +494,21 @@ function HeadToHeadChip({ points, rivalPoints }: { points: number; rivalPoints: 
 export function GameHistoryPanel({
   limit,
   compact,
+  ownerOverride,
 }: {
   limit?: number
   compact?: boolean
+  /** Another account whose history this panel reads (the public profile page).
+   * Set, the panel never asks a sync platform to catch up — an import is a
+   * write against that account's own history, and a visitor is not the account
+   * — and the favourites tab and the row hearts step aside, since the like
+   * lists are the reader's own and do not belong to the player on screen. */
+  ownerOverride?: Owner
 } = {}) {
+  const readOnly = ownerOverride !== undefined
   const router = useRouter()
   const pageSize = limit ?? 15
-  const [owner, setOwner] = useState<Owner | null>(null)
+  const [owner, setOwner] = useState<Owner | null>(ownerOverride ?? null)
   const [data, setData] = useState<HistoryResponse | null>(null)
   const [source, setSource] = useState<HistorySource | 'all'>('all')
   const [result, setResult] = useState<string>('')
@@ -528,8 +536,10 @@ export function GameHistoryPanel({
   }
 
   useEffect(() => {
-    setOwner(readLikedOwner())
-  }, [])
+    setOwner(ownerOverride ?? readLikedOwner())
+    // Strung from the override's name rather than the object, so a parent's
+    // fresh object literal does not re-run the read on every render.
+  }, [ownerOverride?.username, ownerOverride?.kind])
 
   // A like added from a room or another tab is heard here too, so the heart on
   // any row this browser can see follows the same list it belongs to.
@@ -638,11 +648,13 @@ export function GameHistoryPanel({
    * safe to leave wired to every dependency the list reads.
    */
   useEffect(() => {
-    if (!owner || staleProviders.length === 0) return
+    // Another player's history is read-only, so nothing is asked to catch up;
+    // the sync write would land on that account's own record.
+    if (!owner || ownerOverride || staleProviders.length === 0) return
     for (const stale of staleProviders) {
       autoCatchUp(owner, stale.provider)
     }
-  }, [owner, staleProviders, autoCatchUp])
+  }, [owner, ownerOverride, staleProviders, autoCatchUp])
 
   const total = data?.totals.all ?? 0
   const entries = data?.entries ?? []
@@ -700,6 +712,7 @@ export function GameHistoryPanel({
           >
             {total > 0 ? `بازی‌ها (${String(total)})` : 'بازی‌ها'}
           </button>
+          {!readOnly ? (
           <button
             type="button"
             role="tab"
@@ -715,6 +728,7 @@ export function GameHistoryPanel({
           >
             {likedIds.length > 0 ? `مورد علاقه (${String(likedIds.length)})` : 'مورد علاقه'}
           </button>
+          ) : null}
           {
             <div className="relative ms-auto self-stretch">
               {
@@ -1006,32 +1020,36 @@ export function GameHistoryPanel({
                     ) : null}
                   </div>
 
-                  {/* The reader's heart, the row's rightmost mark: filled when
-                      the game is on the favourites tab, hollow otherwise. */}
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      toggleLike(entryKey)
-                    }}
-                    data-testid={`history-like-${entry.source}-${entry.id}`}
-                    aria-pressed={likedSet.has(entryKey)}
-                    title={likedSet.has(entryKey) ? 'حذف از مورد علاقه‌ها' : 'افزودن به مورد علاقه‌ها'}
-                    className={`shrink-0 rounded-lg p-0.5 transition hover:bg-[#333333]/60 lg:p-1 ${
-                      likedSet.has(entryKey)
-                        ? 'text-rose-400'
-                        : 'text-slate-500 hover:text-slate-300'
-                    }`}
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5">
-                      <path
-                        fill={likedSet.has(entryKey) ? 'currentColor' : 'none'}
-                        stroke="currentColor"
-                        strokeWidth={likedSet.has(entryKey) ? 0 : 2}
-                        d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
-                      />
-                    </svg>
-                  </button>
+          {/* The reader's heart, the row's rightmost mark: filled when
+              the game is on the favourites tab, hollow otherwise. On another
+              player's profile the whole favourites idea steps aside, so the
+              heart does not show there either. */}
+                  {!readOnly ? (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        toggleLike(entryKey)
+                      }}
+                      data-testid={`history-like-${entry.source}-${entry.id}`}
+                      aria-pressed={likedSet.has(entryKey)}
+                      title={likedSet.has(entryKey) ? 'حذف از مورد علاقه‌ها' : 'افزودن به مورد علاقه‌ها'}
+                      className={`shrink-0 rounded-lg p-0.5 transition hover:bg-[#333333]/60 lg:p-1 ${
+                        likedSet.has(entryKey)
+                          ? 'text-rose-400'
+                          : 'text-slate-500 hover:text-slate-300'
+                      }`}
+                    >
+                      <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5">
+                        <path
+                          fill={likedSet.has(entryKey) ? 'currentColor' : 'none'}
+                          stroke="currentColor"
+                          strokeWidth={likedSet.has(entryKey) ? 0 : 2}
+                          d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
+                        />
+                      </svg>
+                    </button>
+                  ) : null}
 
                 </li>
               )

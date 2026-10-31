@@ -565,6 +565,10 @@ export function PuzzleContent({
     BOARD_SKINS[0]!
   /** Whether the solver has asked for the puzzle's own settings, by way of the cog. */
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+  // One section at a time inside the panel, as the room's GameSettingsPanel folds its
+  // own: a second choice folding the first keeps the panel the height of the thing
+  // the reader is looking at.
+  const [settingsSection, setSettingsSection] = useState<'board' | 'piece' | null>(null)
   const closeSettings = useCallback(() => {
     setIsSettingsOpen(false)
   }, [])
@@ -2020,7 +2024,7 @@ export function PuzzleContent({
                   aria-label="تنظیمات پازل"
                   title="تنظیمات پازل"
                   className={[
-                    'block h-[30px] w-[30px] rounded-[4px] text-[#b9b5ae] transition-colors',
+                    'block rounded-[4px] p-2 text-[#b9b5ae] transition-colors',
                     isSettingsOpen
                       ? 'bg-[#403d39] text-[#f0f0f0]'
                       : 'hover:bg-[#403d39] hover:text-[#f0f0f0]',
@@ -2035,36 +2039,12 @@ export function PuzzleContent({
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     aria-hidden="true"
-                    className="mx-auto h-5 w-5"
+                    className="h-5 w-5"
                   >
                     <circle cx="12" cy="12" r="3" />
                     <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
                   </svg>
                 </button>
-                {isSettingsOpen ? (
-                  // Rules out of the strip, over the board: the strip is already the
-                  // foot of the page's column, and a sheet opening below it would sit
-                  // past the screen it is on. Matched to the room's popover chrome.
-                  <div
-                    className="absolute bottom-full right-0 z-30 mb-1 w-72 max-w-[calc(100vw-24px)]"
-                  >
-                    <div className="max-h-[70vh] overflow-y-auto rounded-[4px] border border-[#3f3b38] bg-[#262421] p-3 shadow-2xl">
-                      <p className="text-base font-semibold text-[#ffffff]">تنظیمات پازل</p>
-                      <hr className="my-3 border-[#3f3b38]" />
-                      <BoardSkinPicker
-                        selectedSkinId={boardSkinId}
-                        onSelect={setBoardSkinId}
-                      />
-                      <hr className="my-3 border-[#3f3b38]" />
-                      <PieceSkinPicker
-                        selectedSkinId={pieceSkinId}
-                        onSelect={setPieceSkinId}
-                        light={activeBoardSkin.light}
-                        dark={activeBoardSkin.dark}
-                      />
-                    </div>
-                  </div>
-                ) : null}
               </div>
             </div>
           }
@@ -2168,100 +2148,68 @@ export function PuzzleContent({
         </button>
       </div>
 
-        {/* The level and the solver's rating, from lg up, one row under the buttons:
-            the panel above them is about solving this puzzle, and the solver's own
-            knobs (level, own rating, the board's skin) sit beneath it. A phone meets
-            neither here — its strip above these buttons already carries all three.
-            The rating's two test ids stay with this copy, because this is the text
+        {/* The same strip the phone glues to the board's foot, from lg up: the
+            solver's name and portrait ride beside the rating, the level and cog
+            lead the row, so the desktop reads like the phone's own strip. The
+            rating's two test ids stay with this copy, because this is the text
             on screen at the width the tests run at. */}
-        <div className="mt-3 hidden items-center justify-between gap-3 px-3 lg:flex">
-          {/* The solver's knobs pin to the row's two ends — the level (with the
-              rating beside it) reads first from the right, and the settings cog
-              takes the far left — rather than huddling in the middle: the row
-              above them spans the panel the same way. */}
-          <span className="flex shrink-0 items-center gap-3">
-            <PuzzleLevelSelect
-              difficultyId={difficultyId}
-              onChange={setDifficultyId}
-              testId="puzzle-difficulty"
-            />
-            <span className="shrink-0 text-sm text-[#b9b5ae]">
-              (<span data-testid="puzzle-player-rating" className="font-semibold text-[#f0f0f0]">
-                {playerRating}
-              </span>
-              {ratingProvisional ? "?" : ""})
-            </span>
-            {/* Not shown: whether the rating has settled is a detail of how the number is
-                worked out. Kept in the DOM for the tests that assert it is still
-                provisional. */}
-            <span data-testid="puzzle-rating-provisional" className="sr-only">
-              {ratingProvisional ? 'مقدم' : ''}
-            </span>
-          </span>
-          {/* The same cog the phone's strip has, for the same reason: how the board
-              looks is a preference a solver reaches for from the board's own foot,
-              not a header control. It opens upwards, because the row it hangs from
-              already sits at the foot of the board. The test ids ride this copy —
-              it is the one on screen at the width the tests run at — so the phone's
-              cog, like its level select, stays without them. */}
-          <div ref={settingsPanelRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen((prev) => !prev)}
-              aria-expanded={isSettingsOpen}
-              aria-haspopup="dialog"
-              aria-label="تنظیمات پازل"
-              title="تنظیمات پازل"
-              data-testid="puzzle-settings-btn"
-              className={[
-                'block h-[30px] w-[30px] rounded-[4px] text-[#b9b5ae] transition-colors',
-                isSettingsOpen
-                  ? 'bg-[#403d39] text-[#f0f0f0]'
-                  : 'hover:bg-[#403d39] hover:text-[#f0f0f0]',
-              ].join(' ')}
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                className="mx-auto h-5 w-5"
-              >
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-              </svg>
-            </button>
-            {isSettingsOpen ? (
-              // Rules out of the row and over the board, as on the phone: the row is
-              // the foot of the board's column, and a sheet opening below it would
-              // sit past the screen it is on. Same chrome, same width.
-              <div
-                data-testid="puzzle-settings-panel"
-                className="absolute bottom-full right-0 z-30 mb-1 w-72 max-w-[calc(100vw-24px)]"
-              >
-                <div className="max-h-[70vh] overflow-y-auto rounded-[4px] border border-[#3f3b38] bg-[#262421] p-3 shadow-2xl">
-                  <p className="text-base font-semibold text-[#ffffff]">تنظیمات پازل</p>
-                  <hr className="my-3 border-[#3f3b38]" />
-                  <BoardSkinPicker
-                    selectedSkinId={boardSkinId}
-                    onSelect={setBoardSkinId}
-                  />
-                  <hr className="my-3 border-[#3f3b38]" />
-                  <PieceSkinPicker
-                    selectedSkinId={pieceSkinId}
-                    onSelect={setPieceSkinId}
-                    light={activeBoardSkin.light}
-                    dark={activeBoardSkin.dark}
-                  />
-                </div>
+        <PlayerIdentityBar
+          className="mt-3 hidden lg:flex"
+          name={playerName}
+          playerId={ratingKey ?? playerName}
+          rating={playerRating}
+          ratingTestId="puzzle-player-rating"
+          provisional={ratingProvisional}
+          provisionalTestId="puzzle-rating-provisional"
+          surface="#1E1E1E"
+          edge="none"
+          start={
+            <div className="flex shrink-0 items-center gap-1.5">
+              <PuzzleLevelSelect
+                difficultyId={difficultyId}
+                onChange={setDifficultyId}
+                testId="puzzle-difficulty"
+              />
+              {/* The cog rides beside the level, as on the phone: how the board
+                  looks is a preference a solver reaches for from the strip the
+                  board is played on. The test ids ride this copy — it is the one
+                  on screen at the width the tests run at — so the phone's cog,
+                  like its level select, stays without them. */}
+              <div ref={settingsPanelRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setIsSettingsOpen((prev) => !prev)}
+                  aria-expanded={isSettingsOpen}
+                  aria-haspopup="dialog"
+                  aria-label="تنظیمات پازل"
+                  title="تنظیمات پازل"
+                  data-testid="puzzle-settings-btn"
+                  className={[
+                    'block rounded-[4px] p-2 text-[#b9b5ae] transition-colors',
+                    isSettingsOpen
+                      ? 'bg-[#403d39] text-[#f0f0f0]'
+                      : 'hover:bg-[#403d39] hover:text-[#f0f0f0]',
+                  ].join(' ')}
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    className="h-5 w-5"
+                  >
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                  </svg>
+                </button>
               </div>
-            ) : null}
-          </div>
-        </div>
+            </div>
+          }
+        />
         </div>
 
       {helpOpen ? <PuzzleRulesDialog onClose={() => setHelpOpen(false)} /> : null}
@@ -2293,6 +2241,38 @@ export function PuzzleContent({
         className="flex w-full flex-col overflow-hidden bg-[#1E1E1E]"
         data-testid="puzzle-history"
       >
+        {/* The cog's panel, opened in the panel column the way the bot game's room
+            opens its sidebar's settings tab: not a float over the screen, but a
+            section of the surface the controls already belong to. The heading and
+            the one-open-section-at-a-time fold are the room's panel's own. */}
+        {isSettingsOpen ? (
+          <section
+            data-testid="puzzle-settings-panel"
+            className="shrink-0 border-b border-[#3f3b38] p-3"
+          >
+            <p className="text-base font-semibold text-[#ffffff]">تنظیمات پازل</p>
+            <BoardSkinPicker
+              selectedSkinId={boardSkinId}
+              onSelect={setBoardSkinId}
+              open={settingsSection === 'board'}
+              onToggle={() =>
+                setSettingsSection((current) => (current === 'board' ? null : 'board'))
+              }
+            />
+            {/* Under the board colours and not beside them, as in the room's panel:
+                the second picker only means something once the first is chosen. */}
+            <PieceSkinPicker
+              selectedSkinId={pieceSkinId}
+              onSelect={setPieceSkinId}
+              light={activeBoardSkin.light}
+              dark={activeBoardSkin.dark}
+              open={settingsSection === 'piece'}
+              onToggle={() =>
+                setSettingsSection((current) => (current === 'piece' ? null : 'piece'))
+              }
+            />
+          </section>
+        ) : null}
         {/* Centred like the row above the board, and inset by the panel rather than
             by a strip of its own: the controls belong to the list they sit over, not
             to either edge of it. The padding is the room's action row's padding, so
