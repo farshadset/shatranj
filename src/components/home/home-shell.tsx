@@ -3280,14 +3280,14 @@ function ProfileContent(props: ProfileContentProps) {
                   friendSearchResults.map((result) => (
                     <div
                       key={result.username}
-                      className="flex items-center justify-between rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-2 py-1.5"
+                      className="flex flex-row-reverse items-center justify-between rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-2 py-1.5"
                       data-testid={`friends-search-row-${result.username}`}
                     >
                       <button
                         type="button"
                         onClick={() => onOpenUserPeek(result.username)}
                         data-testid={`friends-search-profile-${result.username}`}
-                        className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm text-slate-100 underline-offset-4 transition hover:text-white hover:underline"
+                        className="min-w-0 flex-1 cursor-pointer truncate text-end text-sm text-slate-100 underline-offset-4 transition hover:text-white hover:underline"
                       >
                         {result.username}
                       </button>
