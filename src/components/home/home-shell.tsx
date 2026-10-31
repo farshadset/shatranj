@@ -3203,12 +3203,14 @@ function ProfileContent(props: ProfileContentProps) {
               ) : null}
             </div>
 
-            <label className="block max-w-xs space-y-2">
+            <label className="block max-w-full space-y-2 sm:max-w-xs">
               <span className="text-xs text-slate-200">جستجوی کاربران</span>
               {/* The width was the panel's: `w-full` filled every column it sat in.
-                  Capped at one short column's worth, and the magnifier rides the
-                  physical left edge the placeholder text starts beside — and it is
-                  a submit button: Enter or the lens both send the query now. */}
+                  Capped at one short column's worth from sm up, and the magnifier
+                  rides the physical left edge the placeholder text starts beside —
+                  and it is a submit button: Enter or the lens both send the query
+                  now. On the phone no cap: the box lines up with the friend rows
+                  beneath it, which run the full column. */}
               <form
                 onSubmit={(event) => {
                   event.preventDefault()
