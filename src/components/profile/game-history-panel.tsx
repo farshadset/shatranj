@@ -877,18 +877,25 @@ export function GameHistoryPanel({
               <p className="text-sm font-semibold text-slate-100">
                 تاریخچه خالی است
               </p>
-              <p className="mt-1 text-xs leading-6 text-[#b3b3b3]">
-                اولین بازی‌ات را همین حالا شروع کن.
-              </p>
-              <button
-                type="button"
-                onClick={() => router.push('/?tab=game')}
-                data-testid="history-empty-cta"
-                className="mt-3 flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]"
-              >
-                <Play className="h-5 w-5 shrink-0" />
-                شروع بازی
-              </button>
+              {/* These two answer "شروع کن" to the reader: on another player's
+                  profile neither belongs — the empty list is their fact to read,
+                  not an invitation addressed to the visitor. */}
+              {!readOnly ? (
+                <>
+                  <p className="mt-1 text-xs leading-6 text-[#b3b3b3]">
+                    اولین بازی‌ات را همین حالا شروع کن.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => router.push('/?tab=game')}
+                    data-testid="history-empty-cta"
+                    className="mt-3 flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]"
+                  >
+                    <Play className="h-5 w-5 shrink-0" />
+                    شروع بازی
+                  </button>
+                </>
+              ) : null}
             </div>
           )
         ) : (
