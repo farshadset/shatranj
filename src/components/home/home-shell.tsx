@@ -3177,14 +3177,14 @@ function ProfileContent(props: ProfileContentProps) {
                   {friends.map((friend) => (
                     <div
                       key={friend}
-                      className="flex items-center justify-between rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-2 py-1.5"
+                      className="flex flex-row-reverse items-center justify-between rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-2 py-1.5"
                       data-testid={`friends-list-row-${friend}`}
                     >
                       <button
                         type="button"
                         onClick={() => onOpenUserPeek(friend)}
                         data-testid={`friends-list-profile-${friend}`}
-                        className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm text-slate-100 underline-offset-4 transition hover:text-white hover:underline"
+                        className="min-w-0 flex-1 cursor-pointer truncate text-end text-sm text-slate-100 underline-offset-4 transition hover:text-white hover:underline"
                       >
                         {friend}
                       </button>
