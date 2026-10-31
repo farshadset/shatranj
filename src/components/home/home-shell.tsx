@@ -3303,7 +3303,14 @@ function ProfileContent(props: ProfileContentProps) {
                           <PlusIcon />
                         </button>
                       ) : (
-                        <span className="text-xs text-slate-300">
+                        <span
+                          className={[
+                            "text-xs",
+                            result.relation === "friend"
+                              ? "rounded-full border border-emerald-400/50 bg-emerald-400/10 px-3 py-1 font-semibold text-emerald-200"
+                              : "text-slate-300",
+                          ].join(" ")}
+                        >
                           {result.relation === "friend"
                             ? "دوست"
                             : result.relation === "incoming"
