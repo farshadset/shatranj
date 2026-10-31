@@ -231,7 +231,10 @@ export function UserProfilePage({ target }: { target: string }) {
         />
       </div>
 
-      <div className="flex flex-1 items-start justify-center">{content()}</div>
+      {/* Full width and hanging from the top, exactly as the owner's profile page
+          reads: the section runs the content column edge to edge and stops at the
+          rail, rather than sitting as one centred card in it. */}
+      <div className="flex flex-1 items-start">{content()}</div>
 
       {/* The phone's bottom bar navigates on its own — its taps push the same
           routes the rail's rows push — and its `order-last` holds it at the
@@ -243,18 +246,16 @@ export function UserProfilePage({ target }: { target: string }) {
   function content() {
     if (notFound) {
       return (
-        <div className="w-full max-w-xl px-4 py-16">
-          <section className="rounded-2xl border border-[#3A3A3A] bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-6 text-center">
-            <p className="text-sm font-semibold text-slate-200">کاربر پیدا نشد</p>
-            <p className="mt-2 text-xs leading-6 text-slate-400">
-              حسابی با نام «{trimmedTarget}» اینجا نیست.
-            </p>
-          </section>
-        </div>
+        <section className="w-full rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] px-5 py-16 text-center">
+          <p className="text-sm font-semibold text-slate-200">کاربر پیدا نشد</p>
+          <p className="mt-2 text-xs leading-6 text-slate-400">
+            حسابی با نام «{trimmedTarget}» اینجا نیست.
+          </p>
+        </section>
       )
     }
     return (<>
-      <section className="w-full max-w-xl space-y-5 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
+      <section className="w-full space-y-5 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
         {/* The identity row, drawn from the reader's own profile: the picture at
             the left edge and the name flowing away from it. What is taken off is
             what belongs to the owner — the exit button and the account pencil —
