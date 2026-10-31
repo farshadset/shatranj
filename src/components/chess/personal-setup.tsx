@@ -149,7 +149,7 @@ export function PersonalSetup() {
   return (
     <main className="flex min-h-screen flex-col bg-gradient-to-b from-[#242424] to-[#1B1B1B] text-[#f0f0f0] lg:flex-row">
       <PageRail activeDestinationId="game" />
-      <div className="mx-auto flex w-full flex-1 flex-col gap-5 px-4 pb-8 sm:px-6 lg:px-8 lg:pb-10">
+      <div className="mx-auto flex w-full flex-1 flex-col gap-5 pb-8 sm:px-6 lg:px-8 lg:pb-10">
         <div className="mx-auto w-full max-w-3xl pt-8">
           <h1 className="text-2xl font-bold text-[#E8E2D4]">بازی شخصی</h1>
           <p className="mt-1 text-sm text-[#b9b5ae]">
@@ -274,7 +274,7 @@ export function PersonalSetup() {
           </div>
 
           <div
-            className="space-y-3 rounded-xl bg-[#2A2A2A] p-3 lg:hidden"
+            className="space-y-3 rounded-xl border border-[#2b3536] bg-[#2A2A2A] p-3 lg:hidden"
             data-testid="personal-time-pools-mobile"
           >
             {(['bullet', 'blitz', 'rapid'] as const).map((category) => (
