@@ -14,6 +14,7 @@ import {
   useDismissOnOutside,
 } from '../chess/board-skin-picker'
 import { PieceSkinPicker } from '../chess/piece-skin-picker'
+import { FoldPanel } from '../ui/fold-panel'
 import { PlayerColor } from '@/lib/chess/types'
 import { DEFAULT_PUZZLE_RATING } from '@/lib/chess/puzzle-glicko'
 import {
@@ -568,7 +569,7 @@ export function PuzzleContent({
   // One section at a time inside the panel, as the room's GameSettingsPanel folds its
   // own: a second choice folding the first keeps the panel the height of the thing
   // the reader is looking at.
-  const [settingsSection, setSettingsSection] = useState<'board' | 'piece' | null>(null)
+  const [settingsSection, setSettingsSection] = useState<'level' | 'board' | 'piece' | null>(null)
   const closeSettings = useCallback(() => {
     setIsSettingsOpen(false)
   }, [])
@@ -576,7 +577,14 @@ export function PuzzleContent({
   // and only one copy is on screen, so both count as inside for the dismissal.
   // The ref the hook makes guards the desktop copy; the phone's carries its own.
   const mobileSettingsRef = useRef<HTMLDivElement>(null)
-  const extraSettingsRefs = useMemo(() => [mobileSettingsRef], [])
+  // The panel itself is another inside: it now opens under the solver's row, away
+  // from the cog, so a click on a board or piece skin must not read as a click
+  // outside and shut the panel the reader is using.
+  const settingsBodyRef = useRef<HTMLElement>(null)
+  const extraSettingsRefs = useMemo(
+    () => [mobileSettingsRef, settingsBodyRef],
+    [mobileSettingsRef]
+  )
   // Closed by a tap anywhere outside the cog or its panel, and by Escape — the same
   // behaviour the room's pickers carry, so the panel reads as site chrome.
   const settingsPanelRef = useDismissOnOutside(isSettingsOpen, closeSettings, extraSettingsRefs)
@@ -1842,12 +1850,11 @@ export function PuzzleContent({
       <header
         className={`-mb-3 mx-auto flex w-full min-h-[58px] flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-t-[4px] bg-[#1E1E1E] px-3 py-2 ${BOARD_COLUMN_CLASS}`}
       >
-        {/* The level and the solver's rating no longer ride this row: on a desktop they
-            sit under the board, below the buttons (there they belong to the solving
-            panel rather than the header), and on a phone they are in the strip under
-            the board. The name and the portrait are not drawn here either: this row
-            opens with the piece that says which side the solver is on, so a second
-            portrait beside it said the same thing twice.
+        {/* The level no longer rides this row either: it moved into the settings
+            panel under the board, with the board and piece skins. The solver's
+            rating sits under the board as well. The name and the portrait are not
+            drawn here: this row opens with the piece that says which side the
+            solver is on, so a second portrait beside it said the same thing twice.
 
             The two test ids travel with the moved copy, since they still assert the
             same on-screen text. */}
@@ -1985,11 +1992,11 @@ export function PuzzleContent({
             panel's, because the strip is no longer its edge.
 
             The strip itself is the phone's: from lg up the header above the board
-            carries the solver's identity and the level, and what is left under the
-            board is the buttons, so the strip is not drawn at all. It stays in the
-            DOM because it is what the panel is asserted against, and a panel that
-            is only there when something is in it is not one panel. On the phone the
-            strip closes the panel, under the buttons. */}
+            carries the solver's identity, and what is left under the board is the
+            buttons, so the strip is not drawn at all. It stays in the DOM because
+            it is what the panel is asserted against, and a panel that is only there
+            when something is in it is not one panel. On the phone the strip closes
+            the panel, under the buttons. */}
         <div className="rounded-b-[4px] bg-[#1E1E1E] pb-3">
         {pendingPromotion ? (
           <div className="mt-3 rounded-xl border border-slate-700 bg-slate-800/60 p-3">
@@ -2031,59 +2038,7 @@ export function PuzzleContent({
           </p>
         ) : null}
 
-      <div className="mt-3 grid grid-cols-[1fr_1fr_1fr_auto] gap-2 px-3">
-        <button
-          type="button"
-          onClick={handleHint}
-          disabled={status !== 'playing'}
-          data-testid="puzzle-hint"
-          className="rounded-xl bg-[#403d39] px-3 py-3 text-xs font-bold text-[#b9b5ae] transition-colors hover:bg-[#4a4744] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:bg-[#2c2a27] disabled:text-[#4a4744]"
-        >
-          راهنما
-        </button>
-        <button
-          type="button"
-          onClick={handleShowSolution}
-          disabled={status !== 'playing'}
-          data-testid="puzzle-show-solution"
-          className="rounded-xl bg-[#403d39] px-3 py-3 text-xs font-bold text-[#b9b5ae] transition-colors hover:bg-[#4a4744] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:bg-[#2c2a27] disabled:text-[#4a4744]"
-        >
-          نمایش حل
-        </button>
-        {/* The one button a player comes here to press, so it sits a step brighter
-            than the other two — the same tile, held down a shade, rather than the
-            blue this row used to carry from somewhere else on the page. */}
-        <button
-          type="button"
-          onClick={handleSkip}
-          data-testid="puzzle-next"
-          className="rounded-xl bg-[#4a4744] px-3 py-3 text-xs font-bold text-[#f0f0f0] transition-colors hover:bg-[#57544f]"
-        >
-          {status === 'won' ? 'پازل بعدی' : 'رد کردن'}
-        </button>
-        {/* The rules, on demand. Every one of these buttons does something to a
-            rating the page does not otherwise account for, and a sentence under
-            the board after the fact is read too late and once; this is read
-            before, and as often as wanted. */}
-        <button
-          type="button"
-          onClick={() => setHelpOpen((open) => !open)}
-          aria-expanded={helpOpen}
-          aria-controls="puzzle-rules"
-          title="قوانین امتیاز"
-          data-testid="puzzle-help-toggle"
-          className={[
-            // Full height of the row rather than its own: a help button a little
-            // shorter than the three beside it reads as a different kind of control.
-            'flex w-10 self-stretch items-center justify-center rounded-xl text-sm font-bold transition-colors',
-            helpOpen ? 'bg-[#57544f] text-[#f0f0f0]' : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
-          ].join(' ')}
-        >
-          <span aria-hidden="true">؟</span>
-        </button>
-      </div>
-
-        {/* The solver's row, closing the panel under the buttons rather than
+        {/* The solver's row, closing the panel under the board rather than
             parked at the bottom of the page, and as wide as the board with
             nothing beside it — on chess.com this row is not a card, it is the
             end of the board. */}
@@ -2098,17 +2053,12 @@ export function PuzzleContent({
           provisional={ratingProvisional}
           start={
             <div className="flex shrink-0 items-center gap-1.5">
-              <PuzzleLevelSelect
-                difficultyId={difficultyId}
-                onChange={setDifficultyId}
-              />
-              {/* The cog, beside the level. How the board looks is a preference a solver
-                  reaches for from the strip the board is played on, not a header control;
-                  it hangs off the same row and opens upwards, because the strip it hangs
-                  from already sits at the foot of the panel. The desktop row under the
-                  buttons carries the same cog, and at the widths the tests run at that
-                  copy is the one on screen — so the test ids ride it and this one,
-                  like the level select, stays without them. */}
+              {/* The cog, alone now: the level moved into the panel it opens, so
+                  the strip carries only the control that opens it. How the board
+                  looks is a preference, not a header control; the cog hangs off
+                  the same row. The desktop row above the buttons carries the same
+                  cog, and at the widths the tests run at that copy is the one on
+                  screen — so the test ids ride it and this one stays without them. */}
               <div ref={mobileSettingsRef} className="relative">
                 <button
                   type="button"
@@ -2146,15 +2096,15 @@ export function PuzzleContent({
           edge="bottom"
           // The same grey as the row above the board: one board, two rows, one
           // colour — and here the panel draws it rather than the row painting
-          // itself, so the buttons above can sit on the same surface.
+          // itself, so the buttons below can sit on the same surface.
           surface="#1E1E1E"
         />
 
-        {/* The same strip the phone closes the panel with, from lg up: the
-            solver's name and portrait ride beside the rating, the level and cog
-            lead the row, so the desktop reads like the phone's own strip. The
-            rating's two test ids stay with this copy, because this is the text
-            on screen at the width the tests run at. */}
+        {/* The same strip the phone closes the board with, from lg up: the
+            solver's name and portrait ride beside the rating, the cog leads the
+            row, so the desktop reads like the phone's own strip. The rating's
+            two test ids stay with this copy, because this is the text on screen
+            at the width the tests run at. */}
         <PlayerIdentityBar
           className="mt-3 hidden lg:flex"
           name={playerName}
@@ -2167,16 +2117,10 @@ export function PuzzleContent({
           edge="none"
           start={
             <div className="flex shrink-0 items-center gap-1.5">
-              <PuzzleLevelSelect
-                difficultyId={difficultyId}
-                onChange={setDifficultyId}
-                testId="puzzle-difficulty"
-              />
-              {/* The cog rides beside the level, as on the phone: how the board
-                  looks is a preference a solver reaches for from the strip the
-                  board is played on. The test ids ride this copy — it is the one
-                  on screen at the width the tests run at — so the phone's cog,
-                  like its level select, stays without them. */}
+              {/* The cog rides alone, as on the phone: the level moved into the
+                  panel. The test ids ride this copy — it is the one on screen at
+                  the width the tests run at — so the phone's cog stays without
+                  them. */}
               <div ref={settingsPanelRef} className="relative">
                 <button
                   type="button"
@@ -2205,13 +2149,147 @@ export function PuzzleContent({
                     className="h-5 w-5"
                   >
                     <circle cx="12" cy="12" r="3" />
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
                   </svg>
                 </button>
               </div>
             </div>
           }
         />
+
+        {/* Under the solver's strip now, so the row reads as the controls for the
+            panel the identity closes rather than as part of the board above it. */}
+        <div className="mt-3 grid grid-cols-[1fr_1fr_1fr_auto] gap-2 px-3">
+          <button
+            type="button"
+            onClick={handleHint}
+            disabled={status !== 'playing'}
+            data-testid="puzzle-hint"
+            className="rounded-xl bg-[#403d39] px-3 py-3 text-xs font-bold text-[#b9b5ae] transition-colors hover:bg-[#4a4744] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:bg-[#2c2a27] disabled:text-[#4a4744]"
+          >
+            راهنما
+          </button>
+          <button
+            type="button"
+            onClick={handleShowSolution}
+            disabled={status !== 'playing'}
+            data-testid="puzzle-show-solution"
+            className="rounded-xl bg-[#403d39] px-3 py-3 text-xs font-bold text-[#b9b5ae] transition-colors hover:bg-[#4a4744] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:bg-[#2c2a27] disabled:text-[#4a4744]"
+          >
+            نمایش حل
+          </button>
+          {/* The one button a player comes here to press, so it sits a step brighter
+              than the other two — the same tile, held down a shade, rather than the
+              blue this row used to carry from somewhere else on the page. */}
+          <button
+            type="button"
+            onClick={handleSkip}
+            data-testid="puzzle-next"
+            className="rounded-xl bg-[#4a4744] px-3 py-3 text-xs font-bold text-[#f0f0f0] transition-colors hover:bg-[#57544f]"
+          >
+            {status === 'won' ? 'پازل بعدی' : 'رد کردن'}
+          </button>
+          {/* The rules, on demand. Every one of these buttons does something to a
+              rating the page does not otherwise account for, and a sentence under
+              the board after the fact is read too late and once; this is read
+              before, and as often as wanted. */}
+          <button
+            type="button"
+            onClick={() => setHelpOpen((open) => !open)}
+            aria-expanded={helpOpen}
+            aria-controls="puzzle-rules"
+            title="قوانین امتیاز"
+            data-testid="puzzle-help-toggle"
+            className={[
+              // Full height of the row rather than its own: a help button a little
+              // shorter than the three beside it reads as a different kind of control.
+              'flex w-10 self-stretch items-center justify-center rounded-xl text-sm font-bold transition-colors',
+              helpOpen ? 'bg-[#57544f] text-[#f0f0f0]' : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
+            ].join(' ')}
+          >
+            <span aria-hidden="true">؟</span>
+          </button>
+        </div>
+
+        {/* The cog's panel, opened under the solver's controls because the cog that
+            opens it lives in the strip above them: a section of the same surface,
+            not a float over the board. The heading and the one-open-section-at-a-time
+            fold are the room's panel's own. */}
+        {isSettingsOpen ? (
+          <section
+            ref={settingsBodyRef}
+            data-testid="puzzle-settings-panel"
+            className="mt-3 rounded-[4px] border border-[#3f3b38] p-3"
+          >
+            {/* The level lives here now rather than in the player strip: it pins
+                the rating range the next puzzles are drawn from, which is a
+                setting of the tab, not a fact about the solver the strip names.
+                It folds shut like the two pickers below, so the panel reads as
+                one list of sections rather than a row of one kind and then two
+                of another. */}
+            <button
+              type="button"
+              aria-expanded={settingsSection === 'level'}
+              data-testid="puzzle-difficulty-toggle"
+              onClick={() =>
+                setSettingsSection((current) => (current === 'level' ? null : 'level'))
+              }
+              className="flex w-full items-center justify-between gap-2 rounded-[4px] p-1.5 text-right transition hover:bg-[#403d39]"
+            >
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-[#ffffff]">سطح پازل</span>
+              </span>
+              <span
+                aria-hidden="true"
+                className={`shrink-0 text-[#ffffff] transition-transform duration-200 ${
+                  settingsSection === 'level' ? 'rotate-180' : ''
+                }`}
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-4 w-4"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </span>
+            </button>
+            <FoldPanel open={settingsSection === 'level'}>
+              <div className="mt-2.5">
+                <PuzzleLevelSelect
+                  difficultyId={difficultyId}
+                  onChange={setDifficultyId}
+                  testId="puzzle-difficulty"
+                />
+              </div>
+            </FoldPanel>
+            <BoardSkinPicker
+              selectedSkinId={boardSkinId}
+              onSelect={setBoardSkinId}
+              open={settingsSection === 'board'}
+              onToggle={() =>
+                setSettingsSection((current) => (current === 'board' ? null : 'board'))
+              }
+            />
+            {/* Under the board colours and not beside them, as in the room's panel:
+                the second picker only means something once the first is chosen. */}
+            <PieceSkinPicker
+              selectedSkinId={pieceSkinId}
+              onSelect={setPieceSkinId}
+              light={activeBoardSkin.light}
+              dark={activeBoardSkin.dark}
+              open={settingsSection === 'piece'}
+              onToggle={() =>
+                setSettingsSection((current) => (current === 'piece' ? null : 'piece'))
+              }
+            />
+          </section>
+        ) : null}
         </div>
 
       {helpOpen ? <PuzzleRulesDialog onClose={() => setHelpOpen(false)} /> : null}
@@ -2243,38 +2321,6 @@ export function PuzzleContent({
         className="flex w-full flex-col overflow-hidden bg-[#1E1E1E]"
         data-testid="puzzle-history"
       >
-        {/* The cog's panel, opened in the panel column the way the bot game's room
-            opens its sidebar's settings tab: not a float over the screen, but a
-            section of the surface the controls already belong to. The heading and
-            the one-open-section-at-a-time fold are the room's panel's own. */}
-        {isSettingsOpen ? (
-          <section
-            data-testid="puzzle-settings-panel"
-            className="shrink-0 border-b border-[#3f3b38] p-3"
-          >
-            <p className="text-base font-semibold text-[#ffffff]">تنظیمات پازل</p>
-            <BoardSkinPicker
-              selectedSkinId={boardSkinId}
-              onSelect={setBoardSkinId}
-              open={settingsSection === 'board'}
-              onToggle={() =>
-                setSettingsSection((current) => (current === 'board' ? null : 'board'))
-              }
-            />
-            {/* Under the board colours and not beside them, as in the room's panel:
-                the second picker only means something once the first is chosen. */}
-            <PieceSkinPicker
-              selectedSkinId={pieceSkinId}
-              onSelect={setPieceSkinId}
-              light={activeBoardSkin.light}
-              dark={activeBoardSkin.dark}
-              open={settingsSection === 'piece'}
-              onToggle={() =>
-                setSettingsSection((current) => (current === 'piece' ? null : 'piece'))
-              }
-            />
-          </section>
-        ) : null}
         {/* Centred like the row above the board, and inset by the panel rather than
             by a strip of its own: the controls belong to the list they sit over, not
             to either edge of it. The padding is the room's action row's padding, so
@@ -2511,28 +2557,48 @@ function PuzzleLevelSelect({
   onChange: (value: PuzzleDifficultyId) => void
   testId?: string
 }) {
+  /* A row of radios rather than a dropdown: the five levels are few enough to
+     show at once, and a select that has to be opened puts a second click between
+     the reader and the choice. Native radios keep the keyboard behaviour a form
+     control is expected to have (arrows move the choice), which is also what keeps
+     the board's arrow-key walk out of them. */
+  const options: Difficulty[] = [
+    { id: 'all', label: ALL_DIFFICULTIES_LABEL, min: 0, max: 0 },
+    ...DIFFICULTIES,
+  ]
   return (
-    /* At its reading end, where a Persian reader starts. */
-    <label className="flex shrink-0 items-center gap-1.5">
-      <select
-        value={difficultyId}
-        onChange={(event) => onChange(event.target.value as PuzzleDifficultyId)}
-        data-testid={testId}
-        /* The row is right-to-left, so the chosen level reads from the right and the
-           browser's own arrow sits on the left: the padding is the other way round from
-           what an English form wants. */
-        className="w-fit max-w-[9rem] rounded-[4px] border border-transparent bg-[#403d39] py-1 pr-2 pl-6 text-[13px] text-[#f0f0f0] outline-none focus:border-cyan-400"
-      >
-        {/* "all" is first and reads as the default: it is the rating-relative
-            selection, not the whole 610-2796 catalogue. */}
-        <option value="all">{ALL_DIFFICULTIES_LABEL}</option>
-        {DIFFICULTIES.map((difficulty) => (
-          <option key={difficulty.id} value={difficulty.id}>
-            {difficulty.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div
+      role="radiogroup"
+      aria-label="سطح پازل"
+      data-testid={testId}
+      className="grid grid-cols-1 gap-1 sm:grid-cols-5"
+    >
+      {options.map((option) => {
+        const selected = difficultyId === option.id
+        return (
+          <label
+            key={option.id}
+            className={[
+              'flex cursor-pointer items-center justify-center rounded-[4px] px-1 py-1.5 text-center text-[12px] font-semibold transition-colors',
+              selected
+                ? 'bg-[#57544f] text-[#f0f0f0]'
+                : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
+            ].join(' ')}
+          >
+            <input
+              type="radio"
+              name="puzzle-difficulty"
+              value={option.id}
+              checked={selected}
+              onChange={() => onChange(option.id)}
+              data-testid={testId ? `${testId}-${option.id}` : undefined}
+              className="sr-only"
+            />
+            {option.label}
+          </label>
+        )
+      })}
+    </div>
   )
 }
 

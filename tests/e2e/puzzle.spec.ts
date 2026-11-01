@@ -108,6 +108,31 @@ const openPuzzleTab = async (page: Page) => {
 }
 
 /**
+ * Opens the puzzle settings panel, where the level now lives beside the board and
+ * piece skins. The cog that opens it is in the player strip.
+ */
+const openPuzzleSettings = async (page: Page) => {
+  if ((await page.getByTestId('puzzle-settings-panel').count()) === 0) {
+    await page.getByTestId('puzzle-settings-btn').click()
+  }
+  await expect(page.getByTestId('puzzle-settings-panel')).toBeVisible()
+}
+
+/**
+ * Opens the level fold inside the settings panel, which is where the difficulty
+ * select now sits. The three sections fold one at a time, so this is the section
+ * the level lives in rather than a button on the strip.
+ */
+const openPuzzleLevel = async (page: Page) => {
+  await openPuzzleSettings(page)
+  const toggle = page.getByTestId('puzzle-difficulty-toggle')
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+    await toggle.click()
+  }
+  await expect(page.getByTestId('puzzle-difficulty')).toBeVisible()
+}
+
+/**
  * A guest identity for a test, so the puzzle history written here is never mixed
  * with another test's. The rating is keyed by this string, which is the same
  * identity convention the online Elo uses.
@@ -508,6 +533,7 @@ test.describe('puzzle tab', () => {
 
   test('an explicit difficulty pins the rating range', async ({ page }) => {
     await openPuzzleTab(page)
+    await openPuzzleLevel(page)
 
     await page.getByTestId('puzzle-difficulty').selectOption('easy')
     await page.waitForTimeout(300)
@@ -552,6 +578,7 @@ test.describe('puzzle tab', () => {
 
     // An arrow inside a form belongs to the form: the level dropdown has five
     // options and changes itself with the keyboard, which is how it is used.
+    await openPuzzleLevel(page)
     await page.getByTestId('puzzle-difficulty').focus()
     await page.keyboard.press('ArrowLeft')
     await page.waitForTimeout(300)
