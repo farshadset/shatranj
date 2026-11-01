@@ -202,12 +202,23 @@ export function PlayerStrip({
         It shrinks to the answer's own length — a capped share of the strip — and
         scrolls inside that when a longer answer outruns its share. */}
       {variationToggle?.pending ? (
-        <span
-          className="flex min-w-0 shrink overflow-hidden whitespace-nowrap text-xs text-[#b9b5ae]"
-          data-testid={`${testIdPrefix}-variation-line`}
-          data-pending="true"
-        >
-          در حال محاسبه بهترین حرکات
+        <span className="flex min-w-0 shrink items-center gap-2 whitespace-nowrap text-xs text-[#b9b5ae]">
+          <span
+            className="overflow-hidden"
+            data-testid={`${testIdPrefix}-variation-line`}
+            data-pending="true"
+          >
+            در حال محاسبه بهترین حرکات
+          </span>
+          <button
+            type="button"
+            onClick={variationToggle.onToggle}
+            aria-label="لغو محاسبه حرکت‌های بهتر"
+            data-testid={`${testIdPrefix}-variation-cancel`}
+            className="shrink-0 rounded px-1.5 py-0.5 text-[#e6a89c] transition-colors hover:bg-[#403d39] hover:text-[#ffb9aa]"
+          >
+            لغو
+          </button>
         </span>
       ) : variationToggle?.line?.length ? (
         <span
