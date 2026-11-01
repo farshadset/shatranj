@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 /**
  * A profile avatar: the account's uploaded picture when it has one, otherwise
@@ -31,8 +31,31 @@ export function ProfileAvatar({
         }`
       : null;
   const [failed, setFailed] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
   useEffect(() => {
     setFailed(false);
+  }, [avatarSrc]);
+  // The picture is server-rendered, so its request starts before hydration and a
+  // 404 can land before `onError` exists — the miss would then never be noticed
+  // and the broken image would sit there instead of the site mark. Reading the
+  // already-settled element covers that gap; the listeners cover the rest.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img) {
+      return;
+    }
+    const check = () => {
+      if (img.complete && img.naturalWidth === 0) {
+        setFailed(true);
+      }
+    };
+    check();
+    img.addEventListener('load', check);
+    img.addEventListener('error', check);
+    return () => {
+      img.removeEventListener('load', check);
+      img.removeEventListener('error', check);
+    };
   }, [avatarSrc]);
   return (
     <span
@@ -42,6 +65,7 @@ export function ProfileAvatar({
     >
       {avatarSrc && !failed ? (
         <img
+          ref={imgRef}
           src={avatarSrc}
           alt=""
           onError={() => setFailed(true)}

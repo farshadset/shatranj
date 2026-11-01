@@ -137,7 +137,14 @@ async function handleGet(action: ProfileAction, searchParams: URLSearchParams): 
 
     if (action === 'friends') {
       const username = searchParams.get('username') ?? ''
-      const result = getUserStore().getFriendsOverview({ username })
+      // `viewer` present means this is a look at someone else's account. The
+      // target must not be marked active by being read; the reader is.
+      const viewer = searchParams.get('viewer')
+      const result = getUserStore().getFriendsOverview({
+        username,
+        viewer: viewer ?? undefined,
+        touch: viewer === null,
+      })
       return Response.json(result, { status: 200 })
     }
 

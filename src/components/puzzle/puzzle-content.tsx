@@ -1978,9 +1978,6 @@ export function PuzzleContent({
           disabled={status === 'won' || status === 'revealed'}
         />
 
-        {/* The solver's row, glued to the foot of the board rather than parked at
-            the bottom of the page, and as wide as the board with nothing between
-            them — on chess.com this row is not a card, it is the end of the board. */}
         {/* One panel under the board: the solver's row and the three buttons are
             both about this puzzle rather than about the position above it, and on
             the page they were two blocks with the page's own background showing
@@ -1991,71 +1988,9 @@ export function PuzzleContent({
             carries the solver's identity and the level, and what is left under the
             board is the buttons, so the strip is not drawn at all. It stays in the
             DOM because it is what the panel is asserted against, and a panel that
-            is only there when something is in it is not one panel. */}
+            is only there when something is in it is not one panel. On the phone the
+            strip closes the panel, under the buttons. */}
         <div className="rounded-b-[4px] bg-[#1E1E1E] pb-3">
-        <PlayerIdentityBar
-          className="lg:hidden"
-          name={playerName}
-          playerId={ratingKey ?? playerName}
-          rating={playerRating}
-          /* No test ids here: the header's copy above the board is the one the tests
-             read, and it is on screen at the width they run at. Writing either id
-             twice would make every lookup of it ambiguous about which copy it found. */
-          provisional={ratingProvisional}
-          start={
-            <div className="flex shrink-0 items-center gap-1.5">
-              <PuzzleLevelSelect
-                difficultyId={difficultyId}
-                onChange={setDifficultyId}
-              />
-              {/* The cog, beside the level. How the board looks is a preference a solver
-                  reaches for from the strip the board is played on, not a header control;
-                  it hangs off the same row and opens upwards, because the strip it hangs
-                  from already sits at the foot of the board. The desktop row under the
-                  buttons carries the same cog, and at the widths the tests run at that
-                  copy is the one on screen — so the test ids ride it and this one,
-                  like the level select, stays without them. */}
-              <div ref={mobileSettingsRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setIsSettingsOpen((prev) => !prev)}
-                  aria-expanded={isSettingsOpen}
-                  aria-haspopup="dialog"
-                  aria-label="تنظیمات پازل"
-                  title="تنظیمات پازل"
-                  className={[
-                    'block rounded-[4px] p-2 text-[#b9b5ae] transition-colors',
-                    isSettingsOpen
-                      ? 'bg-[#403d39] text-[#f0f0f0]'
-                      : 'hover:bg-[#403d39] hover:text-[#f0f0f0]',
-                  ].join(' ')}
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                    className="h-5 w-5"
-                  >
-                    <circle cx="12" cy="12" r="3" />
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-          }
-          testId="puzzle-player-strip"
-          edge="bottom"
-          // The same grey as the row above the board: one board, two rows, one
-          // colour — and here the panel draws it rather than the row painting
-          // itself, so the buttons below can sit on the same surface.
-          surface="#1E1E1E"
-        />
-
         {pendingPromotion ? (
           <div className="mt-3 rounded-xl border border-slate-700 bg-slate-800/60 p-3">
             <p className="mb-2 text-sm font-semibold text-slate-100">انتخاب مهره ارتقا</p>
@@ -2148,7 +2083,74 @@ export function PuzzleContent({
         </button>
       </div>
 
-        {/* The same strip the phone glues to the board's foot, from lg up: the
+        {/* The solver's row, closing the panel under the buttons rather than
+            parked at the bottom of the page, and as wide as the board with
+            nothing beside it — on chess.com this row is not a card, it is the
+            end of the board. */}
+        <PlayerIdentityBar
+          className="mt-3 lg:hidden"
+          name={playerName}
+          playerId={ratingKey ?? playerName}
+          rating={playerRating}
+          /* No test ids here: the header's copy above the board is the one the tests
+             read, and it is on screen at the width they run at. Writing either id
+             twice would make every lookup of it ambiguous about which copy it found. */
+          provisional={ratingProvisional}
+          start={
+            <div className="flex shrink-0 items-center gap-1.5">
+              <PuzzleLevelSelect
+                difficultyId={difficultyId}
+                onChange={setDifficultyId}
+              />
+              {/* The cog, beside the level. How the board looks is a preference a solver
+                  reaches for from the strip the board is played on, not a header control;
+                  it hangs off the same row and opens upwards, because the strip it hangs
+                  from already sits at the foot of the panel. The desktop row under the
+                  buttons carries the same cog, and at the widths the tests run at that
+                  copy is the one on screen — so the test ids ride it and this one,
+                  like the level select, stays without them. */}
+              <div ref={mobileSettingsRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setIsSettingsOpen((prev) => !prev)}
+                  aria-expanded={isSettingsOpen}
+                  aria-haspopup="dialog"
+                  aria-label="تنظیمات پازل"
+                  title="تنظیمات پازل"
+                  className={[
+                    'block rounded-[4px] p-2 text-[#b9b5ae] transition-colors',
+                    isSettingsOpen
+                      ? 'bg-[#403d39] text-[#f0f0f0]'
+                      : 'hover:bg-[#403d39] hover:text-[#f0f0f0]',
+                  ].join(' ')}
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    className="h-5 w-5"
+                  >
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          }
+          testId="puzzle-player-strip"
+          edge="bottom"
+          // The same grey as the row above the board: one board, two rows, one
+          // colour — and here the panel draws it rather than the row painting
+          // itself, so the buttons above can sit on the same surface.
+          surface="#1E1E1E"
+        />
+
+        {/* The same strip the phone closes the panel with, from lg up: the
             solver's name and portrait ride beside the rating, the level and cog
             lead the row, so the desktop reads like the phone's own strip. The
             rating's two test ids stay with this copy, because this is the text

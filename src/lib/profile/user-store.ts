@@ -317,6 +317,39 @@ class UserStore {
     return friendPresence;
   }
 
+  /**
+   * What one account may be told about another's presence, or null when the
+   * account's stance does not admit this reader.
+   *
+   * Null is "not told", not "offline": a visitor the stance excludes must not see
+   * a dot at all, because a gray dot is still a claim about the account. The
+   * reader is always told about themselves — their being here is the proof.
+   */
+  private presenceFor(
+    user: RegisteredUser,
+    viewerNormalized: string | null,
+  ): boolean | null {
+    if (
+      viewerNormalized !== null &&
+      viewerNormalized === this.normalizeUsername(user.username)
+    ) {
+      return true;
+    }
+    if (user.presenceVisibility === "nobody") {
+      return null;
+    }
+    if (
+      user.presenceVisibility === "friends" &&
+      (viewerNormalized === null || !user.friends.includes(viewerNormalized))
+    ) {
+      return null;
+    }
+    return (
+      user.lastActiveAt !== null &&
+      Date.now() - user.lastActiveAt <= ONLINE_WINDOW_MS
+    );
+  }
+
   private toDisplayGameInvites(invites: GameInvite[]): GameInviteView[] {
     return invites
       .filter((invite) => invite.status === "pending")
@@ -735,7 +768,17 @@ class UserStore {
     return { username: user.username, presenceVisibility: user.presenceVisibility };
   }
 
-  getFriendsOverview(input: { username: string }): {
+  getFriendsOverview(input: {
+    username: string;
+    /**
+     * The reader, when the overview is being read on someone else's behalf. Its
+     * presence is what the target's stance is measured against, and it is the
+     * reader who is active — not the account being looked at.
+     */
+    viewer?: string;
+    /** False when this is a look at another account, so the target stays idle. */
+    touch?: boolean;
+  }): {
     username: string;
     friends: string[];
     friendPresence: FriendPresenceView[];
@@ -749,6 +792,8 @@ class UserStore {
     /** This account's own stance on who may see it online, so the settings
      *  panel shows what is stored rather than what it last wrote. */
     presenceVisibility: PresenceVisibility;
+    /** Whether the reader may be told the target is online; null means not told. */
+    presence: boolean | null;
   } {
     const normalized = this.normalizeUsername(input.username);
     if (!normalized) {
@@ -760,7 +805,21 @@ class UserStore {
     }
 
     const user = this.getUserByNormalizedUsername(normalized);
-    this.markUserActive(user);
+    const viewerNormalized =
+      input.viewer !== undefined ? this.normalizeUsername(input.viewer) : null;
+    if (input.touch === false) {
+      // A visit is activity for the visitor. Marking the account being read
+      // would make opening a profile light its owner up as online.
+      if (viewerNormalized) {
+        const viewerUser = this.usersByName.get(viewerNormalized);
+        if (viewerUser) {
+          this.ensureSocialState(viewerUser);
+          this.markUserActive(viewerUser);
+        }
+      }
+    } else {
+      this.markUserActive(user);
+    }
     const friends = this.toDisplayUsernames(user.friends);
     const friendPresence = this.toDisplayFriendPresence(user.friends);
     const incomingRequests = this.toDisplayUsernames(user.incomingRequests);
@@ -779,6 +838,7 @@ class UserStore {
       incomingCount: incomingRequests.length,
       joinedAt: user.createdAt,
       presenceVisibility: user.presenceVisibility,
+      presence: this.presenceFor(user, viewerNormalized),
     };
   }
 

@@ -35,6 +35,8 @@ interface FriendsOverviewResponse {
   friends?: string[]
   friendPresence?: Array<{ username: string; online: boolean }>
   joinedAt?: number
+  /** Whether this reader may be told the account is online; null means not told. */
+  presence?: boolean | null
 }
 
 interface RatingResponse {
@@ -94,10 +96,12 @@ export function UserProfilePage({ target }: { target: string }) {
 
   /**
    * The account's own facts, joined date and friends count ride the same friends
-   * overview the owner's panel reads. The presence chip rides the *viewer's* own
-   * overview: the store answers presence only for the reader's friends, and this
-   * page has no other honest source for it — a non-friend visitor from another
-   * account simply sees no online dot, which is the account's stance speaking.
+   * overview the owner's panel reads. The presence chip rides that same answer:
+   * the route is told who is reading (`viewer`), so the account's stance —
+   * everyone, friends or nobody — is applied to *this* reader rather than only
+   * to the reader's own friend list. A reader the stance excludes is told
+   * nothing (`presence` is null) and sees no dot, which is not the same as
+   * being told the account is offline.
    */
   useEffect(() => {
     let cancelled = false
@@ -108,12 +112,13 @@ export function UserProfilePage({ target }: { target: string }) {
     setTargetOnline(null)
     void (async () => {
       try {
-        const [overviewResponse, ratingResponse, viewerOverviewResponse] = await Promise.all([
-          fetch(`/api/profile?action=friends&username=${encodeURIComponent(trimmedTarget)}`),
+        const [overviewResponse, ratingResponse] = await Promise.all([
+          fetch(
+            `/api/profile?action=friends&username=${encodeURIComponent(
+              trimmedTarget,
+            )}&viewer=${encodeURIComponent(viewer)}`,
+          ),
           fetch(`/api/profile/rating?username=${encodeURIComponent(trimmedTarget)}`),
-          viewer
-            ? fetch(`/api/profile?action=friends&username=${encodeURIComponent(viewer)}`)
-            : null,
         ])
         if (cancelled) return
         if (overviewResponse.status === 404) {
@@ -128,16 +133,7 @@ export function UserProfilePage({ target }: { target: string }) {
         const overview = (await overviewResponse.json().catch(() => ({}))) as FriendsOverviewResponse
         setJoinedAt(typeof overview.joinedAt === 'number' ? overview.joinedAt : null)
         setFriendsCount(Array.isArray(overview.friends) ? overview.friends.length : 0)
-
-        if (viewerOverviewResponse?.ok) {
-          const viewerOverview = (await viewerOverviewResponse
-            .json()
-            .catch(() => ({}))) as FriendsOverviewResponse
-          const entry = (viewerOverview.friendPresence ?? []).find(
-            (presence) => presence.username.trim().toLowerCase() === trimmedTarget.toLowerCase(),
-          )
-          if (entry) setTargetOnline(entry.online)
-        }
+        setTargetOnline(typeof overview.presence === 'boolean' ? overview.presence : null)
 
         if (ratingResponse.ok) {
           const payload = (await ratingResponse.json().catch(() => ({}))) as RatingResponse
@@ -263,7 +259,15 @@ export function UserProfilePage({ target }: { target: string }) {
         <div className="flex flex-row-reverse items-center gap-4">
           <ProfileAvatar name={trimmedTarget} size={96} />
           <div className="relative min-w-0 flex-1 flex flex-col lg:block">
-            <div dir="ltr" className="lg:pr-8">
+            {/* On the phone this column is the owner's own arrangement: the facts
+                strap leads (`order-first`), and the name row follows it with its
+                `mt-4`; from lg up plain block flow takes the column back — order
+                falls away and the gaps return to their desktop values. The
+                wrapper classes are the ones the reader's own profile carries. */}
+            <div
+              dir="ltr"
+              className="mt-4 flex items-center gap-2 lg:mt-0 lg:pr-8"
+            >
               <p
                 className="truncate text-base font-bold text-white"
                 data-testid="profile-username-value"
@@ -277,26 +281,15 @@ export function UserProfilePage({ target }: { target: string }) {
                 عضو از <span className="font-semibold text-slate-200">{joinedLabel}</span>
               </span>
             </div>
-            {/* The same facts strap the owner's profile reads from, minus the
-                online dot's certainty: here the account decides who sees it
-                online, so the chip appears only when the visitor is told. When
-                it is absent the strap starts with the counts, reading the same
-                from lg up. */}
+            {/* The same facts strap the owner's profile reads from. The account
+                decides who is told its presence, so a null here is "not told"
+                and the strap starts with the counts; it is not an offline
+                account being reported. */}
             <div
-              className="flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400 lg:mt-4"
+              className="order-first mt-0 flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400 lg:mt-4"
               data-testid="profile-joined-banner"
             >
-              {isLoading ? null : targetOnline === null ? (
-                viewer === trimmedTarget ? (
-                  <span className="flex items-center gap-1.5">
-                    <span
-                      className="h-2 w-2 rounded-full bg-[#80B84B]"
-                      aria-hidden="true"
-                    />
-                    آنلاین
-                  </span>
-                ) : null
-              ) : (
+              {isLoading || targetOnline === null ? null : (
                 <span className="flex items-center gap-1.5">
                   <span
                     className={`h-2 w-2 rounded-full ${targetOnline ? 'bg-[#80B84B]' : 'bg-[#565650]'}`}

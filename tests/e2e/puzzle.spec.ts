@@ -373,12 +373,12 @@ test.describe('puzzle tab', () => {
     await expect(round.locator('[data-testid^="puzzle-move-row-"]')).toHaveCount(1)
   })
 
-  test('the solver row and the buttons under it share one panel', async ({ page }) => {
+  test('the solver row and the buttons share one panel', async ({ page }) => {
     await openPuzzleTab(page)
 
     // They were two blocks with the page's own background between them. Both are
     // about this puzzle rather than about the position above it, so the surface
-    // runs on from the board's foot to the bottom of the last button.
+    // runs on from the board's foot to the bottom of the panel.
     const strip = page.getByTestId('puzzle-player-strip')
     const row = page.getByTestId('puzzle-hint').locator('..')
     await expect(row).toHaveCount(1)
