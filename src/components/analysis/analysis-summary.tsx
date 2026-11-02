@@ -7,6 +7,7 @@ import { CLASS_LABELS } from '@/lib/chess/anti-cheat/review'
 import { PlayerAvatar } from '@/components/chess/player-strip'
 import { MoveClassIcon, TALLY_ORDER, classColor } from './move-class-icon'
 import type { AnalysisMove, AnalysisPlayer } from '@/lib/chess/analysis/types'
+import type { PlayerColor } from '@/lib/chess/types'
 
 /**
  * The columns both panels are laid out on.
@@ -59,11 +60,16 @@ const SEAT_PADDING = 'px-3'
 export function AccuracyOverview({
   white,
   black,
+  perspective,
 }: {
   white: AnalysisPlayer
   black: AnalysisPlayer
+  perspective: PlayerColor
 }) {
-  const seats = [white, black]
+  // The reader's seat first, whichever colour it is: the table is read from the side
+  // the board is drawn from, and a fixed White-then-Black order would put "حریف" over
+  // the reader whenever they played Black.
+  const seats = perspective === 'white' ? [white, black] : [black, white]
 
   return (
     <section
@@ -82,11 +88,11 @@ export function AccuracyOverview({
       <div className={`${SEAT_COLUMNS} ${SEAT_PADDING} py-2.5`}>
         <span className="text-sm font-semibold text-[#f0f0f0]">بازیکنان</span>
         <span />
-        {seats[0] ? <PlayerCell player={seats[0]} /> : null}
+        {seats[0] ? <PlayerCell player={seats[0]} perspective={perspective} /> : null}
         {/* The badge column of the shared template, empty here: it is what keeps the two
             portraits the same distance apart as the two columns of counts below them. */}
         <span className="w-[22px]" />
-        {seats[1] ? <PlayerCell player={seats[1]} /> : null}
+        {seats[1] ? <PlayerCell player={seats[1]} perspective={perspective} /> : null}
 
         {/* Spanning the label too, so the rule between the rows is one line and not
             three. */}
@@ -105,23 +111,33 @@ export function AccuracyOverview({
  * One seat: the seat's role over the room's own portrait.
  *
  * Named by role rather than by name, because the reader of this page is one of the two
- * players and the page presents itself from White's side: writing "you" over their own
+ * players and the page presents itself from their side: writing "you" over their own
  * portrait says which of the two figures below is theirs without having to read a name
  * and check it against one. The names are not lost — they are the tally's own header
  * directly underneath, and the tooltip on every count.
+ *
+ * The seat named "you" is the reader's seat, not White's: a player who had Black is
+ * looking at their own game from the same side the board is drawn from, and calling
+ * their opponent "you" is the page telling them the wrong story about their own game.
  *
  * The name is above the portrait rather than beside it because that is the order the
  * reference prints them in, and because a seat name this long has nowhere to go beside a
  * portrait without being cut off.
  */
-function PlayerCell({ player }: { player: AnalysisPlayer }) {
+function PlayerCell({
+  player,
+  perspective,
+}: {
+  player: AnalysisPlayer
+  perspective: PlayerColor
+}) {
   return (
     // Filling the column rather than a width of its own, so the portrait stands exactly
     // where the count under it stands. A width here would put the two out of line as
     // soon as the two were not the same size.
     <div className="flex min-w-0 flex-col items-center gap-1.5">
       <span className="max-w-full truncate text-base font-semibold text-[#f0f0f0]">
-        {player.color === 'white' ? 'شما' : 'حریف'}
+        {player.color === perspective ? 'شما' : 'حریف'}
       </span>
       <PlayerAvatar
         name={player.name}
@@ -202,12 +218,14 @@ export function AnalysisTakeaways({
   blackMoves,
   white,
   black,
+  perspective,
   onSelectPly,
 }: {
   whiteMoves: AnalysisMove[]
   blackMoves: AnalysisMove[]
   white: AnalysisPlayer
   black: AnalysisPlayer
+  perspective: PlayerColor
   onSelectPly: (ply: number) => void
 }) {
   /**
@@ -221,9 +239,19 @@ export function AnalysisTakeaways({
    */
   const [expanded, setExpanded] = useState(false)
 
-  /** The first move of a class by one side, which is what a count of them links to. */
-  const firstOf = (moves: AnalysisMove[], moveClass: string) =>
-    moves.find((move) => move.class === moveClass) ?? null
+  // The reader's side first, matching the portraits above: the two columns of counts
+  // stand under the two players, and the order they are printed in has to be the order
+  // the reader's eye was given up there.
+  const seats =
+    perspective === 'white'
+      ? [
+          { player: white, moves: whiteMoves },
+          { player: black, moves: blackMoves },
+        ]
+      : [
+          { player: black, moves: blackMoves },
+          { player: white, moves: whiteMoves },
+        ]
 
   const scored = TALLY_ORDER.reduce(
     (total, moveClass) => total + white.counts[moveClass] + black.counts[moveClass],
@@ -247,9 +275,6 @@ export function AnalysisTakeaways({
       ) : (
         <>
           {TALLY_ORDER.map((moveClass) => {
-            const color = classColor(moveClass)
-            const whiteFirst = firstOf(whiteMoves, moveClass);
-            const blackFirst = firstOf(blackMoves, moveClass);
             const count = total(moveClass)
             /* Only the rows that can actually close are animated.
              *
@@ -282,37 +307,19 @@ export function AnalysisTakeaways({
                       {CLASS_LABELS[moveClass]}
                     </span>
                     <span />
-                    {whiteFirst === null ? (
-                      <span className="text-center font-mono text-sm font-bold tabular-nums" style={{ color }}>
-                        {white.counts[moveClass]}
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onSelectPly(whiteFirst.ply)}
-                        title={`${white.name} — ${describePly(whiteFirst)}`}
-                        className="rounded-[4px] text-center font-mono text-sm font-bold tabular-nums transition-colors hover:bg-[#403d39]"
-                        style={{ color }}
-                      >
-                        {white.counts[moveClass]}
-                      </button>
-                    )}
+                    <TallyCount
+                      player={seats[0].player}
+                      moves={seats[0].moves}
+                      moveClass={moveClass}
+                      onSelectPly={onSelectPly}
+                    />
                     <MoveClassIcon moveClass={moveClass} size={22} />
-                    {blackFirst === null ? (
-                      <span className="text-center font-mono text-sm font-bold tabular-nums" style={{ color }}>
-                        {black.counts[moveClass]}
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onSelectPly(blackFirst.ply)}
-                        title={`${black.name} — ${describePly(blackFirst)}`}
-                        className="rounded-[4px] text-center font-mono text-sm font-bold tabular-nums transition-colors hover:bg-[#403d39]"
-                        style={{ color }}
-                      >
-                        {black.counts[moveClass]}
-                      </button>
-                    )}
+                    <TallyCount
+                      player={seats[1].player}
+                      moves={seats[1].moves}
+                      moveClass={moveClass}
+                      onSelectPly={onSelectPly}
+                    />
                   </div>
                 </div>
               </div>
@@ -342,5 +349,49 @@ export function AnalysisTakeaways({
         </>
       )}
     </section>
+  )
+}
+
+/**
+ * One player's count of a class, under that player's portrait.
+ *
+ * A count with a move behind it is a button to that move; a zero has nowhere to go and
+ * stays a number. The colour is the class's, not the player's, because the row is the
+ * class and the two columns are the two players.
+ */
+function TallyCount({
+  player,
+  moves,
+  moveClass,
+  onSelectPly,
+}: {
+  player: AnalysisPlayer
+  moves: AnalysisMove[]
+  moveClass: (typeof TALLY_ORDER)[number]
+  onSelectPly: (ply: number) => void
+}) {
+  const first = moves.find((move) => move.class === moveClass) ?? null
+  const className =
+    'text-center font-mono text-sm font-bold tabular-nums'
+  const style = { color: classColor(moveClass) }
+
+  if (first === null) {
+    return (
+      <span className={className} style={style}>
+        {player.counts[moveClass]}
+      </span>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelectPly(first.ply)}
+      title={`${player.name} — ${describePly(first)}`}
+      className={`${className} rounded-[4px] transition-colors hover:bg-[#403d39]`}
+      style={style}
+    >
+      {player.counts[moveClass]}
+    </button>
   )
 }

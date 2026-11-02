@@ -381,14 +381,16 @@ export function PersonalChessRoom({
       showClock
     />
   )
-  const king = reviewMoveIndex === null ? kingState(snapshot.fen) : null
-  const checkSquare = king?.square ?? null
-  const checkmateSquare = king?.checkmate ? king.square : null
-  // A draw is badged on both kings at once: neither side lost, and a mark on one of
-  // them would say somebody did. Withheld while a past move is reviewed, for the same
-  // reason the mate's is: the board is showing a position that had not been drawn yet.
+  const king = kingState(reviewBoardFen)
+  const checkSquare = king && !king.checkmate ? king.square : null
+  const checkmateSquare =
+    king?.checkmate && reviewMoveIndex === null ? king.square : null
+  // A draw is badged on both kings at once: neither side lost. Withheld while a past
+  // move is reviewed, for the same reason the mate's is.
   const drawnKings =
-    snapshot.status === 'draw' && reviewMoveIndex === null ? bothKingSquares(snapshot.fen) : null
+    snapshot.status === 'draw' && reviewMoveIndex === null
+      ? bothKingSquares(snapshot.fen)
+      : null
   const currentTurn = snapshot.turn
   const turnColor = currentTurn === 'white' ? 'w' : 'b'
 

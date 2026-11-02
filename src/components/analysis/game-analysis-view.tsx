@@ -591,6 +591,7 @@ export function GameAnalysisView({
     }
 
     const stored = readStoredToken(roomId);
+    const storedSession = readStoredSession(roomId)?.session ?? null;
     if (!stored) {
       // Without the token the endpoint refuses, and there is nothing to review from
       // this browser: the moves live on the server under this room's session.
@@ -607,6 +608,19 @@ export function GameAnalysisView({
       .then((response) => {
         if (cancelled) return;
         setMoves(response.snapshot.moves ?? []);
+        // The reader sits where they sat in the game, as the watch page does. The
+        // session is the only record of that on this browser; the snapshot's seat ids
+        // are the fallback for a session written before the colour was stored.
+        const seat =
+          storedSession?.color ??
+          (storedSession?.playerId
+            ? response.snapshot.players.white?.id === storedSession.playerId
+              ? "white"
+              : response.snapshot.players.black?.id === storedSession.playerId
+                ? "black"
+                : null
+            : null);
+        if (seat) setPerspective(seat);
       })
       .catch(() => {
         // Nothing to replay, and the analysis request is still worth waiting for. The
@@ -1825,7 +1839,11 @@ export function GameAnalysisView({
                   />
 
                   {analysis.available ? (
-                    <AccuracyOverview white={whiteSeat} black={blackSeat} />
+                    <AccuracyOverview
+                      white={whiteSeat}
+                      black={blackSeat}
+                      perspective={perspective}
+                    />
                   ) : (
                     <section className="rounded-[4px] bg-[#262421] p-3.5">
                       <p className="text-sm leading-6 text-[#b9b5ae]">
@@ -1843,6 +1861,7 @@ export function GameAnalysisView({
                     blackMoves={analysis.blackMoves}
                     white={whiteSeat}
                     black={blackSeat}
+                    perspective={perspective}
                     onSelectPly={(ply) => goTo(ply)}
                   />
                 </>
@@ -1876,6 +1895,7 @@ export function GameAnalysisView({
               <AnalysisPlayerTag
                 player={topSeat}
                 edge="top"
+                ownColor={perspective}
                 fen={boardFen}
                 variationToggle={{
                   active: showBestLine,
@@ -1977,10 +1997,12 @@ export function GameAnalysisView({
               <AnalysisPlayerTag
                 player={bottomSeat}
                 edge="bottom"
+                ownColor={perspective}
                 fen={boardFen}
-                /* Given to both tags and placed by the one that is the white seat: which
-                   tag is white is a question about the board's direction, and the key
-                   belongs beside the reader's own name whichever way it is turned. */
+                /* Given to both tags and placed by the one that is the reader's own
+                   seat: which tag that is is a question about the board's direction, and
+                   the key belongs beside the reader's own name whichever way it is
+                   turned. */
                 variationToggle={{
                   active: showBestLine,
                   onToggle: toggleVariation,
@@ -2041,11 +2063,14 @@ export function GameAnalysisView({
 function AnalysisPlayerTag({
   player,
   edge,
+  ownColor,
   fen,
   variationToggle = null,
 }: {
   player: AnalysisPlayer;
   edge: "top" | "bottom";
+  /** The seat the reader sat at, which is the seat the better-moves key belongs to. */
+  ownColor: PlayerColor;
   /** The position being looked at, which is what the captured material is read off. */
   fen: string;
   /** The key that swaps the board between the game and the engine's line. */
@@ -2087,12 +2112,11 @@ function AnalysisPlayerTag({
         activeSince={null}
         running={false}
         result={null}
-        testIdPrefix={player.color === "white" ? "own" : "opponent"}
+        testIdPrefix={player.color === ownColor ? "own" : "opponent"}
         /* One strip and not two: it is one switch over the whole board, and two of them
            would be two things that look as though they could disagree. It goes on the
-           white seat's strip because that is the one that carries the `own` prefix —
-           beside the reader's own name, whatever way the board is turned. */
-        variationToggle={player.color === "white" ? variationToggle : null}
+           reader's own strip beside the reader's name, whatever way the board is turned. */
+        variationToggle={player.color === ownColor ? variationToggle : null}
         showClock={false}
       />
     </div>

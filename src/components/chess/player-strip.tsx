@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { Bot, User } from "lucide-react";
 
 import { CapturedPieces } from "./captured-pieces";
@@ -55,6 +56,7 @@ export function PlayerStrip({
   result,
   botRating = null,
   testIdPrefix,
+  profileHref = null,
   variationToggle = null,
   showClock = true,
 }: {
@@ -98,6 +100,15 @@ export function PlayerStrip({
    */
   botRating?: number | null;
   testIdPrefix: "own" | "opponent";
+  /**
+   * Where this seat's profile lives, when the page knows it.
+   *
+   * Optional because a seat is not always a site account: a bot has no profile, a
+   * guest has no page, and a game imported from lichess or chess.com names somebody
+   * who belongs to that site rather than to this one. The caller decides, because
+   * only the caller knows which of those a name is.
+   */
+  profileHref?: string | null;
   /**
    * A key beside the name that swaps the board between the game that was played and the
    * line the engine would have played instead.
@@ -298,18 +309,44 @@ export function PlayerStrip({
           material gets a line of its own, and the two no longer compete for either. */}
         <div dir="ltr" className="flex min-w-0 flex-col items-start gap-0.5">
           <div className="flex min-w-0 items-center gap-2">
-            <span
-              className="truncate text-base font-semibold leading-tight text-[#f0f0f0]"
-              data-testid={`${testIdPrefix}-name`}
-            >
-              {name}
-            </span>
-            {rating === null ? null : (
-              // The parentheses belong to the label, not to the number: the number is
-              // read on its own by the rating tests and by anything comparing numbers.
-              <span className="shrink-0 text-sm text-[#b9b5ae]">
-                (<span data-testid={`${testIdPrefix}-rating`}>{rating}</span>)
-              </span>
+            {profileHref ? (
+              // The name and the number beside it are one identity, so the whole pair
+              // opens the profile. The result label stays outside: it is what happened
+              // to this seat, not who the seat is.
+              <Link
+                href={profileHref}
+                className="flex min-w-0 items-center gap-2 rounded-[2px] hover:underline"
+                data-testid={`${testIdPrefix}-profile-link`}
+                title={name}
+              >
+                <span
+                  className="truncate text-base font-semibold leading-tight text-[#f0f0f0]"
+                  data-testid={`${testIdPrefix}-name`}
+                >
+                  {name}
+                </span>
+                {rating === null ? null : (
+                  <span className="shrink-0 text-sm text-[#b9b5ae]">
+                    (<span data-testid={`${testIdPrefix}-rating`}>{rating}</span>)
+                  </span>
+                )}
+              </Link>
+            ) : (
+              <>
+                <span
+                  className="truncate text-base font-semibold leading-tight text-[#f0f0f0]"
+                  data-testid={`${testIdPrefix}-name`}
+                >
+                  {name}
+                </span>
+                {rating === null ? null : (
+                  // The parentheses belong to the label, not to the number: the number is
+                  // read on its own by the rating tests and by anything comparing numbers.
+                  <span className="shrink-0 text-sm text-[#b9b5ae]">
+                    (<span data-testid={`${testIdPrefix}-rating`}>{rating}</span>)
+                  </span>
+                )}
+              </>
             )}
             <RatingSuspicionMark
               deviation={deviation}
@@ -335,13 +372,30 @@ export function PlayerStrip({
             right-to-left row: the picture then reads as the outermost thing at the left
             edge of the strip, with the name, the rating and the captured pieces running
             away from it towards the clock. */}
-        <PlayerAvatar
-          name={name}
-          playerId={playerId}
-          isBot={isBot}
-          botRating={botRating ?? (isBot ? rating : null)}
-          testId={`${testIdPrefix}-avatar`}
-        />
+        {profileHref ? (
+          <Link
+            href={profileHref}
+            aria-label={`پروفایل ${name}`}
+            data-testid={`${testIdPrefix}-avatar-link`}
+            className="shrink-0 rounded-[4px] transition-opacity hover:opacity-90"
+          >
+            <PlayerAvatar
+              name={name}
+              playerId={playerId}
+              isBot={isBot}
+              botRating={botRating ?? (isBot ? rating : null)}
+              testId={`${testIdPrefix}-avatar`}
+            />
+          </Link>
+        ) : (
+          <PlayerAvatar
+            name={name}
+            playerId={playerId}
+            isBot={isBot}
+            botRating={botRating ?? (isBot ? rating : null)}
+            testId={`${testIdPrefix}-avatar`}
+          />
+        )}
       </div>
 
       {/* The games-page divider rather than a pressed-in band: a hairline that fades

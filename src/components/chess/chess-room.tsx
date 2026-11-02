@@ -113,7 +113,10 @@ import {
   MAX_TIME_CONTROL_MINUTES,
 } from "@/lib/chess/time-control";
 import { applyOptimisticMove } from "@/lib/chess/optimistic-move";
-import { PROFILE_USERNAME_STORAGE_KEY } from "@/lib/profile/constants";
+import {
+  PROFILE_USERNAME_STORAGE_KEY,
+  profileHrefForName,
+} from "@/lib/profile/constants";
 import { CheatingWarningBanner } from "./cheating-warning-banner";
 import { ReportOpponentControl } from "./report-opponent-control";
 
@@ -900,6 +903,13 @@ export function ChessRoom() {
     snapshot: RoomSnapshot;
     session: RoomSession;
   }> | null>(null);
+  /**
+   * Set once this mount has an arm on the board — entered a stored seat or held the
+   * bootstrap promise. The key-resolution race re-runs this effect when the key
+   * lands, and without the flag a player who reloaded a stored game would read the
+   * room a second time for no change.
+   */
+  const bootstrapSettledRef = useRef(false);
   const autoPlayerNameRef = useRef<string>("");
   const sessionRef = useRef<RoomSession | null>(null);
   /** Guards against playing the bot's move twice for one position. */
@@ -1235,23 +1245,25 @@ export function ChessRoom() {
   }, [hydratedSnapshot, reviewMoveIndex]);
 
   /**
-   * Where the check is, on the live board.
+   * Where the check is, on the position the board is showing.
    *
-   * Null while a past move is being reviewed: the board is showing a position
-   * that is no longer being played, and a wash on it says nothing about the game
-   * the player is in. Read off `reviewBoardFen` rather than the snapshot for that
-   * reason — the two are the same position only when nothing is being reviewed.
+   * A check is a fact about a position, so a reviewed move leaves its king's square
+   * red exactly as the live one does. The mate badge is a result and stays on the
+   * live position, which is why it is gated on the review index rather than on the
+   * position: walking back through a game that ended in mate must not crown a move
+   * that was not its last.
    */
-  const liveKingState = useMemo(
-    () =>
-      reviewMoveIndex === null && hydratedSnapshot
-        ? kingState(reviewBoardFen)
-        : null,
-    [reviewBoardFen, reviewMoveIndex, hydratedSnapshot],
+  const kingOnBoard = useMemo(
+    () => (hydratedSnapshot ? kingState(reviewBoardFen) : null),
+    [reviewBoardFen, hydratedSnapshot],
   );
-  const checkSquare = liveKingState?.square ?? null;
-  const checkmate = liveKingState?.checkmate ? liveKingState.square : null;
-  const winningKing = liveKingState?.checkmate
+  const checkSquare =
+    kingOnBoard && !kingOnBoard.checkmate ? kingOnBoard.square : null;
+  const checkmate =
+    kingOnBoard?.checkmate && reviewMoveIndex === null
+      ? kingOnBoard.square
+      : null;
+  const winningKing = checkmate
     ? winningKingSquare(reviewBoardFen)
     : null;
   // Only when the game is recorded as drawn — a position that happens to be drawn by
@@ -1728,12 +1740,26 @@ export function ChessRoom() {
    * their account.
    */
   const [ratingKey, setRatingKey] = useState<string | null>(null);
+  /**
+   * Whether the lookup above has finished, whichever way it landed.
+   *
+   * The key arrives over a round trip, and the room's own bootstrap used to run the
+   * moment the page mounted — so a signed-in player's auto-created seat was almost
+   * always built before their key existed and was recorded under their browser's
+   * guest id. Past games filed that way still show in this browser's history, but on
+   * *their profile* as other readers see it (which cannot send that browser id) the
+   * list would sit empty. The bootstrap therefore waits for this, and a game of a
+   * signed-in player is filed under `u:<key>` from its first seat.
+   */
+  const [ratingKeyResolved, setRatingKeyResolved] = useState(false);
 
   useEffect(() => {
     const storedProfileName =
       localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim() ?? "";
     if (!storedProfileName) {
       setRatingKey(null);
+      // No name means no account to look up: resolved by definition.
+      setRatingKeyResolved(true);
       return;
     }
     let cancelled = false;
@@ -1742,13 +1768,20 @@ export function ChessRoom() {
         const response = await fetch(
           `/api/profile/rating?username=${encodeURIComponent(storedProfileName)}`,
         );
-        if (!response.ok) return;
-        const payload = await response.json();
-        if (!cancelled && payload?.ratingKey) {
-          setRatingKey(payload.ratingKey);
+        if (cancelled) return;
+        if (response.ok) {
+          const payload = await response.json();
+          if (!cancelled && payload?.ratingKey) {
+            setRatingKey(payload.ratingKey);
+          }
         }
       } catch {
         // Without the key the player is simply treated as a guest for ratings.
+      } finally {
+        if (!cancelled) {
+          // Settled either way: waiting longer would only keep the room blank.
+          setRatingKeyResolved(true);
+        }
       }
     })();
     return () => {
@@ -1909,6 +1942,9 @@ export function ChessRoom() {
     let cancelled = false;
 
     const bootstrapGame = async () => {
+      // The board is already held by an earlier run of this effect: the seat it
+      // entered is the seat there is. A rerun here would only refetch a stored room.
+      if (bootstrapSettledRef.current) return;
       const roomIdFromQuery = normalizeRoomId(
         new URLSearchParams(window.location.search).get("room") ?? "",
       );
@@ -1925,6 +1961,7 @@ export function ChessRoom() {
               parsed.session.token,
             );
             if (cancelled) return;
+            bootstrapSettledRef.current = true;
             enterGame(response.snapshot, parsed.session);
             return;
           } catch (cause) {
@@ -1939,12 +1976,22 @@ export function ChessRoom() {
                   describeError(cause, "Could not reconnect to the game."),
                 );
               }
+              // The key will resolve meanwhile and re-run this: the same token is
+              // offered the room again then, which is the retry this path wanted.
+              bootstrapSettledRef.current = true;
               return;
             }
             clearPersistedSession(roomIdFromQuery);
           }
         }
       }
+
+      // The identity the seat will be recorded under is not known until the account
+      // lookup above has finished. Joining before that files a signed-in player's
+      // game under their browser id, which is a history only this browser can see —
+      // the profile page other people open would show nothing. One round trip is the
+      // price of filing the game under the right name.
+      if (!ratingKeyResolved) return;
 
       setIsSubmitting(true);
       setError(null);
@@ -1975,6 +2022,7 @@ export function ChessRoom() {
           `/online?room=${response.snapshot.roomId}`,
         );
         enterGame(response.snapshot, response.session);
+        bootstrapSettledRef.current = true;
       } catch (cause) {
         autoBootstrapRef.current = null;
         if (!cancelled) {
@@ -1999,7 +2047,13 @@ export function ChessRoom() {
     return () => {
       cancelled = true;
     };
-  }, [clearPersistedSession, enterGame, resolveAutoPlayerName]);
+  }, [
+    clearPersistedSession,
+    enterGame,
+    ratingKey,
+    ratingKeyResolved,
+    resolveAutoPlayerName,
+  ]);
 
   useEffect(() => {
     return () => disconnectEvents();
@@ -2781,6 +2835,10 @@ export function ChessRoom() {
         name: session.name,
         ...rematchClock(snapshot),
         ...rematchPlacement(snapshot),
+        // The result of this game is filed under whatever identity the seat carried,
+        // and a fresh room without the key would put a signed-in player's game back
+        // under their browser's guest id — invisible on their public profile.
+        ratingKey,
       });
       window.history.replaceState(
         {},
@@ -3939,6 +3997,11 @@ export function ChessRoom() {
     return hydratedSnapshot.players[color]?.name ?? fallback;
   };
 
+  const seatProfileHref = (color: PlayerColor): string | null => {
+    if (botColor === color) return null;
+    return profileHrefForName(hydratedSnapshot?.players[color]?.name);
+  };
+
   /**
    * The number in the brackets after a seat's name, or null when there is none.
    *
@@ -4392,6 +4455,7 @@ export function ChessRoom() {
                 running={seatIsRunning(opponentColor)}
                 result={seatResult(opponentColor)}
                 testIdPrefix="opponent"
+                profileHref={seatProfileHref(opponentColor)}
                 showClock={!isBotGame}
               />
               {cheatingWarning && (
@@ -4417,7 +4481,7 @@ export function ChessRoom() {
                     checkSquare={checkSquare}
                     checkmate={
                       checkmate
-                        ? { square: checkmate, color: liveKingState?.color ?? "w" }
+                        ? { square: checkmate, color: kingOnBoard?.color ?? "w" }
                         : null
                     }
                     winningKing={winningKing}
@@ -4471,6 +4535,7 @@ export function ChessRoom() {
                 running={seatIsRunning(playerColor)}
                 result={seatResult(playerColor)}
                 testIdPrefix="own"
+                profileHref={seatProfileHref(playerColor)}
                 showClock={!isBotGame}
               />
               {isPremoveQueueActive ? (

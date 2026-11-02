@@ -17,6 +17,7 @@ import { getClientId, recordFeatureUsage } from '@/lib/chess/client'
 import { findBoardSkin } from '@/lib/chess/board-skins'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
+import { profileHrefForName } from '@/lib/profile/constants'
 import { BoardSkinPicker } from '@/components/chess/board-skin-picker'
 import { PieceSkinPicker } from '@/components/chess/piece-skin-picker'
 import type { PlayerColor } from '@/lib/chess/types'
@@ -450,6 +451,10 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
   const nameOf = (color: PlayerColor) => (color === 'white' ? whiteName : blackName)
   const ratingOf = (color: PlayerColor) =>
     (color === 'white' ? game.header.whiteElo : game.header.blackElo) ?? null
+  // Only a game of ours names a site account. A lichess or chess.com name belongs to
+  // that site, and pointing it at this site's profile would promise a page nobody has.
+  const profileHrefOf = (color: PlayerColor) =>
+    source === 'site' ? profileHrefForName(nameOf(color)) : null
 
   return (
     <div className="flex flex-1 flex-col gap-3" data-testid="game-viewer">
@@ -490,6 +495,7 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
                 running={false}
                 result={seatResultOf(game.header.result, opponentColor)}
                 testIdPrefix="opponent"
+                profileHref={profileHrefOf(opponentColor)}
                 showClock={hasClock}
               />
             </div>
@@ -528,6 +534,7 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
                 running={false}
                 result={seatResultOf(game.header.result, ownColor)}
                 testIdPrefix="own"
+                profileHref={profileHrefOf(ownColor)}
                 showClock={hasClock}
               />
             </div>

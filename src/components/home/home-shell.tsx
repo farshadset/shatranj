@@ -3729,6 +3729,35 @@ export function HomeShell() {
     };
   }, [isAuthenticated, profileName]);
 
+  /**
+   * The account's Elo key, fetched on demand rather than read from state.
+   *
+   * `isAuthenticated` turns true from localStorage the moment the shell mounts,
+   * while the key only arrives over the lookup above. A signed-in player who starts
+   * a game inside that window would have their seat recorded under the browser's
+   * guest id — which is a history only their own browser can see, silently blank on
+   * their public profile. Every room-writing action below awaits this instead of
+   * trusting the state: it returns instantly once the key is known, and pays one
+   * round trip only when the click beat the lookup.
+   */
+  const ensureRatingKey = useCallback(async (): Promise<string | null> => {
+    if (!isAuthenticated) return null;
+    const username = profileName.trim();
+    if (!username) return null;
+    if (ratingKey) return ratingKey;
+    try {
+      const response = await fetch(
+        `/api/profile/rating?username=${encodeURIComponent(username)}`,
+      );
+      if (!response.ok) return null;
+      const payload = await response.json();
+      return payload?.ratingKey ?? null;
+    } catch {
+      // Ratings are optional: without the key the player is simply keyed as a guest.
+      return null;
+    }
+  }, [isAuthenticated, profileName, ratingKey]);
+
   const handleUsernameChanged = useCallback(
     (newName: string) => {
       localStorage.setItem(PROFILE_USERNAME_STORAGE_KEY, newName);
@@ -3927,7 +3956,7 @@ export function HomeShell() {
         timeControlMinutes: selectedTimeControl.timeControlMinutes,
         incrementSeconds: selectedTimeControl.incrementSeconds,
         quickMatch: true,
-        ratingKey: isAuthenticated ? ratingKey : null,
+        ratingKey: await ensureRatingKey(),
       });
       writeStoredSession({
         roomId: response.snapshot.roomId,
@@ -3981,7 +4010,7 @@ export function HomeShell() {
         incrementSeconds: clock.increment,
         lobbyOpen: true,
         correspondence,
-        ratingKey: isAuthenticated ? ratingKey : null,
+        ratingKey: await ensureRatingKey(),
       });
       // Stored so a reload does not lose the seat: the room is the creator's, and
       // the room page is where they go if they ever want to watch it rather than
@@ -4190,7 +4219,7 @@ export function HomeShell() {
       const response = await joinRoom({
         roomId,
         name: preferredName,
-        ratingKey: isAuthenticated ? ratingKey : null,
+        ratingKey: await ensureRatingKey(),
       });
       writeStoredSession({ roomId, session: response.session });
       router.push(`/online?room=${roomId}`);
@@ -4219,7 +4248,7 @@ export function HomeShell() {
     try {
       await cancelLobbyRoom({
         roomId,
-        ratingKey: isAuthenticated ? ratingKey : null,
+        ratingKey: await ensureRatingKey(),
       });
     } catch (error: unknown) {
       showAppToast(
@@ -4371,7 +4400,7 @@ export function HomeShell() {
         name: fromUsername,
         timeControlMinutes: selectedTimeControl.timeControlMinutes,
         incrementSeconds: selectedTimeControl.incrementSeconds,
-        ratingKey,
+        ratingKey: await ensureRatingKey(),
       });
       const roomId = createResponse.snapshot.roomId;
 
@@ -4446,7 +4475,7 @@ export function HomeShell() {
         const joinResponse = await joinRoom({
           roomId: invite.roomId,
           name: username,
-          ratingKey,
+          ratingKey: await ensureRatingKey(),
         });
         writeStoredSession({
           roomId: invite.roomId,
