@@ -1,0 +1,37 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>engine worker probe</title></head>
+<body><script>
+window.__probe = { results: [], lines: [] };
+(async () => {
+  const probe = window.__probe;
+  const withTimeout = (promise, ms, what) => Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} timeout`)), ms)),
+  ]);
+  for (const variant of ['/engine/_shim.js', '/engine/stockfish-19-lite-single.js']) {
+    const entry = { url: variant, state: 'init', error: null, lines: [] };
+    try {
+      const worker = new Worker(variant);
+      await withTimeout(new Promise((resolve, reject) => {
+        worker.onmessage = (event) => {
+          if (typeof event.data !== 'string') return;
+          entry.lines.push(event.data.slice(0, 120));
+          if (event.data.startsWith('uciok')) resolve();
+        };
+        worker.onerror = (e) => reject(new Error(JSON.stringify({
+          message: e.message, lineno: e.lineno,
+          error: e.error && (e.error.stack || e.error.message),
+        })));
+        worker.postMessage('uci');
+      }), 25000, 'load');
+      entry.state = 'ready';
+      worker.terminate();
+    } catch (error) {
+      entry.error = String(error && error.message || error);
+      entry.state = 'error';
+    }
+    probe.results.push(entry);
+  }
+  document.title = 'probe-done';
+})();
+</script></body></html>

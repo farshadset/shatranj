@@ -80,7 +80,21 @@ async function main() {
     await cp(from, resolve(binDestination, file), { dereference: true })
   }
 
-  console.log('[engine] copied the engine into engine/')
+  // The same build is served to the browser, which runs it in a Web Worker for the
+  // analysis board, the live review and above-bot tiers' moves. `public/engine/` is
+  // what that worker loads, so it has to exist before the first request reaches it
+  // rather than after the next build has been run by hand. It always ships the
+  // lite-single build regardless of the server's variant: a phone pays for a download
+  // on every visit, and the server's `single` choice is about cold starts, not about
+  // what a worker on the device should carry.
+  const browserFiles = ['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm']
+  const publicDestination = resolve(projectRoot, 'public', 'engine')
+  await mkdir(publicDestination, { recursive: true })
+  for (const file of browserFiles) {
+    await cp(resolve(source, 'bin', file), resolve(publicDestination, file), { dereference: true })
+  }
+
+  console.log('[engine] copied the engine into engine/ and public/engine/')
 }
 
 main().catch((error) => {

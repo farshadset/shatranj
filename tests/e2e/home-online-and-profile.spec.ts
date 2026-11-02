@@ -642,22 +642,20 @@ test.describe('Home actions and profile registration', () => {
     await expect(page.getByTestId('chess-square-e2')).toBeVisible()
   })
 
-  // The reader's news is open to everyone now: before anything is published it is an
-  // explanation of the silence, not a wall. What stays closed is the desk that decides
-  // what the page shows — the pages under `/admin/news` and that API, which still bounce
-  // a visitor to the sign-in form, because publishing is the administrator's decision.
+  // The reader's news is announced but not open yet: a nobody who opens it sees the same
+  // «به زودی» screen /sync shows, and the feed itself is kept behind the administrator
+  // cookie. What stays closed in every case is the desk that decides what the page shows
+  // — the pages under `/admin/news` and that API, which still bounce a visitor to the
+  // sign-in form, because publishing is the administrator's decision.
   // These are the tests that actually cover that guard: every other news test signs in
   // first and would pass just as happily if the guard were not there.
-  test('the news desk is closed to everyone who is not signed in; the reader page is not', async ({ page, request }) => {
+  test('the news desk is closed to everyone who is not signed in; the reader page shows coming soon', async ({ page, request }) => {
     // Typed straight into the address. The reader page is deliberately NOT redirected:
-    // what a nobody sees there before the first publish is the wait-for-publish message.
+    // what a nobody sees there is the coming-soon screen, the same one /sync shows.
     await page.goto('/news')
     await expect(page).toHaveURL(/\/news$/)
-    await expect(
-      page
-        .locator('[data-testid="news-empty"], [data-testid="news-card"]')
-        .first(),
-    ).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('news-coming-soon')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('[data-testid="news-page"]')).toHaveCount(0)
 
     // The desk is the guarded surface, and so is everything it can do.
     await page.goto('/admin/news')
@@ -675,9 +673,9 @@ test.describe('Home actions and profile registration', () => {
   })
 
   test('the news link is drawn for everybody', async ({ page }) => {
-    // The page is public and the desk is guarded, so a link a visitor can follow is the
-    // honest kind: before the first publish it leads to an explanation, after it to
-    // stories. What is not drawn for a visitor is nothing — the desk lives under /admin.
+    // The page announces itself as coming soon and the desk is guarded, so a link a
+    // visitor can follow is the honest kind: it leads to the same «به زودی» screen /sync
+    // shows. What is not drawn for a visitor is nothing — the desk lives under /admin.
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/')
     await expect(page.getByTestId('sidebar-item-news')).toBeVisible()

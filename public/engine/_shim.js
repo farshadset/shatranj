@@ -1,0 +1,10 @@
+self.onmessage = undefined;
+postMessage('typeof onmessage=' + typeof onmessage);
+postMessage('typeof self.location=' + typeof self.location);
+postMessage('hash=' + JSON.stringify(self.location.hash));
+postMessage('typeof document=' + typeof document);
+postMessage('typeof module=' + typeof module);
+postMessage('typeof exports=' + typeof exports);
+postMessage('typeof global=' + typeof global);
+postMessage('typeof importScripts=' + typeof importScripts);
+self.onmessage = null;

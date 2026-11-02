@@ -186,8 +186,22 @@ function premoveTargets(
   const piece = chess.get(square);
   if (piece && piece.type === "p" && ownColour === piece.color) {
     const rank = Number(square[1]);
+    // Straight ahead, occupied or not — the plan the whole pre-move is usually
+    // about, and `chess.js` will not offer an occupied push.
     if (rank >= 2 && rank <= 7) {
       targets.add(`${square[0]}${rank + 1}` as Square);
+    }
+    // Both diagonals, empty or occupied. A pre-move reads "if an enemy piece is
+    // standing there, take it": the opponent's reply is what decides whether the
+    // piece is there when the turn comes, so the square is offered regardless of
+    // what occupies it now, and the move simply dies at that moment if the answer
+    // was nothing. Without this the pawn could not line up a capture it can only
+    // know about after the reply.
+    if (rank >= 2 && rank <= 7) {
+      const file = square.charCodeAt(0);
+      const landing = rank + 1;
+      if (file > 97) targets.add(`${String.fromCharCode(file - 1)}${landing}` as Square);
+      if (file < 104) targets.add(`${String.fromCharCode(file + 1)}${landing}` as Square);
     }
   }
 
@@ -1566,6 +1580,16 @@ export function ChessRoom() {
         setSnapshot(response.snapshot);
         snapshotRef.current = response.snapshot;
         setError(null);
+        // A move that ends the game carries the finished game in its own response,
+        // and the result card opens from it rather than from the next poll: the poll
+        // beat between the mate landing and the card appearing is a beat the player
+        // spends staring at a finished board with nothing on it saying why.
+        if (
+          response.snapshot.status !== "active" &&
+          response.snapshot.status !== "waiting"
+        ) {
+          setGameOverModalOpen(true);
+        }
         // Selection will be cleared by useEffect on FEN change
       } catch (cause) {
         console.error("[ChessRoom] move failed", cause);
@@ -1575,6 +1599,15 @@ export function ChessRoom() {
         if (cause instanceof ChessApiError && cause.snapshot) {
           setSnapshot(cause.snapshot);
           snapshotRef.current = cause.snapshot;
+          // A refused move can still be the game's last: the clock expiring between
+          // the click and the write is the scoreboard's arrival, not an error to
+          // keep quiet about.
+          if (
+            cause.snapshot.status !== "active" &&
+            cause.snapshot.status !== "waiting"
+          ) {
+            setGameOverModalOpen(true);
+          }
         } else {
           // Nothing was written, so the guessed position has to go: leaving it up
           // would let the player play on from a board the server never accepted.
@@ -1621,10 +1654,18 @@ export function ChessRoom() {
     const head = premoves[0];
     if (!head || !reconstructedChess) return;
     if (!isPremoveLegal(reconstructedChess, head)) {
-      console.info("[ChessRoom] dropping premove that is no longer legal", {
+      // The chain dies whole. Each entry in it was chosen from the position the one
+      // before it had already played, so the first refusal does not just delete a move
+      // — it deletes the position the rest of the plan was built on, and the player
+      // never asked for the remainder to be improvised from wherever the board ended
+      // up. That is why the queue empties rather than only the head leaving it.
+      console.info("[ChessRoom] cancelling the whole premove chain: head no longer legal", {
         head,
+        cancelled: premoves.length,
       });
-      setPremoves((current) => current.slice(1));
+      setPremoves([]);
+      setSelectedSquare(null);
+      setMoveTargets([]);
       return;
     }
     console.info("[ChessRoom] playing premove", {
@@ -2241,7 +2282,20 @@ export function ChessRoom() {
       // knight that has been promised to f3 is drawn on f3, so that is where it has to
       // be found — and that is what makes the second move in a chain possible at all.
       const piece = targetChess.get(square);
-      if (!piece || piece.color !== (session.color === "white" ? "w" : "b")) {
+      if (!piece) {
+        // A first click on empty ground reads one way only: an empty square cannot
+        // be selected and cannot be a destination, so with queued pre-moves it is
+        // the click that takes the whole plan back.
+        if (premoves.length > 0) {
+          console.info("[ChessRoom] empty-square click cancels queued premoves", {
+            square,
+            cancelled: premoves.length,
+          });
+          setPremoves([]);
+        }
+        return;
+      }
+      if (piece.color !== (session.color === "white" ? "w" : "b")) {
         console.warn("[ChessRoom] piece selection blocked", {
           square,
           piece,
@@ -2296,6 +2350,17 @@ export function ChessRoom() {
                 .map((move) => move.to as Square),
         );
       } else {
+        // The same rule as a first click on empty ground: a click on a square nothing
+        // stands on is neither a destination nor another piece, and with a plan queued
+        // it means take that plan back. A square the opponent's piece still holds is
+        // not empty ground, and does not read as a take-back.
+        if (premoves.length > 0 && !piece) {
+          console.info("[ChessRoom] empty-square click cancels queued premoves", {
+            square,
+            cancelled: premoves.length,
+          });
+          setPremoves([]);
+        }
         console.info("[ChessRoom] clearing selection - invalid target", {
           square,
           piece,
@@ -3494,7 +3559,14 @@ export function ChessRoom() {
    * because the status is the only part of it that can change this.
    */
   useEffect(() => {
-    if (roomStatus !== null && roomStatus !== "active") setPremoves([]);
+    if (roomStatus !== null && roomStatus !== "active") {
+      setPremoves([]);
+      // The question a promotion picker is asking dies with the game it was asked
+      // in: a card saying how the game ended cannot stand under a dialog asking
+      // which piece the player would like to move next.
+      setPendingPremove(null);
+      setPendingPromotion(null);
+    }
   }, [roomStatus]);
   /**
    * Reads the board out loud: the opponent's moves, and how the game ended.

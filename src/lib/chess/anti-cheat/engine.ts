@@ -4,6 +4,18 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
+import {
+  runMoveSearch,
+  runSearch,
+  SEARCH_TIMEOUT_MS,
+  type EngineMove,
+  type EngineMoveOptions,
+  type EngineTransport,
+} from './engine-protocol'
+
+export type { EngineMove, EngineMoveOptions } from './engine-protocol'
+export { engineOptionsForRating } from './engine-protocol'
+
 /**
  * Stockfish access for the anti-cheat analyser.
  *
@@ -24,7 +36,7 @@ import { join, resolve } from 'node:path'
  * therefore captured by installing a stdout writer for the duration of one
  * search and restoring it immediately afterwards, including on failure.
  *
-* The `lite-single` build is deliberate, and it is a real compromise rather than an
+ * The `lite-single` build is deliberate, and it is a real compromise rather than an
  * equivalent: Chess.com runs the full NNUE build server-side for its Game Review and
  * reports diminishing returns only past the low 20s of depth, so this build at depth 12
  * is meaningfully weaker than what the review is measured against. The full build is
@@ -39,19 +51,6 @@ import { join, resolve } from 'node:path'
 
 /** Estimated strength of the lite build, used to convert move quality to Elo. */
 export const ENGINE_ELO = 2200
-
-/**
- * How many of the engine's best lines to report.
- *
- * Only the moves the engine lists can be evaluated: a played move outside this many
- * has no evaluation at all and is measured against the best one, which reports its
- * loss as zero. With three lines, a mistake that is only the engine's fifth choice
- * was therefore invisible, and a game full of them classified as flawless.
- *
- * Ten is chosen so that most real mistakes fall inside the reported set, at roughly
- * double the search cost of three.
- */
-const TOP_MOVES = 10
 
 /**
  * Which build of Stockfish this process runs.
@@ -82,15 +81,6 @@ export const ENGINE_VARIANT_NAME = ENGINE_VARIANT
 
 /** Bumped whenever the signals or scoring change, so stored scores stay interpretable. */
 export const ANALYZER_VERSION = 'anti-cheat-v1'
-
-export interface EngineMove {
-  /** UCI move, e.g. "e2e4". */
-  uci: string
-  /** Evaluation in centipawns from the side-to-move's point of view. */
-  cp: number
-  /** The top few moves and their evaluations, best first. */
-  topMoves: Array<{ uci: string; cp: number }>
-}
 
 interface StockfishHandle {
   sendCommand: (command: string) => void
@@ -354,6 +344,24 @@ async function getEngine(): Promise<StockfishHandle> {
 }
 
 /**
+ * The transport the shared protocol module drives.
+ *
+ * A fresh adapter per search, closed over the warm handle: the protocol attaches
+ * and detaches only its own listener, and the module-level `activeListener` stays
+ * the one channel the engine factory knows about.
+ */
+function transportFor(engine: StockfishHandle): EngineTransport {
+  return {
+    sendCommand: (command: string) => {
+      engine.sendCommand(command)
+    },
+    attachListener: (listener) => {
+      activeListener = listener
+    },
+  }
+}
+
+/**
  * How long one search may run before it is given up on.
  *
  * Thirty seconds is a ceiling rather than a target. Measured over a real 103-ply game,
@@ -364,8 +372,7 @@ async function getEngine(): Promise<StockfishHandle> {
  * review built from searches that all timed out is a review of no moves, and is far
  * better told apart from a review that measured something.
  */
-const SEARCH_TIMEOUT_MS = 30_000
-
+const SEARCH_TIMEOUT = SEARCH_TIMEOUT_MS
 
 /**
  * Runs one search and resolves with the best move and the evaluation.
@@ -381,7 +388,7 @@ export function analysePosition(
   if (!isSearchable()) return Promise.resolve(null)
 
   return withEngine(async (engine) => {
-    const { best, top } = await runSearch(engine, fen, depth)
+    const { best, top } = await runSearch(transportFor(engine), fen, depth, undefined, SEARCH_TIMEOUT)
     if (!best) return null
     return { uci: best.uci, cp: best.cp, topMoves: top }
   })
@@ -397,7 +404,7 @@ export function analysePosition(
 export function analysePositions(
   fens: string[],
   depth = 8,
-  width = TOP_MOVES,
+  width?: number,
 ): Promise<Array<EngineMove | null>> {
   if (!isSearchable() || fens.length === 0) return Promise.resolve(fens.map(() => null))
 
@@ -407,296 +414,24 @@ export function analysePositions(
       // Unwrapped here rather than pushed whole: runSearch returns the full
       // result including the ranking, but callers of the batch API want the
       // same EngineMove shape a single analysis returns.
-      const { best, top } = await runSearch(engine, fen, depth, width)
+      const { best, top } = await runSearch(transportFor(engine), fen, depth, width, SEARCH_TIMEOUT)
       out.push(best ? { uci: best.uci, cp: best.cp, topMoves: top } : null)
     }
     return out
   })
 }
 
-interface RankedMove {
-  uci: string
-  cp: number
-  depth: number
-}
-
-/**
- * Stands in for a forced mate, which Stockfish reports as a number of plies.
- * Clamping every score to this magnitude keeps a mate from dominating a mean of
- * ordinary evaluations, and keeps centipawn loss for a winning move finite.
- */
-const MATE_CP = 10_000
-
-/**
- * The lowest number that still means "mate", and so the width of the band mates are
- * packed into.
- *
- * A mate is stored as `MATE_CP - plies`, which is how the engine itself reports one and
- * what keeps the distance instead of throwing it away: clamped to a single value, a mate
- * in three and a mate in one arrive at the reader as the same number, and the one thing
- * worth knowing about a position that is about to end is how long it has to run.
- * Plies are counted from the mate backwards, so the shortest mate — checkmate itself —
- * sits exactly on `MATE_CP` and the longest fits just above this floor.
- */
-const MATE_PLY_SPAN = 999
-
-const MATE_CP_FLOOR = MATE_CP - MATE_PLY_SPAN
-
-/**
- * Whether a score is a forced mate.
- *
- * Every mating move is equally winning, but Stockfish names only the shortest mate
- * and scores the other mating moves as ordinary centipawns. Comparing those two
- * kinds of number directly would report a mate in two as several hundred
- * centipawns worse than a mate in one, which is not a real difference in the
- * quality of the decision.
- */
-function isMate(cp: number): boolean {
-  return Math.abs(cp) >= MATE_CP_FLOOR
-}
-
-/**
- * A mate score, as the engine's `score mate N` is written here.
- *
- * `plies` counts from the side to move, so a positive one is that side mating and a
- * negative one is that side being mated. A mate longer than the band would collide with
- * an ordinary evaluation, so it is held at the far end of it rather than allowed to.
- */
-function mateCp(plies: number): number {
-  // The distance is taken from the absolute value because the engine counts both
-  // directions: a positive score is "the side to move mates in N", a negative one is
-  // "the side to move is mated in N". Clamping the signed value instead of its
-  // magnitude flattened every "mated in" score onto the same number, so a mate in one
-  // and a mate in three arrived as the same -10000 — and after the sign flip the review
-  // keeps evaluations in, that made a player delivering mate indistinguishable from a
-  // player facing mate next move, on the single move where the difference decides
-  // whether the game is over.
-  const distance = Math.min(Math.abs(Math.round(plies)), MATE_PLY_SPAN)
-  const magnitude = MATE_CP - distance
-  return plies >= 0 ? magnitude : -magnitude
-}
-
-/**
- * A mate is worth the same whatever its length, so all mates are reported at the
- * same value. Among mating moves the shorter one is still preferred, which is
- * handled by the engine's own multipv ordering rather than by the score.
- */
-function normaliseForComparison(cp: number): number {
-  return isMate(cp) ? MATE_CP : cp
-}
-
-/**
- * Parses one `info` line's principal variation and evaluation.
- *
-* A forced mate is reported as `score mate N` rather than `score cp N`, where N
- * counts plies rather than centipawns. A position decided by mate is the
- * clearest possible signal about move quality, so it is converted rather than
- * dropped: mates for the mover become a large positive score, mates against a
- * large negative one, and both keep N so the reader can be told how many moves
- * are left rather than only that the game is decided.
- */
-function parseInfo(
-  line: string
-): { depth: number; cp: number; multipv: number; uci: string } | null {
-  if (!line.startsWith('info ')) return null;
-  const tokens = line.trim().split(/\s+/)
-  const depthIndex = tokens.indexOf('depth')
-  const pvIndex = tokens.indexOf('pv')
-  if (depthIndex < 0 || pvIndex < 0) return null;
-  const uci = tokens[pvIndex + 1]
-  if (!uci) return null;
-
-  const scoreIndex = tokens.indexOf('score')
-  let cp: number | null = null
-  if (scoreIndex >= 0) {
-    const unit = tokens[scoreIndex + 1]
-    const value = Number(tokens[scoreIndex + 2])
-    if (Number.isFinite(value)) {
-      // Positive mate means the side to move mates in that many plies; negative mate
-      // means it is mated in them, and zero is a position that is already mate.
-      if (unit === 'mate') cp = mateCp(value)
-      else if (unit === 'cp') cp = value
-    }
-  }
-  const depth = Number(tokens[depthIndex + 1])
-  if (!Number.isFinite(depth) || cp === null) return null
-
-  const multipvIndex = tokens.indexOf('multipv')
-  const multipv = multipvIndex >= 0 ? Number(tokens[multipvIndex + 1]) : 1
-  return { depth, cp, multipv: Number.isFinite(multipv) ? multipv : 1, uci }
-}
-
-/**
- * Centipawn loss of playing a worse move than the best one.
- *
- * Stockfish reports centipawns from the side to move, so the value has to be
- * normalised before comparing two different moves in the same position. Taking
- * the absolute value would say that a position which is lost either way has no
- * good moves, which is false: in a position that is lost, every move scores the
- * same and there is no such thing as losing more, so the difference from the
- * best move is what matters.
- *
- * This is why the reported cp stays signed and ordering happens on the signed
- * value: a positive score means the mover is better off after this move. The
- * centipawn loss a caller cares about is `best.cp - played.cp`, computed where
- * both are known.
- */
-function signedCp(cp: number): number {
-  return Math.max(-MATE_CP, Math.min(MATE_CP, cp))
-}
-
-function runSearch(
-  engine: StockfishHandle,
-  fen: string,
-  depth: number,
-  width = TOP_MOVES,
-): Promise<{ best: RankedMove | null; top: RankedMove[] }> {
-  return new Promise((resolve, reject) => {
-    const startedAt = Date.now()
-    // Only lines at the requested depth are considered. Stockfish re-reports its
-    // best move as it searches deeper, and the leader at an intermediate depth
-    // is frequently worse than the final answer: from the start position the
-    // depth-5 leader is e2e3 while depth 8 settles on e2e4. Taking the best move
-    // ever seen would therefore report e2e3, so each depth's line replaces the
-    // previous one wholesale rather than merging across depths.
-    const perDepth = new Map<number, RankedMove[]>()
-    let bestDepth = -1
-    let settled = false
-    // Counted so a failure can say whether the engine was silent or merely slow. Those
-    // two need opposite fixes and the bare timeout message cannot tell them apart.
-    let linesSeen = 0
-
-    const settle = (error?: Error) => {
-      if (settled) return
-      settled = true
-      // Cleared before anything else so a line arriving during teardown goes nowhere
-      // rather than into a search that has already resolved.
-      activeListener = null
-      if (error) {
-        // Leaving the engine mid-search would corrupt the next caller, so it is
-        // stopped before the rejection propagates.
-        try {
-          engine.sendCommand('stop')
-        } catch {
-          // The engine is already gone; nothing further to salvage.
-        }
-        reject(error)
-        return
-      }
-      // Ordered by the engine's own multipv ranking rather than by centipawn value.
-    // The two can disagree: in a position where the mover is losing badly, giving
-    // away the queen can score better for the engine's ordering while every
-    // score is negative, and sorting by the number would put the weakest move
-    // first. multipv index is the engine's explicit statement of which move it
-    // considers best.
-    const ranked = (perDepth.get(bestDepth) ?? [])
-        .filter((move): move is RankedMove => Boolean(move))
-    const best = ranked[0] ?? null
-    resolve({ best, top: ranked.slice(0, TOP_MOVES) })
-    }
-
-    const timer = setTimeout(() => {
-      settle(
-        new Error(
-          `Stockfish search timed out after ${Date.now() - startedAt}ms ` +
-            `for depth ${depth} after ${linesSeen} lines of output ` +
-            `(best depth reached: ${bestDepth}). ` +
-            (linesSeen === 0
-              ? 'The engine produced no output at all, so it is not searching.'
-              : 'The engine is searching but too slowly for the budget.')
-        )
-      )
-    }, SEARCH_TIMEOUT_MS)
-
-    const settleAndClear = (error?: Error) => {
-      // Cleared here rather than inside settle so no exit path can leave a timer
-      // alive: a finished search would otherwise hold the process open for the
-      // full 30 seconds.
-      clearTimeout(timer)
-      settle(error)
-    }
-
-    const record = (line: string) => {
-      linesSeen++
-      const parsed = parseInfo(line.trim())
-      // Deeper output replaces shallower output outright.
-      if (!parsed || parsed.depth < bestDepth) return
-      bestDepth = parsed.depth
-      const list = perDepth.get(parsed.depth) ?? []
-      list[parsed.multipv - 1] = {
-        uci: parsed.uci,
-        cp: signedCp(parsed.cp),
-        depth: parsed.depth,
-      }
-      perDepth.set(parsed.depth, list)
-    }
-
-    // One line at a time, from the engine's own listener. The wrapper passed a whole
-    // chunk when it wrote through stdout, so lines are still split: the factory emits a
-    // line per call in practice, but the previous code depended on splitting and the
-    // engine is free to batch.
-    activeListener = (line: string) => {
-      if (line.startsWith('bestmove')) {
-        settleAndClear()
-        return
-      }
-      record(line)
-    }
-
-    try {
-      engine.sendCommand('ucinewgame')
-      // More than one variation per search, because "the played move was close to
-      // the best one" is a comparison and a single line gives nothing to compare
-      // against. The engine keeps the setting across searches, so it is set once
-      // per search rather than tracked.
-      engine.sendCommand(`setoption name MultiPV value ${Math.max(1, Math.trunc(width))}`)
-      engine.sendCommand(`position fen ${fen}`)
-      engine.sendCommand(`go depth ${Math.max(1, Math.trunc(depth))}`)
-    } catch (error: unknown) {
-      settleAndClear(error instanceof Error ? error : new Error(String(error)))
-    }
-  })
-}
-
-/**
- * Whether the engine can be used at all.
- *
- * The analyser degrades rather than fails: if the engine is unavailable the
- * timing signals are still computable and still worth recording, so a missing
- * engine costs accuracy instead of breaking the pipeline.
- */
+/** Whether the engine can be used at all. */
 export function engineAvailable(): boolean {
   return isSearchable()
-}
-
-/** How the bot asks the engine for a move, as opposed to asking it to judge one. */
-export interface EngineMoveOptions {
-  /**
-   * The strength to play at, or null for the engine's own full strength.
-   *
-   * Stockfish's own `UCI_Elo` accepts 1320 to 3190. null is the only way to ask
-   * for anything stronger, which is why the top of the bot ladder uses it rather
-   * than passing a number the engine would silently round.
-   */
-  elo: number | null
-  /** A ceiling on the search. The move time below is usually what ends it first. */
-  depth: number
-  /** A floor on thinking, so a position resolved in a millisecond is not a snap. */
-  movetimeMs: number
 }
 
 /**
  * The engine's move for a position, as UCI.
  *
- * This is here rather than in the bot module because the engine instance is the
- * scarce resource: it is one WASM module that handles a single search at a time
- * and it costs about 140ms to start. A second module loading its own would mean
- * a second copy of a 45MB binary in the same process, and the two would fight
- * over the CPU the site already budgets for the analyser.
- *
- * It reads only `bestmove`. The analysis path above parses every `info` line to
- * build a ranked list, which is what scoring a played move needs and is wasted
- * work when the caller just wants a move to play.
+ * The rung's strength and budget come from the shared protocol, which carries the
+ * ladder's measured bands; the move search itself runs through the same serialised
+ * single instance as every other caller here.
  */
 export function suggestEngineMove(
   fen: string,
@@ -704,66 +439,7 @@ export function suggestEngineMove(
 ): Promise<string | null> {
   if (!isSearchable()) return Promise.resolve(null)
 
-  return withEngine((engine) =>
-    new Promise<string | null>((resolve, reject) => {
-      let settled = false
-      let uci: string | null = null
-
-      const settle = (error?: Error) => {
-        if (settled) return
-        settled = true
-        activeListener = null
-        if (error) {
-          try {
-            engine.sendCommand('stop')
-          } catch {
-            // The engine is already gone; nothing further to salvage.
-          }
-          reject(error)
-          return
-        }
-        // `(0000)` and an empty answer are Stockfish's way of saying it had no
-        // move to offer, which is a terminal position rather than a failure.
-        resolve(uci && uci !== '(0000)' ? uci : null)
-      }
-
-      // Long enough that the engine always gets to answer for itself first: the
-      // search is bounded by `movetime`, and the depth ceiling is not reached
-      // before it in any position this is called with.
-      const timer = setTimeout(() => {
-        settle(new Error(`Stockfish did not answer within ${options.movetimeMs + 5_000}ms.`))
-      }, options.movetimeMs + 5_000)
-
-      const settleAndClear = (error?: Error) => {
-        clearTimeout(timer)
-        settle(error)
-      }
-
-      activeListener = (line: string) => {
-        if (!line.startsWith('bestmove')) return
-        uci = line.trim().split(/\s+/)[1] ?? null
-        settleAndClear()
-      }
-
-      try {
-        engine.sendCommand('ucinewgame')
-        engine.sendCommand('setoption name MultiPV value 1')
-        // Set per search rather than once, because the same warm engine serves the
-        // analyser at full strength and the bot at a chosen strength, and whichever
-        // ran last would otherwise decide what this one does.
-        if (options.elo === null) {
-          engine.sendCommand('setoption name UCI_LimitStrength value false')
-        } else {
-          engine.sendCommand('setoption name UCI_LimitStrength value true')
-          engine.sendCommand(`setoption name UCI_Elo value ${Math.trunc(options.elo)}`)
-        }
-        engine.sendCommand(`position fen ${fen}`)
-        engine.sendCommand(`go movetime ${Math.max(1, Math.trunc(options.movetimeMs))} depth ${Math.max(1, Math.trunc(options.depth))}`)
-      } catch (error: unknown) {
-        settleAndClear(error instanceof Error ? error : new Error(String(error)))
-      }
-    })
-  )
+  return withEngine((engine) => runMoveSearch(transportFor(engine), fen, options))
 }
 
 /** Converts a UCI move back to the square pair the rest of the codebase uses. */
