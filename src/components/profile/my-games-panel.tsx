@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Play } from 'lucide-react'
 import Link from 'next/link'
+import { getClientId } from '@/lib/chess/client'
 import { formatRelativeTime, toPersianDigits } from '@/lib/news/format'
 import type { HistoryEntry, HistorySource, HistoryTotals } from '@/lib/history/types'
 import type { SyncProvider } from '@/lib/sync/types'
@@ -136,6 +137,7 @@ export function MyGamesPanel() {
         const query = new URLSearchParams({
           owner: who.username,
           ownerKind: who.kind,
+          clientId: getClientId(),
           limit: String(PAGE_SIZE),
           offset: String(nextPage * PAGE_SIZE),
         })

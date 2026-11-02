@@ -52,3 +52,17 @@ export function resolveOwner(rawOwner: unknown, rawKind: unknown): SyncOwner {
 export function resolveOwnerFromQuery(params: URLSearchParams): SyncOwner {
   return resolveOwner(params.get('owner'), params.get('ownerKind'))
 }
+
+/**
+ * The browser's own id, as `getClientId` writes it.
+ *
+ * Sent alongside a history query so that a signed-in reader still sees the games they
+ * played in this browser before registering. A guest's `guest-…` owner key was never the
+ * identity the seats carry — that is this id — so without it a guest's history is empty
+ * and a new account starts with nothing.
+ */
+export function resolveClientId(raw: unknown): string | null {
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  const bare = value.startsWith('g:') ? value.slice(2) : value
+  return /^[A-Za-z0-9_-]{6,64}$/.test(bare) ? bare : null
+}

@@ -65,6 +65,7 @@ export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
  * from it, and importing across the boundary would couple the rail to the whole profile
  * view for the sake of two words.
  */
+import Link from 'next/link'
 import { ProfileAvatar } from "@/components/profile/profile-avatar"
 
 export type AuthFormMode = 'login' | 'register'
@@ -208,7 +209,11 @@ export function HomeSidebar({
       >
         {isAuthenticated ? (
           <>
-            <div className="flex items-center justify-end gap-2 px-3 pb-2">
+            <Link
+              href="/?tab=profile"
+              data-testid="sidebar-auth-profile-link"
+              className="flex items-center justify-end gap-2 rounded-lg px-3 pb-2 transition hover:bg-[#232323]"
+            >
               <p
                 className="text-xs text-slate-400"
                 data-testid="sidebar-auth-username"
@@ -216,7 +221,7 @@ export function HomeSidebar({
                 {username}
               </p>
               <ProfileAvatar name={username} size={36} />
-            </div>
+            </Link>
             <button
               type="button"
               onClick={onLogout}

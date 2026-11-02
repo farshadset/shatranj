@@ -679,37 +679,46 @@ export function GameAnalysisView({
    * the line is what the reader asked for, and it is not left behind afterwards.
    */
   /**
-   * The answer so far, one engine search at a time.
+   * The answer the key asked for, computed in full before any of it is shown.
    *
-   * Held in state and appended to as the walk goes rather than worked out in one go:
-   * each move is the engine's answer about the position the previous move produced, and
-   * that position does not exist until the previous move has been played. The first move
-   * is asked for the moment the key is pressed — that is the one the arrow is about —
-   * and every move after it is asked for when the walk reaches it.
+   * Appended to one engine search at a time: each move is the engine's answer about the
+   * position the previous move produced, and that position does not exist until the
+   * previous move has been played. The board stays at the position the question was
+   * asked about while this is being built, so a reader waiting for the answer never sees
+   * half of it being played out and then replayed from the start.
    */
   const [engineLine, setEngineLine] = useState<string[]>([]);
 
   /**
-   * True between pressing the key and the engine's first answer arriving.
+   * True from pressing the key until the whole answer has been computed.
    *
-   * The answer takes seconds — the small build a second or two, the full one five or
-   * more — and a key that shows nothing for five seconds is a key that looks broken
-   * rather than one that is thinking. The board steps back the instant the key goes
-   * down, and this is the other half of that: the key says it is waiting, and the line
-   * beside it has somewhere for the moves to land when they come.
+   * The searches take seconds — the first one is the one the reader waits for, and every
+   * move after it is another search — and a key that shows nothing for five seconds is a
+   * key that looks broken rather than one that is thinking. The key says it is waiting,
+   * and the line beside it has somewhere for the moves to land when they come.
    */
   const [enginePending, setEnginePending] = useState(false);
 
   /**
-   * Whether the walk has finished rebuilding the answer, whatever the reason.
+   * Whether every move of the answer that can be computed has been computed, whatever
+   * the reason it stopped.
    *
-   * The walk can end ahead of its quota when the engine has nothing more to say — a
+   * The search can end ahead of its quota when the engine has nothing more to say — a
    * position with no legal moves, a search that came back empty. `pending` alone would
    * then read true while nothing is being computed, so the board stays locked for a
-   * line that will never grow. This flips once the walk stops for any reason and is
+   * line that will never grow. This flips once the search stops for any reason and is
    * reset when the key is pressed again.
    */
   const [engineDone, setEngineDone] = useState(false);
+
+  /**
+   * True while the finished answer is being played out on the board.
+   *
+   * Separate from `engineDone` because computing the answer and showing it are two
+   * different waits: the reader asked for all of it, and the board starts moving only
+   * once all of it exists.
+   */
+  const [enginePlaying, setEnginePlaying] = useState(false);
 
   /**
    * The engine's other answers for the position the walk is standing in, best first.
@@ -724,9 +733,25 @@ export function GameAnalysisView({
   const [engineTopMoves, setEngineTopMoves] = useState<
     Array<{ san: string; cp: number }>
   >([]);
-  /* The engine's evaluation of the position its line has reached: the one number the
-     bar can honestly show while that line is being played. */
-  const [walkEval, setWalkEval] = useState(0);
+
+  /**
+   * The engine's evaluation of the position after each computed move, in White's frame.
+   *
+   * One number per search, kept rather than overwritten, so the bar can follow the board
+   * as the answer is played instead of jumping to the last position the engine saw while
+   * the board is still standing at the first.
+   */
+  const [engineEvals, setEngineEvals] = useState<number[]>([]);
+
+  /**
+   * Whether the board should be showing the answer rather than the played game.
+   *
+   * Computing and showing are separate: until the whole answer exists, the controls keep
+   * walking the played game, so the reader can look around while they wait. When the
+   * last search returns they are taken back to the position the key was pressed on, and
+   * from that moment the answer is what the board draws.
+   */
+  const lineReady = showBestLine && engineDone && engineLine.length > 0;
 
   /**
    * The last ply the answer reaches, and the end of the walk.
@@ -734,29 +759,30 @@ export function GameAnalysisView({
    * One number rather than three places each working it out: the controls, the autoplay
    * and the replay all have to stop here, and the reason the walk ends is the same
    * reason the next button is disabled at the end of the walk — the answer is five moves
-   * long and not the length of the game.
+   * long and not the length of the game. Until the answer exists the whole game is
+   * walkable, because the reader has not been shown the shorter one yet.
    */
   const variationEnd =
-    showBestLine && variationStart !== null
+    lineReady && variationStart !== null
       ? Math.max(0, variationStart - 1) + Math.max(1, engineLine.length)
       : totalMoves;
 
   /**
-   * The walk itself, and the only thing here that moves the board on its own.
+   * The timer between two searches while the answer is being computed.
    *
    * Held in a ref rather than in state so that pressing a control of the review's own
-   * can stop it: the answer is something the reader watches, and a timer that keeps
-   * stepping over a position they have just stepped to is the timer being the reader.
+   * can stop the computation: the answer is something the reader asked for, and a timer
+   * that keeps searching after they have moved on is the timer being the reader.
    */
   const variationTimer = useRef<number | null>(null);
 
   /**
-   * Whether the last move of the walk came out of the store rather than out of a
-   * search, and so how long the next one waits.
+   * Whether the last computed move came out of the store rather than out of a search,
+   * and so how long the next search waits.
    *
-   * Held in a ref because it is about the walk's own pace and not about anything the
-   * page renders: the walk is driven by an effect that re-runs whenever the line grows,
-   * and this is what tells it whether to hurry.
+   * Held in a ref because it is about the computation's own pace and not about anything
+   * the page renders: the search is driven by an effect that re-runs whenever the line
+   * grows, and this is what tells it whether to hurry.
    */
   const lastMoveCached = useRef(false);
 
@@ -764,24 +790,33 @@ export function GameAnalysisView({
       order they were played no matter what order the engine answers in. */
   const freeSeq = useRef(0);
 
-  const stopVariation = useCallback(() => {
-    if (variationTimer.current === null) return;
-    window.clearInterval(variationTimer.current);
-    variationTimer.current = null;
+  const stopComputation = useCallback(() => {
+    if (variationTimer.current !== null) {
+      window.clearTimeout(variationTimer.current);
+      variationTimer.current = null;
+    }
   }, []);
+
+  const stopPlayback = useCallback(() => {
+    setEnginePlaying(false);
+  }, []);
+
+  const stopVariation = useCallback(() => {
+    stopComputation();
+    stopPlayback();
+  }, [stopComputation, stopPlayback]);
 
   /**
    * Whether the answer the key asked for is still being built: either the first search
-   * has not returned yet, or the walk is still filling the line one ply at a time.
+   * has not returned yet, or the remaining moves are still being computed.
    *
    * While this is true the strip says it is computing and the board is closed: a reader
    * picking up a piece halfway through the answer would be standing in a position the
-   * walk is about to leave, and chess.com closes the board for exactly this reason —
+   * answer is about to leave, and chess.com closes the board for exactly this reason —
    * the answer belongs to the position it was asked about.
    */
   const variationComputing =
-    enginePending ||
-    (showBestLine && !engineDone && engineLine.length < VARIATION_MAX_PLIES);
+    enginePending || (showBestLine && !engineDone);
 
   /**
    * The key: step back to the move before the one pressed and play the answer.
@@ -817,11 +852,16 @@ export function GameAnalysisView({
       setEngineLine([]);
       setEnginePending(false);
       setEngineTopMoves([]);
+      setEngineEvals([]);
       setEngineDone(false);
+      setEnginePlaying(false);
       return;
     }
     const head = Math.max(0, variationStart - 1);
     setEngineDone(false);
+    setEnginePlaying(false);
+    setEngineLine([]);
+    setEngineEvals([]);
     try {
       const chess = new Chess();
       for (let index = 0; index < head && index < allMoves.length; index += 1) {
@@ -838,10 +878,9 @@ export function GameAnalysisView({
             setEngineDone(true);
             return;
           }
-          setWalkEval(evaluationAfterBestMove(opinion));
+          setEngineEvals([evaluationAfterBestMove(opinion)]);
           setEngineTopMoves(opinion.alternatives);
           setEngineLine([opinion.best.san]);
-          setStep(head + 1);
           // The key has now actually produced an answer — fresh or served from the
           // browser's own cache, which to the reader is the same use. Counted here
           // rather than at the press so a press the engine never answers turns no
@@ -862,21 +901,29 @@ export function GameAnalysisView({
         cancelled = true;
       };
     } catch {
+      // A game that cannot be replayed as far as the key was pressed has no position to
+      // ask about. Leaving the key waiting for an answer that was never requested would
+      // keep the board closed and the cancel button up for the rest of the visit.
       setEngineLine([]);
+      setEnginePending(false);
+      setEngineDone(true);
     }
   }, [allMoves, variationStart]);
 
-  /* The walk, one engine answer at a time: step on, ask about the position it produced,
-     and play what comes back. A search that fails ends the walk where it stands rather
-     than carrying on with the review's answers, because the reader asked the machine and
-     the machine's silence is not a licence to answer for it. */
+  /* The rest of the answer, one engine answer at a time: ask about the position the
+     previous move produced, and append what comes back. The board is not moved here —
+     the reader gets the whole answer before any of it is played, so the positions being
+     searched are built in a local board rather than shown while they are still guesses.
+     A search that fails ends the answer where it stands rather than carrying on with the
+     review's answers, because the reader asked the machine and the machine's silence is
+     not a licence to answer for it. */
   useEffect(() => {
     if (variationStart === null) return;
     const head = Math.max(0, variationStart - 1);
     if (engineLine.length === 0) return;
 
     let cancelled = false;
-    const askThenStep = async () => {
+    const askThenAppend = async () => {
       /* From the position the mistake was made in, and not from the start of the game:
          the answer's first move is a move in the middle of it, and played on the
          opening position it is not a move at all — so the walk stopped after one move
@@ -893,15 +940,21 @@ export function GameAnalysisView({
         }
         for (const san of engineLine) chess.move(san);
       } catch {
-        stopVariation();
+        stopComputation();
+        setEngineDone(true);
         return;
       }
       if (
         engineLine.length >= VARIATION_MAX_PLIES ||
         !fenHasMoves(chess.fen())
       ) {
-        stopVariation();
+        /* The answer is complete. Wherever the reader has walked in the game while it
+           was being computed, the board goes back to the position the key was pressed
+           on; the answer belongs to that position, not to the one they wandered to. */
+        stopComputation();
+        setStep(head);
         setEngineDone(true);
+        setEnginePlaying(true);
         return;
       }
       const opinion = await fetchBestMove({
@@ -910,28 +963,71 @@ export function GameAnalysisView({
       }).catch(() => null);
       if (cancelled) return;
       if (!opinion) {
-        stopVariation();
+        stopComputation();
+        setStep(head);
         setEngineDone(true);
+        setEnginePlaying(true);
         return;
       }
       lastMoveCached.current = opinion.cached;
-      setWalkEval(evaluationAfterBestMove(opinion));
+      setEngineEvals((values) => [
+        ...values,
+        evaluationAfterBestMove(opinion),
+      ]);
       setEngineTopMoves(opinion.alternatives);
       setEngineLine((line) => [...line, opinion.best.san]);
-      setStep(head + engineLine.length + 1);
     };
-    /* The delay belongs to the move that was just played rather than to the walk: a
-       move that was searched for is worth a beat on the board, and a move that was kept
-       is not. */
+    /* The delay belongs to the search that was just made rather than to the board: a
+       move that was searched for is worth a beat, and a move that was kept is not. */
     variationTimer.current = window.setTimeout(
-      askThenStep,
+      askThenAppend,
       lastMoveCached.current ? VARIATION_CACHED_STEP_MS : VARIATION_STEP_MS,
     );
     return () => {
       cancelled = true;
-      stopVariation();
+      stopComputation();
     };
-  }, [allMoves, engineLine, showBestLine, stopVariation, variationStart]);
+  }, [allMoves, engineLine, showBestLine, stopComputation, variationStart]);
+
+  /* Play the finished answer out, one move at a time. This is the only place the board
+     moves on its own while the answer is up, and it starts only after the last search
+     has returned: the reader asked for the answer, not for a preview of it. Any hand on
+     the controls stops it through `stopVariation`. */
+  useEffect(() => {
+    if (
+      !enginePlaying ||
+      !engineDone ||
+      variationStart === null ||
+      engineLine.length === 0
+    ) {
+      return;
+    }
+    const head = Math.max(0, variationStart - 1);
+    const end = head + engineLine.length;
+    const current = step ?? head;
+    if (current >= end) {
+      setEnginePlaying(false);
+      return;
+    }
+    if (current < head) {
+      setStep(head);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setStep((value) => {
+        const from = value ?? head;
+        if (from < head) return head;
+        return Math.min(end, from + 1);
+      });
+    }, VARIATION_STEP_MS);
+    return () => window.clearTimeout(timer);
+  }, [
+    engineDone,
+    engineLine.length,
+    enginePlaying,
+    step,
+    variationStart,
+  ]);
 
   /**
    * The board's position.
@@ -955,16 +1051,16 @@ export function GameAnalysisView({
          see the mistake taken back and the chance that was missed going, and short
          enough that the board is not showing a different game for the rest of the
          session. */
-      const head = showBestLine
+      const head = lineReady
         ? Math.min((variationStart ?? 0) - 1, target)
         : target;
-      const line = showBestLine
+      const line = lineReady
         ? [
             ...allMoves.slice(0, Math.max(0, head)).map((move) => move.san),
             ...engineLine,
           ]
         : allMoves.map((move) => move.san);
-      const limit = showBestLine
+      const limit = lineReady
         ? head + Math.max(0, Math.min(target - head, engineLine.length))
         : target;
       for (let index = 0; index < limit && index < line.length; index += 1) {
@@ -988,7 +1084,7 @@ export function GameAnalysisView({
       // starting position is the only honest thing to show.
       return "";
     }
-  }, [allMoves, step, analysis, engineLine, showBestLine, variationStart]);
+  }, [allMoves, step, analysis, engineLine, lineReady, variationStart]);
 
   /**
    * The last move the engine's answer played, as the two squares the board washes.
@@ -998,16 +1094,26 @@ export function GameAnalysisView({
    * the position after the last move of the line, and the wash is that move.
    */
   const engineLastMove = useMemo(() => {
-    const last = engineLine[engineLine.length - 1];
-    if (!last) return null;
+    const head = Math.max(0, (variationStart ?? 0) - 1);
+    /* Only the part of the answer the board has reached, not the whole of it: while the
+       last searches are still running and while the answer is being played out, the
+       later moves are computed but not yet on the board, and washing the square of a
+       move the reader has not seen played is the board showing the future. */
+    const playedCount = Math.max(
+      0,
+      Math.min((step ?? head) - head, engineLine.length),
+    );
+    if (playedCount === 0) return null;
+    const last = engineLine[playedCount - 1];
     try {
-      const head = Math.max(0, (variationStart ?? 0) - 1);
       const chess = new Chess();
       for (let index = 0; index < head && index < allMoves.length; index += 1) {
         chess.move(allMoves[index].san);
       }
       let played = null;
-      for (const san of engineLine) played = chess.move(san);
+      for (let index = 0; index < playedCount; index += 1) {
+        played = chess.move(engineLine[index]);
+      }
       if (!played) return null;
       return {
         from: played.from as Square,
@@ -1017,7 +1123,7 @@ export function GameAnalysisView({
     } catch {
       return null;
     }
-  }, [allMoves, engineLine, variationStart]);
+  }, [allMoves, engineLine, step, variationStart]);
 
   /** The move that produced the position on the board, or null at the start. */
   const currentMove = useMemo(() => {
@@ -1064,7 +1170,7 @@ export function GameAnalysisView({
    * draws nothing in the same situation; the chart has to as well.
    */
   const chartActivePly =
-    showBestLine || freeMoves.length > 0 ? null : (currentMove?.ply ?? null);
+    lineReady || freeMoves.length > 0 ? null : (currentMove?.ply ?? null);
 
   /**
    * What the engine says about the position on the board, asked when the reader stops.
@@ -1152,7 +1258,20 @@ export function GameAnalysisView({
    * the fallback for positions on the game the engine has not answered yet, which is
    * the review's reading of that exact move.
    */
-  const displayedEvalCp = showBestLine
+  const variationHead = Math.max(0, (variationStart ?? 1) - 1);
+  const revealedLineCount = showBestLine
+    ? Math.max(0, Math.min((step ?? variationHead) - variationHead, engineLine.length))
+    : 0;
+  /* The answer is one search per move, so the number that belongs to the position the
+     board has reached is the one that search returned. At the last move there is no
+     answer about the position after it — the answer stopped being asked for — and the
+     last computed number is the honest one to hold. */
+  const walkEval =
+    engineEvals.length === 0
+      ? 0
+      : engineEvals[Math.min(revealedLineCount, engineEvals.length - 1)];
+
+  const displayedEvalCp = lineReady
     ? walkEval
     : liveOpinion
       ? liveOpinion.evaluationCp
@@ -1241,20 +1360,22 @@ export function GameAnalysisView({
   const goTo = useCallback(
     (next: number) => {
       setIsPlaying(false);
-      // Stepping by hand ends the engine's answer mid-walk: the reader has taken the
-      // position over, and a timer still running would move it back.
-      stopVariation();
+      // Stepping by hand ends the playback, not the computation: the reader is allowed
+      // to look around the game while the answer is still being built, and the answer
+      // goes back to its own position when it is ready.
+      stopPlayback();
       setFreeMoves([]);
       setBranchPly(0);
       freeSeq.current = 0;
       setSelectedSquare(null);
       setLegalTargets([]);
-      // Capped at the end of the answer while it is on the board: past its last move
+      // Capped at the end of the answer once it is on the board: past its last move
       // there is nothing to show, and the game it would continue into is a different
-      // position from the one the reader asked about.
+      // position from the one the reader asked about. While it is still being computed
+      // the whole game is walkable, because the shorter walk is not what is on screen.
       setStep(Math.max(0, Math.min(variationEnd, next)));
     },
-    [stopVariation, variationEnd],
+    [stopPlayback, variationEnd],
   );
 
   const goToFirst = useCallback(() => goTo(0), [goTo]);
@@ -1733,7 +1854,7 @@ export function GameAnalysisView({
                      reached, so a row lit up among them would be saying the reader is
                      standing on a move of the game they are not standing on. The answer
                      is marked where it is written — beside the key. */
-                  activePly={showBestLine ? null : (currentMove?.ply ?? null)}
+                  activePly={lineReady ? null : (currentMove?.ply ?? null)}
                   onSelectPly={(ply) => goTo(ply)}
                 />
               )}
@@ -1788,7 +1909,7 @@ export function GameAnalysisView({
                        reader can watch the line move without the game's own history
                        being marked as if it were on the board. */
                     lastMove={
-                      showBestLine
+                      lineReady
                         ? (engineLastMove as {
                             from: Square;
                             to: Square;
@@ -1810,7 +1931,7 @@ export function GameAnalysisView({
                     /* The badge marks the move that was played, so it goes with the
                        arrow when the board stops showing that move. */
                     moveClassBadge={
-                      currentMove && !showBestLine
+                      currentMove && !lineReady
                         ? {
                             square: currentMove.to as Square,
                             moveClass: currentMove.class as MoveClass,

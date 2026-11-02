@@ -1,8 +1,8 @@
 import { asApiError, jsonResponse } from '@/lib/chess/http'
 import { getLinkedAccount } from '@/lib/sync/link-store'
-import { resolveOwnerFromQuery } from '@/lib/sync/owner'
+import { resolveClientId, resolveOwnerFromQuery } from '@/lib/sync/owner'
 import { loadGame } from '@/lib/history/game-loader'
-import { findSiteGame, resolveSiteIdentity } from '@/lib/history/site-games'
+import { findSiteGame, resolveSiteIdentities } from '@/lib/history/site-games'
 import type { HistorySource } from '@/lib/history/types'
 import type { GameForAnalysis } from '@/lib/chess/anti-cheat/types'
 import { getGameAnalysis, PROVIDER_REVIEW_KEY_PREFIX } from '@/lib/chess/analysis/review-service'
@@ -64,11 +64,11 @@ export async function GET(request: Request): Promise<Response> {
     if (board === 'site') {
       // A game of ours is only reviewed by somebody who sat in it: the same check the
       // game endpoint makes, because the review says how well each of them played.
-      const identity = await resolveSiteIdentity(owner)
-      if (!identity) {
+      const playerIds = await resolveSiteIdentities(owner, resolveClientId(params.get('clientId')))
+      if (playerIds.length === 0) {
         return jsonResponse({ error: { code: 'LINK_NOT_FOUND', message: 'بازی‌ای ثبت نشده است.' } }, 404)
       }
-      const entry = await findSiteGame({ playerId: identity }, gameId)
+      const entry = await findSiteGame({ playerIds }, gameId)
       if (!entry) {
         return jsonResponse({ error: { code: 'GAME_NOT_FOUND', message: 'این بازی پیدا نشد.' } }, 404)
       }

@@ -3150,7 +3150,20 @@ export function ChessRoom() {
     ) {
       return liveEval.evaluationCp;
     }
-    return evalByPly[index] ?? null;
+    if (evalByPly[index] !== undefined) return evalByPly[index];
+    // The engine answers one ply at a time, so the moment after a move is played
+    // there is no reading for the position on the board yet. Returning null there
+    // puts the bar back at its neutral midpoint, which is a verdict the engine never
+    // gave and which then animates to the real one. Hold the last position's answer
+    // instead: the bar moves once, from where it stood to what the new position is
+    // worth, and a game whose analysis is a beat behind never looks like a draw.
+    for (let ply = index - 1; ply >= 0; ply -= 1) {
+      if (evalByPly[ply] !== undefined) return evalByPly[ply];
+    }
+    if (liveEval && liveEval.roomId === hydratedSnapshot.roomId && liveEval.ply < index) {
+      return liveEval.evaluationCp;
+    }
+    return null;
   }, [isBotGame, hydratedSnapshot, reviewMoveIndex, liveEval, evalByPly]);
 
   /**
@@ -4427,7 +4440,11 @@ export function ChessRoom() {
                   />
                 </div>
                 {isBotGame ? (
-                  <EvaluationBar cp={displayedEvaluationCp} className="w-[20px]" />
+                  <EvaluationBar
+                    cp={displayedEvaluationCp}
+                    showNeutralWhenUnknown={false}
+                    className="w-[20px]"
+                  />
                 ) : null}
               </div>
               {/* Current user info bar below board */}

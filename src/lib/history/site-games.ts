@@ -113,11 +113,11 @@ function deltaOf(value: unknown): number | null {
 
 /** The ladder says what a seat rated before this room opened: after minus the change. */
 function ratingBeforeFromRatings(
-  afterRatings: Record<string, number | unknown>,
-  key: unknown,
+  afterRatings: Partial<Record<SeatColor, number>>,
+  key: SeatColor,
   seatDelta: unknown
 ): number | null {
-  const after = afterRatings[String(key)]
+  const after = afterRatings[key]
   if (typeof after !== 'number') return null
   return after - (deltaOf(seatDelta) ?? 0)
 }
@@ -131,27 +131,27 @@ function ratingBeforeFromRatings(
  * an opponent who never moved. The count is maintained by a trigger on `game_moves`, so
  * this is an indexable comparison rather than a join.
  *
- * `afterRatings` is the room's own ladder rows, keyed by seat id: the history records
+ * `afterRatings` is the room's own ladder rows, keyed by seat colour: the history records
  * each rated game's post-game rating, so the seat's rating when the game began is that
  * number minus the recorded change — the "(810)" chess.com prints before its diff.
  */
 function toEntry(
   row: Record<string, unknown>,
-  wanted: string,
-  afterRatings: Record<string, number | unknown> = {},
+  playerColor: SeatColor,
+  afterRatings: Partial<Record<SeatColor, number>> = {},
   lastFen: string | null = null
 ): HistoryEntry {
-  const isWhite = row.white_player_id === wanted
+  const isWhite = playerColor === 'white'
   const opponentSeat = readSeat(isWhite ? row.black_player : row.white_player)
   const whiteSeat = readSeat(row.white_player)
   const blackSeat = readSeat(row.black_player)
 
-  const ratingBefore = (key: unknown, seatDelta: unknown, seatRating: number | null): number | null => {
+  const ratingBefore = (key: SeatColor, seatDelta: unknown, seatRating: number | null): number | null => {
     const fromLadder = ratingBeforeFromRatings(afterRatings, key, seatDelta)
     return fromLadder ?? seatRating
   }
-  const whiteBefore = ratingBefore(row.white_player_id, row.rating_white_delta, whiteSeat.rating)
-  const blackBefore = ratingBefore(row.black_player_id, row.rating_black_delta, blackSeat.rating)
+  const whiteBefore = ratingBefore('white', row.rating_white_delta, whiteSeat.rating)
+  const blackBefore = ratingBefore('black', row.rating_black_delta, blackSeat.rating)
 
   return {
     id: String(row.room_id),
@@ -199,46 +199,115 @@ function toEntry(
  * The identity our own games are filed under.
  *
  * `buildPlayerIdentity` in the client is what writes these: `u:<rating key>` for a
- * signed-in player and `g:<client id>` for a browser. A game is this player's when either
- * seat carries that string, and the seat that matches is also the colour they played —
- * which is the only place the answer exists, since the row stores two opaque ids.
+ * signed-in player and `g:<client id>` for a browser. It lives on `game_sessions.client_id`,
+ * not on the seat: `games.white_player_id` is minted per room (`randomUUID()` in
+ * `createRoom`), so it cannot be matched across games. The session row also carries the
+ * colour the identity sat on, which is the only place that answer survives.
  */
 export interface SitePlayerIdentity {
-  /** The `u:<key>` or `g:<id>` string the seats hold. */
-  playerId: string
+  /**
+   * The `u:<key>` and/or `g:<id>` strings `game_sessions.client_id` holds.
+   *
+   * A signed-in reader is looked up as `u:<rating key>`, and the browser they are on may
+   * also carry `g:<client id>` games played before they registered. Both are read, with
+   * the account first so that it wins if the same room somehow appears under both.
+   */
+  playerIds: string[]
+}
+
+type SeatColor = 'white' | 'black'
+
+/**
+ * The rooms these identities sat in, and on which colour.
+ *
+ * Read from `game_sessions` because that is the one table where the cross-room identity
+ * exists. A bot game has no opponent session, which is fine: the human still has one.
+ */
+async function seatsForIdentity(
+  identity: SitePlayerIdentity
+): Promise<Map<string, SeatColor>> {
+  const admin = getSupabaseAdmin()
+  if (!admin) {
+    throw new ChessApiError(503, 'PERSISTENCE_UNAVAILABLE', 'تاریخچه در دسترس نیست.')
+  }
+  if (identity.playerIds.length === 0) return new Map()
+
+  const { data, error } = await admin
+    .from('game_sessions')
+    .select('room_id, color, client_id')
+    .in('client_id', identity.playerIds)
+
+  if (error) {
+    throw new ChessApiError(500, 'HISTORY_FAILED', error.message)
+  }
+
+  const seats = new Map<string, SeatColor>()
+  const colorsByIdentity = new Map<string, Map<string, SeatColor>>()
+  for (const row of (data ?? []) as Array<{
+    room_id: string
+    color: string | null
+    client_id: string | null
+  }>) {
+    if (row.color !== 'white' && row.color !== 'black') continue
+    if (!row.client_id) continue
+    const perIdentity = colorsByIdentity.get(row.room_id) ?? new Map<string, SeatColor>()
+    if (!perIdentity.has(row.client_id)) perIdentity.set(row.client_id, row.color)
+    colorsByIdentity.set(row.room_id, perIdentity)
+  }
+
+  for (const [roomId, perIdentity] of colorsByIdentity) {
+    // The account identity is listed first, so a room played on this browser while
+    // signed in is never mistaken for one of the guest games underneath it.
+    for (const playerId of identity.playerIds) {
+      const color = perIdentity.get(playerId)
+      if (color) {
+        seats.set(roomId, color)
+        break
+      }
+    }
+  }
+  return seats
 }
 
 /**
  * Works out which of those two a reader is, from the owner the browser gave us.
  *
- * A guest key is stored in this browser without the `g:` the seats carry, so it is put
- * back on here. An account is looked up rather than composed, because the rating key is
- * the whole point of having one: renaming an account must not orphan its games.
+ * An account is looked up rather than composed, because the rating key is the whole point
+ * of having one: renaming an account must not orphan its games. The browser's own client
+ * id is added as a second identity so that games played there as a guest stay with the
+ * reader after they register — the seats were written under `g:<client id>`, not under
+ * the `guest-…` owner key the sync store keeps.
  *
- * Null when a signed-in account has no rating key yet, which is a real state between
- * registering and the first rated game, and means there is nothing of ours to show.
+ * An empty list means there is nothing of ours to show: a signed-in account with no
+ * rating key yet, or a guest whose browser id was not sent.
  */
-export async function resolveSiteIdentity(owner: SyncOwner): Promise<string | null> {
-  if (owner.kind === 'guest') {
-    return owner.username.startsWith('guest-') ? `g:${owner.username}` : null
+export async function resolveSiteIdentities(
+  owner: SyncOwner,
+  browserClientId: string | null
+): Promise<string[]> {
+  const identities: string[] = []
+
+  if (owner.kind === 'account') {
+    const admin = getSupabaseAdmin()
+    if (!admin) {
+      throw new ChessApiError(503, 'PERSISTENCE_UNAVAILABLE', 'تاریخچه در دسترس نیست.')
+    }
+
+    const { data, error } = await admin
+      .from('profiles')
+      .select('rating_key')
+      .eq('normalized_username', owner.username)
+      .maybeSingle()
+    if (error) {
+      throw new ChessApiError(500, 'HISTORY_FAILED', error.message)
+    }
+
+    const key = (data as { rating_key: string | null } | null)?.rating_key
+    if (key) identities.push(`u:${key}`)
   }
 
-  const admin = getSupabaseAdmin()
-  if (!admin) {
-    throw new ChessApiError(503, 'PERSISTENCE_UNAVAILABLE', 'تاریخچه در دسترس نیست.')
-  }
-
-  const { data, error } = await admin
-    .from('profiles')
-    .select('rating_key')
-    .eq('normalized_username', owner.username)
-    .maybeSingle()
-  if (error) {
-    throw new ChessApiError(500, 'HISTORY_FAILED', error.message)
-  }
-
-  const key = (data as { rating_key: string | null } | null)?.rating_key
-  return key ? `u:${key}` : null
+  if (browserClientId) identities.push(`g:${browserClientId}`)
+  return identities
 }
 
 const HISTORY_COLUMNS =
@@ -271,6 +340,32 @@ export function toTermination(
   return null
 }
 
+/** Every seat's `client_id` for these rooms, keyed by room then colour. */
+async function clientIdsByRoom(
+  roomIds: string[]
+): Promise<Map<string, Partial<Record<SeatColor, string>>>> {
+  const admin = getSupabaseAdmin()
+  const seats = new Map<string, Partial<Record<SeatColor, string>>>()
+  if (!admin || roomIds.length === 0) return seats
+
+  const { data } = await admin
+    .from('game_sessions')
+    .select('room_id, color, client_id')
+    .in('room_id', roomIds)
+
+  for (const row of (data ?? []) as Array<{
+    room_id: string
+    color: string | null
+    client_id: string | null
+  }>) {
+    if (row.color !== 'white' && row.color !== 'black') continue
+    const perRoom = seats.get(row.room_id) ?? {}
+    if (row.client_id) perRoom[row.color] = row.client_id
+    seats.set(row.room_id, perRoom)
+  }
+  return seats
+}
+
 /** The scoped query, so the count and the page agree on what "this player" means. */
 export async function listSiteHistory(
   identity: SitePlayerIdentity,
@@ -282,15 +377,22 @@ export async function listSiteHistory(
     throw new ChessApiError(503, 'PERSISTENCE_UNAVAILABLE', 'تاریخچه در دسترس نیست.')
   }
 
+  // The rooms are found through the session identity, not the seat ids: those are
+  // per-room UUIDs, so matching them against a rating key finds nothing.
+  const seats = await seatsForIdentity(identity)
+  const roomIds = Array.from(seats.keys())
+  if (roomIds.length === 0) return { entries: [], total: 0 }
+
   const { data, error, count } = await admin
     .from('games')
     .select(HISTORY_COLUMNS, { count: 'exact' })
+    .in('room_id', roomIds)
     .in('status', [...FINISHED_STATUSES])
+    // Bot games are practice against the engine, not the quick and lobby games the
+    // profile's history is a record of. They stay in the rooms table and the admin view,
+    // but a ladder win against a bot has no place beside a game against a person.
+    .eq('opponent_is_bot', false)
     .gt('move_count', 0)
-    // Either seat counts, which is why this is one query over both columns rather than
-    // two. The filter is scoped to the finished statuses so the rooms still in progress
-    // are never counted as history.
-    .or(`white_player_id.eq.${identity.playerId},black_player_id.eq.${identity.playerId}`)
     .order('ended_at', { ascending: false, nullsFirst: false })
     .range(offset, offset + limit - 1)
 
@@ -299,26 +401,34 @@ export async function listSiteHistory(
   }
 
   const rows = (data ?? []) as Array<Record<string, unknown>>
+  const pageRoomIds = rows.map((row) => String(row.room_id))
 
-  // The ladder's own history holds each rated game's post-game rating per seat key,
+  // The ladder's own history holds each rated game's post-game rating per player key,
   // so the "(810)" each tagline prints — the rating when play began — comes from
-  // these rows rather than from another column the games table does not carry.
-  const roomIds = rows.map((row) => String(row.room_id))
-   const ratingsByRoom = new Map<string, Record<string, number>>()
-  if (roomIds.length > 0) {
+  // these rows rather than from another column the games table does not carry. The
+  // ladder keys on `u:`/`g:` ids, so the sessions say which colours those ids sat on.
+  const ratingsByRoom = new Map<string, Partial<Record<SeatColor, number>>>()
+  if (pageRoomIds.length > 0) {
     // The generated client's table union does not list the ladder's history table,
     // so this read is typed through unknown; the columns it selects are the truth.
-    const { data: ladder } = await admin
-      .from('player_category_rating_history' as never)
-      .select('player_key, rating, room_id')
-      .in('room_id', roomIds)
+    const [{ data: ladder }, clientIds] = await Promise.all([
+      admin
+        .from('player_category_rating_history' as never)
+        .select('player_key, rating, room_id')
+        .in('room_id', pageRoomIds),
+      clientIdsByRoom(pageRoomIds),
+    ])
     for (const row of ((ladder ?? []) as unknown) as Array<{
       player_key: string
       rating: number
       room_id: string
     }>) {
       const perRoom = ratingsByRoom.get(row.room_id) ?? {}
-      perRoom[row.player_key] = row.rating
+      for (const color of ['white', 'black'] as const) {
+        if (clientIds.get(row.room_id)?.[color] === row.player_key) {
+          perRoom[color] = row.rating
+        }
+      }
       ratingsByRoom.set(row.room_id, perRoom)
     }
   }
@@ -335,14 +445,19 @@ export async function listSiteHistory(
     }))
   )
   return {
-    entries: rows.map((row) =>
-      toEntry(
-        row,
-        identity.playerId,
-        ratingsByRoom.get(String(row.room_id)) ?? {},
-        finalFens.get(String(row.room_id)) ?? null
-      )
-    ),
+    entries: rows.flatMap((row) => {
+      const roomId = String(row.room_id)
+      const color = seats.get(roomId)
+      if (!color) return []
+      return [
+        toEntry(
+          row,
+          color,
+          ratingsByRoom.get(roomId) ?? {},
+          finalFens.get(roomId) ?? null
+        ),
+      ]
+    }),
     total: count ?? rows.length,
   }
 }
@@ -400,18 +515,21 @@ export async function findSiteGame(
   identity: SitePlayerIdentity,
   roomId: string
 ): Promise<HistoryEntry | null> {
+  const seats = await seatsForIdentity(identity)
+  const color = seats.get(roomId)
+  if (!color) return null
+
   const { data, error } = await getSupabaseAdmin()!
     .from('games')
     .select(HISTORY_COLUMNS)
     .eq('room_id', roomId)
     .in('status', [...FINISHED_STATUSES])
-    .or(`white_player_id.eq.${identity.playerId},black_player_id.eq.${identity.playerId}`)
     .maybeSingle()
 
   if (error) {
     throw new ChessApiError(500, 'HISTORY_FAILED', error.message)
   }
-  return data ? toEntry(data as Record<string, unknown>, identity.playerId, {}) : null
+  return data ? toEntry(data as Record<string, unknown>, color, {}) : null
 }
 
 /** What one opponent is worth to this player, on one clock. */
@@ -440,18 +558,25 @@ export async function listSiteHeadToHead(
   const admin = getSupabaseAdmin()
   if (!admin) return []
 
+  const seats = await seatsForIdentity(identity)
+  if (seats.size === 0) return []
+
   const { data } = await admin
     .from('games')
     .select(HISTORY_COLUMNS)
+    .in('room_id', Array.from(seats.keys()))
     .in('status', [...FINISHED_STATUSES])
+    // The same reason the list leaves bots out: a match record is against people.
+    .eq('opponent_is_bot', false)
     .gt('move_count', 0)
-    .or(`white_player_id.eq.${identity.playerId},black_player_id.eq.${identity.playerId}`)
     .range(0, 999)
 
   const rows = (data ?? []) as Array<Record<string, unknown>>
   const groups = new Map<string, SiteHeadToHeadEntry>()
   for (const row of rows) {
-    const isWhite = row.white_player_id === identity.playerId
+    const color = seats.get(String(row.room_id))
+    if (!color) continue
+    const isWhite = color === 'white'
     const otherSeat = readSeat(isWhite ? row.black_player : row.white_player)
     if (!otherSeat.name) continue
 

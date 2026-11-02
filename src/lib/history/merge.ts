@@ -2,7 +2,7 @@ import { ChessApiError } from '@/lib/chess/http'
 import { listImportedGames, listLinkedAccounts } from '@/lib/sync/link-store'
 import type { SyncOwner } from '@/lib/sync/owner'
 import type { ImportedGame } from '@/lib/sync/types'
-import { listSiteHeadToHead, listSiteHistory, resolveSiteIdentity } from './site-games'
+import { listSiteHeadToHead, listSiteHistory, resolveSiteIdentities } from './site-games'
 import { isStale, mergeHistory, type HistoryEntry, type HistoryTotals } from './types'
 import { formatPgnTimeControl } from './site-games'
 
@@ -54,6 +54,8 @@ export interface HistoryQuery {
   owner: SyncOwner
   limit: number
   offset: number
+  /** The browser's own id, so guest games made here survive a later sign-up. */
+  clientId?: string | null
   /** Set to keep one board and drop the rest. */
   source?: 'site' | SyncProviderFilter | null
   result?: string | null
@@ -99,16 +101,17 @@ export async function readHistory(query: HistoryQuery): Promise<HistoryResult> {
   const perSource = query.offset + wanted
 
   const links = await listLinkedAccounts(query.owner.username)
-  const siteIdentity = await resolveSiteIdentity(query.owner)
+  const playerIds = await resolveSiteIdentities(query.owner, query.clientId ?? null)
 
   const sitePromise =
-    siteIdentity
-      ? listSiteHistory({ playerId: siteIdentity }, perSource, 0)
+    playerIds.length > 0
+      ? listSiteHistory({ playerIds }, perSource, 0)
       : Promise.resolve({ entries: [] as HistoryEntry[], total: 0 })
 
-  const headPromise = siteIdentity
-    ? listSiteHeadToHead({ playerId: siteIdentity })
-    : Promise.resolve([])
+  const headPromise =
+    playerIds.length > 0
+      ? listSiteHeadToHead({ playerIds })
+      : Promise.resolve([])
 
   // Every linked platform is counted whatever `source` says. The tiles above the list say
   // how much is on each board, and a tile that changed its number because it had just been

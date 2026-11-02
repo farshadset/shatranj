@@ -143,12 +143,22 @@ export function EvaluationStrip({
 export function EvaluationBar({
   cp,
   className = '',
+  showNeutralWhenUnknown = true,
 }: {
   /** Centipawns from White's side. Null when the engine has no opinion. */
   cp: number | null
   className?: string
+  /**
+   * Whether an unknown evaluation draws as an even bar.
+   *
+   * Half white is itself an opinion, and a bar with no reading has none. The live game
+   * turns this off before the engine's first answer: the starting position is not a
+   * draw, and the neutral fill used to flash there and then slide to the real value.
+   */
+  showNeutralWhenUnknown?: boolean
 }) {
-  const share = cp === null ? 0.5 : whiteShareFromCp(cp)
+  const share =
+    cp === null ? (showNeutralWhenUnknown ? 0.5 : 0) : whiteShareFromCp(cp)
 
   return (
 // The clip lives on the inner fill layer rather than on the outer box. The bar's label

@@ -1199,7 +1199,7 @@ function HomeContent({
   );
 
   const desktopLobby = (
-    <section className="mx-auto w-full max-w-3xl rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
+    <section className="mx-auto w-full max-w-3xl rounded-none p-5 shadow-none">
       {/* Centered with a shoulder of air between the labels: tighter than the
           full-width thirds, looser than the packed pair, and clear of the box's
           own edges. */}
@@ -1356,12 +1356,14 @@ function HomeContent({
        itself once. A media query answers the same question before the first pixel, so
        there is nothing left to swap. */
     <>
-      <div className="hidden lg:block">{desktopLobby}</div>
+      <div className="hidden w-full bg-gradient-to-b from-[#242424] to-[#1B1B1B] lg:block">
+        {desktopLobby}
+      </div>
       {/* The phone shell is the second DOM child, so the column's `space-y-4`
           gives it a margin the hidden desktop shell above never shows. Cancel
           it: the lobby should sit as close to the page's top as the profile. */}
       <div className="!mt-0 lg:hidden">
-        <section className="w-full space-y-4 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
+        <section className="w-full space-y-4 rounded-none p-5 shadow-none">
           <div className="flex justify-center py-2">
             <img
               src="/icons/logo/logo.webp"
@@ -2771,16 +2773,7 @@ function ProfileContent(props: ProfileContentProps) {
         {activePanel === "games" ? <GameHistoryPanel /> : null}
         {activePanel === "friends" ? (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              {incomingRequestCount > 0 ? (
-                <span
-                  data-testid="friends-incoming-count"
-                  className="rounded-full bg-rose-500/20 px-2 py-0.5 text-xs font-semibold text-rose-200"
-                >
-                  {incomingRequestCount} درخواست جدید
-                </span>
-              ) : null}
-            </div>
+            <div className="flex items-center justify-between" />
 
             <div className="space-y-2">
               <p className="text-xs text-slate-200">لیست دوستان</p>
@@ -2790,15 +2783,24 @@ function ProfileContent(props: ProfileContentProps) {
                   than as something waiting on them. */}
               {incomingRequests.length > 0 ? (
                 <div className="space-y-1" data-testid="friends-incoming-list">
-                  <p className="text-xs text-rose-200">درخواست‌های دریافتی</p>
+                  <p className="text-xs text-emerald-200">درخواست‌های دریافتی</p>
                   {incomingRequests.map((requester) => (
                     <div
                       key={requester}
-                      className="flex items-center justify-between rounded-md border border-rose-400/40 bg-[#1E1E1E] px-2 py-1.5"
+                      className="flex items-center justify-between rounded-md border border-emerald-400/40 bg-[#1E1E1E] px-2 py-1.5"
                       data-testid={`friends-incoming-row-${requester}`}
                     >
                       <p className="min-w-0 flex-1 truncate text-sm text-slate-100">
-                        درخواست دوستی {requester} را قبول می‌کنید؟
+                        درخواست دوستی{" "}
+                        <button
+                          type="button"
+                          onClick={() => onOpenUserProfile(requester)}
+                          data-testid={`friends-incoming-profile-${requester}`}
+                          className="cursor-pointer underline-offset-4 transition hover:text-white hover:underline"
+                        >
+                          {requester}
+                        </button>{" "}
+                        را قبول می‌کنید؟
                       </p>
                       <div className="flex shrink-0 items-center gap-2">
                         <button
@@ -5000,7 +5002,12 @@ export function HomeShell() {
       // every other tab keeps the near-black page ground. The phone keeps the
       // room charcoal; the desktop asks for a step above it, so the two shells
       // split at the rail's breakpoint.
-      activeTab === "puzzle"
+      activeTab === "home"
+        ? // The phone's lobby ground runs the whole page, including the strip
+          // under the bottom bar; the desktop keeps its own #161616 ground and
+          // the lobby's gradient on the content column beside the rail.
+          "bg-gradient-to-b from-[#242424] to-[#1B1B1B] lg:bg-none lg:bg-[#161616]"
+        : activeTab === "puzzle"
         ? "bg-[#1E1E1E] lg:bg-[#262626]"
         : // The signed-out profile is the site's front door: it wears the
           // chess wallpaper instead of the flat charcoal.

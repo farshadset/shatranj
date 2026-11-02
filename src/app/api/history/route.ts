@@ -1,5 +1,5 @@
 import { asApiError, jsonResponse } from '@/lib/chess/http'
-import { resolveOwnerFromQuery } from '@/lib/sync/owner'
+import { resolveClientId, resolveOwnerFromQuery } from '@/lib/sync/owner'
 import { readHistory } from '@/lib/history/merge'
 
 /**
@@ -30,8 +30,16 @@ export async function GET(request: Request): Promise<Response> {
 
     const limit = clamp(params.get('limit'), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
     const offset = clamp(params.get('offset'), 0, 0, 100_000)
+    const clientId = resolveClientId(params.get('clientId'))
 
-    const history = await readHistory({ owner, limit, offset, source, result: rawResult })
+    const history = await readHistory({
+      owner,
+      limit,
+      offset,
+      clientId,
+      source,
+      result: rawResult,
+    })
 
     return jsonResponse({ owner, ...history, limit, offset, source, result: rawResult }, 200)
   } catch (error) {

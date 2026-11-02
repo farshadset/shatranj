@@ -1,8 +1,8 @@
 import { asApiError, jsonResponse } from '@/lib/chess/http'
 import { getLinkedAccount } from '@/lib/sync/link-store'
-import { resolveOwnerFromQuery } from '@/lib/sync/owner'
+import { resolveClientId, resolveOwnerFromQuery } from '@/lib/sync/owner'
 import { loadGame } from '@/lib/history/game-loader'
-import { findSiteGame, resolveSiteIdentity } from '@/lib/history/site-games'
+import { findSiteGame, resolveSiteIdentities } from '@/lib/history/site-games'
 import type { HistorySource } from '@/lib/history/types'
 
 /**
@@ -38,14 +38,14 @@ export async function GET(request: Request): Promise<Response> {
     }
 
     if (board === 'site') {
-      const identity = await resolveSiteIdentity(owner)
-      if (!identity) {
+      const playerIds = await resolveSiteIdentities(owner, resolveClientId(params.get('clientId')))
+      if (playerIds.length === 0) {
         return jsonResponse({ error: { code: 'LINK_NOT_FOUND', message: 'بازی‌ای ثبت نشده است.' } }, 404)
       }
       // The ownership check and the read are one step: the row is only returned when a
       // seat carries this reader's identity, so there is no separate "may I?" question to
       // get wrong.
-      const entry = await findSiteGame({ playerId: identity }, gameId)
+      const entry = await findSiteGame({ playerIds }, gameId)
       if (!entry) {
         return jsonResponse({ error: { code: 'GAME_NOT_FOUND', message: 'این بازی پیدا نشد.' } }, 404)
       }

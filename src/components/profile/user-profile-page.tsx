@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { Eye, User } from 'lucide-react'
 import { GameHistoryPanel } from '@/components/profile/game-history-panel'
 import { ProfileAvatar } from '@/components/profile/profile-avatar'
 import {
@@ -93,6 +94,7 @@ export function UserProfilePage({ target }: { target: string }) {
   const [targetOnline, setTargetOnline] = useState<boolean | null>(null)
   const [viewsCount, setViewsCount] = useState<number | null>(null)
   const [ratingCategories, setRatingCategories] = useState<RatingCategoryStat[]>([])
+  const [isSendingFriendRequest, setIsSendingFriendRequest] = useState(false)
 
   /**
    * The account's own facts, joined date and friends count ride the same friends
@@ -100,7 +102,7 @@ export function UserProfilePage({ target }: { target: string }) {
    * the route is told who is reading (`viewer`), so the account's stance —
    * everyone, friends or nobody — is applied to *this* reader rather than only
    * to the reader's own friend list. A reader the stance excludes is told
-   * nothing (`presence` is null) and sees no dot, which is not the same as
+   * nothing (`presence` is null) and sees the off dot, which is not the same as
    * being told the account is offline.
    */
   useEffect(() => {
@@ -184,6 +186,37 @@ export function UserProfilePage({ target }: { target: string }) {
     // Fired on the target's name only: restarting on other state would push the
     // visited player's count off with every refresh this tab lives through.
   }, [trimmedTarget, viewer])
+
+  const handleSendFriendRequest = async () => {
+    const fromUsername = (viewerName || viewer).trim()
+    if (!fromUsername) {
+      showAppToast('ابتدا وارد حساب کاربری شوید.')
+      return
+    }
+    setIsSendingFriendRequest(true)
+    try {
+      const response = await fetch('/api/profile?action=sendFriendRequest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fromUsername,
+          toUsername: trimmedTarget,
+        }),
+      })
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: { message?: string }
+      }
+      if (!response.ok) {
+        showAppToast(payload.error?.message ?? 'ارسال درخواست دوستی انجام نشد.')
+        return
+      }
+      showAppToast(`درخواست دوستی برای ${trimmedTarget} ارسال شد.`, 'success')
+    } catch {
+      showAppToast('خطا در ارسال درخواست دوستی.')
+    } finally {
+      setIsSendingFriendRequest(false)
+    }
+  }
 
   const joinedLabel = joinedAt
     ? new Intl.DateTimeFormat('fa-IR', { day: 'numeric', month: 'short', year: 'numeric' }).format(
@@ -281,35 +314,62 @@ export function UserProfilePage({ target }: { target: string }) {
                 عضو از <span className="font-semibold text-slate-200">{joinedLabel}</span>
               </span>
             </div>
-            {/* The same facts strap the owner's profile reads from. The account
-                decides who is told its presence, so a null here is "not told"
-                and the strap starts with the counts; it is not an offline
-                account being reported. */}
+            {/* The same facts strap the owner's profile reads from. A null here
+                is "not told" — the account's stance hides its presence from
+                this reader — but the chip still stays in the strap and reads
+                as the off dot, so the section does not vanish depending on a
+                privacy setting. */}
             <div
               className="order-first mt-0 flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400 lg:mt-4"
               data-testid="profile-joined-banner"
             >
-              {isLoading || targetOnline === null ? null : (
+              {isLoading ? null : (
                 <span className="flex items-center gap-1.5">
                   <span
-                    className={`h-2 w-2 rounded-full ${targetOnline ? 'bg-[#80B84B]' : 'bg-[#565650]'}`}
+                    className={`h-2 w-2 rounded-full ${targetOnline === true ? 'bg-[#80B84B]' : 'bg-[#565650]'}`}
                     aria-hidden="true"
                   />
-                  {targetOnline ? 'آنلاین' : 'آفلاین'}
+                  {targetOnline === true ? 'آنلاین' : 'آفلاین'}
                 </span>
               )}
-              <span data-testid="profile-friends-count-banner">
-                <span className="font-semibold text-slate-200">{friendsCount}</span> دوست
+              <span
+                data-testid="profile-friends-count-banner"
+                className="flex items-center gap-1.5"
+              >
+                <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  <span className="font-semibold text-slate-200">{friendsCount}</span> دوست
+                </span>
               </span>
               {viewsCount !== null ? (
-                <span data-testid="profile-views-count-banner">
-                  <span className="font-semibold text-slate-200">{viewsCount}</span> بازدید
+                <span
+                  data-testid="profile-views-count-banner"
+                  className="flex items-center gap-1.5"
+                >
+                  <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    <span className="font-semibold text-slate-200">{viewsCount}</span> بازدید
+                  </span>
                 </span>
               ) : null}
               <span className="hidden lg:flex ms-auto">
                 عضو از <span className="font-semibold text-slate-200">{joinedLabel}</span>
               </span>
             </div>
+            {!isLoading && trimmedTarget.toLowerCase() !== viewerName.toLowerCase() ? (
+              <button
+                type="button"
+                onClick={handleSendFriendRequest}
+                disabled={isSendingFriendRequest}
+                data-testid="profile-add-friend"
+                className="mt-3 -ml-2 flex w-[calc(100%_-_0.5rem)] items-center justify-center gap-1.5 rounded-[4px] bg-[#2F5F8F] px-3 py-2 text-xs font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(16,34,54,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A73A8] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(16,34,54,0.5)] disabled:cursor-not-allowed disabled:opacity-60 lg:mx-auto lg:w-[480px]"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
+                  <path d="M19 11H13V5h-2v6H5v2h6v6h2v-6h6z" fill="currentColor" />
+                </svg>
+                {isSendingFriendRequest ? 'در حال ارسال…' : 'افزودن دوست'}
+              </button>
+            ) : null}
           </div>
         </div>
 

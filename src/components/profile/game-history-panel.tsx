@@ -17,6 +17,19 @@ import type { SyncProvider } from '@/lib/sync/types'
 import type { LikedOwner } from '@/lib/history/liked-games'
 
 type Owner = LikedOwner
+import { getClientId } from '@/lib/chess/client'
+
+/**
+ * Whether this browser is the owner itself.
+ *
+ * The guest id belongs to this browser, not to the account on screen: sending it while
+ * visiting somebody else's profile would graft the visitor's guest games onto that
+ * player's history. Only the reader's own bucket gets it.
+ */
+function isReaderOwner(owner: Owner): boolean {
+  const self = readLikedOwner()
+  return !!self && self.username === owner.username && self.kind === owner.kind
+}
 import { formatPersianDate, toPersianDigits } from '@/lib/news/format'
 import { findBoardSkin } from '@/lib/chess/board-skins'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
@@ -347,6 +360,7 @@ function HistoryProviderPreview({
       id,
       ...(playedAt ? { playedAt } : {}),
     })
+    if (isReaderOwner(owner)) params.set('clientId', getClientId())
     fetch(`/api/history/game?${params.toString()}`)
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error())) as Promise<{
         game?: { startFen: string; moves: Array<{ san: string }>; termination?: string | null }
@@ -562,6 +576,7 @@ export function GameHistoryPanel({
           limit: String(limit),
           offset: String(nextPage * limit),
         })
+        if (isReaderOwner(who)) query.set('clientId', getClientId())
         if (nextSource !== 'all') query.set('source', nextSource)
         if (nextResult) query.set('result', nextResult)
 

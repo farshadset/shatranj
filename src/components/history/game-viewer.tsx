@@ -13,7 +13,7 @@ import {
   winningKingSquare,
 } from '@/lib/chess/check-square'
 import { materialByColour } from '@/lib/chess/captured'
-import { recordFeatureUsage } from '@/lib/chess/client'
+import { getClientId, recordFeatureUsage } from '@/lib/chess/client'
 import { findBoardSkin } from '@/lib/chess/board-skins'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
@@ -275,6 +275,7 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
     const query = new URLSearchParams({
       owner: owner.username,
       ownerKind: owner.kind,
+      clientId: getClientId(),
       source,
       id: gameId,
     })

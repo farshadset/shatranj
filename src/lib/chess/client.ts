@@ -403,6 +403,7 @@ export async function fetchGameHistoryAnalysis(input: {
   const query = new URLSearchParams({
     owner: input.owner.username,
     ownerKind: input.owner.kind,
+    clientId: getClientId(),
     source: input.source,
     id: input.gameId,
   })
@@ -430,6 +431,7 @@ export async function fetchHistoryGame(input: {
   const query = new URLSearchParams({
     owner: input.owner.username,
     ownerKind: input.owner.kind,
+    clientId: getClientId(),
     source: input.source,
     id: input.gameId,
   })
