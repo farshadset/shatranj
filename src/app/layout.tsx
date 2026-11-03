@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import localFont from 'next/font/local'
 import { AppToast } from '@/components/ui/app-toast'
+import { PwaClient } from '@/components/pwa/pwa-client'
 import './globals.css'
 
 /**
@@ -30,11 +31,23 @@ const estedad = localFont({
 })
 
 export const metadata: Metadata = {
-  title: 'Realtime Chess Arena',
+  title: 'ChilliChess - Realtime Chess Arena',
   description: 'High-performance full-stack real-time chess web app built with Next.js.',
-  // The tab icon is the site's logo, served by the Next convention files
-  // (src/app/icon.png and src/app/apple-icon.png, cut from public/icons/logo/logo.webp),
-  // so no explicit icons block is needed here — one would only override them.
+  manifest: '/manifest.webmanifest',
+  themeColor: '#020617',
+  viewport: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'ChilliChess',
+  },
+  icons: {
+    icon: [
+      { url: '/icons/pwa/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icon.svg', type: 'image/svg+xml' },
+    ],
+    apple: '/apple-icon.png',
+  },
 }
 
 export default function RootLayout({
@@ -58,6 +71,9 @@ export default function RootLayout({
             puzzles, lobby, profile — answers to the same `showAppToast` call
             instead of growing a strip of its own. */}
         <AppToast />
+        {/* Registers the service worker and, on Android, offers to install the
+            site as an app. Mounted once at the root, like the toast above. */}
+        <PwaClient />
       </body>
     </html>
   )

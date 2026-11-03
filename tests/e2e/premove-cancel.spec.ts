@@ -9,14 +9,17 @@ test.beforeAll(requireDataApi)
  * The two gestures that take a queued pre-move back, and the one that should end
  * with the result card on screen.
  *
- * The first three tests hold the bot's reply open, because a pre-move is only
+ * The first two tests hold the bot's reply open, because a pre-move is only
  * meaningful in the window between the opponent's turn and their move — the same
  * window premove.spec.ts controls with its held route.
  *
- * The final two tests hand the route back a snapshot whose status has been rewritten
- * to a finished one. The server is never told about the rewrite — the game row stays
- * active — so the page's next poll reads "active" again, and what these tests assert
- * is what the page did with the snapshot it was handed, not what the database holds.
+ * A finish skipped past the page's own move only reaches it through the polling
+ * channel — the bot-move call the page makes (chess-room.tsx) discards the
+ * snapshot the response carries — and the channel answers 304 while
+ * `games.version` is unchanged. So a test that wants a finish the page keeps
+ * must either write one the row actually carries, or hold the channel still.
+ * Both rides below do one of those; a rewrite of a POST body alone is
+ * overwritten the next poll, which is exactly how this suite used to lie.
  */
 
 /** A held route, released by the test when it wants the opponent to move. */
@@ -99,6 +102,43 @@ const cleanupRooms = async () => {
 
 test.afterEach(cleanupRooms)
 test.afterAll(cleanupRooms)
+
+async function supabaseHeaders() {
+  const url = supabaseEnv('SUPABASE_URL')
+  const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
+  if (!url || !key) throw new Error('supabase env missing')
+  return { url, headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' } }
+}
+
+/** Reads the row's current version: a polled finish is noticed only past it. */
+async function gameVersion(roomId: string): Promise<number> {
+  const { url, headers } = await supabaseHeaders()
+  const response = await fetch(`${url}/rest/v1/games?room_id=eq.${roomId}&select=version,status`, { headers })
+  if (!response.ok) throw new Error(`games read failed: ${response.status}`)
+  const [row] = (await response.json()) as { version: number; status: string }[]
+  if (!row) throw new Error(`games row missing for ${roomId}`)
+  return row.version
+}
+
+/**
+ * Finishes the game the row actually says it is finished — the finish the
+ * page's own clock would ring in, not a rewrite of a body in flight. `version`
+ * is bumped in the same guarded write, because the poll answers 304 while the
+ * version stands still and the finish would never reach the page.
+ */
+async function finishGameRow(
+  roomId: string,
+  patch: { status: string; winner: string | null; draw_reason: string | null },
+) {
+  const { url, headers } = await supabaseHeaders()
+  const version = await gameVersion(roomId)
+  const response = await fetch(`${url}/rest/v1/games?room_id=eq.${roomId}&version=eq.${version}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ ...patch, version: version + 1 }),
+  })
+  if (!response.ok) throw new Error(`games finish failed: ${response.status}`)
+}
 
 async function startBotGame(page: Page) {
   await page.goto('/bot')
