@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "ir.chillichess.app",
+        "sha256_cert_fingerprints": ["EA:F9:B9:D8:2B:74:1A:27:44:A3:47:86:EF:72:67:8C:EC:B2:4A:09:D6:51:C9:76:0B:39:8D:25:13:88:2D:2D"]
+      }
+    }]

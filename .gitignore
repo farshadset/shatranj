@@ -90,3 +90,10 @@ yarn-error.log*
 # Python bytecode from the schema-dump and quantize scripts
 __pycache__/
 *.pyc
+
+# Android package output from PWABuilder. The APK/AAB are reproducible builds,
+# but signing.keystore + the passwords in signing-key-info.txt ARE the app's
+# identity — a commit here would leak the launch key into history. The one file
+# that must ship to the web is copied out to /public/.well-known/assetlinks.json.
+/android-apk/
+
