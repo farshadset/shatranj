@@ -1,4 +1,4 @@
-import * as tf from '@tensorflow/tfjs-node'
+import * as tf from '@tensorflow/tfjs'
 import * as nsfwjs from 'nsfwjs'
 import sharp from 'sharp'
 import type { NSFWJS } from 'nsfwjs'
@@ -36,11 +36,21 @@ let modelPromise: Promise<NSFWJS> | null = null
 function loadModel(): Promise<NSFWJS> {
   // The midsized model is the accuracy/speed trade the library recommends for
   // uploads: one extra second while warming, then the same inference time.
-  modelPromise ??= nsfwjs.load('MobileNetV2Mid').catch((error: unknown) => {
-    // A failed first load must not pin the route to failure forever.
-    modelPromise = null
-    throw error
-  })
+  //
+  // Runs on TensorFlow.js's pure-JavaScript CPU backend rather than the native
+  // `tfjs-node` binding. The binding ships for linux x86_64 only and needs AVX, which
+  // made the app impossible to build on an ARM machine and impossible to run under
+  // Rosetta, for a job that classifies one 256px image per avatar upload. The CPU
+  // backend gives the same scores and costs about a second more on that one image.
+  modelPromise ??= tf
+    .setBackend('cpu')
+    .then(() => tf.ready())
+    .then(() => nsfwjs.load('MobileNetV2Mid'))
+    .catch((error: unknown) => {
+      // A failed first load must not pin the route to failure forever.
+      modelPromise = null
+      throw error
+    })
   return modelPromise
 }
 

@@ -18,11 +18,16 @@ const stockfishFiles = ['./node_modules/stockfish/**/*', './engine/**/*']
 // why the deployment looked fine on one run and not the next: the bundle only reached
 // the minifier once the engine files changed the trace. Excluded so it ships as written.
 const nextConfig = {
+  // Self-hosting: `next build` emits a self-contained server in `.next/standalone`, which
+  // is what the Docker image runs. Vercel ignores it, so the same config still builds there.
+  output: 'standalone',
+  // One less line of fingerprint for every response.
+  poweredByHeader: false,
   experimental: {
-    // The avatar filter runs TensorFlow through its native binding. Bundling
-    // that into the route breaks the `.node` load, and the NSFWJS model has to
-    // stay beside it, so both are served from node_modules as written.
-    serverComponentsExternalPackages: ['@tensorflow/tfjs-node', 'nsfwjs'],
+    // The avatar filter runs TensorFlow.js (pure JavaScript, CPU backend) and NSFWJS.
+    // Both are loaded from node_modules as written: NSFWJS has to stay beside its model
+    // files, and the two must resolve the same TensorFlow instance.
+    serverComponentsExternalPackages: ['@tensorflow/tfjs', 'nsfwjs'],
     outputFileTracingIncludes: {
       '/api/chess/analyse': stockfishFiles,
       '/api/chess/rooms/**': stockfishFiles,
@@ -52,6 +57,16 @@ const nextConfig = {
     return [
       { source: '/models/:path*', headers: immutable },
       { source: '/ort/:path*', headers: immutable },
+      // The in-browser Stockfish: 1.8MB the player downloads once per device. The file
+      // names are not versioned, so not `immutable`, but a day is far longer than an
+      // engine ever changes and the stale-while-revalidate window means a returning
+      // player never waits on the network for it.
+      {
+        source: '/engine/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' },
+        ],
+      },
     ]
   },
 }

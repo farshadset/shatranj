@@ -97,3 +97,6 @@ __pycache__/
 # that must ship to the web is copied out to /public/.well-known/assetlinks.json.
 /android-apk/
 
+
+# tunnel credentials (secret)
+deploy/cloudflared/*.json

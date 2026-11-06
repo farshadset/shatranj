@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Eye, User } from 'lucide-react'
 import { GameHistoryPanel } from '@/components/profile/game-history-panel'
@@ -97,6 +97,49 @@ export function UserProfilePage({ target }: { target: string }) {
   const [isSendingFriendRequest, setIsSendingFriendRequest] = useState(false)
 
   /**
+   * The account on screen changed, so the previous one's numbers go with it.
+   *
+   * Cleared here rather than inside the read below, because that one also runs
+   * when this tab comes back to the foreground: blanking the cards on every
+   * refocus would trade a stale number for a flashing one.
+   */
+  useEffect(() => {
+    setIsLoading(true)
+    setNotFound(false)
+    setRatingCategories([])
+    setViewsCount(null)
+    setTargetOnline(null)
+  }, [trimmedTarget, viewer])
+
+  /**
+   * Asks for the profile again whenever the reader comes back to this document —
+   * a tab switch, a window focus, or the history navigation that restores the
+   * page from the bfcache with its state, and therefore its staleness, intact.
+   * One read per arrival: focus and visibilitychange both fire for the same
+   * switch, and the read below stamps its own arrival so a fresh page does not
+   * pay for a second round trip.
+   */
+  const [ratingRefreshTick, setRatingRefreshTick] = useState(0)
+  const ratingRefreshedAt = useRef(0)
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return
+      const now = Date.now()
+      if (now - ratingRefreshedAt.current < 1500) return
+      ratingRefreshedAt.current = now
+      setRatingRefreshTick((tick) => tick + 1)
+    }
+    window.addEventListener('focus', refresh)
+    window.addEventListener('pageshow', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('pageshow', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [])
+
+  /**
    * The account's own facts, joined date and friends count ride the same friends
    * overview the owner's panel reads. The presence chip rides that same answer:
    * the route is told who is reading (`viewer`), so the account's stance —
@@ -106,12 +149,8 @@ export function UserProfilePage({ target }: { target: string }) {
    * being told the account is offline.
    */
   useEffect(() => {
+    ratingRefreshedAt.current = Date.now()
     let cancelled = false
-    setIsLoading(true)
-    setNotFound(false)
-    setRatingCategories([])
-    setViewsCount(null)
-    setTargetOnline(null)
     void (async () => {
       try {
         const [overviewResponse, ratingResponse] = await Promise.all([
@@ -166,7 +205,7 @@ export function UserProfilePage({ target }: { target: string }) {
     return () => {
       cancelled = true
     }
-  }, [trimmedTarget, viewer])
+  }, [trimmedTarget, viewer, ratingRefreshTick])
 
   /**
    * The visit is recorded, once per mount, the same POST the peek used — the

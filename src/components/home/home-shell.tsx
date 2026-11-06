@@ -47,6 +47,7 @@ import { toPersianDigits } from "@/lib/news/format";
 import { formatLobbyTimeControl } from "@/lib/chess/time-control";
 import type { LobbyGame, RoomSnapshot } from "@/lib/chess/types";
 import { PROFILE_USERNAME_STORAGE_KEY } from "@/lib/profile/constants";
+import { fetchRatingKey } from "@/lib/profile/rating-key";
 import {
   clearAllStoredSessions,
   writeStoredSession,
@@ -3304,6 +3305,15 @@ export function HomeShell() {
   const [ratingSummaryLoaded, setRatingSummaryLoaded] = useState(false);
   /** How many times other users have visited the signed-in player's profile. */
   const [profileViewCount, setProfileViewCount] = useState(0);
+  /**
+   * Counts the re-reads of the summary above, so it can be read again without the
+   * sign-in state or the name changing — a game scored in another tab, or a room
+   * that settled after its player had already left it, moves the numbers in the
+   * database while this page sits on the answer it took at mount.
+   */
+  const [ratingSummaryRefreshTick, setRatingSummaryRefreshTick] = useState(0);
+  /** When the last re-read was asked for: one arrival at the page is one read. */
+  const ratingSummaryRefreshedAt = useRef(0);
   // The uploaded-avatar counter. The store keeps the picture behind one
   // deterministic URL, so only the cache-busting stamp that follows an upload
   // needs to live here; every face on the page reads the same URL.
@@ -3685,10 +3695,32 @@ export function HomeShell() {
     setGuestName(getGuestName());
   }, []);
 
+  /**
+   * Asks for the summary behind the Elo cards again.
+   *
+   * The read below runs on sign-in and on the name, and on nothing else — so a
+   * game scored while this page was open, or a room whose clock settled after its
+   * player had already left it, left the cards on the number they carried at
+   * mount. Coming back to the tab and opening the profile panel are the two
+   * moments a player looks at them. One read per arrival rather than per event:
+   * focus and visibilitychange both fire for the same switch, and a bfcache
+   * restore answers pageshow as well.
+   */
+  const refreshRatingSummary = useCallback(() => {
+    const now = Date.now();
+    if (now - ratingSummaryRefreshedAt.current < 1500) return;
+    ratingSummaryRefreshedAt.current = now;
+    setRatingSummaryRefreshTick((tick) => tick + 1);
+  }, []);
+
   // Fetch the signed-in player's rating key. The username is the only identity
   // the profile layer exposes, so the key is looked up from it; it is stable
   // across renames, unlike the username itself.
   useEffect(() => {
+    // Stamped here so the first read of a page is also the arrival it counts:
+    // without it the panel effect below would pay for a second identical round
+    // trip the moment the shell mounts already sitting on the profile tab.
+    ratingSummaryRefreshedAt.current = Date.now();
     const username = profileName.trim();
     if (!isAuthenticated || !username) {
       setRatingKey(null);
@@ -3703,11 +3735,25 @@ export function HomeShell() {
         const response = await fetch(
           `/api/profile/rating?username=${encodeURIComponent(username)}`,
         );
-        if (!response.ok) return;
+        if (!response.ok) {
+          console.warn(
+            "[ratings] profile summary answered",
+            response.status,
+            username,
+          );
+          return;
+        }
         const payload = await response.json();
         if (cancelled) return;
         if (payload?.ratingKey) {
           setRatingKey(payload.ratingKey);
+        } else {
+          // A signed-in profile without a key is what turns every game played
+          // from here into a guest's: the cards stay seeded and the seat does too.
+          console.warn(
+            "[ratings] signed-in profile answered with no rating key:",
+            username,
+          );
         }
         setProfileViewCount(Number(payload?.views) || 0);
         if (Array.isArray(payload?.categories)) {
@@ -3720,14 +3766,39 @@ export function HomeShell() {
         // The answer landmark, seen or minus: either way the not-new test can
         // now be trusted rather than guessed at.
         setRatingSummaryLoaded(true);
-      } catch {
+      } catch (cause) {
         // Ratings are optional: without the key the player is simply keyed as a guest.
+        console.warn("[ratings] profile summary read errored:", cause);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, profileName]);
+  }, [isAuthenticated, profileName, ratingSummaryRefreshTick]);
+
+  // The same read again whenever the player comes back to this document — a tab
+  // switch, a window focus, or the history navigation that restores the page from
+  // the bfcache with all of its state, and therefore all of its staleness, intact.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refreshRatingSummary();
+    };
+    window.addEventListener("focus", refreshRatingSummary);
+    window.addEventListener("pageshow", refreshRatingSummary);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", refreshRatingSummary);
+      window.removeEventListener("pageshow", refreshRatingSummary);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [refreshRatingSummary]);
+
+  // And when the panel the cards live in is the one being looked at, which is the
+  // only place a stale number is ever noticed.
+  useEffect(() => {
+    if (activeTab !== "profile") return;
+    refreshRatingSummary();
+  }, [activeTab, refreshRatingSummary]);
 
   /**
    * The account's Elo key, fetched on demand rather than read from state.
@@ -3741,21 +3812,22 @@ export function HomeShell() {
    * round trip only when the click beat the lookup.
    */
   const ensureRatingKey = useCallback(async (): Promise<string | null> => {
-    if (!isAuthenticated) return null;
+    if (!isAuthenticated) {
+      // The shell thinks it is signed out while the browser still holds a name:
+      // a tab that was open when another one logged out, or a session entered as
+      // a guest with the account's own name in the box. The game about to start
+      // is then filed under the browser id, which no profile of theirs will read.
+      if (localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim()) {
+        console.warn(
+          "[ratings] signed out with a stored profile name; this game will be seated as a guest",
+        );
+      }
+      return null;
+    }
     const username = profileName.trim();
     if (!username) return null;
     if (ratingKey) return ratingKey;
-    try {
-      const response = await fetch(
-        `/api/profile/rating?username=${encodeURIComponent(username)}`,
-      );
-      if (!response.ok) return null;
-      const payload = await response.json();
-      return payload?.ratingKey ?? null;
-    } catch {
-      // Ratings are optional: without the key the player is simply keyed as a guest.
-      return null;
-    }
+    return fetchRatingKey(username);
   }, [isAuthenticated, profileName, ratingKey]);
 
   const handleUsernameChanged = useCallback(

@@ -1,15 +1,32 @@
+# Keep the build context to what the build reads. Everything below is either secret,
+# generated, or large and unused, and each one slows every build and image.
 node_modules
 .next
 .git
 .gitignore
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+.vercel
+.vercelignore
+.kilo
 .env*
 !.env.example
+*.log
+npm-debug.log*
 coverage
 dist
 tmp
-*.log
+test-results
+playwright-report
+tests
+supabase
+deployment
+android-apk
+go-server
 chess-api
-deployment/parspack/bootstrap.sh
+chess-standalone
+docker-dist
+docker-dist.tar.gz
+scripts/data
+.profile-data
+.news-data
+.tmp-*
+tsconfig.tsbuildinfo

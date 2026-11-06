@@ -37,6 +37,7 @@
   ],
   "exclude": [
     "node_modules",
-    "chess-standalone"
+    "chess-standalone",
+    "src/components/__tests__"
   ]
 }

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Build and (re)start the site on this machine. Identical on the laptop and on Hetzner.
+#
+#   deploy/up.sh            build, start, wait until healthy
+#   deploy/up.sh --no-tunnel   everything except cloudflared (local check, no public traffic)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# On macOS the container runtime's CLI is not on PATH until the app has been opened.
+for bin in "/Applications/OrbStack.app/Contents/MacOS/bin" "$HOME/.orbstack/bin"; do
+  [ -d "$bin" ] && PATH="$bin:$PATH"
+done
+
+fail() { echo "error: $*" >&2; exit 1; }
+
+command -v docker >/dev/null || fail "docker is not installed"
+docker info >/dev/null 2>&1 || fail "the docker daemon is not running (start OrbStack / Docker)"
+[ -f .env.production ] || fail ".env.production is missing: cp deploy/env.production.example .env.production"
+
+value() { grep -E "^$1=" .env.production | head -1 | cut -d= -f2-; }
+
+for key in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY NEXT_PUBLIC_SUPABASE_URL \
+           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY CRON_SECRET ADMIN_PASSWORD; do
+  [ -n "$(value "$key")" ] || fail "$key is empty in .env.production"
+done
+
+# A site pointed at the local stack would work on this machine and lose every game the
+# moment traffic fails over to a machine that talks to the hosted project.
+case "$(value SUPABASE_URL)" in
+  *127.0.0.1*|*localhost*|*host.docker.internal*)
+    fail "SUPABASE_URL points at a local database. Production must use the hosted project." ;;
+esac
+
+[ -f public/models/maia3.onnx ] && [ -f public/ort/ort-wasm-simd-threaded.wasm ] \
+  || fail "public/models and public/ort are missing (the bot's weights are not in git)"
+
+services=(web cron cloudflared)
+if [ "${1:-}" = "--no-tunnel" ]; then
+  services=(web cron)
+else
+  masked="$(value TUNNEL_TOKEN)"
+  has_token=$([ -n "$masked" ] && [ "$masked" != "REPLACE_ME" ] && echo 1 || echo 0)
+  has_creds=$([ -f deploy/cloudflared/config.yml ] && ls deploy/cloudflared/*-credentials.json >/dev/null 2>&1 && echo 1 || echo 0)
+  [ "$has_token$has_creds" != "00" ] || fail "neither TUNNEL_TOKEN nor deploy/cloudflared/{config.yml,*-credentials.json} is set"
+fi
+
+export DOCKER_BUILDKIT=1
+# Interpolation needs TUNNEL_TOKEN to exist even when cloudflared is not started.
+docker compose --env-file .env.production up -d --build "${services[@]}"
+
+echo "waiting for the web container to report healthy..."
+for _ in $(seq 1 60); do
+  state="$(docker inspect -f '{{.State.Health.Status}}' chillichess-web 2>/dev/null || echo starting)"
+  [ "$state" = "healthy" ] && break
+  sleep 2
+done
+[ "$state" = "healthy" ] || { docker compose logs --tail 60 web; fail "web did not become healthy"; }
+
+docker compose --env-file .env.production ps
+echo "up. local check: curl -s http://127.0.0.1:${WEB_PORT:-3000}/api/health"

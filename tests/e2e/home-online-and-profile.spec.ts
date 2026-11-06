@@ -166,6 +166,38 @@ const cleanupTrackedProfiles = async () => {
 }
 
 /**
+ * The per-category Elo rows a test seeded, removed with the rest.
+ *
+ * `player_category_ratings` is keyed by text (`u:<rating key>`) rather than by a
+ * foreign key, so deleting the profile does not take these with it — and the seed
+ * that moves a card's number writes all four categories for one account. They are
+ * tracked by key because the key is not derivable from the username.
+ */
+const trackedCategoryKeys = new Set<string>()
+
+const cleanupTrackedCategoryRatings = async () => {
+  const keys = [...trackedCategoryKeys]
+  trackedCategoryKeys.clear()
+  const url = supabaseEnv('SUPABASE_URL')
+  const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
+  if (!url || !key || keys.length === 0) {
+    return
+  }
+  try {
+    await globalThis.fetch(
+      `${url}/rest/v1/player_category_ratings?player_key=in.(${keys.join(',')})`,
+      {
+        method: 'DELETE',
+        headers: { apikey: key, Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(30_000),
+      },
+    )
+  } catch (error) {
+    console.warn('[cleanup] failed to delete player_category_ratings', error)
+  }
+}
+
+/**
  * The room snapshot endpoint is token-gated: a bare `fetch` from the page returns
  * 401, so any assertion that inspects server state has to reuse the session the app
  * already persisted.
@@ -249,6 +281,7 @@ test.describe('Home actions and profile registration', () => {
 
   test.afterEach(async () => {
     await cleanupTrackedRooms()
+    await cleanupTrackedCategoryRatings()
     await cleanupTrackedProfiles()
   })
 
@@ -313,6 +346,50 @@ test.describe('Home actions and profile registration', () => {
     expect(rating).toBe(1400)
 
     await context.close()
+  })
+
+  test('the profile cards read again when the player comes back to the tab', async ({
+    page,
+  }) => {
+    const seed = Date.now()
+    const user = `cards-${seed}`
+
+    await registerUser(page, user)
+
+    // The cards live on the profile panel, so that is where they are looked at.
+    await page.getByTestId('footer-tab-profile').click()
+    await expect(page.getByTestId('profile-rating-blitz')).toHaveText('1200')
+
+    // Switching to the panel reads it too, and that read has to be over before the
+    // rating moves underneath it — otherwise the test would be asserting on an
+    // in-flight answer rather than on the page knowing nothing yet.
+    await page.waitForTimeout(1_700)
+
+    const ratingKey = await page.evaluate(async (name: string) => {
+      const response = await fetch(`/api/profile/rating?username=${encodeURIComponent(name)}`)
+      if (!response.ok) return null
+      const payload = await response.json()
+      return typeof payload?.ratingKey === 'string' ? payload.ratingKey : null
+    }, user)
+    expect(ratingKey).toBeTruthy()
+    trackedCategoryKeys.add(`u:${ratingKey}`)
+
+    // The score of a game that finished while this page was open, arriving the
+    // same way it does in play: the database moves and the page does not.
+    const seeded = await page.evaluate(async (key: string) => {
+      const response = await fetch('/api/profile/rating', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ratingKey: key, rating: 1560 }),
+      })
+      return response.ok
+    }, ratingKey as string)
+    expect(seeded).toBe(true)
+    await expect(page.getByTestId('profile-rating-blitz')).toHaveText('1200')
+
+    // Coming back to the tab is the arrival the cards wait for.
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(page.getByTestId('profile-rating-blitz')).toHaveText('1560')
   })
 
   test('online time control defaults to blitz 3+2 and persists last choice', async ({ page }) => {

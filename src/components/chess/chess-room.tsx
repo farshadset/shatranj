@@ -117,6 +117,7 @@ import {
   PROFILE_USERNAME_STORAGE_KEY,
   profileHrefForName,
 } from "@/lib/profile/constants";
+import { fetchRatingKey } from "@/lib/profile/rating-key";
 import { CheatingWarningBanner } from "./cheating-warning-banner";
 import { ReportOpponentControl } from "./report-opponent-control";
 
@@ -1805,25 +1806,13 @@ export function ChessRoom() {
     }
     let cancelled = false;
     void (async () => {
-      try {
-        const response = await fetch(
-          `/api/profile/rating?username=${encodeURIComponent(storedProfileName)}`,
-        );
-        if (cancelled) return;
-        if (response.ok) {
-          const payload = await response.json();
-          if (!cancelled && payload?.ratingKey) {
-            setRatingKey(payload.ratingKey);
-          }
-        }
-      } catch {
-        // Without the key the player is simply treated as a guest for ratings.
-      } finally {
-        if (!cancelled) {
-          // Settled either way: waiting longer would only keep the room blank.
-          setRatingKeyResolved(true);
-        }
-      }
+      const key = await fetchRatingKey(storedProfileName);
+      if (cancelled) return;
+      setRatingKey(key);
+      // Settled either way: waiting longer would only keep the room blank. A null
+      // here is the seat falling back to the browser's guest id, and the helper
+      // above has already said so out loud.
+      setRatingKeyResolved(true);
     })();
     return () => {
       cancelled = true;
@@ -4195,22 +4184,44 @@ export function ChessRoom() {
         // the player just made.
         await new Promise((resolve) => setTimeout(resolve, BOT_THINK_TIME_MS));
         try {
+          let picked: string | null;
           if (tier.engine === "stockfish") {
-            // The engine opponent is played on the server, so there is nothing to
-            // compute here and nothing to post but the token: the room that comes
-            // back already carries the move. The delay above plus the engine's own
-            // search is what makes this rung look like it is thinking.
-            await makeEngineBotMove({ roomId, token });
-            return;
+            // Searched on the player's own device, in a worker, so the cost of a bot
+            // game is the player's CPU and not the server's: this rung used to post only
+            // the token and have the server search, which put one engine run on the
+            // host for every bot move. The move is posted exactly as Maia's is, so the
+            // server still validates it as untrusted input.
+            //
+            // A device that cannot run the engine — no wasm, a stalled download, a
+            // worker that dies — asks the server instead, which keeps this rung playable
+            // everywhere at the old cost.
+            try {
+              const [{ suggestEngineMoveBrowser }, { engineOptionsForRating }] =
+                await Promise.all([
+                  import("@/lib/chess/browser-engine"),
+                  import("@/lib/chess/anti-cheat/engine-protocol"),
+                ]);
+              picked = await suggestEngineMoveBrowser(
+                position,
+                engineOptionsForRating(botRatingRef.current),
+              );
+            } catch (engineError: unknown) {
+              console.warn(
+                "[bot] the in-browser engine is unavailable, asking the server",
+                engineError,
+              );
+              await makeEngineBotMove({ roomId, token });
+              return;
+            }
+          } else if (tier.engine === "scripted") {
+            picked = chooseScriptedBotMove(position, scriptedProfileFor(tier.rating));
+          } else {
+            picked = await suggestMaiaMove({
+              position,
+              rating: botRatingRef.current,
+              opponentRating: playerRatingRef.current,
+            });
           }
-          const picked =
-            tier.engine === "scripted"
-              ? chooseScriptedBotMove(position, scriptedProfileFor(tier.rating))
-              : await suggestMaiaMove({
-                  position,
-                  rating: botRatingRef.current,
-                  opponentRating: playerRatingRef.current,
-                });
           if (!picked) {
             // No move for this position, and nothing to retry: the board would have to
             // change before asking again could answer differently.

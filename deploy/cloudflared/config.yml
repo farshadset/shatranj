@@ -1,0 +1,12 @@
+# Locally-managed tunnel connector for chillichess.ir (created with `cloudflared tunnel create`).
+# Mounted into the chillichess-tunnel container at /etc/cloudflared, which is one of
+# cloudflared's default config locations, so `tunnel run` picks it up with no flag.
+# The credentials file is a secret: deploy/cloudflared/*.json is git-ignored.
+tunnel: 74a67edc-6d79-45d6-b703-5560f105fee3
+credentials-file: /etc/cloudflared/chillichess-credentials.json
+ingress:
+  - hostname: chillichess.ir
+    service: http://web:3000
+  - hostname: www.chillichess.ir
+    service: http://web:3000
+  - service: http_status:404

@@ -12,6 +12,10 @@ import {
   type EngineMoveOptions,
   type EngineTransport,
 } from './engine-protocol'
+import {
+  assertEngineBudgetAvailable,
+  chargeEngineSearch,
+} from '@/lib/chess/analysis/engine-budget'
 
 export type { EngineMove, EngineMoveOptions } from './engine-protocol'
 export { engineOptionsForRating } from './engine-protocol'
@@ -128,6 +132,37 @@ function withEngine<T>(task: (engine: StockfishHandle) => Promise<T>): Promise<T
   // every later one, while still returning the rejection to this caller.
   queue = run.catch(() => undefined)
   return run
+}
+
+/**
+ * The day's engine-seconds gate around one task.
+ *
+ * `demand` decides whether the search is refused when the daily allowance is gone, or
+ * merely recorded. The refusers are the repeated, unbounded paths — the review asked
+ * again, the best-move key asked again — where a refusal mails the cost back to the
+ * caller too, since their browser carries the same engine. `suggestEngineMove` is
+ * recorded rather than gated: it is one bounded search per bot move inside a live game,
+ * and refusing it would strand a player mid-game for the sake of less than a second
+ * of CPU.
+ *
+ * The charge is the measured wall time of the task, which on a single-vCPU function
+ * is the Active CPU the request actually spent. Charged in `finally` so a search that
+ * died at its timeout still pays for the seconds it burned — a 30-second timeout is
+ * exactly the cost that must be recorded, because it produced nothing.
+ */
+async function withinEngineBudget<T>(
+  demand: boolean,
+  task: () => Promise<T>
+): Promise<T> {
+  if (demand) {
+    await assertEngineBudgetAvailable()
+  }
+  const startedAt = Date.now()
+  try {
+    return await task()
+  } finally {
+    await chargeEngineSearch((Date.now() - startedAt) / 1000)
+  }
 }
 
 /**
@@ -387,11 +422,19 @@ export function analysePosition(
 ): Promise<EngineMove | null> {
   if (!isSearchable()) return Promise.resolve(null)
 
-  return withEngine(async (engine) => {
-    const { best, top } = await runSearch(transportFor(engine), fen, depth, undefined, SEARCH_TIMEOUT)
-    if (!best) return null
-    return { uci: best.uci, cp: best.cp, topMoves: top }
-  })
+  return withinEngineBudget(true, () =>
+    withEngine(async (engine) => {
+      const { best, top } = await runSearch(
+        transportFor(engine),
+        fen,
+        depth,
+        undefined,
+        SEARCH_TIMEOUT
+      )
+      if (!best) return null
+      return { uci: best.uci, cp: best.cp, topMoves: top }
+    })
+  )
 }
 
 /**
@@ -411,11 +454,29 @@ export function analysePositions(
   return withEngine(async (engine) => {
     const out: Array<EngineMove | null> = []
     for (const fen of fens) {
+      // A batch spans minutes, so the budget is re-read rather than trusted once
+      // here: a caller that queued a batch yesterday... — more to the point, a
+      // batch that starts inside the allowance can exhaust it, and a refusal
+      // part-way is better than an unaccounted run to the end.
+      await assertEngineBudgetAvailable()
       // Unwrapped here rather than pushed whole: runSearch returns the full
       // result including the ranking, but callers of the batch API want the
       // same EngineMove shape a single analysis returns.
-      const { best, top } = await runSearch(transportFor(engine), fen, depth, width, SEARCH_TIMEOUT)
-      out.push(best ? { uci: best.uci, cp: best.cp, topMoves: top } : null)
+      const startedAt = Date.now()
+      try {
+        const { best, top } = await runSearch(
+          transportFor(engine),
+          fen,
+          depth,
+          width,
+          SEARCH_TIMEOUT
+        )
+        out.push(best ? { uci: best.uci, cp: best.cp, topMoves: top } : null)
+      } finally {
+        // `finally` rather than after the push, so a search lost to its timeout,
+        // the most expensive 30 seconds of all, is still charged.
+        await chargeEngineSearch((Date.now() - startedAt) / 1000)
+      }
     }
     return out
   })
