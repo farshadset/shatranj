@@ -16,6 +16,7 @@
     "test:e2e": "bash scripts/guard-local-database.sh && playwright test",
     "test:e2e:ui": "bash scripts/guard-local-database.sh && playwright test --ui",
     "snapshot": "bash scripts/snapshot.sh",
+    "tunnel:keep": "bash scripts/tunnel-keeper.sh",
     "data:puzzles": "node scripts/import-puzzles.mjs",
     "assets:fetch": "node scripts/fetch-assets.mjs",
     "model:quantize": "python3 scripts/quantize-maia.py",
