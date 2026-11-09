@@ -660,6 +660,10 @@ export function PuzzleContent({
   })
   const [status, setStatus] = useState<PuzzleStatus>('loading')
   const [feedback, setFeedback] = useState<string | null>(null)
+  // False until the player closes the solved dialog. Reset on every win, so each
+  // puzzle solved after a dismissed one opens it again.
+  const [winModalDismissed, setWinModalDismissed] = useState(false)
+  const showWinModal = status === 'won' && !winModalDismissed
   const [helpOpen, setHelpOpen] = useState(false)
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null)
   const [moveTargets, setMoveTargets] = useState<Square[]>([])
@@ -1155,6 +1159,7 @@ export function PuzzleContent({
     // difficulty change cannot skip the wait.
     setStatus('ready')
     setFeedback(null)
+    setWinModalDismissed(false)
     setRevealed([])
     setIncorrectMove(null)
     setHintUsed(false)
@@ -1285,6 +1290,7 @@ export function PuzzleContent({
     recordOutcome(true)
     setStatus('won')
     setFeedback('آفرین! این پازل را حل کردید.')
+    setWinModalDismissed(false)
     resetBoardState()
   }, [registerResult, recordOutcome, resetBoardState])
 
@@ -1972,6 +1978,7 @@ export function PuzzleContent({
             keeps its call to the piece over an open slot's dots, because the hint
             square is a from-square and a destination mark under a piece would read as
             "take this". */}
+        <div className="relative">
         <ChessBoard
           fen={chess.fen()}
           lastMove={lastMove}
@@ -1984,6 +1991,69 @@ export function PuzzleContent({
           onSquareClick={handleSquareClick}
           disabled={status === 'won' || status === 'revealed'}
         />
+
+        {/* The solved dialog, centred over the board. It appears the moment the
+            last move of the line is played and says what the tick on the piece
+            says once more, because the player asked for it in words: one card
+            with the verdict and the two moves on from it — on to the next puzzle,
+            or leave it on the solved position. Turning the board dark under the
+            card keeps a half-covered chess position from reading as a mistake. */}
+        {showWinModal ? (
+          <div
+            className="absolute inset-0 z-20 flex items-center justify-center"
+            role="dialog"
+            aria-modal="true"
+            aria-label="پازل به درستی حل شد"
+            data-testid="puzzle-win-modal"
+          >
+            <button
+              type="button"
+              aria-label="بستن"
+              onClick={() => setWinModalDismissed(true)}
+              data-testid="puzzle-win-modal-backdrop"
+              className="absolute inset-0 cursor-default bg-black/60"
+            />
+            <div className="relative z-10 mx-4 w-full max-w-[260px] rounded-2xl border border-[#4a4744] bg-[#1E1E1E] p-5 text-center shadow-2xl">
+              <div
+                className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500/15"
+                aria-hidden="true"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#34d399"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-6 w-6"
+                >
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+              </div>
+              <p className="text-sm font-bold text-[#f0f0f0]">پازل به درستی حل شد</p>
+              <div className="mt-4 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={goToNextPuzzle}
+                  data-testid="puzzle-win-modal-next"
+                  className="rounded-xl bg-cyan-400 px-3 py-2.5 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-300"
+                >
+                  پازل بعدی
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWinModalDismissed(true)}
+                  data-testid="puzzle-win-modal-close"
+                  className="rounded-xl bg-[#403d39] px-3 py-2.5 text-xs font-bold text-[#b9b5ae] transition-colors hover:bg-[#4a4744] hover:text-[#f0f0f0]"
+                >
+                  بستن
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+        </div>
 
         {/* One panel under the board: the solver's row and the three buttons are
             both about this puzzle rather than about the position above it, and on
