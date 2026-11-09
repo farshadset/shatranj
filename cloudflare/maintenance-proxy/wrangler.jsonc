@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "chillichess-proxy",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "routes": [
+    { "pattern": "chillichess.ir/*", "zone_name": "chillichess.ir" },
+    { "pattern": "www.chillichess.ir/*", "zone_name": "chillichess.ir" }
+  ]
+}
