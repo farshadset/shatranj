@@ -41,6 +41,14 @@ const nextConfig = {
   // onnxruntime bundle Maia ships is ESM, so the build fails outright. Turning off the
   // minifier's module-mode assumption is the documented switch for this.
   swcMinify: false,
+  images: {
+    // Next.js defaults images.contentSecurityPolicy to
+    // "script-src 'none'; frame-src 'none'; sandbox;" when unset, which blocks
+    // every script and turns the page into plain HTML. Override it with a
+    // policy that allows same-origin scripts and styles so the UI renders.
+    contentSecurityPolicy:
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self';",
+  },
   async headers() {
     // The model and the ONNX runtime, together about fifty-five megabytes, are the
     // largest thing a player against the bot ever downloads. Without a header they
