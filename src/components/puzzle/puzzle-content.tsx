@@ -4,7 +4,15 @@ import { pieceImagePath, pieceFileName } from '@/lib/chess/piece-skins'
 import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from '@/lib/chess/board-skins'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { Chess, Square } from 'chess.js'
 
 import { ChessBoard, type PieceCode } from '../chess/chess-board'
@@ -1109,7 +1117,13 @@ export function PuzzleContent({
     piece: PieceCode
   } | null>(null)
   const animatedRef = useRef<string | null>(null)
-  useEffect(() => {
+  // A layout effect, not a passive one. The position and the flight must reach the
+  // browser in the same paint: with a passive effect the FEN lands first and the
+  // board paints the piece standing on its destination, and only one frame later
+  // does the animation arrive and pull it back to the square it left — which reads
+  // as a flicker before every move. Before paint, the destination's piece is held
+  // out of the grid on the very first draw and the copy slides instead.
+  useLayoutEffect(() => {
     const verbose = chess?.history({ verbose: true }) ?? []
     const last = verbose[verbose.length - 1]
     if (!last) {

@@ -4,6 +4,7 @@ import {
   Fragment,
   memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -328,7 +329,11 @@ function ChessBoardComponent({
     ? `${animatedMove.from}${animatedMove.to}${animatedMove.piece}`
     : ''
   const [isAnimationRunning, setIsAnimationRunning] = useState(false)
-  useEffect(() => {
+  // A layout effect: arming in a passive effect would let the first paint draw the
+  // arriving piece on its destination while the overlay copy is already standing on
+  // the square it left — the piece flickers into two places before the flight starts.
+  // Before paint, the suppression and the copy rise together.
+  useLayoutEffect(() => {
     if (!animatedMove) return
     setIsAnimationRunning(true)
     const timer = setTimeout(() => setIsAnimationRunning(false), MOVE_ANIMATION_MS)
