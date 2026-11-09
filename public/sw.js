@@ -15,7 +15,7 @@
 //    fonts, piece art, the engine wasm. Those never change under the same
 //    URL, so a hit is always correct.
 
-const VERSION = 'chilli-v1'
+const VERSION = 'chilli-v2'
 const SHELL_CACHE = `${VERSION}-shell`
 const ASSET_CACHE = `${VERSION}-assets`
 
@@ -98,18 +98,22 @@ self.addEventListener('fetch', (event) => {
   )
 
   if (cacheable) {
+    // Network-first for versioned static assets (CSS, JS chunks, images).
+    // A hard-refresh must always reach the network so the fresh hashed
+    // bundle is served instead of a stale cached copy; cache is only the
+    // offline fallback. HTML navigations stay network-first too (rule 2).
     event.respondWith(
-      caches.match(request).then(
-        (hit) =>
-          hit ||
-          fetch(request).then((response) => {
-            if (response.ok) {
-              const copy = response.clone()
-              caches.open(ASSET_CACHE).then((cache) => cache.put(request, copy))
-            }
-            return response
-          })
-      )
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone()
+            caches.open(ASSET_CACHE).then((cache) => cache.put(request, copy))
+          }
+          return response
+        })
+        .catch(() =>
+          caches.match(request).then((hit) => hit || Response.error())
+        )
     )
   }
 })
