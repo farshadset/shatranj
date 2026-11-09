@@ -2032,12 +2032,12 @@ export function PuzzleContent({
                 </svg>
               </div>
               <p className="text-sm font-bold text-[#f0f0f0]">پازل به درستی حل شد</p>
-              <div className="mt-4 flex flex-col gap-2">
+              <div className="mt-4 flex gap-2">
                 <button
                   type="button"
                   onClick={goToNextPuzzle}
                   data-testid="puzzle-win-modal-next"
-                  className="rounded-xl bg-cyan-400 px-3 py-2.5 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-300"
+                  className="flex-1 rounded-xl bg-cyan-400 px-3 py-2.5 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-300"
                 >
                   پازل بعدی
                 </button>
@@ -2045,7 +2045,7 @@ export function PuzzleContent({
                   type="button"
                   onClick={() => setWinModalDismissed(true)}
                   data-testid="puzzle-win-modal-close"
-                  className="rounded-xl bg-[#403d39] px-3 py-2.5 text-xs font-bold text-[#b9b5ae] transition-colors hover:bg-[#4a4744] hover:text-[#f0f0f0]"
+                  className="flex-1 rounded-xl bg-[#403d39] px-3 py-2.5 text-xs font-bold text-[#b9b5ae] transition-colors hover:bg-[#4a4744] hover:text-[#f0f0f0]"
                 >
                   بستن
                 </button>
