@@ -84,15 +84,19 @@ if ! launchctl print "gui/$(id -u)/${AGENT_LABEL}" >/dev/null 2>&1; then
 fi
 
 origin_ok() {
-  local code
-  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$ORIGIN_URL" 2>/dev/null)"
-  [ "$code" != "000" ]
+  local html css
+  html="$(curl -fsS --max-time 5 "$ORIGIN_URL" 2>/dev/null)" || return 1
+  css="$(printf '%s' "$html" | grep -oE '/_next/static/css/[^" ]+\.css' | head -1)"
+  [ -n "$css" ] || return 1
+  curl -fsS -o /dev/null --max-time 5 "${ORIGIN_URL}${css}" 2>/dev/null
 }
 
 site_ok() {
-  local code
-  code="$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 8 --max-time 15 "$SITE_URL" 2>/dev/null)" || code=000
-  case "$code" in 2??|3??) return 0;; *) return 1;; esac
+  local html css
+  html="$(curl -fsS --connect-timeout 8 --max-time 15 "$SITE_URL" 2>/dev/null)" || return 1
+  css="$(printf '%s' "$html" | grep -oE '/_next/static/css/[^" ]+\.css' | head -1)"
+  [ -n "$css" ] || return 1
+  curl -fsS -o /dev/null --connect-timeout 8 --max-time 15 "${SITE_URL}${css}" 2>/dev/null
 }
 
 revive_tunnel() {
@@ -104,6 +108,32 @@ revive_origin() {
     log "origin down and $ORIGIN_SERVER missing — run 'npm run build' first"
     return 1
   fi
+  local pid command
+  while IFS= read -r pid; do
+    [ -n "$pid" ] || continue
+    command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+    case "$command" in
+      *"$ORIGIN_SERVER"*)
+        log "stopping stale standalone server pid $pid"
+        kill "$pid" 2>/dev/null || true
+        for _ in $(seq 1 50); do
+          kill -0 "$pid" 2>/dev/null || break
+          sleep 0.2
+        done
+        kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
+        ;;
+      *)
+        log "port ${ORIGIN_PORT} is held by an unrelated process (pid $pid); leaving it untouched"
+        return 1
+        ;;
+    esac
+  done < <(lsof -tiTCP:"$ORIGIN_PORT" -sTCP:LISTEN 2>/dev/null || true)
+  # Next's standalone output omits these two directories by design. Docker copies
+  # them in its runner stage; the laptop's direct Node server needs the same files.
+  mkdir -p "$ORIGIN_CWD/.next/standalone/.next"
+  mkdir -p "$ORIGIN_CWD/.next/standalone/.next/static" "$ORIGIN_CWD/.next/standalone/public"
+  cp -R "$ORIGIN_CWD/.next/static/." "$ORIGIN_CWD/.next/standalone/.next/static/"
+  cp -R "$ORIGIN_CWD/public/." "$ORIGIN_CWD/.next/standalone/public/"
   log "origin on :${ORIGIN_PORT} down — starting standalone server"
   (cd "$ORIGIN_CWD" && PORT="$ORIGIN_PORT" nohup /Users/farshad/.local/bin/node .next/standalone/server.js >> "$ORIGIN_LOG" 2>&1 &)
 }
