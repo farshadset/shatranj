@@ -30,6 +30,20 @@ export function getSupabaseAdmin(): SupabaseClient<Database> | null {
   if (!cachedClient || cachedKey !== cacheKey) {
     cachedClient = createClient<Database>(url, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        // Every read here is live data — a room's row, its moves, its chat — and Next
+        // caches GETs from route handlers in its Data Cache. On 2026-11-10 that cache
+        // froze each room at the first snapshot it read: the bot's move was written and
+        // announced, and the board kept showing the position from before it. The entry
+        // lives under `.next/standalone/.next/cache`, so it survived a server restart
+        // too, which is what made it look like the database was stale.
+        //
+        // `dynamic = 'force-dynamic'` on the route was already there and did not cover
+        // this fetch, so the opt-out is stated where the client is built rather than
+        // left to a route segment's default.
+        fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+          fetch(input, { ...init, cache: 'no-store' }),
+      },
     })
     cachedKey = cacheKey
   }
