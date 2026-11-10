@@ -93,13 +93,17 @@ export async function readCachedAnswer(
       .eq('engine_depth', identity.engineDepth)
       .eq('engine_variant', identity.engineVariant)
       .eq('answer_version', identity.answerVersion ?? ANSWER_VERSION)
-      .maybeSingle()
-    if (error || !data) return null
+      // Newest row rather than `maybeSingle`, so a duplicate left by a racing write is
+      // a wasted row rather than a failed read.
+      .order('computed_at', { ascending: false })
+      .limit(1)
+    const row = (data ?? [])[0]
+    if (error || !row) return null
     return {
-      san: data.san,
-      uci: data.uci,
-      cp: data.cp,
-      topMoves: (data.top_moves ?? []) as EngineAnswer['topMoves'],
+      san: row.san,
+      uci: row.uci,
+      cp: row.cp,
+      topMoves: (row.top_moves ?? []) as EngineAnswer['topMoves'],
     }
   } catch {
     return null
@@ -155,21 +159,37 @@ export async function writeCachedAnswer(
   if (!client) return
 
   try {
-    const { error } = await client.from('engine_answers').upsert(
-      {
-        position_key: positionKey(fen),
-        fen,
-        san: answer.san,
-        uci: answer.uci,
-        cp: answer.cp,
-        top_moves: answer.topMoves as unknown as Json,
-        engine_depth: identity.engineDepth,
-        engine_variant: identity.engineVariant,
-        answer_version: identity.answerVersion ?? ANSWER_VERSION,
-        computed_at: new Date().toISOString(),
-      },
-      { onConflict: 'position_key' }
-    )
+    const key = positionKey(fen)
+    // Delete, then insert — not an upsert.
+    //
+    // The hosted project's `engine_answers` table has no unique constraint on
+    // `position_key`, so every `on conflict` write answered 42P10 and was dropped: the
+    // 268 rows it holds were written before the table drifted, and every search since
+    // was paid for again. Measured 2026-11-10, pressing the key re-searched each
+    // position of the line on every press. A delete by key needs no constraint and
+    // matches the old upsert's one-row-per-position behavior.
+    const { error: clearError } = await client
+      .from('engine_answers')
+      .delete()
+      .eq('position_key', key)
+    if (clearError) {
+      console.warn(
+        `[analysis] the answer for a position was not cached: ${clearError.message}`
+      )
+      return
+    }
+    const { error } = await client.from('engine_answers').insert({
+      position_key: key,
+      fen,
+      san: answer.san,
+      uci: answer.uci,
+      cp: answer.cp,
+      top_moves: answer.topMoves as unknown as Json,
+      engine_depth: identity.engineDepth,
+      engine_variant: identity.engineVariant,
+      answer_version: identity.answerVersion ?? ANSWER_VERSION,
+      computed_at: new Date().toISOString(),
+    })
     // Not thrown. The caller has already paid for the search and is holding the
     // result; failing the request because it could not be written down would throw away
     // work that was successfully done.

@@ -3,8 +3,7 @@ import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
 import { asApiError, jsonResponse, normalizeRoomId } from '@/lib/chess/http'
 import {
   AnalysisError,
-  getGameAnalysis,
-  hasCachedAnalysis,
+  getGameAnalysisCached,
 } from '@/lib/chess/analysis/review-service'
 import { effectiveReviewDepth, normalizeReviewDepth } from '@/lib/chess/review-depth'
 
@@ -102,9 +101,6 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
       )
     }
 
-    // Read before computing: the flag is about whether the work had already been
-    // done, and asking afterwards would always say yes.
-    //
     // The depth is the reader's choice, not the caller's guess: an unknown or absent
     // value falls back to the default, and a game longer than the choice can afford
     // within this deployment's function budget is reviewed a step shallower instead of
@@ -112,8 +108,9 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
     // reader comparing visits can see which search produced which verdict.
     const requestedDepth = normalizeReviewDepth(request.nextUrl.searchParams.get('depth'))
     const reviewDepth = effectiveReviewDepth(requestedDepth, snapshot.moves?.length ?? 0)
-    const cached = await hasCachedAnalysis(roomId, reviewDepth)
-    const analysis = await getGameAnalysis(roomId, {
+    // One read, not two: the service says whether the review was already stored, so
+    // this route no longer asks the same question before asking it again.
+    const { analysis, cached } = await getGameAnalysisCached(roomId, {
       snapshot,
       engineDepth: reviewDepth,
     })

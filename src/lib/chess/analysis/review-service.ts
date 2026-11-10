@@ -126,6 +126,25 @@ export async function getGameAnalysis(
     game?: GameForAnalysis & { botRating?: number | null }
   }
 ): Promise<GameAnalysis> {
+  return (await getGameAnalysisCached(roomId, options)).analysis
+}
+
+/**
+ * The same read, saying whether the answer was already stored.
+ *
+ * Routes return that flag to the page, and asking a second question to learn what this
+ * call already knew cost a second read of the same row on every visit. One read, one
+ * answer: the flag is about the work, and the work happens here.
+ */
+export async function getGameAnalysisCached(
+  roomId: string,
+  options: {
+    snapshot: ReviewOutcome
+    engineDepth?: number
+    force?: boolean
+    game?: GameForAnalysis & { botRating?: number | null }
+  }
+): Promise<{ analysis: GameAnalysis; cached: boolean }> {
   const { snapshot } = options
   const identity = options.engineDepth ? identityAt(options.engineDepth) : DEFAULT_IDENTITY
 
@@ -133,12 +152,12 @@ export async function getGameAnalysis(
     await dropCachedReview(roomId)
   } else {
     const stored = await readCachedReview(roomId, identity)
-    if (stored) return stored
+    if (stored) return { analysis: stored, cached: true }
   }
 
   const payload = await computeAnalysis(roomId, snapshot, identity.engineDepth, options.game)
   await writeCachedReview(roomId, payload, identity)
-  return payload
+  return { analysis: payload, cached: false }
 }
 
 /**

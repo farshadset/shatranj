@@ -5,7 +5,12 @@ import { loadGame } from '@/lib/history/game-loader'
 import { findSiteGame, resolveSiteIdentities } from '@/lib/history/site-games'
 import type { HistorySource } from '@/lib/history/types'
 import type { GameForAnalysis } from '@/lib/chess/anti-cheat/types'
-import { getGameAnalysis, PROVIDER_REVIEW_KEY_PREFIX } from '@/lib/chess/analysis/review-service'
+import {
+  getGameAnalysisCached,
+  PROVIDER_REVIEW_KEY_PREFIX,
+  type ReviewOutcome,
+} from '@/lib/chess/analysis/review-service'
+import { readGame } from '@/lib/chess/supabase-game-store'
 import { effectiveReviewDepth, normalizeReviewDepth } from '@/lib/chess/review-depth'
 
 /**
@@ -60,10 +65,12 @@ export async function GET(request: Request): Promise<Response> {
       return jsonResponse({ error: { code: 'INVALID_GAME_ID', message: 'شناسهٔ بازی نامعتبر است.' } }, 400)
     }
 
-    let game: Awaited<ReturnType<typeof loadGame>>
-    if (board === 'site') {
-      // A game of ours is only reviewed by somebody who sat in it: the same check the
-      // game endpoint makes, because the review says how well each of them played.
+    const isSiteGame = board === 'site'
+
+    // Who is asking, before any work: a review says how well each side played, so it is
+    // only ever built for somebody who sat in the game.
+    let providerLink: Awaited<ReturnType<typeof getLinkedAccount>> = null
+    if (isSiteGame) {
       const playerIds = await resolveSiteIdentities(owner, resolveClientId(params.get('clientId')))
       if (playerIds.length === 0) {
         return jsonResponse({ error: { code: 'LINK_NOT_FOUND', message: 'بازی‌ای ثبت نشده است.' } }, 404)
@@ -72,21 +79,72 @@ export async function GET(request: Request): Promise<Response> {
       if (!entry) {
         return jsonResponse({ error: { code: 'GAME_NOT_FOUND', message: 'این بازی پیدا نشد.' } }, 404)
       }
-      game = await loadGame('site', { gameId })
     } else {
-      const link = await getLinkedAccount(owner.username, board as 'lichess' | 'chesscom')
-      if (!link) {
+      providerLink = await getLinkedAccount(owner.username, board as 'lichess' | 'chesscom')
+      if (!providerLink) {
         return jsonResponse(
           { error: { code: 'LINK_NOT_FOUND', message: 'این حساب متصل نیست.' } },
           404
         )
       }
-      game = await loadGame(board, {
-        gameId,
-        username: link.externalUsername,
-        playedAt: params.get('playedAt'),
-      })
     }
+
+    const requestedDepth = normalizeReviewDepth(params.get('depth'))
+
+    /**
+     * A game of ours is reviewed under its room id, whichever page asked.
+     *
+     * The room's own analysis endpoint already keys on the room id, and this route used
+     * to give the same game a `game2:` key of its own — so a game analysed in the room
+     * was analysed again the moment it was opened from history, and the two copies
+     * could disagree about the result. Under one key both pages read one row.
+     */
+    if (isSiteGame) {
+      // The row, not the loaded PGN: it carries the result the review is built from and
+      // the ply count that decides the depth, and when the review is already stored that
+      // is all this request has to read. Loading and parsing the game first made a cache
+      // hit cost seconds of work whose only purpose was to be thrown away.
+      const row = await readGame(gameId)
+      if (!row) {
+        return jsonResponse(
+          { error: { code: 'GAME_NOT_FOUND', message: 'این بازی پیدا نشد.' } },
+          404
+        )
+      }
+      const plies = Number(row.move_count ?? 0)
+      if (plies <= 0) {
+        return jsonResponse(
+          { error: { code: 'GAME_ABORTED', message: 'این بازی هیچ حرکتی ندارد و قابل تحلیل نیست.' } },
+          409
+        )
+      }
+      const reviewDepth = effectiveReviewDepth(requestedDepth, plies)
+      const { analysis, cached } = await getGameAnalysisCached(gameId, {
+        snapshot: {
+          status: row.status,
+          // The column is text; only these two spellings mean a side won.
+          winner: row.winner === 'white' || row.winner === 'black' ? row.winner : null,
+          drawReason: row.draw_reason,
+        },
+        engineDepth: reviewDepth,
+      })
+      return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
+    }
+
+    // Narrowed here rather than asserted: a provider request already returned when the
+    // link was missing, and this keeps that guarantee in the type.
+    const link = providerLink
+    if (!link) {
+      return jsonResponse(
+        { error: { code: 'LINK_NOT_FOUND', message: 'این حساب متصل نیست.' } },
+        404
+      )
+    }
+    const game = await loadGame(board, {
+      gameId,
+      username: link.externalUsername,
+      playedAt: params.get('playedAt'),
+    })
     if (game.moves.length === 0) {
       return jsonResponse(
         { error: { code: 'GAME_ABORTED', message: 'این بازی هیچ حرکتی ندارد و قابل تحلیل نیست.' } },
@@ -94,37 +152,36 @@ export async function GET(request: Request): Promise<Response> {
       )
     }
 
-    // The end of the game, worded the way the room's own review words it: the result
-    // header is the record both providers and our own table leave behind, and the
+    const reviewDepth = effectiveReviewDepth(requestedDepth, game.moves.length)
+    const reviewKey = reviewKeyOf(board, gameId)
+
+    // A provider's PGN is all there is: its result header decides the outcome, and the
     // draw case is the one whose reason matters.
     const result = game.header.result ?? ''
-    const outcome =
+    const outcome: ReviewOutcome =
       result === '1-0'
         ? { status: 'checkmate', winner: 'white' as const }
         : result === '0-1'
           ? { status: 'checkmate', winner: 'black' as const }
           : { status: 'draw', winner: null }
 
-    const reviewDepthCandidate = normalizeReviewDepth(params.get('depth'))
-    const reviewDepth = effectiveReviewDepth(reviewDepthCandidate, game.moves.length)
-
-    const analysis = await getGameAnalysis(reviewKeyOf(board, gameId), {
+    const { analysis, cached } = await getGameAnalysisCached(reviewKey, {
       snapshot: outcome,
       engineDepth: reviewDepth,
       game: {
-        roomId: reviewKeyOf(board, gameId),
+        roomId: reviewKey,
         startFen: game.startFen,
-        // The squares are left empty rather than guessed: the analyser replays the
-        // SAN list itself, and a replayed move knows its own squares better than a
-        // parse the loader never made.
+        // The squares are left empty rather than guessed: the analyser replays the SAN
+        // list itself, and a replayed move knows its own squares better than a parse the
+        // loader never made.
         moves: game.moves.map((move, index) => ({
           ply: index + 1,
           san: move.san,
           fromSquare: '',
           toSquare: '',
-          // A provider's PGN carries no per-move stamp, so every move borrows the
-          // game's own date; the analyser reads the clocks first and this socket is
-          // only a fallback.
+          // A provider's PGN carries no per-move stamp, so every move borrows the game's
+          // own date; the analyser reads the clocks first and this socket is only a
+          // fallback.
           createdAt: game.header.date ? new Date(game.header.date) : new Date(),
           whiteTimeMs: move.whiteTimeMs ?? 0,
           blackTimeMs: move.blackTimeMs ?? 0,
@@ -139,7 +196,7 @@ export async function GET(request: Request): Promise<Response> {
       },
     })
 
-    return jsonResponse({ analysis, cached: false, depth: reviewDepth }, 200)
+    return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
   } catch (error) {
     const apiError = asApiError(error)
     return jsonResponse(

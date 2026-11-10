@@ -120,12 +120,18 @@ export async function readCachedReview(
       .eq('room_id', roomId)
       .eq('engine_depth', identity.engineDepth)
       .eq('review_version', identity.reviewVersion)
-      .maybeSingle()
-    if (error || !data) return null
+      // A read of one row rather than `maybeSingle`, because two requests can race the
+      // delete-then-insert below and leave two rows for one key. The newest is the one
+      // the row is meant to describe, and a duplicate is a wasted row rather than a
+      // failed read — which is what `maybeSingle` would turn it into.
+      .order('computed_at', { ascending: false })
+      .limit(1)
+    const row = (data ?? [])[0]
+    if (error || !row) return null
     // The column is jsonb and the payload is written only by this module, from a value
     // that was a GameAnalysis when it was stored, so the cast restores the type the
     // round trip preserved rather than asserting anything new.
-    return data.payload as unknown as GameAnalysis
+    return row.payload as unknown as GameAnalysis
   } catch {
     return null
   }
@@ -142,16 +148,29 @@ export async function writeCachedReview(
 
   try {
     const table = tableOf(roomId) as 'game_reviews'
-    const { error } = await client.from(table).upsert(
-      {
-        room_id: roomId,
-        payload: payload as unknown as Json,
-        engine_depth: identity.engineDepth,
-        review_version: identity.reviewVersion,
-        computed_at: new Date().toISOString(),
-      },
-      { onConflict: 'room_id' }
-    )
+    // Delete, then insert — not an upsert.
+    //
+    // `game_reviews` is keyed by its primary key, but the hosted project's
+    // `provider_game_reviews` and `engine_answers` tables came up without the unique
+    // constraints the code assumes: every `on conflict` write answered 42P10 and was
+    // dropped, so each analysis of a provider game was paid for again on the next
+    // visit. On 2026-11-10 a six-ply game was re-analysed on three consecutive
+    // requests for exactly this reason. Replacing the row needs no constraint and
+    // behaves the same on a database that has one.
+    const { error: clearError } = await client.from(table).delete().eq('room_id', roomId)
+    if (clearError) {
+      console.warn(
+        `[analysis] review for room ${roomId} was not cached: ${clearError.message}`
+      )
+      return
+    }
+    const { error } = await client.from(table).insert({
+      room_id: roomId,
+      payload: payload as unknown as Json,
+      engine_depth: identity.engineDepth,
+      review_version: identity.reviewVersion,
+      computed_at: new Date().toISOString(),
+    })
     // Not thrown. The caller has already paid for the analysis and is holding the
     // result; failing the request because it could not be written down would throw away
     // work that was successfully done.
@@ -193,5 +212,21 @@ export async function hasCachedReview(
   roomId: string,
   identity: ReviewIdentity
 ): Promise<boolean> {
-  return (await readCachedReview(roomId, identity)) !== null
+  const client = admin()
+  if (!client) return false
+  try {
+    // The key column only: this is asked on a poll, and asking it by reading the
+    // payload would transfer a whole review to learn that one exists.
+    const { data, error } = await client
+      .from(tableOf(roomId) as 'game_reviews')
+      .select('room_id')
+      .eq('room_id', roomId)
+      .eq('engine_depth', identity.engineDepth)
+      .eq('review_version', identity.reviewVersion)
+      .limit(1)
+    if (error) return false
+    return (data ?? []).length > 0
+  } catch {
+    return false
+  }
 }
