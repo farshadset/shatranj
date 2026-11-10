@@ -1,5 +1,37 @@
 /** @type {import('next').NextConfig} */
 
+// The browser bundle and the server must be looking at the same Supabase project.
+//
+// `next build` loads `.env.local` as well as `.env.production`, and this checkout keeps
+// the local stack written into `.env.local` (that is what `npm run db:local:on` writes,
+// so the E2E suites never touch the hosted project). For a production build that wins
+// over `.env.production`, and `NEXT_PUBLIC_*` is inlined at build time — so every build
+// shipped a client pointed at http://127.0.0.1:54321.
+//
+// The symptom was invisible from the server: the API routes read `.env.production` at
+// runtime and kept working, the page loaded, and only the browser's Realtime socket was
+// aimed at a machine the visitor does not have. A bot game looked frozen because the
+// bot's move was written and never announced to the board.
+//
+// Refusing the build is the only version of this that cannot be missed. A deliberate
+// local build can say so: ALLOW_LOCAL_SUPABASE_BUILD=1 npm run build.
+const publicSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? ''
+const pointsAtThisMachine =
+  /(^https?:\/\/)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:|\/|$)/.test(publicSupabaseUrl)
+if (
+  process.env.NODE_ENV === 'production' &&
+  process.env.ALLOW_LOCAL_SUPABASE_BUILD !== '1' &&
+  pointsAtThisMachine
+) {
+  throw new Error(
+    `Refusing to build a production bundle against ${publicSupabaseUrl}.\n` +
+      'NEXT_PUBLIC_SUPABASE_URL is inlined into the browser bundle and must name the ' +
+      'hosted project for a production build. Put the hosted values in ' +
+      '.env.production.local (they outrank .env.local), or set ' +
+      'ALLOW_LOCAL_SUPABASE_BUILD=1 if a local bundle is really what you want.'
+  )
+}
+
 // Two deployment problems, both found by deploying and reading the queue rather than by
 // reading the code.
 //
