@@ -36,17 +36,28 @@ function toResult(
 }
 
 /**
- * Puts a game of ours into the same categories a provider's is filed under.
+ * Puts a game of ours into the same pool the rating cards count it in.
  *
- * From the millisecond clock, the way every ladder on both providers computes it: a game
- * is bullet under a minute, blitz under three, rapid under ten, and classical above.
+ * The rule is the one `002_category_ratings.sql` applies when it writes the result: the
+ * estimated total time — base plus 40 moves of increment — decides the pool, and
+ * correspondence is daily. That is also the mapping the lobby offers (5|0 is listed under
+ * BLITZ, 10|0 under RAPID), and the history has to agree with both or a 5|0 game shows a
+ * rapid icon above a card that filed it as blitz.
+ *
+ * The previous reading of the raw base time — bullet under a minute, blitz under three,
+ * rapid under ten, classical above — put every 1|0 game in blitz (a minute is not *under*
+ * a minute), 3|0 and 5|0 in rapid, and 10|0 in classical.
  */
-function toTimeClass(timeControlMs: number): TimeClass {
-  const minutes = timeControlMs / 60_000
-  if (minutes < 1) return 'bullet'
-  if (minutes < 3) return 'blitz'
-  if (minutes < 10) return 'rapid'
-  return 'classical'
+export function toTimeClass(
+  correspondence: boolean,
+  timeControlMs: number,
+  incrementMs: number
+): TimeClass {
+  if (correspondence) return 'daily'
+  const estimated = timeControlMs + 40 * incrementMs
+  if (estimated < 180_000) return 'bullet'
+  if (estimated < 600_000) return 'blitz'
+  return 'rapid'
 }
 
 /** The names of a game's two players, as the seat columns hold them. */
@@ -177,7 +188,11 @@ function toEntry(
     playerRatingDelta: isWhite
       ? deltaOf(row.rating_white_delta)
       : deltaOf(row.rating_black_delta),
-    timeClass: toTimeClass(Number(row.time_control_ms ?? 0)),
+    timeClass: toTimeClass(
+      row.correspondence === true,
+      Number(row.time_control_ms ?? 0),
+      Number(row.increment_ms ?? 0)
+    ),
     timeControl: formatTimeControl(
       Number(row.time_control_ms ?? 0),
       Number(row.increment_ms ?? 0)
@@ -320,7 +335,7 @@ export async function resolveSiteIdentities(
 }
 
 const HISTORY_COLUMNS =
-  'room_id, created_at, ended_at, status, winner, draw_reason, start_fen, move_count, white_player_id, black_player_id, white_player, black_player, time_control_ms, increment_ms, rated_applied, rating_white_delta, rating_black_delta'
+  'room_id, created_at, ended_at, status, winner, draw_reason, start_fen, move_count, white_player_id, black_player_id, white_player, black_player, time_control_ms, increment_ms, correspondence, rated_applied, rating_white_delta, rating_black_delta'
 
 /**
  * How a finished game of ours ended, as the machine tag `HistoryEntry` carries.
@@ -596,7 +611,11 @@ export async function listSiteHeadToHead(
     )
     const points = result === 'win' ? 1 : result === 'draw' ? 0.5 : 0
 
-    const timeClass = toTimeClass(Number(row.time_control_ms ?? 0))
+    const timeClass = toTimeClass(
+      row.correspondence === true,
+      Number(row.time_control_ms ?? 0),
+      Number(row.increment_ms ?? 0)
+    )
     const key = `${otherSeat.name}|${timeClass}`
     const entry =
       groups.get(key) ??
