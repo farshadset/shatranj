@@ -1356,15 +1356,26 @@ export function GameAnalysisView({
   const checkSquare = kingStateHere?.square ?? null;
 
   /**
-   * The crowns at the end of the game.
+   * The crowns and the draw mark at the end of the game.
    *
    * Shown on the position where the game actually finished, not on every position: a
    * crown on a king that was simply in check along the way would be claiming a result
    * that had not happened. So the mated king and the winner are marked only when the
    * position drawn is mate, and the draw mark only when the game is recorded as drawn.
+   *
+   * The ply alone cannot decide that, which is what `onPlayedGame` adds. The key's
+   * answer is walked ply by ply, so its step numbers run past the game's length and
+   * land on the same number as the game's last move: on a six-ply game, two moves into
+   * the answer the board stood on ply six of a position the game never reached, and the
+   * draw mark went on both kings there. A reader's own moves take the board off the game
+   * in the same way. A result belongs to the game, so it is drawn only while the board
+   * is the game.
    */
+  const onPlayedGame = !lineReady && freeMoves.length === 0;
   const atGameEnd =
-    analysis !== null && (currentMove?.ply ?? 0) >= analysis.totalPlies;
+    analysis !== null &&
+    onPlayedGame &&
+    (currentMove?.ply ?? 0) >= analysis.totalPlies;
   const matedKing =
     kingStateHere?.checkmate && atGameEnd ? kingStateHere.square : null;
   const winningKing = matedKing ? winningKingSquare(boardFen) : null;
