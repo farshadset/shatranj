@@ -30,6 +30,19 @@ function isReaderOwner(owner: Owner): boolean {
   const self = readLikedOwner()
   return !!self && self.username === owner.username && self.kind === owner.kind
 }
+
+/**
+ * The browser id to send, which means something only for a guest.
+ *
+ * Seats are stamped `u:<rating key>` for a signed-in player and `g:<client id>` for a
+ * browser. Sending the browser key alongside an account used to fold every game ever
+ * played in that browser into the account, so a new account on a shared laptop opened
+ * with somebody else's wins in it. Accounts are read by their own key alone now, and the
+ * browser key only ever travels with a guest.
+ */
+function readerClientId(owner: Owner): string | null {
+  return owner.kind === 'guest' && isReaderOwner(owner) ? getClientId() : null
+}
 import { formatPersianDate, toPersianDigits } from '@/lib/news/format'
 import { findBoardSkin } from '@/lib/chess/board-skins'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
@@ -360,7 +373,8 @@ function HistoryProviderPreview({
       id,
       ...(playedAt ? { playedAt } : {}),
     })
-    if (isReaderOwner(owner)) params.set('clientId', getClientId())
+    const clientId = readerClientId(owner)
+    if (clientId) params.set('clientId', clientId)
     fetch(`/api/history/game?${params.toString()}`)
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error())) as Promise<{
         game?: { startFen: string; moves: Array<{ san: string }>; termination?: string | null }
@@ -576,7 +590,8 @@ export function GameHistoryPanel({
           limit: String(limit),
           offset: String(nextPage * limit),
         })
-        if (isReaderOwner(who)) query.set('clientId', getClientId())
+        const clientId = readerClientId(who)
+        if (clientId) query.set('clientId', clientId)
         if (nextSource !== 'all') query.set('source', nextSource)
         if (nextResult) query.set('result', nextResult)
 

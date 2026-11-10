@@ -137,10 +137,11 @@ export function MyGamesPanel() {
         const query = new URLSearchParams({
           owner: who.username,
           ownerKind: who.kind,
-          clientId: getClientId(),
           limit: String(PAGE_SIZE),
           offset: String(nextPage * PAGE_SIZE),
         })
+        // The browser key is a guest's identity; an account reads only its own games.
+        if (who.kind === 'guest') query.set('clientId', getClientId())
         if (nextSource !== 'all') query.set('source', nextSource)
         if (nextResult) query.set('result', nextResult)
 

@@ -276,10 +276,11 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
     const query = new URLSearchParams({
       owner: owner.username,
       ownerKind: owner.kind,
-      clientId: getClientId(),
       source,
       id: gameId,
     })
+    // Only a guest is identified by this browser; an account is identified by its key.
+    if (owner.kind === 'guest') query.set('clientId', getClientId())
     if (playedAt) query.set('playedAt', playedAt)
 
     fetch(`/api/history/game?${query.toString()}`, { cache: 'no-store' })

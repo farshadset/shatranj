@@ -208,9 +208,9 @@ export interface SitePlayerIdentity {
   /**
    * The `u:<key>` and/or `g:<id>` strings `game_sessions.client_id` holds.
    *
-   * A signed-in reader is looked up as `u:<rating key>`, and the browser they are on may
-   * also carry `g:<client id>` games played before they registered. Both are read, with
-   * the account first so that it wins if the same room somehow appears under both.
+   * A signed-in reader is looked up as `u:<rating key>` only. The browser's `g:<id>` is a
+   * guest's identity and is read only while that guest is the one looking; the two are
+   * never unioned, so one account can never inherit another player's games.
    */
   playerIds: string[]
 }
@@ -273,10 +273,15 @@ async function seatsForIdentity(
  * Works out which of those two a reader is, from the owner the browser gave us.
  *
  * An account is looked up rather than composed, because the rating key is the whole point
- * of having one: renaming an account must not orphan its games. The browser's own client
- * id is added as a second identity so that games played there as a guest stay with the
- * reader after they register — the seats were written under `g:<client id>`, not under
+ * of having one: renaming an account must not orphan its games. A guest is read from the
+ * browser's own client id, because the seats were written under `g:<client id>`, not under
  * the `guest-…` owner key the sync store keeps.
+ *
+ * The two are kept apart on purpose. Reading a browser's games into whichever account is
+ * signed in looked harmless — "guest games survive registration" — but it also handed a
+ * new account every game ever played in that browser, including games whose seats named
+ * somebody else. On 2026-11-10 an account created that morning showed two games it never
+ * played, one of them a win by another player on the same laptop.
  *
  * An empty list means there is nothing of ours to show: a signed-in account with no
  * rating key yet, or a guest whose browser id was not sent.
@@ -306,7 +311,11 @@ export async function resolveSiteIdentities(
     if (key) identities.push(`u:${key}`)
   }
 
-  if (browserClientId) identities.push(`g:${browserClientId}`)
+  // The browser key belongs to a browser, not to an account. Folding it into an account
+  // made every new account on a shared laptop inherit every game ever played there: on
+  // 2026-11-10 a brand-new account saw two games, one of them another player's. Accounts
+  // are read by their own `u:` key alone; only a guest reads the browser's `g:` games.
+  if (owner.kind === 'guest' && browserClientId) identities.push(`g:${browserClientId}`)
   return identities
 }
 
