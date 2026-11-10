@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { Chess, type Move } from "chess.js";
 import {
   RoomFullError,
@@ -1978,19 +1978,55 @@ async function insertSession(input: {
   }
 }
 
+/**
+ * Sessions already resolved, so a poll does not ask the database who the caller is.
+ *
+ * A session never changes for the life of its room: the seat, the name and the client
+ * id are written when the player joins and the token is never reissued. But every poll
+ * and every move resolved it again, and from this deployment that is a round trip to a
+ * database in another region — measured at ~250ms. A room polled twice a second by two
+ * players was paying it four times a second for an answer that could not have changed.
+ *
+ * Thirty seconds is short enough that a seat removed by hand stops working promptly,
+ * and long enough that a game's whole polling life is served from memory. The key is
+ * the token's hash rather than the token, for the same reason the database stores the
+ * hash: a heap dump is not a set of working session tokens.
+ */
+const sessionCache = new Map<string, { session: GameSessionRow; expiresAt: number }>();
+const SESSION_CACHE_TTL_MS = 30_000;
+const SESSION_CACHE_LIMIT = 2_000;
+
+function rememberSession(key: string, session: GameSessionRow): void {
+  if (sessionCache.size >= SESSION_CACHE_LIMIT) {
+    const oldest = sessionCache.keys().next();
+    if (!oldest.done) sessionCache.delete(oldest.value);
+  }
+  sessionCache.set(key, { session, expiresAt: Date.now() + SESSION_CACHE_TTL_MS });
+}
+
 async function requireSession(
   roomId: string,
   token: string,
 ): Promise<GameSessionRow> {
+  // The room id is part of the key so a token from one room can never answer for
+  // another, even if two rooms were somehow given the same token.
+  const key = `${roomId}:${createHash("sha256").update(`${roomId}:${token}`).digest("hex")}`;
+  const cached = sessionCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.session;
+
   const admin = requireAdmin();
   const { data, error } = await admin.rpc("resolve_game_session", {
     p_room_id: roomId,
     p_token: token,
   });
   if (error || !data) {
+    // A rejected token is not remembered: a refusal is exactly the answer that must
+    // not be cached, because the next request may be the one with a valid token.
     throw new ChessApiError(401, "UNAUTHORIZED", "Game session is not valid.");
   }
-  return data as unknown as GameSessionRow;
+  const session = data as unknown as GameSessionRow;
+  rememberSession(key, session);
+  return session;
 }
 
 /**
