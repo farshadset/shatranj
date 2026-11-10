@@ -148,29 +148,24 @@ export async function writeCachedReview(
 
   try {
     const table = tableOf(roomId) as 'game_reviews'
-    // Delete, then insert — not an upsert.
+    // The conflict target is the table's own identity key, not `room_id`.
     //
-    // `game_reviews` is keyed by its primary key, but the hosted project's
-    // `provider_game_reviews` and `engine_answers` tables came up without the unique
-    // constraints the code assumes: every `on conflict` write answered 42P10 and was
-    // dropped, so each analysis of a provider game was paid for again on the next
-    // visit. On 2026-11-10 a six-ply game was re-analysed on three consecutive
-    // requests for exactly this reason. Replacing the row needs no constraint and
-    // behaves the same on a database that has one.
-    const { error: clearError } = await client.from(table).delete().eq('room_id', roomId)
-    if (clearError) {
-      console.warn(
-        `[analysis] review for room ${roomId} was not cached: ${clearError.message}`
-      )
-      return
-    }
-    const { error } = await client.from(table).insert({
-      room_id: roomId,
-      payload: payload as unknown as Json,
-      engine_depth: identity.engineDepth,
-      review_version: identity.reviewVersion,
-      computed_at: new Date().toISOString(),
-    })
+    // A review is stored once per room, depth and review version: the schema carries a
+    // unique constraint on exactly those three columns, and the read filters on all
+    // three. Addressing the conflict at `room_id` alone matched no constraint — every
+    // write answered 42P10 and was dropped, so each visit paid for a fresh engine pass
+    // over the same game. Naming the identity columns makes it one upsert that replaces
+    // the row for this depth and leaves a review at another depth beside it.
+    const { error } = await client.from(table).upsert(
+      {
+        room_id: roomId,
+        payload: payload as unknown as Json,
+        engine_depth: identity.engineDepth,
+        review_version: identity.reviewVersion,
+        computed_at: new Date().toISOString(),
+      },
+      { onConflict: 'room_id,engine_depth,review_version' }
+    )
     // Not thrown. The caller has already paid for the analysis and is holding the
     // result; failing the request because it could not be written down would throw away
     // work that was successfully done.

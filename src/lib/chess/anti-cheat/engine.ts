@@ -437,6 +437,12 @@ export function analysePosition(
   )
 }
 
+/** Positions between budget reads inside one batch; see `analysePositions`. */
+const BUDGET_READ_EVERY = 8
+
+/** Seconds of search that may pass before the batch writes its charge. */
+const CHARGE_EVERY_SECONDS = 15
+
 /**
  * Analyses many positions through one engine instance.
  *
@@ -453,30 +459,54 @@ export function analysePositions(
 
   return withEngine(async (engine) => {
     const out: Array<EngineMove | null> = []
-    for (const fen of fens) {
-      // A batch spans minutes, so the budget is re-read rather than trusted once
-      // here: a caller that queued a batch yesterday... — more to the point, a
-      // batch that starts inside the allowance can exhaust it, and a refusal
-      // part-way is better than an unaccounted run to the end.
-      await assertEngineBudgetAvailable()
-      // Unwrapped here rather than pushed whole: runSearch returns the full
-      // result including the ranking, but callers of the batch API want the
-      // same EngineMove shape a single analysis returns.
-      const startedAt = Date.now()
-      try {
-        const { best, top } = await runSearch(
-          transportFor(engine),
-          fen,
-          depth,
-          width,
-          SEARCH_TIMEOUT
-        )
-        out.push(best ? { uci: best.uci, cp: best.cp, topMoves: top } : null)
-      } finally {
-        // `finally` rather than after the push, so a search lost to its timeout,
-        // the most expensive 30 seconds of all, is still charged.
-        await chargeEngineSearch((Date.now() - startedAt) / 1000)
+    /**
+     * The budget is read and charged once per batch, not once per search.
+     *
+     * Both are round trips to the database, and the review asks about one position
+     * per ply: a forty-ply game paid eighty of them, seconds of wall time that had
+     * nothing to do with the search — measured on this deployment, a six-ply review
+     * spent most of its nine seconds waiting on the counter rather than on the engine.
+     * Reading every eighth position keeps the day's ceiling honest for a long batch,
+     * and charging every fifteen seconds keeps a batch that dies part-way from
+     * spending unaccounted CPU. The cost is also the database's: the same review used
+     * to make eighty calls to it through the free plan's API.
+     */
+    let unchargedSeconds = 0
+    const flushCharge = async () => {
+      if (unchargedSeconds <= 0) return
+      const seconds = unchargedSeconds
+      unchargedSeconds = 0
+      await chargeEngineSearch(seconds)
+    }
+    try {
+      for (let index = 0; index < fens.length; index += 1) {
+        const fen = fens[index]
+        // A batch spans minutes, so the budget is re-read rather than trusted once:
+        // a batch that starts inside the allowance can exhaust it, and a refusal
+        // part-way is better than an unaccounted run to the end.
+        if (index % BUDGET_READ_EVERY === 0) await assertEngineBudgetAvailable()
+        // Unwrapped here rather than pushed whole: runSearch returns the full
+        // result including the ranking, but callers of the batch API want the
+        // same EngineMove shape a single analysis returns.
+        const startedAt = Date.now()
+        try {
+          const { best, top } = await runSearch(
+            transportFor(engine),
+            fen,
+            depth,
+            width,
+            SEARCH_TIMEOUT
+          )
+          out.push(best ? { uci: best.uci, cp: best.cp, topMoves: top } : null)
+        } finally {
+          // `finally` rather than after the push, so a search lost to its timeout,
+          // the most expensive 30 seconds of all, is still charged.
+          unchargedSeconds += (Date.now() - startedAt) / 1000
+          if (unchargedSeconds >= CHARGE_EVERY_SECONDS) await flushCharge()
+        }
       }
+    } finally {
+      await flushCharge()
     }
     return out
   })

@@ -160,36 +160,28 @@ export async function writeCachedAnswer(
 
   try {
     const key = positionKey(fen)
-    // Delete, then insert — not an upsert.
+    // The conflict target is the table's identity key, not `position_key`.
     //
-    // The hosted project's `engine_answers` table has no unique constraint on
-    // `position_key`, so every `on conflict` write answered 42P10 and was dropped: the
-    // 268 rows it holds were written before the table drifted, and every search since
-    // was paid for again. Measured 2026-11-10, pressing the key re-searched each
-    // position of the line on every press. A delete by key needs no constraint and
-    // matches the old upsert's one-row-per-position behavior.
-    const { error: clearError } = await client
-      .from('engine_answers')
-      .delete()
-      .eq('position_key', key)
-    if (clearError) {
-      console.warn(
-        `[analysis] the answer for a position was not cached: ${clearError.message}`
-      )
-      return
-    }
-    const { error } = await client.from('engine_answers').insert({
-      position_key: key,
-      fen,
-      san: answer.san,
-      uci: answer.uci,
-      cp: answer.cp,
-      top_moves: answer.topMoves as unknown as Json,
-      engine_depth: identity.engineDepth,
-      engine_variant: identity.engineVariant,
-      answer_version: identity.answerVersion ?? ANSWER_VERSION,
-      computed_at: new Date().toISOString(),
-    })
+    // The unique constraint is on (position_key, engine_depth, engine_variant,
+    // answer_version), because the same position answered at two depths is two
+    // answers and the read asks for exactly one. Conflicting on `position_key` alone
+    // matched no constraint, so every write answered 42P10 and was dropped — which is
+    // why pressing the key re-searched every position of the line, every time.
+    const { error } = await client.from('engine_answers').upsert(
+      {
+        position_key: key,
+        fen,
+        san: answer.san,
+        uci: answer.uci,
+        cp: answer.cp,
+        top_moves: answer.topMoves as unknown as Json,
+        engine_depth: identity.engineDepth,
+        engine_variant: identity.engineVariant,
+        answer_version: identity.answerVersion ?? ANSWER_VERSION,
+        computed_at: new Date().toISOString(),
+      },
+      { onConflict: 'position_key,engine_depth,engine_variant,answer_version' }
+    )
     // Not thrown. The caller has already paid for the search and is holding the
     // result; failing the request because it could not be written down would throw away
     // work that was successfully done.

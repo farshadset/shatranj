@@ -234,7 +234,7 @@ export function PlayerStrip({
       ) : variationToggle?.line?.length ? (
         <span
           ref={historyRef}
-          className="flex min-w-0 shrink items-center gap-x-1.5 overflow-x-auto whitespace-nowrap font-mono text-xs text-[#b9b5ae] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#4a4744] [&::-webkit-scrollbar-track]:bg-transparent"
+          className="flex min-w-0 shrink max-w-[45%] items-center gap-x-1.5 overflow-x-auto whitespace-nowrap font-mono text-xs text-[#b9b5ae] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#4a4744] [&::-webkit-scrollbar-track]:bg-transparent"
           data-testid={`${testIdPrefix}-variation-line`}
           dir="ltr"
         >

@@ -197,16 +197,16 @@ const PANEL_WIDTH: CSSProperties = {
 /**
  * How far the engine's answer is played past the move it answers.
  *
- * Five moves, which is enough to see what happened and to see it going wrong again:
- * the mistake taken back and the reply that punishes it. Ten moves was tried and read as
- * a second game — the board spends so long away from the game being reviewed that the
- * review stops being a review of that game — and the extra five added no answer the
- * first five had not already given.
+ * Four plies — the answer, its reply, and the answer to that. Enough to see what
+ * happened and to see it going wrong again, without the board spending so long away
+ * from the game being reviewed that the review stops being a review of that game. Ten
+ * was tried and read as a second game; five was the previous answer and read as an
+ * inconsistent one, because a continuation that failed shortened it to three.
  *
  * Plies rather than moves per side, because the line alternates and a count of one
  * side's moves is a count of half of it.
  */
-const VARIATION_MAX_PLIES = 5;
+const VARIATION_MAX_PLIES = 4;
 
 /**
  * How long each move of the answer sits on the board before the next one.
@@ -971,11 +971,24 @@ export function GameAnalysisView({
         setEnginePlaying(true);
         return;
       }
-      const opinion = await fetchBestMove({
+      let opinion = await fetchBestMove({
         fen: chess.fen(),
         depth: ENGINE_CONTINUATION_DEPTH,
       }).catch(() => null);
       if (cancelled) return;
+      if (!opinion) {
+        /* One retry. A search can fail on a busy engine or a dropped connection, and
+           the answer used to end there: the same key showed four moves on one press
+           and three on the next, which read as the key not knowing how long its own
+           answer was. Asking once more costs one search and keeps the answer the
+           length the reader expects; a second failure still ends it, because a silent
+           engine is not evidence about the position. */
+        opinion = await fetchBestMove({
+          fen: chess.fen(),
+          depth: ENGINE_CONTINUATION_DEPTH,
+        }).catch(() => null);
+        if (cancelled) return;
+      }
       if (!opinion) {
         stopComputation();
         setStep(head);
