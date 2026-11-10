@@ -28,13 +28,21 @@ const ENGINE_BASE = '/engine'
 /**
  * The engine-as-worker URL.
  *
- * The glue is itself the worker: loaded with a hash whose second comma-separated
- * part is `worker`, it takes over its own message channel, streams the wasm from
- * the sibling path and posts every output line as a string read straight from
- * the engine's stdout. No hand-written worker file sits between them, because
- * this glue is already the wrapper its own project ships for exactly this use.
+ * The glue is itself the worker: loaded from its own path it takes over the
+ * worker's message channel, streams the wasm from the sibling path and posts every
+ * output line as a string read straight from the engine's stdout. No hand-written
+ * worker file sits between them, because this glue is already the wrapper its own
+ * project ships for exactly this use.
+ *
+ * It must be the plain URL. Appending `#,worker` — which an earlier version of this
+ * line did, reading the glue's own hash convention — sends this build of the glue
+ * down its CommonJS-export branch instead of its worker branch: the worker starts,
+ * evaluates a `module.exports` it has no `module` for, and never posts a single
+ * line. Measured directly: plain URL answers `uciok` in ~3.6s and a 300ms search in
+ * ~2s; `#,worker` says nothing at all. The client then sat out its 45s load timeout
+ * before falling back to the server, which is why an engine game looked dead.
  */
-const BROWSER_ENGINE_WORKER_URL = `${ENGINE_BASE}/stockfish-19-lite-single.js#,worker`
+const BROWSER_ENGINE_WORKER_URL = `${ENGINE_BASE}/stockfish-19-lite-single.js`
 
 /**
  * A download that a bad connection could survive: the wasm is streamed, so this
