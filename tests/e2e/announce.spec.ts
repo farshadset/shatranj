@@ -171,6 +171,8 @@ test.describe('reading the opponent moves', () => {
     await expect.poll(async () => (await spoken(page)).length, { timeout: 30_000 }).toBeGreaterThan(0)
 
     await page.getByTestId('chat-resign-btn').click()
+    // The resign key asks for confirmation before it walks away.
+    await page.getByTestId('resign-confirm').click()
     await expect(page).toHaveURL(/online\?room=/)
     // A resignation ends the game without a move of the opponent's, so nothing the
     // move announcements can do would ever say it. This is the case they cannot cover.

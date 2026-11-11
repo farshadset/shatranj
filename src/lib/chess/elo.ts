@@ -24,6 +24,20 @@ export const DEFAULT_STARTING_RATING = 1200
 /** Games below which a player is still provisional and moves fast. */
 export const PROVISIONAL_GAMES = 30
 
+/**
+ * Plies below which a finished game does not move a rating.
+ *
+ * Ten plies is five full moves. Shorter than that a room holds an agreement rather
+ * than a contest, and rating agreements is how two accounts farm a ladder: a quick
+ * draw between unequal ratings still shifts a point, and a thrown win shifts a whole
+ * K. A ladder that counts those games stops being worth reading.
+ *
+ * The number lives here rather than inside the room service because the page has to
+ * know it too: a game that was never rated owes the player an explanation, not the
+ * silence of a card with no number on it.
+ */
+export const MIN_RATED_PLIES = 10
+
 /** Rating at or above which K drops to the elite value. */
 export const MASTER_RATING_THRESHOLD = 2400
 

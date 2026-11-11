@@ -105,6 +105,19 @@ export interface RoomSnapshot {
   whiteTimeMs: number
   blackTimeMs: number
   activeSince: number | null
+  /**
+   * What the game did to each seat's rating, when it was rated.
+   *
+   * Written to the row by `apply_rated_result` and reported here so the page can say
+   * what the result was worth: a draw between unequal ratings moves a point from the
+   * higher-rated seat to the lower one, and that number is the only thing on screen
+   * that tells the player it happened. Null until the rating is applied, and null for
+   * a game that was never rated.
+   */
+  ratingWhiteDelta?: number | null
+  ratingBlackDelta?: number | null
+  /** Whether a rating was applied to this game at all. */
+  ratedApplied?: boolean
   createdAt: number
   updatedAt: number
   /**

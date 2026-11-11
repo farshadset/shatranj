@@ -717,14 +717,45 @@ export async function bumpGameVersion(roomId: string, expectedVersion: number): 
  * Applies a rated game result. Both sides are recomputed and written by the
  * database in one transaction, and `games.rated_applied` makes repeat calls for
  * the same room a no-op so a retry after a network error cannot double-count.
+ *
+ * The row that comes back is the one written, deltas included, and the version is
+ * advanced here on purpose: `apply_rated_result` leaves `games.version` alone, so a
+ * reader already holding the finished snapshot would keep being answered "nothing
+ * changed" and never learn what the result was worth. The bump is also the read —
+ * the row it returns is handed straight to the snapshot — and the compare-and-set
+ * keeps it from racing anything else that bumps the room.
  */
-export async function applyRatedResult(roomId: string, result: 'white' | 'black' | 'draw'): Promise<void> {
+export async function applyRatedResult(
+  roomId: string,
+  result: 'white' | 'black' | 'draw',
+  expectedVersion?: number,
+): Promise<GameRow | null> {
   const admin = requireAdmin()
   const { error } = await admin.rpc('apply_rated_result', {
     p_room_id: roomId,
     p_result: result,
   })
   if (error) throw new GamePersistenceError(error.message)
+
+  const version = expectedVersion ?? (await readGame(roomId))?.version
+  if (typeof version !== 'number') return readGame(roomId)
+
+  const { data, error: bumpError } = await admin
+    .from('games')
+    .update({ version: version + 1, updated_at: new Date().toISOString() })
+    .eq('room_id', roomId)
+    .eq('version', version)
+    .select('*')
+    .maybeSingle()
+  if (bumpError) throw new GamePersistenceError(bumpError.message)
+  if (data) {
+    // Both seats are waiting for this number; the knock is what saves them a poll.
+    notifyRoomChanged(roomId)
+    return data as GameRow
+  }
+  // Another writer moved the version between the RPC and this bump, so the room has
+  // already been rung. The read is the freshest row either way.
+  return readGame(roomId)
 }
 
 export interface StoredRating {
@@ -943,6 +974,9 @@ export function gameRowToSnapshotParts(row: GameRow): {
   rematchOffer: RoomSnapshot['rematchOffer']
   drawOffer: RoomSnapshot['drawOffer']
   drawDeclines: RoomSnapshot['drawDeclines']
+  ratingWhiteDelta: RoomSnapshot['ratingWhiteDelta']
+  ratingBlackDelta: RoomSnapshot['ratingBlackDelta']
+  ratedApplied: RoomSnapshot['ratedApplied']
 } {
   return {
     status: row.status as RoomSnapshot['status'],
@@ -963,5 +997,8 @@ export function gameRowToSnapshotParts(row: GameRow): {
     rematchOffer: (row.rematch_offer as RoomSnapshot['rematchOffer']) ?? undefined,
     drawOffer: (row.draw_offer as RoomSnapshot['drawOffer']) ?? undefined,
     drawDeclines: (row.draw_declines as RoomSnapshot['drawDeclines']) ?? undefined,
+    ratingWhiteDelta: row.rating_white_delta ?? null,
+    ratingBlackDelta: row.rating_black_delta ?? null,
+    ratedApplied: row.rated_applied === true,
   }
 }

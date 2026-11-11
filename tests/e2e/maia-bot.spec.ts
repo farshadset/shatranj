@@ -624,6 +624,9 @@ test.describe("maia bot opponent", () => {
       .poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 })
       .toBeGreaterThanOrEqual(2);
     await page.getByTestId("chat-resign-btn").click();
+    // The bar's resign key asks first now; the dialog's confirm is the one that
+    // actually ends the game.
+    await page.getByTestId("resign-confirm").click();
 
     // Settling the rating happens after the result is committed, so it lands a moment
     // after the status flips. Reading too early would see a finished game that has not
@@ -642,6 +645,12 @@ test.describe("maia bot opponent", () => {
       row.rated_applied,
       "a bot game is settled without touching a rating",
     ).toBe(true);
+
+    // The result card says why there is no number, rather than leaving the column
+    // out and reading as a screen that never finished loading.
+    await expect(page.getByTestId("game-over-rating-unrated")).toHaveText(
+      "غیرریتینگ",
+    );
 
     // And the player's own stored rating is untouched.
     const ratings = (await (

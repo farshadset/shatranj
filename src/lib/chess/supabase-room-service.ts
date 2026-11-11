@@ -30,6 +30,7 @@ import {
   type GameRow,
 } from "./supabase-game-store";
 import { notifyRoomChanged } from "@/lib/chess/realtime-notify";
+import { MIN_RATED_PLIES } from "@/lib/chess/elo";
 import { getSupabaseAdmin } from "@/lib/profile/supabase-persistence";
 import type {
   ChatMessage,
@@ -751,18 +752,49 @@ export class SupabaseRoomService {
    * row is returned instead.
    */
   /**
-   * Records a rated result, best effort.
+   * Records a rated result, best effort, and answers with the row it wrote.
    *
    * A rating write must never cost a player their game: the result is already
    * committed by finishGame before this runs, so a failure here is logged and
    * swallowed. That also covers the window before the migration has been applied,
    * where the RPC does not exist yet.
+   *
+   * The row comes back because the rating deltas are the only record of what the
+   * result was worth, and the page has to be told in the same breath as the result.
+   * Null means this game changed nothing — too short, against a flagged player, or
+   * the write failed — and the caller's own finished row is the answer then.
    */
   private async recordRating(
     roomId: string,
     result: "white" | "black" | "draw",
-  ): Promise<void> {
+  ): Promise<GameRow | null> {
     try {
+      // A game too short to be a contest is not rated.
+      //
+      // Five full moves. Below that the room holds an agreement rather than a game — a
+      // draw accepted after three moves, a game abandoned a move too late — and rating
+      // it turns two accounts into a rating pump: a draw between unequal ratings moves
+      // a point one way for nothing, and a win moves a whole K. The line is shared with
+      // the page, which says so on the result card instead of showing a number the
+      // game never earned.
+      //
+      // The row is read here rather than passed in because five call sites reach this
+      // method and the count is the same question for all of them.
+      const row = await readGame(roomId);
+      if (!row) return null;
+      // A bot game is not a contest between two people and never moves a rating;
+      // it still goes through the RPC so the row is marked settled, which is the
+      // difference between "finished and accounted for" and "finished, still
+      // waiting". The length rule is about people, so it does not apply there.
+      if (!row.opponent_is_bot && Number(row.move_count ?? 0) < MIN_RATED_PLIES) {
+        console.info(
+          "[ratings] game too short to rate:",
+          roomId,
+          row.move_count ?? 0,
+        );
+        return null;
+      }
+
       // A game involving a player who has been warned does not change ratings.
       //
       // This is what stops the loop where a detected cheater opens a new account
@@ -779,12 +811,13 @@ export class SupabaseRoomService {
           "[ratings] game against a flagged player, no rating change:",
           roomId,
         );
-        return;
+        return null;
       }
 
-      await applyRatedResult(roomId, result);
+      return await applyRatedResult(roomId, result, row.version);
     } catch (error) {
       console.warn("[ratings] could not apply result for room", roomId, error);
+      return null;
     }
   }
 
@@ -875,9 +908,12 @@ export class SupabaseRoomService {
       // the rating moves once. `recordRating` swallows its own failures, which is the
       // other half of it: a rating write must never cost a player their game, and by
       // this point the game is already over whether this line runs or not.
-      await this.recordRating(row.room_id, winner);
+      const rated = await this.recordRating(row.room_id, winner);
 
-      return finished;
+      // The rating deltas live on the row the write returned, not on the one the
+      // finish produced: without it the page's first finished snapshot would say
+      // nothing about what the result was worth.
+      return rated ?? finished;
     } catch (error: unknown) {
       if (error instanceof StaleGameVersionError) {
         const fresh = await readGame(row.room_id);
@@ -1037,13 +1073,13 @@ export class SupabaseRoomService {
         status: "timeout",
         drawReason: `${color === "white" ? "White" : "Black"} ran out of time`,
       });
-      await this.recordRating(input.roomId, winner);
-      if (finished) {
+      const rated = await this.recordRating(input.roomId, winner);
+      if (finished || rated) {
         throw new ChessApiError(
           409,
           "TIMEOUT",
           `Time is up. ${winner === "white" ? "White" : "Black"} wins.`,
-          { snapshot: await this.hydrate(finished) },
+          { snapshot: await this.hydrate(rated ?? finished!) },
         );
       }
       throw new ChessApiError(409, "TIMEOUT", "Current player lost on time.");
@@ -1114,12 +1150,13 @@ export class SupabaseRoomService {
     // material, threefold repetition or the fifty-move rule. Without this the most
     // ordinary way a game finishes would award nothing to either player, because
     // only the timeout, resignation and agreed-draw paths were rating results.
+    let rated: GameRow | null = null;
     if (outcome.status !== "active") {
       const result = outcome.winner ?? "draw";
-      await this.recordRating(input.roomId, result);
+      rated = await this.recordRating(input.roomId, result);
     }
 
-    return this.hydrate(updated);
+    return this.hydrate(rated ?? updated);
   }
 
   async abortFirstMove(input: {
@@ -1178,8 +1215,8 @@ export class SupabaseRoomService {
       drawReason: `${session.player_name} resigned`,
       status: "checkmate",
     });
-    await this.recordRating(input.roomId, winner);
-    return this.hydrate(finished ?? row);
+    const rated = await this.recordRating(input.roomId, winner);
+    return this.hydrate(rated ?? finished ?? row);
   }
 
   async offerDraw(input: {
@@ -1239,8 +1276,8 @@ export class SupabaseRoomService {
       drawReason: "Draw by agreement",
       status: "draw",
     });
-    await this.recordRating(input.roomId, "draw");
-    return this.hydrate(finished ?? row);
+    const rated = await this.recordRating(input.roomId, "draw");
+    return this.hydrate(rated ?? finished ?? row);
   }
 
   /**

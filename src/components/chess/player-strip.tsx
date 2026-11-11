@@ -38,6 +38,14 @@ import type { PromotionSource } from "@/lib/chess/captured";
 export type PlayerStripResult = {
   label: string;
   tone: "win" | "loss" | "draw";
+  /**
+   * What the result did to this seat's rating, when the strip is saying so.
+   *
+   * A win or a loss already prints the change as its label, so this is set for a draw:
+   * a draw between unequal ratings is not a no-op — it moves a point from the
+   * higher-rated seat to the lower one — and the word «مساوی» on its own hid that.
+   */
+  delta?: number | null;
 };
 
 export function PlayerStrip({
@@ -510,10 +518,25 @@ function ResultLabel({
   testIdPrefix: "own" | "opponent";
 }) {
   if (result.tone === "draw") {
-    // A draw has no change to report, so it gets no delta test id: the delta is where
-    // a rating change belongs, and a "+0" would read as one.
     return (
-      <span className="shrink-0 text-xs text-yellow-400">{result.label}</span>
+      <span className="flex shrink-0 items-center gap-1 text-xs text-yellow-400">
+        {result.label}
+        {typeof result.delta === "number" && result.delta !== 0 ? (
+          // The number keeps the sign of the change, not the colour of the result: a
+          // drawn game is still yellow, while the point it moved is red for the seat
+          // that lost it and green for the seat that gained it.
+          <span
+            dir="ltr"
+            className={[
+              "font-bold",
+              result.delta > 0 ? "text-green-400" : "text-red-400",
+            ].join(" ")}
+            data-testid={`${testIdPrefix}-result-delta`}
+          >
+            {result.delta > 0 ? `+${result.delta}` : result.delta}
+          </span>
+        ) : null}
+      </span>
     );
   }
   return (

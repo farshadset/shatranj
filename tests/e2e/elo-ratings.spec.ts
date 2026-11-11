@@ -67,7 +67,13 @@ const pairUp = async (
   white: { name: string; clientId: string },
   black: { name: string; clientId: string },
   minutes: number,
-): Promise<{ roomId: string; blackToken: string; whiteToken: string }> => {
+): Promise<{
+  roomId: string;
+  blackToken: string;
+  whiteToken: string;
+  whiteSession: unknown;
+  blackSession: unknown;
+}> => {
   const first = await quickMatch(request, white.name, white.clientId, minutes);
   const second = await quickMatch(request, black.name, black.clientId, minutes);
   const roomId = first.body?.snapshot?.roomId;
@@ -82,7 +88,84 @@ const pairUp = async (
     roomId: roomId as string,
     blackToken: second.body.session.token,
     whiteToken: first.body.session.token,
+    // The whole session, for tests that plant a seat in a browser: the room page
+    // looks the seat up by the session, not by the token alone.
+    whiteSession: first.body.session as unknown,
+    blackSession: second.body.session as unknown,
   };
+};
+
+/**
+ * Plays five quiet full moves, which is the shortest game that counts for rating.
+ *
+ * `apply_rated_result` is not reached for a game under ten plies: shorter than that
+ * the room holds an agreement rather than a contest, and rating agreements is how
+ * two accounts farm a ladder. A test that cares about the rating path therefore has
+ * to reach the line first — and with ten distinct moves, because the repetition rule
+ * would otherwise end the game in the middle of this helper.
+ *
+ * The line is chosen so every move is legal in sequence and no position repeats:
+ * knight out, bishop out, castle on both sides.
+ */
+const playRatedOpening = async (
+  request: APIRequestContext,
+  roomId: string,
+  whiteToken: string,
+  blackToken: string,
+) => {
+  for (const [token, from, to] of [
+    [whiteToken, "g1", "f3"],
+    [blackToken, "g8", "f6"],
+    [whiteToken, "b1", "c3"],
+    [blackToken, "b8", "c6"],
+    [whiteToken, "e2", "e4"],
+    [blackToken, "e7", "e5"],
+    [whiteToken, "f1", "b5"],
+    [blackToken, "f8", "b4"],
+    [whiteToken, "e1", "g1"],
+    [blackToken, "e8", "g8"],
+  ] as const) {
+    const played = await post(request, `/api/chess/rooms/${roomId}/move`, {
+      token,
+      from,
+      to,
+    });
+    expect(played.status, `${from}${to} should be legal`).toBe(200);
+  }
+};
+
+/**
+ * Puts a position no opening reaches on the board, for the endings that need one.
+ *
+ * Only the position, the side to move and the clock anchor are written: the move
+ * count keeps what the game actually played, which is what decides whether the
+ * result is rated.
+ */
+const placePosition = async (
+  roomId: string,
+  fen: string,
+  turn: "white" | "black",
+) => {
+  const url = supabaseEnv("SUPABASE_URL");
+  const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
+  expect(
+    url && key,
+    "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required",
+  ).toBeTruthy();
+  const response = await fetch(`${url}/rest/v1/games?room_id=eq.${roomId}`, {
+    method: "PATCH",
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      fen,
+      turn,
+      active_since: new Date().toISOString(),
+    }),
+  });
+  expect(response.ok, "the position should be storable").toBe(true);
 };
 
 const readRatings = async (request: APIRequestContext, roomId: string) =>
@@ -186,19 +269,9 @@ test.describe("elo ratings end to end", () => {
     expect(before.white?.gamesPlayed).toBe(0);
 
     // Resigning before anybody moves is an unrated abandonment, not a loss, so this
-    // game has to actually start before the resignation means anything. Opening:
-    // e4 e5.
-    for (const [token, from, to] of [
-      [whiteToken, "e2", "e4"],
-      [blackToken, "e7", "e5"],
-    ] as const) {
-      const played = await post(request, `/api/chess/rooms/${roomId}/move`, {
-        token,
-        from,
-        to,
-      });
-      expect(played.status, `${from}${to} should be legal`).toBe(200);
-    }
+    // game has to actually start before the resignation means anything — and be five
+    // moves old, or the length rule would keep it off the ladder.
+    await playRatedOpening(request, roomId, whiteToken, blackToken);
 
     const resignation = await post(
       request,
@@ -246,40 +319,33 @@ test.describe("elo ratings end to end", () => {
     );
     expect((await readRatings(request, roomId)).white?.rating).toBe(1600);
 
-    // Fool's mate. Nothing here resigns, agrees a draw or runs the clock down: the
-    // game is decided by a move on the board, which is how most games actually end.
-    for (const [token, from, to] of [
-      [whiteToken, "f2", "f3"],
-      [blackToken, "e7", "e5"],
-      [whiteToken, "g2", "g4"],
-    ] as const) {
-      const played = await post(request, `/api/chess/rooms/${roomId}/move`, {
-        token,
-        from,
-        to,
-      });
-      expect(played.status, `${from}${to} should be legal`).toBe(200);
-    }
+    // Nothing here resigns, agrees a draw or runs the clock down: the game is decided
+    // by a move on the board, which is how most games actually end. Fool's mate is
+    // the shortest such ending and it is only four plies, so the rated line is played
+    // first and a mating position is then placed on the board — the same device the
+    // stalemate test below uses.
+    await playRatedOpening(request, roomId, whiteToken, blackToken);
+    await placePosition(roomId, "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", "white");
 
     const mating = await post(request, `/api/chess/rooms/${roomId}/move`, {
-      token: blackToken,
-      from: "d8",
-      to: "h4",
+      token: whiteToken,
+      from: "a1",
+      to: "a8",
     });
     expect(mating.body.snapshot.status).toBe("checkmate");
-    expect(mating.body.snapshot.winner).toBe("black");
+    expect(mating.body.snapshot.winner).toBe("white");
 
     // Equal provisional ratings: the winner gains K*(1-0.5) = 20 and the loser
     // loses the same 20. A game that ends this way used to rate nothing at all.
     await expect
-      .poll(async () => (await readRatings(request, roomId)).black?.rating, {
+      .poll(async () => (await readRatings(request, roomId)).white?.rating, {
         timeout: 10_000,
       })
       .toBe(1620);
 
     const after = await readRatings(request, roomId);
-    expect(after.white?.rating).toBe(1580);
-    expect(after.black?.rating).toBe(1620);
+    expect(after.white?.rating).toBe(1620);
+    expect(after.black?.rating).toBe(1580);
     expect(after.white?.gamesPlayed).toBe(1);
     expect(after.black?.gamesPlayed).toBe(1);
   });
@@ -295,12 +361,15 @@ test.describe("elo ratings end to end", () => {
     await seed(request, whiteGuest, 1800);
     await seed(request, blackGuest, 1600);
 
-    const { roomId, whiteToken } = await pairUp(
+    const { roomId, whiteToken, blackToken } = await pairUp(
       request,
       { name: "Stale-White", clientId: `g:${whiteGuest}` },
       { name: "Stale-Black", clientId: `g:${blackGuest}` },
       minutes,
     );
+
+    // Five moves first: a game under that line moves no rating, whatever its ending.
+    await playRatedOpening(request, roomId, whiteToken, blackToken);
 
     // Stalemate needs a position no opening reaches in a handful of moves, so the
     // stored FEN is set to one where a single queen move ends the game: Qe6-f7 leaves
@@ -395,8 +464,10 @@ test.describe("elo ratings end to end", () => {
     await page.evaluate(
       ([room, session]) => {
         localStorage.clear();
+        // One key per room: a browser can hold more than one seat, and the room
+        // page looks this room's key up rather than "the newest session".
         localStorage.setItem(
-          "realtime-chess-session",
+          `realtime-chess-session:${room}`,
           JSON.stringify({ roomId: room, session }),
         );
       },
@@ -420,8 +491,9 @@ test.describe("elo ratings end to end", () => {
     await expect(page.getByRole("button", { name: /تلاش مجدد/ })).toBeVisible({
       timeout: 20_000,
     });
-    const kept = await page.evaluate(() =>
-      localStorage.getItem("realtime-chess-session"),
+    const kept = await page.evaluate(
+      (room) => localStorage.getItem(`realtime-chess-session:${room}`),
+      roomId,
     );
     expect(kept, "the seat token must survive a failed reconnect").toBeTruthy();
 
@@ -490,8 +562,10 @@ test.describe("elo ratings end to end", () => {
     await page.evaluate(
       ([room, session]) => {
         localStorage.clear();
+        // One key per room: a browser can hold more than one seat, and the room
+        // page looks this room's key up rather than "the newest session".
         localStorage.setItem(
-          "realtime-chess-session",
+          `realtime-chess-session:${room}`,
           JSON.stringify({ roomId: room, session }),
         );
       },
@@ -507,9 +581,8 @@ test.describe("elo ratings end to end", () => {
       const rating = page.getByTestId(ratingId);
       await expect(rating, `${who}: a finished game should show the rating`)
         .toBeVisible({ timeout: 30_000 });
-      // The change has no number to show when the stored rating cannot be compared
-      // with the rating the game started at, so the bar leaves it out rather than
-      // printing a bare sign.
+      // This game is under the five-move line, so it was never rated: there is no
+      // number to put beside the bar, and the card says «غیرریتینگ» instead.
       await expect(page.getByTestId(`${who}-result-delta`)).toHaveCount(0);
       // Comparing boxes rather than markup is the point: the two labels have to end
       // up on one line.
@@ -527,6 +600,146 @@ test.describe("elo ratings end to end", () => {
       page.getByTestId("game-result-delta"),
       "no result popup",
     ).toHaveCount(0);
+
+    await context.close();
+  });
+
+  test("a draw between unequal ratings says what it moved, on the bar and on the card", async ({
+    browser,
+    request,
+  }) => {
+    // The bug this covers: a draw between two ratings twenty points apart moves a
+    // point from the higher seat to the lower one, and both the bar and the result
+    // card said nothing at all — «مساوی» on its own read as "no change".
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `elo-draw-w-${stamp}`;
+    const blackGuest = `elo-draw-b-${stamp}`;
+    const minutes = nextTimeControl();
+
+    await seed(request, whiteGuest, 820);
+    await seed(request, blackGuest, 800);
+
+    const { roomId, whiteToken, blackToken, whiteSession } = await pairUp(
+      request,
+      { name: "Draw-White", clientId: `g:${whiteGuest}` },
+      { name: "Draw-Black", clientId: `g:${blackGuest}` },
+      minutes,
+    );
+
+    await playRatedOpening(request, roomId, whiteToken, blackToken);
+
+    // The room is opened while the game is still running, so the finish reaches the
+    // page the way it reaches a player: as a poll, not as a page load.
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+    const page = await context.newPage();
+    await page.goto("/");
+    await page.evaluate(
+      ([room, session]) => {
+        localStorage.clear();
+        // One key per room: a browser can hold more than one seat, and the room
+        // page looks this room's key up rather than "the newest session".
+        localStorage.setItem(
+          `realtime-chess-session:${room}`,
+          JSON.stringify({ roomId: room, session }),
+        );
+      },
+      [roomId, whiteSession] as [string, unknown],
+    );
+    await page.goto(`/online?room=${roomId}`);
+    await expect(page.getByTestId("own-name")).toHaveText("Draw-White");
+
+    await post(request, `/api/chess/rooms/${roomId}/draw`, {
+      token: whiteToken,
+      accept: false,
+    });
+    const accepted = await post(request, `/api/chess/rooms/${roomId}/draw`, {
+      token: blackToken,
+      accept: true,
+    });
+    expect(accepted.body.snapshot.status).toBe("draw");
+    expect(
+      accepted.body.snapshot.ratingWhiteDelta,
+      "the white seat gives a point",
+    ).toBe(-1);
+    expect(
+      accepted.body.snapshot.ratingBlackDelta,
+      "and the black seat takes it",
+    ).toBe(1);
+
+    // Both places the reader looks: beside the seat, and on the card that opens
+    // when the game ends.
+    await expect(page.getByTestId("own-result-delta")).toHaveText("-1");
+    await expect(page.getByTestId("opponent-result-delta")).toHaveText("+1");
+    await expect(page.getByTestId("game-over-rating-delta")).toHaveText("-1");
+
+    await context.close();
+  });
+
+  test("a game too short to count says why instead of showing a number", async ({
+    browser,
+    request,
+  }) => {
+    // The other half of the draw case: three moves is an agreement, not a contest,
+    // so nothing moves — and the card has to say that rather than leaving the rating
+    // column off and looking unfinished.
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `elo-short-w-${stamp}`;
+    const blackGuest = `elo-short-b-${stamp}`;
+    const minutes = nextTimeControl();
+
+    await seed(request, whiteGuest, 1300);
+    await seed(request, blackGuest, 1300);
+
+    const { roomId, whiteToken, blackToken, whiteSession } = await pairUp(
+      request,
+      { name: "Short-White", clientId: `g:${whiteGuest}` },
+      { name: "Short-Black", clientId: `g:${blackGuest}` },
+      minutes,
+    );
+
+    // Three plies, then black resigns: well under the five-move line.
+    for (const [token, from, to] of [
+      [whiteToken, "e2", "e4"],
+      [blackToken, "e7", "e5"],
+      [whiteToken, "g1", "f3"],
+    ] as const) {
+      const played = await post(request, `/api/chess/rooms/${roomId}/move`, {
+        token,
+        from,
+        to,
+      });
+      expect(played.status, `${from}${to} should be legal`).toBe(200);
+    }
+
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+    const page = await context.newPage();
+    await page.goto("/");
+    await page.evaluate(
+      ([room, session]) => {
+        localStorage.clear();
+        localStorage.setItem(
+          `realtime-chess-session:${room}`,
+          JSON.stringify({ roomId: room, session }),
+        );
+      },
+      [roomId, whiteSession] as [string, unknown],
+    );
+    await page.goto(`/online?room=${roomId}`);
+    await expect(page.getByTestId("own-name")).toHaveText("Short-White");
+
+    await post(request, `/api/chess/rooms/${roomId}/resign`, {
+      token: blackToken,
+    });
+
+    await expect(page.getByTestId("game-over-rating-unrated")).toHaveText(
+      "غیرریتینگ",
+    );
+    // And the bar carries no change, because there was none to carry.
+    await expect(page.getByTestId("own-result-delta")).toHaveCount(0);
 
     await context.close();
   });
@@ -549,18 +762,10 @@ test.describe("elo ratings end to end", () => {
       minutes,
     );
 
-    // The game must be under way for the resignation to be rated at all; an
-    // unfinished opening is abandoned instead, which is covered by its own test.
-    for (const [token, from, to] of [
-      [whiteToken, "e2", "e4"],
-      [blackToken, "e7", "e5"],
-    ] as const) {
-      await post(request, `/api/chess/rooms/${roomId}/move`, {
-        token,
-        from,
-        to,
-      });
-    }
+    // The game must be under way for the resignation to be rated at all — an
+    // unfinished opening is abandoned instead, which is covered by its own test —
+    // and five moves old, which is where the ladder starts counting.
+    await playRatedOpening(request, roomId, whiteToken, blackToken);
 
     await post(request, `/api/chess/rooms/${roomId}/resign`, {
       token: blackToken,
@@ -1010,6 +1215,8 @@ test.describe("elo ratings end to end", () => {
     // Resigning with nothing on the board yet must read as walking away from an
     // unfinished opening rather than losing a game that never started.
     await whitePage.getByTestId("chat-resign-btn").click({ timeout: 20_000 });
+    // The bar's resign key asks first; the confirm is the one that walks away.
+    await whitePage.getByTestId("resign-confirm").click({ timeout: 20_000 });
 
     await expect(whitePage.getByTestId("game-abort-reason")).toContainText(
       "ریتینگ تغییری نکرد",
@@ -1222,8 +1429,9 @@ test.describe("elo ratings end to end", () => {
       await expect(page.getByTestId(`chess-square-${square}`)).toBeEnabled({
         timeout: 30_000,
       });
-      return (await page.evaluate(() =>
-        localStorage.getItem("realtime-chess-session"),
+      return (await page.evaluate(
+        (room) => localStorage.getItem(`realtime-chess-session:${room}`),
+        roomId,
       )) as string;
     };
     // The page persists { roomId, session }, and the token lives on the session.
@@ -1261,15 +1469,18 @@ test.describe("elo ratings end to end", () => {
 
     // Black's bar shows the same pawn as a picture, because black is the side that lost
     // it. What it does not carry is a number: the figure on a bar is the margin, and
-    // black is a point behind, so the only number on the board belongs to white. Two
-    // totals side by side would have asked the reader to subtract them to find that out.
+    // black is a point behind, so the only number on the board belongs to white. That
+    // number follows the white bar even when black is the one reading the page.
     await expect(blackPage.getByTestId("opponent-captured")).toBeVisible({
       timeout: 20_000,
     });
     await expect(
       blackPage.getByTestId("opponent-captured").locator("img"),
     ).toHaveCount(1);
-    await expect(blackPage.getByTestId("opponent-captured-lead")).toHaveCount(0);
+    await expect(blackPage.getByTestId("own-captured-lead")).toHaveCount(0);
+    await expect(blackPage.getByTestId("opponent-captured-lead")).toContainText(
+      "+1",
+    );
     await expect(whitePage.getByTestId("own-captured-lead")).toContainText("+1");
 
     // Black has taken nothing, so that bar is absent rather than showing a "+0".
@@ -1297,18 +1508,10 @@ test.describe("elo ratings end to end", () => {
       minutes,
     );
 
-    // A resignation only counts once the opening is under way; before that it is an
-    // unrated abandonment and no game is recorded for either side.
-    for (const [token, from, to] of [
-      [whiteToken, "e2", "e4"],
-      [blackToken, "e7", "e5"],
-    ] as const) {
-      await post(request, `/api/chess/rooms/${roomId}/move`, {
-        token,
-        from,
-        to,
-      });
-    }
+    // A resignation only counts once the opening is under way — before that it is an
+    // unrated abandonment and no game is recorded for either side — and the game has
+    // to reach the five-move line before the ladder records it.
+    await playRatedOpening(request, roomId, whiteToken, blackToken);
 
     await post(request, `/api/chess/rooms/${roomId}/resign`, {
       token: blackToken,

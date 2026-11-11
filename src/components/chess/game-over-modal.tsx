@@ -87,6 +87,24 @@ export interface GameOverModalProps {
    * control is drawn off instead of armed for another no.
    */
   rematchLocked?: boolean;
+  /**
+   * What the result did to this seat's rating, when the game was rated.
+   *
+   * Null for a game that was never rated — a bot game, or one too short to be a
+   * contest — and for a game whose rating write has not landed yet. The card says
+   * nothing rather than claiming a change it cannot see, unless the caller knows
+   * why there is no number and passes that in `ratingUnratedReason`.
+   */
+  ratingDelta?: number | null;
+  /**
+   * Why the game moved no rating, when it was never going to.
+   *
+   * A finished game that was too short to count, or one played against the bot,
+   * earns nothing — and a card that simply leaves the number out reads as a bug to
+   * a player who just watched the result land. The reason is shown as a word and
+   * kept as the tooltip, so the card never invents an explanation.
+   */
+  ratingUnratedReason?: string | null;
   onRematch: () => void;
   onNewGame: () => void;
   onClose: () => void;
@@ -112,6 +130,8 @@ export function GameOverModal({
   rematchPending = false,
   rematchPendingSecondsLeft = null,
   rematchLocked = false,
+  ratingDelta = null,
+  ratingUnratedReason = null,
   onRematch,
   onNewGame,
   onClose,
@@ -212,6 +232,42 @@ export function GameOverModal({
                   data-testid="game-over-duration"
                 >
                   {formatDuration(durationMs)}
+                </dd>
+              </div>
+            ) : null}
+            {typeof ratingDelta === "number" ? (
+              // The result was worth something, and the card is where the player finds
+              // out what: green for a gain, red for a loss, and a plain zero when the
+              // ratings were equal enough for the result to change nothing.
+              <div>
+                <dt className="text-xs text-[#8f8a84]">امتیاز</dt>
+                <dd
+                  className={[
+                    "mt-0.5 text-lg font-bold tabular-nums",
+                    ratingDelta > 0
+                      ? "text-emerald-400"
+                      : ratingDelta < 0
+                        ? "text-rose-400"
+                        : "text-[#f0f0f0]",
+                  ].join(" ")}
+                  dir="ltr"
+                  data-testid="game-over-rating-delta"
+                >
+                  {ratingDelta > 0 ? `+${ratingDelta}` : ratingDelta}
+                </dd>
+              </div>
+            ) : !isAborted && ratingUnratedReason ? (
+              // Nothing was won or lost, and this is the card that has to say so:
+              // a missing column reads as an unfinished screen, while «غیرریتینگ»
+              // says the game itself was not one the ladder counts.
+              <div>
+                <dt className="text-xs text-[#8f8a84]">امتیاز</dt>
+                <dd
+                  className="mt-0.5 text-lg font-bold text-[#8f8a84]"
+                  data-testid="game-over-rating-unrated"
+                  title={ratingUnratedReason}
+                >
+                  غیرریتینگ
                 </dd>
               </div>
             ) : null}

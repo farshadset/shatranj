@@ -47,6 +47,7 @@ import type { LiveBotEval } from "@/lib/chess/analysis/live-eval";
 import { MoveList } from "./move-list";
 import { RoomLikeShare } from "./room-like-share";
 import { PlayerStrip, PlayerStripResult } from "./player-strip";
+import { MIN_RATED_PLIES } from "@/lib/chess/elo";
 import { materialByColour } from "@/lib/chess/captured";
 import { suggestMaiaMove } from "@/lib/chess/maia/engine";
 import { DEFAULT_MAIA_RATING } from "@/lib/chess/maia/levels";
@@ -4331,30 +4332,48 @@ export function ChessRoom() {
     playerColor === "white" ? "black" : "white";
 
   /**
-   * What a finished game leaves on one seat's bar: the Elo change that seat actually
-   * gained, or the word for a draw.
+   * What the finished game did to one seat's rating, or null when it did nothing.
    *
-   * Nothing is reported while the game runs, because a running game has no result yet
-   * and a number beside a name would be a guess. A finished game whose stored rating
-   * cannot be compared with its starting rating reports nothing either: a bare "+" or
-   * "-" is not a rating change, and the room already says the result elsewhere.
+   * The row's own deltas first: they are what the rating write actually recorded, and
+   * they are there the moment the game is over. The ladder the page polls is the
+   * fallback for the window before that write lands — a game finished a second ago may
+   * still be showing the ratings from before it.
    */
-  const seatResult = (seatColor: PlayerColor): PlayerStripResult | null => {
+  const seatRatingDelta = (seatColor: PlayerColor): number | null => {
     const room = hydratedSnapshot;
-    if (room.status === "active" || room.status === "waiting") return null;
-    if (room.status === "draw") return { label: "مساوی", tone: "draw" };
-    if (room.winner === null) return null;
-    const won = room.winner === seatColor;
+    const recorded =
+      seatColor === "white" ? room.ratingWhiteDelta : room.ratingBlackDelta;
+    if (typeof recorded === "number") return recorded;
     const current = seatColor === "white" ? ratings.white : ratings.black;
     const baseline =
       seatColor === "white"
         ? ratingsAtStart.current.white
         : ratingsAtStart.current.black;
-    const change =
-      current && baseline && current.rating !== baseline.rating
-        ? current.rating - baseline.rating
-        : null;
-    if (change === null) return null;
+    if (!current || !baseline) return null;
+    return current.rating - baseline.rating;
+  };
+
+  /**
+   * What a finished game leaves on one seat's bar: the Elo change that seat actually
+   * gained, or the word for a draw.
+   *
+   * Nothing is reported while the game runs, because a running game has no result yet
+   * and a number beside a name would be a guess — and nothing is reported for an
+   * unrated game, because a bare "+" or "-" is not a rating change.
+   */
+  const seatResult = (seatColor: PlayerColor): PlayerStripResult | null => {
+    const room = hydratedSnapshot;
+    if (room.status === "active" || room.status === "waiting") return null;
+    if (room.status === "draw") {
+      // A draw is not always worth nothing: between unequal ratings it moves a point
+      // one way, and the strip said only «مساوی», which read as if nothing had changed.
+      const delta = seatRatingDelta(seatColor);
+      return { label: "مساوی", tone: "draw", delta: delta === 0 ? null : delta };
+    }
+    if (room.winner === null) return null;
+    const won = room.winner === seatColor;
+    const change = seatRatingDelta(seatColor);
+    if (change === null || change === 0) return null;
     const label = `${change > 0 ? "+" : ""}${change}`;
     return { label, tone: won ? "win" : "loss" };
   };
@@ -5338,6 +5357,7 @@ export function ChessRoom() {
                         setResignConfirmOpen(false);
                         void handleResign();
                       }}
+                      data-testid="resign-confirm"
                       className="rounded-[4px] bg-[#df3c2c] px-5 py-2 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#c53a2b]"
                     >
                       انصراف
@@ -5381,6 +5401,23 @@ export function ChessRoom() {
         <GameOverModal
           snapshot={hydratedSnapshot}
           playerColor={session?.color ?? null}
+          ratingDelta={
+            session?.color && !isBotGame && hydratedSnapshot.ratedApplied
+              ? seatRatingDelta(session.color)
+              : null
+          }
+          // A game the ladder never counted says so, rather than leaving the card
+          // without a number and looking unfinished. Both reasons are read off the
+          // game itself, so neither has to wait for the rating write.
+          ratingUnratedReason={
+            !session?.color
+              ? null
+              : isBotGame
+                ? "بازی با ربات ریتینگ ندارد."
+                : hydratedSnapshot.moves.length < MIN_RATED_PLIES
+                  ? "بازی‌های کوتاه‌تر از پنج حرکت ریتینگ نمی‌شوند."
+                  : null
+          }
           rematchPending={Boolean(ownRematchOffer)}
           rematchLocked={opponentLeftRoom}
           rematchPendingSecondsLeft={

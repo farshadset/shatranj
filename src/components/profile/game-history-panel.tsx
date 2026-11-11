@@ -466,6 +466,14 @@ function HistoryInfoFooter({
           {TERMINATION_LABELS[termination]}
         </span>
       ) : null}
+      {/* A row with no step beside either name is not a row whose rating was
+          unchanged — it is one the ladder never counted. Saying which is the
+          difference between a missing number and a number that does not exist. */}
+      {entry.rated === false ? (
+        <span className="shrink-0 text-slate-500" dir="rtl" data-testid="history-unrated">
+          غیرریتینگ
+        </span>
+      ) : null}
       {/* chess.com's footer carries the date as its rightmost item: a Persian
           date where chess.com writes its own. */}
       <span className="shrink-0 text-slate-200" dir="rtl">
