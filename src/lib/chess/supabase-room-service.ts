@@ -30,7 +30,7 @@ import {
   type GameRow,
 } from "./supabase-game-store";
 import { notifyRoomChanged } from "@/lib/chess/realtime-notify";
-import { MIN_RATED_PLIES } from "@/lib/chess/elo";
+import { unratedReason } from "@/lib/chess/rated-result";
 import { getSupabaseAdmin } from "@/lib/profile/supabase-persistence";
 import type {
   ChatMessage,
@@ -769,26 +769,31 @@ export class SupabaseRoomService {
     result: "white" | "black" | "draw",
   ): Promise<GameRow | null> {
     try {
-      // A game too short to be a contest is not rated.
+      // A three-move handshake is not a game the ladder should count.
       //
-      // Five full moves. Below that the room holds an agreement rather than a game — a
-      // draw accepted after three moves, a game abandoned a move too late — and rating
-      // it turns two accounts into a rating pump: a draw between unequal ratings moves
-      // a point one way for nothing, and a win moves a whole K. The line is shared with
-      // the page, which says so on the result card instead of showing a number the
-      // game never earned.
+      // The test is the one in `unratedReason`: under five full moves, ended by an
+      // accepted draw, with the material still level. Anything else — a short mate, a
+      // short resignation, a repetition draw, or a draw where one side was a piece up —
+      // is a result the board produced, and it counts.
       //
       // The row is read here rather than passed in because five call sites reach this
-      // method and the count is the same question for all of them.
+      // method and the question is the same one for all of them.
       const row = await readGame(roomId);
       if (!row) return null;
-      // A bot game is not a contest between two people and never moves a rating;
-      // it still goes through the RPC so the row is marked settled, which is the
-      // difference between "finished and accounted for" and "finished, still
-      // waiting". The length rule is about people, so it does not apply there.
-      if (!row.opponent_is_bot && Number(row.move_count ?? 0) < MIN_RATED_PLIES) {
+      // A bot game is not a contest between two people and never moves a rating; it
+      // still goes through the RPC so the row is marked settled, which is the
+      // difference between "finished and accounted for" and "finished, still waiting".
+      // The handshake rule is about people, so it does not apply there.
+      if (
+        !row.opponent_is_bot &&
+        unratedReason({
+          plies: Number(row.move_count ?? 0),
+          drawReason: row.draw_reason,
+          fen: row.fen,
+        })
+      ) {
         console.info(
-          "[ratings] game too short to rate:",
+          "[ratings] short agreed draw, no rating change:",
           roomId,
           row.move_count ?? 0,
         );

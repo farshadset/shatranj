@@ -47,7 +47,7 @@ import type { LiveBotEval } from "@/lib/chess/analysis/live-eval";
 import { MoveList } from "./move-list";
 import { RoomLikeShare } from "./room-like-share";
 import { PlayerStrip, PlayerStripResult } from "./player-strip";
-import { MIN_RATED_PLIES } from "@/lib/chess/elo";
+import { unratedReason } from "@/lib/chess/rated-result";
 import { materialByColour } from "@/lib/chess/captured";
 import { suggestMaiaMove } from "@/lib/chess/maia/engine";
 import { DEFAULT_MAIA_RATING } from "@/lib/chess/maia/levels";
@@ -5414,8 +5414,12 @@ export function ChessRoom() {
               ? null
               : isBotGame
                 ? "بازی با ربات ریتینگ ندارد."
-                : hydratedSnapshot.moves.length < MIN_RATED_PLIES
-                  ? "بازی‌های کوتاه‌تر از پنج حرکت ریتینگ نمی‌شوند."
+                : unratedReason({
+                      plies: hydratedSnapshot.moves.length,
+                      drawReason: hydratedSnapshot.drawReason,
+                      fen: hydratedSnapshot.fen,
+                    })
+                  ? "مساوی توافقی زیر ۵ حرکت با مهره‌های برابر ریتینگ نمی‌شود."
                   : null
           }
           rematchPending={Boolean(ownRematchOffer)}
