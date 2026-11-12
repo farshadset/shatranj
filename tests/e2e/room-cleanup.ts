@@ -53,3 +53,8 @@ export const trackRoom = (page: Page): void => {
   const room = new URL(page.url()).searchParams.get('room')
   if (room) CREATED_ROOMS.add(room)
 }
+
+/** For API-level tests, which have no page to read the room id from. */
+export const trackRoomId = (roomId: string): void => {
+  if (roomId) CREATED_ROOMS.add(roomId)
+}

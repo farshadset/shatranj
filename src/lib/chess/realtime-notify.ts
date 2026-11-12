@@ -9,12 +9,17 @@
  * every game cost thousands of serverless invocations just to watch a board that
  * changes a few times a minute.
  *
- * A Supabase Realtime broadcast replaces that wait with a message. The payload is
- * deliberately empty: it says only "look again", carries no game state, and
- * reveals nothing that the recipient could not already read with their own token.
- * The client responds exactly as it responds to a poll, by asking the
- * authenticated endpoint for the snapshot, so the broadcast is a doorbell rather
- * than a channel for data.
+ * The fast path is now this process's own doorbell: a room page holds a request
+ * open on `/api/chess/rooms/<id>/events`, and a write answers it immediately (see
+ * `waitForRoomChange`). That is the shortest path between two players, and it does
+ * not depend on the browser's WebSocket to Supabase surviving an Iranian network.
+ *
+ * The Supabase Realtime broadcast is kept as well, for any client from before the
+ * doorbell moved here. Its payload is deliberately empty: it says only "look
+ * again", carries no game state, and reveals nothing that the recipient could not
+ * already read with their own token. The client responds exactly as it responds to
+ * a poll, by asking the authenticated endpoint for the snapshot, so it is a
+ * doorbell rather than a channel for data.
  *
  * Broadcast rather than `postgres_changes` on purpose. `postgres_changes` would
  * need `games` in the realtime publication, which means granting read access to
@@ -42,6 +47,96 @@ export function roomTopic(roomId: string): string {
 }
 
 /**
+ * The doorbell, inside this process.
+ *
+ * A room page holds one request open on `/api/chess/rooms/<id>/events`; a write
+ * rings it and the held request answers immediately. That is the shortest path
+ * between two players, and it does not depend on the browser's WebSocket to
+ * Supabase surviving an Iranian network — which is what used to force the client
+ * onto its 300ms fallback poll.
+ *
+ * The held request carries no game state, only "look again", so a stranger who
+ * guessed a room id learns nothing they could not already see. The seat is still
+ * checked before the request is held, so the waiters belong to the two players.
+ *
+ * This is per-process memory, so it is a single-instance design: with two servers
+ * behind a load balancer, a write on one rings only its own waiters. The client
+ * still polls, so a missed ring costs latency and nothing else.
+ */
+type RoomWaiters = Map<string, Set<(changed: boolean) => void>>
+
+/**
+ * The registry lives on `globalThis`, not in this module.
+ *
+ * Next compiles every route into its own server bundle, so a module-level `Map` is
+ * a different map in the route that writes and the route that holds the request:
+ * the doorbell would ring in a room with nobody in it. `globalThis` is the one
+ * object every bundle in the process shares, and the key is namespaced so nothing
+ * else can collide with it.
+ */
+const HUB_KEY = '__chillichessRoomDoorbells'
+
+function roomWaiters(): RoomWaiters {
+  const scope = globalThis as unknown as Record<string, unknown>
+  const existing = scope[HUB_KEY] as RoomWaiters | undefined
+  if (existing) return existing
+  const created: RoomWaiters = new Map()
+  scope[HUB_KEY] = created
+  return created
+}
+
+/** One room cannot hold more than this many open doorbells. */
+const MAX_WAITERS_PER_ROOM = 256
+
+/**
+ * Waits for a write in one room, or until the timeout, and answers whether one
+ * landed. The caller's abort signal (the browser hanging up) releases the waiter.
+ */
+export function waitForRoomChange(
+  roomId: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const hub = roomWaiters()
+    const set = hub.get(roomId) ?? new Set<(changed: boolean) => void>()
+    if (set.size >= MAX_WAITERS_PER_ROOM) {
+      resolve(false)
+      return
+    }
+
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+
+    const finish = (changed: boolean): void => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      set.delete(finish)
+      if (set.size === 0) hub.delete(roomId)
+      signal?.removeEventListener("abort", onAbort)
+      resolve(changed)
+    }
+    const onAbort = (): void => finish(false)
+
+    hub.set(roomId, set)
+    set.add(finish)
+    timer = setTimeout(() => finish(false), timeoutMs)
+    signal?.addEventListener("abort", onAbort, { once: true })
+    // A signal that aborted before this call still has to release the request.
+    if (signal?.aborted) finish(false)
+  })
+}
+
+/** Wakes this process's waiters. Called by every write, before the broadcast. */
+function ringLocalWaiters(roomId: string): void {
+  const set = roomWaiters().get(roomId)
+  if (!set) return
+  // Copy first: each finish deletes itself from the live set as it resolves.
+  for (const finish of [...set]) finish(true)
+}
+
+/**
  * Rings the doorbell for one room.
  *
  * Never throws and never rejects. The result is reported to the console so a
@@ -49,6 +144,9 @@ export function roomTopic(roomId: string): string {
  * up only as a game that feels slow.
  */
 export function notifyRoomChanged(roomId: string): void {
+  // The players' own server answers first: it is the shortest path to their page.
+  ringLocalWaiters(roomId)
+
   const base = process.env.SUPABASE_URL
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!base || !key) return

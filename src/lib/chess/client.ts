@@ -4,7 +4,6 @@ import type { FreeMove } from '@/lib/chess/free-moves'
 import { isCorrespondenceTimeControlMs } from './time-control'
 import { LobbyGame, RoomSession, RoomSnapshot } from './types'
 import type { GameAnalysis } from './analysis/types'
-import { roomSignalsAvailable, subscribeToRoomSignals } from './room-signals'
 import type { PlayableGame } from '@/lib/history/game-loader'
 import type { HistorySource } from '@/lib/history/types'
 
@@ -909,16 +908,6 @@ const UNSIGNALLED_POLL_MS = 300
 const KNOCK_MIN_INTERVAL_MS = 250
 
 /**
- * How long a channel may stay silent before it is treated as broken.
- *
- * Two relaxed intervals: the doorbell is missed twice before the client concludes
- * it is not coming. One interval would be enough to notice, but a single late or
- * coalesced broadcast should not be enough to throw away a working fast path and
- * spend the tight interval for the rest of the game.
- */
-const CHANNEL_SILENCE_MS = SIGNALLED_POLL_MS * 2
-
-/**
  * How far the poll stretches in a room that is quiet because nothing has happened.
  *
  * A correspondence game sits between moves for days, and every one of those days is a
@@ -949,18 +938,24 @@ export interface RoomSubscription {
 /**
  * Live updates for a room.
  *
- * Two paths, and both are always there. The fast one is a Supabase Realtime
- * broadcast: the server rings a doorbell after every write, and the client answers
- * it by asking the same authenticated endpoint a poll would ask — so the channel
- * carries no game state, and the room token stays the only thing that can read a
- * room. The slow one is the poll below, which exists so that losing the WebSocket
- * costs latency rather than correctness.
+ * Two paths, and both are always there. The fast one is a request held open on this
+ * site's own `/events` endpoint: the server answers it the moment anything in the
+ * room is written, and the client responds by asking the same authenticated endpoint
+ * a poll would ask. The held answer carries no game state, and the room token stays
+ * the only thing that can read a room. The slow one is the poll below, which exists
+ * so that losing the doorbell costs latency rather than correctness.
  *
- * Server-Sent Events were not an option: Vercel's Hobby plan closes idle responses
- * at 60 seconds, and each stream would hold a function instance open for the whole
- * game. Realtime's `postgres_changes` was not an option either, because it would
- * need `games` in the realtime publication, which means granting read access to
- * every row of it. A broadcast carries nothing but a knock.
+ * This replaced a Supabase Realtime broadcast. The broadcast had to travel
+ * browser→Supabase over a WebSocket, which on an Iranian network was the slow hop,
+ * and when that socket was blocked the client fell back to a 300ms poll — ten times
+ * the cost of the relaxed interval. The doorbell now comes from the same server the
+ * page came from.
+ *
+ * A held request rather than a WebSocket or Server-Sent Events: it travels as an
+ * ordinary HTTP request, so it passes through the CDN and every proxy without a
+ * special configuration, and it needs no custom server in front of Next. The
+ * answer is decided by this process, so it also has to stay a single instance —
+ * which the deployment already is.
  */
 export function subscribeToRoom(input: {
   roomId: string
@@ -971,11 +966,10 @@ export function subscribeToRoom(input: {
 }): RoomSubscription {
   let cancelled = false
   let currentVersion = input.version
-  const hasChannel = roomSignalsAvailable()
-  // Tracked rather than derived once, because a channel that was there at mount and
-  // has since stopped knocking must be treated exactly like one that never arrived.
-  // That is what keeps the relaxed interval above safe: it is only ever used while
-  // the doorbell is demonstrably working.
+  // The doorbell now comes from this origin, so it is there by construction. The
+  // loop below notices when it stops answering and keeps retrying; the poll is the
+  // safety net either way.
+  const hasChannel = true
   let channelHealthy = hasChannel
   let lastKnockAt = 0
   /**
@@ -1138,9 +1132,59 @@ export function subscribeToRoom(input: {
 
   void poll()
 
-  const unsubscribeSignals = hasChannel
-    ? subscribeToRoomSignals(input.roomId, pollNow)
-    : undefined
+  /**
+   * Holds the doorbell open, and reopens it when the answer comes back.
+   *
+   * The endpoint holds a request for 15 seconds and answers `{changed:false}` when
+   * nothing happened, so a quiet room costs one cheap request every 15 seconds per
+   * player rather than a poll. When something is written, the answer arrives within
+   * milliseconds and `pollNow` fetches the snapshot immediately.
+   *
+   * A dropped connection is not an error: it is what a mobile network does. The loop
+   * backs off from half a second to ten, while the ordinary poll keeps the room
+   * correct. The one answer that ends the loop is a rejected seat, because no retry
+   * will fix a token the server refuses.
+   */
+  let signalsClosed = false
+  let signalsAbort: AbortController | null = null
+  const listenForChanges = async (): Promise<void> => {
+    let failures = 0
+    while (!signalsClosed) {
+      const controller = new AbortController()
+      signalsAbort = controller
+      let changed = false
+      let answered = false
+      try {
+        const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/events`), {
+          method: 'GET',
+          cache: 'no-store',
+          headers: tokenHeader(input.token),
+          signal: controller.signal,
+        })
+        if (response.status === 401 || response.status === 403) return
+        if (response.ok) {
+          const payload = (await response.json()) as { changed?: boolean }
+          answered = true
+          changed = payload.changed === true
+          failures = 0
+        }
+      } catch {
+        // Aborted or dropped. Both fall through to the backoff below.
+      }
+      if (signalsClosed) return
+      if (changed) {
+        pollNow()
+      } else if (!answered) {
+        failures += 1
+        const wait = Math.min(10_000, 500 * 2 ** Math.min(failures, 4))
+        await new Promise<void>((resolve) => window.setTimeout(resolve, wait))
+      } else {
+        // An immediate "nothing" would otherwise spin this loop.
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 250))
+      }
+    }
+  }
+  void listenForChanges()
 
   /**
    * Marks the channel unhealthy once it has been quiet for a whole interval.
@@ -1174,21 +1218,10 @@ export function subscribeToRoom(input: {
    * searching. Exempting them left them on the relaxed interval with no doorbell
    * behind it, so a missed knock was only ever repaired by a multi-second poll.
    */
-  const watchChannel = hasChannel
-    ? window.setInterval(() => {
-        if (cancelled || !channelHealthy || quietByNature) return
-        if (Date.now() - lastKnockAt > CHANNEL_SILENCE_MS) {
-          channelHealthy = false
-        }
-      }, CHANNEL_SILENCE_MS)
-    : null
-
   const unsubscribe = (): void => {
     cancelled = true
-    unsubscribeSignals?.()
-    if (watchChannel !== null) {
-      window.clearInterval(watchChannel)
-    }
+    signalsClosed = true
+    signalsAbort?.abort()
     if (timer !== null) {
       window.clearTimeout(timer)
       timer = null

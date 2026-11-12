@@ -679,6 +679,19 @@ export class SupabaseRoomService {
    * fails before any room data is returned. Internal callers that already
    * authorised the caller pass nothing and skip that round trip.
    */
+  /**
+   * Checks that a token still holds a seat in this room, and nothing else.
+   *
+   * The event stream only ever answers "something changed", but holding a request
+   * open is still work a stranger could ask for against every room id. Requiring
+   * the seat is what keeps the open doorbells to the two people in the room. The
+   * session read behind this is cached, so a player paying it once or twice a
+   * minute is the whole cost.
+   */
+  async assertSeat(roomId: string, token: string): Promise<void> {
+    await requireSession(roomId, token);
+  }
+
   async getRoomSnapshot(roomId: string, token?: string): Promise<RoomSnapshot> {
     const settled = await this.readSettledRow(roomId, token);
     return this.hydrate(settled.row, settled.firstMove);
