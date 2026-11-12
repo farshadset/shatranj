@@ -1,5 +1,8 @@
 # استقرار سایت (لپتاپ ← Hetzner) با Cloudflare Tunnel
 
+> برای استقرار روی **آروان‌کلاد** (ابرک + CDN، بدون تانل) راهنمای جداگانه هست:
+> [`deploy/arvan/README.md`](arvan/README.md) — با `CHESS_STACK=arvan deploy/sync-to-server.sh`.
+
 یک `docker-compose.yml` برای همه‌ی ماشین‌ها. فقط `.env.production` هر ماشین فرق دارد
 (`TUNNEL_TOKEN` مخصوص همان ماشین).
 

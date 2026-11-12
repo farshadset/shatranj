@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Build and (re)start the site on this machine. Identical on the laptop and on Hetzner.
+# Build and (re)start the site on this machine.
 #
-#   deploy/up.sh            build, start, wait until healthy
-#   deploy/up.sh --no-tunnel   everything except cloudflared (local check, no public traffic)
+#   deploy/up.sh                     build, start, wait until healthy (Cloudflare tunnel)
+#   deploy/up.sh --no-tunnel         everything except cloudflared (local check)
+#   CHESS_STACK=arvan deploy/up.sh   the ArvanCloud stack: nginx on :80 instead of the tunnel
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -34,8 +35,15 @@ esac
 [ -f public/models/maia3.onnx ] && [ -f public/ort/ort-wasm-simd-threaded.wasm ] \
   || fail "public/models and public/ort are missing (the bot's weights are not in git)"
 
+stack="${CHESS_STACK:-tunnel}"
+compose=(--project-directory . -f docker-compose.yml)
 services=(web cron cloudflared)
-if [ "${1:-}" = "--no-tunnel" ]; then
+if [ "$stack" = "arvan" ]; then
+  # Arvan terminates TLS at its edge and reaches this machine on port 80, so there is
+  # no tunnel and no certificate to manage here.
+  compose=(--project-directory . -f deploy/arvan/docker-compose.yml)
+  services=(web cron gateway)
+elif [ "${1:-}" = "--no-tunnel" ]; then
   services=(web cron)
 else
   masked="$(value TUNNEL_TOKEN)"
@@ -46,7 +54,7 @@ fi
 
 export DOCKER_BUILDKIT=1
 # Interpolation needs TUNNEL_TOKEN to exist even when cloudflared is not started.
-docker compose --env-file .env.production up -d --build "${services[@]}"
+docker compose --env-file .env.production "${compose[@]}" up -d --build "${services[@]}"
 
 echo "waiting for the web container to report healthy..."
 for _ in $(seq 1 60); do
@@ -54,7 +62,11 @@ for _ in $(seq 1 60); do
   [ "$state" = "healthy" ] && break
   sleep 2
 done
-[ "$state" = "healthy" ] || { docker compose logs --tail 60 web; fail "web did not become healthy"; }
+[ "$state" = "healthy" ] || { docker compose --env-file .env.production "${compose[@]}" logs --tail 60 web; fail "web did not become healthy"; }
 
-docker compose --env-file .env.production ps
-echo "up. local check: curl -s http://127.0.0.1:${WEB_PORT:-3000}/api/health"
+docker compose --env-file .env.production "${compose[@]}" ps
+if [ "$stack" = "arvan" ]; then
+  echo "up. local check: curl -s http://127.0.0.1:${HTTP_PORT:-80}/api/health"
+else
+  echo "up. local check: curl -s http://127.0.0.1:${WEB_PORT:-3000}/api/health"
+fi
