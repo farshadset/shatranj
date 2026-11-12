@@ -9,6 +9,9 @@ alter table public.engine_answers
   drop constraint if exists engine_answers_pkey;
 
 alter table public.engine_answers
+  drop constraint if exists engine_answers_identity_key;
+
+alter table public.engine_answers
   add constraint engine_answers_identity_key
   unique (position_key, engine_depth, engine_variant, answer_version);
 
@@ -17,11 +20,17 @@ alter table public.game_reviews
   drop constraint if exists game_reviews_pkey;
 
 alter table public.game_reviews
+  drop constraint if exists game_reviews_identity_key;
+
+alter table public.game_reviews
   add constraint game_reviews_identity_key
   unique (room_id, engine_depth, review_version);
 
 alter table public.provider_game_reviews
   drop constraint if exists provider_game_reviews_pkey;
+
+alter table public.provider_game_reviews
+  drop constraint if exists provider_game_reviews_identity_key;
 
 alter table public.provider_game_reviews
   add constraint provider_game_reviews_identity_key

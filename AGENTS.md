@@ -65,6 +65,32 @@ scripts/dump-remote-schema.py
 npm run db:local:reset        # recreate the local database and apply it
 ```
 
+## Deploying
+
+**Build first, then deploy the built image — never a source-only push.** The rule the
+user has asked twice now for:
+
+1. `npm run build` (or `deploy/up.sh`, which builds the `chillichess-web:local` image
+   and starts it). Verify it: `curl -s http://127.0.0.1:3000/api/health`.
+2. Only then `deploy/sync-to-server.sh root@<ip>` for a server target, or
+   `CHESS_STACK=arvan deploy/sync-to-server.sh` for Arvan — each of those builds on
+   the server, so never treat the rsync alone as "deployed".
+
+DB migrations go before the app deploy, in this order:
+
+```bash
+# 1. test locally (supabase/migrations/<new>.sql)
+npm run db:local:reset && npm test
+# 2. apply to the hosted project, then refresh the local dump
+scripts/apply-migration.py supabase/migrations/<new>.sql   # or the Supabase MCP tools
+scripts/dump-remote-schema.py && npm run db:local:reset
+# 3. build and deploy the image (step 1 of this section)
+```
+
+Migration file names must have unique numeric prefixes — the CLI derives
+`supabase_migrations.version` from the prefix and `001_a.sql` vs `001_b.sql` collide
+and break `supabase db reset`. Date-prefixed names (`YYYYMMDD_topic.sql`) avoid this.
+
 ## Other things that will bite you
 
 **`prune_abandoned_rooms` deletes rows; `close_stale_games` closes them.** A game that

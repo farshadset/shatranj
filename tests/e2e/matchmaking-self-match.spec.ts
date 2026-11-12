@@ -345,3 +345,49 @@ test.describe('quick match claims lobby waiters', () => {
     expect(seeker.status).toBe('waiting')
   })
 })
+
+test.describe('matchmaking clock guard', () => {
+  // Cross-clock matching used to pass because the queue branch of
+  // claim_waiting_room had no clock filter: a 1-minute seeker was seated into a
+  // 5-minute quick-match room and the game ran on the host's clock.
+  test('a different clock is not seated into a queue room', async ({ request }) => {
+    const minutes = timeControl()
+
+    const host = await quickMatch(request, {
+      name: 'Guest-ClockHost',
+      clientId: `clock-host-${Date.now()}`,
+      minutes,
+    })
+    expect(host.status).toBe('waiting')
+
+    const otherMinutes = timeControl()
+    const seeker = await quickMatch(request, {
+      name: 'Guest-ClockSeeker',
+      clientId: `clock-seeker-${Date.now()}`,
+      minutes: otherMinutes,
+    })
+
+    expect(seeker.roomId).not.toBe(host.roomId)
+    expect(seeker.status).toBe('waiting')
+  })
+
+  test('the same clock still matches in the queue', async ({ request }) => {
+    const minutes = timeControl()
+
+    const host = await quickMatch(request, {
+      name: 'Guest-ClockHost2',
+      clientId: `clock-host2-${Date.now()}`,
+      minutes,
+    })
+    expect(host.status).toBe('waiting')
+
+    const seeker = await quickMatch(request, {
+      name: 'Guest-ClockSeeker2',
+      clientId: `clock-seeker2-${Date.now()}`,
+      minutes,
+    })
+
+    expect(seeker.roomId).toBe(host.roomId)
+    expect(seeker.status).toBe('active')
+  })
+})

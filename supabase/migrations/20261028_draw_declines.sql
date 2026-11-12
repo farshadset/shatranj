@@ -5,5 +5,5 @@
 -- offer column is cleared on exactly the event a counter exists to record,
 -- both by the decline itself and by any move a standing offer stands in front
 -- of.
-alter table if not exists public.games
+alter table if exists public.games
   add column if not exists draw_declines jsonb not null default '{"white": 0, "black": 0}'::jsonb;

@@ -18,7 +18,7 @@ command -v docker >/dev/null || fail "docker is not installed"
 docker info >/dev/null 2>&1 || fail "the docker daemon is not running (start OrbStack / Docker)"
 [ -f .env.production ] || fail ".env.production is missing: cp deploy/env.production.example .env.production"
 
-value() { grep -E "^$1=" .env.production | head -1 | cut -d= -f2-; }
+value() { grep -E "^$1=" .env.production | head -1 | cut -d= -f2- || true; }
 
 for key in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY NEXT_PUBLIC_SUPABASE_URL \
            NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY CRON_SECRET ADMIN_PASSWORD; do

@@ -6,7 +6,7 @@ password is never needed. The file is split into statements that respect dollar-
 and string literals, because a function body is full of semicolons that are not the end
 of a statement.
 
-    scripts/apply-migration.py supabase/migrations/001_news_articles.sql
+    scripts/apply-migration.py supabase/migrations/0011_news_articles.sql
 """
 
 import json, subprocess, sys, urllib.request
