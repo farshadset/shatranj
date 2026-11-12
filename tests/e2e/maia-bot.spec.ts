@@ -649,7 +649,7 @@ test.describe("maia bot opponent", () => {
     // The result card says why there is no number, rather than leaving the column
     // out and reading as a screen that never finished loading.
     await expect(page.getByTestId("game-over-rating-unrated")).toHaveText(
-      "غیرریتینگ",
+      "بدون امتیاز",
     );
 
     // And the player's own stored rating is untouched.

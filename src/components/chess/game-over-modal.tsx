@@ -258,7 +258,7 @@ export function GameOverModal({
               </div>
             ) : !isAborted && ratingUnratedReason ? (
               // Nothing was won or lost, and this is the card that has to say so:
-              // a missing column reads as an unfinished screen, while «غیرریتینگ»
+              // a missing column reads as an unfinished screen, while «بدون امتیاز»
               // says the game itself was not one the ladder counts.
               <div>
                 <dt className="text-xs text-[#8f8a84]">امتیاز</dt>
@@ -267,7 +267,7 @@ export function GameOverModal({
                   data-testid="game-over-rating-unrated"
                   title={ratingUnratedReason}
                 >
-                  غیرریتینگ
+                  بدون امتیاز
                 </dd>
               </div>
             ) : null}

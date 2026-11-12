@@ -569,7 +569,7 @@ test.describe("elo ratings end to end", () => {
       await expect(rating, `${who}: a finished game should show the rating`)
         .toBeVisible({ timeout: 30_000 });
       // The two-move handshake moved no rating: there is no number to put beside
-      // the bar, and the card says «غیرریتینگ» instead.
+      // the bar, and the card says «بدون امتیاز» instead.
       await expect(page.getByTestId(`${who}-result-delta`)).toHaveCount(0);
       // Comparing boxes rather than markup is the point: the two labels have to end
       // up on one line.
@@ -730,7 +730,7 @@ test.describe("elo ratings end to end", () => {
     expect(accepted.body.snapshot.status).toBe("draw");
 
     await expect(page.getByTestId("game-over-rating-unrated")).toHaveText(
-      "غیرریتینگ",
+      "بدون امتیاز",
     );
     // And the bar carries no change, because there was none to carry.
     await expect(page.getByTestId("own-result-delta")).toHaveCount(0);

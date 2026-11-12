@@ -8,6 +8,25 @@ export const FIRST_MOVE_CONCEDED_REASON = "aborted: opening conceded";
 // rung. It has no clock, so it must never be recorded as a timeout.
 export const BOT_REPLACED_REASON = "aborted: replaced by a new bot game";
 
+/**
+ * How each stored draw reason reads on the card.
+ *
+ * The stored reasons are English on purpose: `site-games` classifies them by exact
+ * string when it builds the history, and changing what the database holds would mean
+ * rewriting history to translate a label. Only the display is translated here, so the
+ * card never shows the database's own words to a player.
+ */
+const DRAW_REASON_TEXT: Record<string, string> = {
+  "draw by agreement": "تساوی توافقی",
+  stalemate: "تساوی — پات",
+  "insufficient material": "تساوی — مهره ناکافی",
+  "threefold repetition": "تساوی — تکرار سه‌باره",
+  "fifty-move rule": "تساوی — قانون ۵۰ حرکت",
+};
+
+/** True when a reason is already in Persian, so a newer one still reads properly. */
+const hasPersian = (text: string): boolean => /[\u0600-\u06FF]/.test(text);
+
 export function gameResultText(snapshot: RoomSnapshot): string {
   if (snapshot.status === "draw") {
     // Shown instead of a rating change: nobody played, so nobody won or lost.
@@ -23,7 +42,13 @@ export function gameResultText(snapshot: RoomSnapshot): string {
     if (snapshot.drawReason?.startsWith("aborted:")) {
       return "بازی لغو شد — بازی بدون نتیجه بسته شد.";
     }
-    return snapshot.drawReason ? `تساوی — ${snapshot.drawReason}` : "تساوی";
+    if (!snapshot.drawReason) return "تساوی";
+    const known = DRAW_REASON_TEXT[snapshot.drawReason.trim().toLowerCase()];
+    if (known) return known;
+    // A reason nobody taught this list still gets read in Persian when it already is;
+    // anything else falls back to the bare result rather than leaking English onto the
+    // card.
+    return hasPersian(snapshot.drawReason) ? snapshot.drawReason : "تساوی";
   }
   if (snapshot.status === "timeout") {
     // A timeout without a winner is not a flag fall: the room was closed without a

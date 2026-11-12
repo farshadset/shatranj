@@ -109,7 +109,7 @@ const TERMINATION_LABELS: Record<string, string> = {
   resignation: 'انصراف',
   timeout: 'وقت تمام شد',
   draw: 'تساوی',
-  stalemate: 'آچمز',
+  stalemate: 'پات',
   'insufficient-material': 'مهره ناکافی',
   'threefold-repetition': 'تکرار سه‌گانه',
   'fifty-move-rule': 'قانون ۵۰ حرکت',
@@ -471,7 +471,7 @@ function HistoryInfoFooter({
           difference between a missing number and a number that does not exist. */}
       {entry.rated === false ? (
         <span className="shrink-0 text-slate-500" dir="rtl" data-testid="history-unrated">
-          غیرریتینگ
+          بدون امتیاز
         </span>
       ) : null}
       {/* chess.com's footer carries the date as its rightmost item: a Persian
