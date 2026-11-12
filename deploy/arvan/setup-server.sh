@@ -21,10 +21,11 @@ if ! command -v docker >/dev/null; then
 fi
 systemctl enable --now docker
 
-# The build peaks above the runtime's memory and a small machine would otherwise be
-# killed by the OOM reaper halfway through `next build`.
+# Runtime here is a 2–4 GB machine with a 1.2–2.8 GB container, and pulling an image
+# and running TensorFlow both spike above that. 4 GB of swap is the cheapest way to
+# keep the OOM killer away on the smallest plan.
 if ! swapon --show | grep -q .; then
-  fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048
+  fallocate -l 4G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=4096
   chmod 600 /swapfile
   mkswap /swapfile
   swapon /swapfile

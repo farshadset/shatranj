@@ -59,10 +59,13 @@ fi
 
 export DOCKER_BUILDKIT=1
 if [ -n "$web_image" ] && [ "$stack" = "arvan" ]; then
-  # A prebuilt image is the point of a small machine: the server only pulls. The
-  # build section stays in the compose file for the machines that do build, so this
-  # path pulls explicitly and then starts without --build.
-  docker compose --env-file .env.production "${compose[@]}" pull web
+  # A prebuilt image is the point of a small machine. It can arrive two ways: pulled
+  # from a registry, or loaded over SSH by an operator. Only reach for the registry
+  # when the image is not already in the local store — `pull` on a locally loaded
+  # tag would ask Docker Hub for a name that was never published.
+  if ! docker image inspect "$web_image" >/dev/null 2>&1; then
+    docker compose --env-file .env.production "${compose[@]}" pull web
+  fi
   docker compose --env-file .env.production "${compose[@]}" up -d "${services[@]}"
 else
   # Interpolation needs TUNNEL_TOKEN to exist even when cloudflared is not started.
