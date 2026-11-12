@@ -12,7 +12,7 @@ set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y ca-certificates curl rsync ufw fail2ban unattended-upgrades
+apt-get install -y ca-certificates curl openssl rsync ufw fail2ban unattended-upgrades
 
 if ! command -v docker >/dev/null; then
   # If get.docker.com is slow or blocked from the server, use Arvan's Docker image
@@ -52,8 +52,22 @@ if [ -s /root/.ssh/authorized_keys ]; then
 fi
 
 mkdir -p /opt/chillichess
+
+# Cloudflare's proxy ends TLS for the visitor and then connects here on 443. In "Full"
+# mode it does not validate this certificate, so a self-signed one is enough to start;
+# replacing the pair with a Cloudflare Origin Certificate is what lets you move to
+# "Full (strict)" later. Generated once, never touched again.
+mkdir -p /etc/chillichess/certs
+if [ ! -s /etc/chillichess/certs/origin.crt ] || [ ! -s /etc/chillichess/certs/origin.key ]; then
+  openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
+    -subj "/CN=chillichess.ir" \
+    -keyout /etc/chillichess/certs/origin.key \
+    -out /etc/chillichess/certs/origin.crt
+  chmod 600 /etc/chillichess/certs/origin.key /etc/chillichess/certs/origin.crt
+fi
+
 echo
 echo "server ready. next:"
 echo "  1. copy .env.production to /opt/chillichess/.env.production and chmod 600 it"
 echo "  2. from the laptop: CHESS_STACK=arvan deploy/sync-to-server.sh root@<ip>"
-echo "  3. point the Arvan CDN origin at this machine's IPv4, port 80"
+echo "  3. in Cloudflare: A record -> this IPv4 (proxied), SSL/TLS mode Full"

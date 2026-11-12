@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # What "the site is up" means on the server, without the CDN in the way.
 #
-#   deploy/arvan/verify.sh                 checks http://127.0.0.1:80
-#   HTTP_PORT=8080 deploy/arvan/verify.sh
+#   deploy/arvan/verify.sh                  checks https://127.0.0.1:443
+#   HTTPS_PORT=8443 deploy/arvan/verify.sh
+#
+# The certificate is the self-signed origin pair, so curl is told not to validate it:
+# this is the loopback and the point is the app, not the certificate.
 set -uo pipefail
-port="${HTTP_PORT:-80}"
-base="http://127.0.0.1:${port}"
+port="${HTTPS_PORT:-443}"
+base="https://127.0.0.1:${port}"
+curl=(curl -k -fsS --max-time 20)
 failed=0
 
-live="$(curl -fsS --max-time 10 "${base}/api/live" 2>/dev/null)" || live=""
+live="$("${curl[@]}" --max-time 10 "${base}/api/live" 2>/dev/null)" || live=""
 if [ "$live" = "ok" ]; then
   echo "ok   live"
 else
@@ -17,7 +21,7 @@ else
 fi
 
 # This one reads the database, so it is the check a human wants after a deploy.
-health="$(curl -fsS --max-time 20 "${base}/api/health" 2>/dev/null)" || health=""
+health="$("${curl[@]}" --max-time 20 "${base}/api/health" 2>/dev/null)" || health=""
 if printf '%s' "$health" | grep -q '"ok":true'; then
   echo "ok   health (database reachable)"
 else

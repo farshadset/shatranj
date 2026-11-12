@@ -32,8 +32,13 @@ case "$(value SUPABASE_URL)" in
     fail "SUPABASE_URL points at a local database. Production must use the hosted project." ;;
 esac
 
-[ -f public/models/maia3.onnx ] && [ -f public/ort/ort-wasm-simd-threaded.wasm ] \
-  || fail "public/models and public/ort are missing (the bot's weights are not in git)"
+# A prebuilt image already carries the weights; only a build from source needs them
+# in the checkout.
+web_image="$(value WEB_IMAGE)"
+if [ -z "$web_image" ]; then
+  [ -f public/models/maia3.onnx ] && [ -f public/ort/ort-wasm-simd-threaded.wasm ] \
+    || fail "public/models and public/ort are missing (the bot's weights are not in git)"
+fi
 
 stack="${CHESS_STACK:-tunnel}"
 compose=(--project-directory . -f docker-compose.yml)
@@ -53,8 +58,16 @@ else
 fi
 
 export DOCKER_BUILDKIT=1
-# Interpolation needs TUNNEL_TOKEN to exist even when cloudflared is not started.
-docker compose --env-file .env.production "${compose[@]}" up -d --build "${services[@]}"
+if [ -n "$web_image" ] && [ "$stack" = "arvan" ]; then
+  # A prebuilt image is the point of a small machine: the server only pulls. The
+  # build section stays in the compose file for the machines that do build, so this
+  # path pulls explicitly and then starts without --build.
+  docker compose --env-file .env.production "${compose[@]}" pull web
+  docker compose --env-file .env.production "${compose[@]}" up -d "${services[@]}"
+else
+  # Interpolation needs TUNNEL_TOKEN to exist even when cloudflared is not started.
+  docker compose --env-file .env.production "${compose[@]}" up -d --build "${services[@]}"
+fi
 
 echo "waiting for the web container to report healthy..."
 for _ in $(seq 1 60); do
@@ -66,7 +79,7 @@ done
 
 docker compose --env-file .env.production "${compose[@]}" ps
 if [ "$stack" = "arvan" ]; then
-  echo "up. local check: curl -s http://127.0.0.1:${HTTP_PORT:-80}/api/health"
+  echo "up. local check: curl -k -s https://127.0.0.1:${HTTPS_PORT:-443}/api/health"
 else
   echo "up. local check: curl -s http://127.0.0.1:${WEB_PORT:-3000}/api/health"
 fi

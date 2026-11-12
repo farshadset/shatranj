@@ -1,13 +1,17 @@
 # The ArvanCloud stack.
 #
 # The same `web` image as the laptop/Hetzner stack, with nginx in front instead of the
-# Cloudflare tunnel: Arvan's CDN terminates TLS at its edge, so the origin only has to
-# speak HTTP on port 80, and the CDN is the only thing that should reach it.
+# Cloudflare tunnel. The domain stays on Cloudflare: its proxy ends TLS for the visitor
+# and talks to nginx on 443 here, so the origin keeps serving a certificate even when
+# nobody is looking at it.
 #
 #   cp deploy/arvan/env.production.example .env.production   # fill it in once
 #   CHESS_STACK=arvan deploy/up.sh                          # build and start
 #
-# The CDN origin is this machine's IPv4, port 80. Nothing else is published.
+#   # or, for a small machine that should never build: pull a prebuilt image
+#   WEB_IMAGE=ghcr.io/<user>/<repo>:latest CHESS_STACK=arvan deploy/up.sh
+#
+# Ports 80 and 443 are the only ones published.
 
 name: chillichess
 
@@ -21,8 +25,13 @@ services:
     restart: unless-stopped
     ports:
       - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
     volumes:
       - ./deploy/arvan/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # Made by deploy/arvan/setup-server.sh: a self-signed certificate that Cloudflare
+      # accepts in "Full" mode. Replace the pair with a Cloudflare Origin Certificate
+      # when you switch to Full (strict).
+      - /etc/chillichess/certs:/etc/nginx/certs:ro
     depends_on:
       web:
         condition: service_healthy
@@ -46,7 +55,7 @@ services:
         NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:?set it in .env.production}
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?set it in .env.production}
         NEXT_PUBLIC_CHESS_API_BASE_URL: ""
-    image: chillichess-web:local
+    image: ${WEB_IMAGE:-chillichess-web:local}
     container_name: chillichess-web
     restart: unless-stopped
     env_file: .env.production
@@ -58,8 +67,9 @@ services:
     expose:
       - "3000"
     # The avatar filter runs TensorFlow.js in-process and the analysis worker runs the
-    # engine; both are spiky. A machine sized for this stack has the room.
-    mem_limit: 3072m
+    # engine; both are spiky. `deploy/arvan/env.production.example` explains how this
+    # follows the plan you buy (2.2G on a 3GB machine, 2.8G on 4GB).
+    mem_limit: ${WEB_MEM_LIMIT:-2800m}
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     logging:
