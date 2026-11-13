@@ -87,6 +87,16 @@ scripts/dump-remote-schema.py && npm run db:local:reset
 # 3. build and deploy the image (step 1 of this section)
 ```
 
+Cloudflare edge-caches the home page HTML for 5 minutes (a Cache Rule in zone
+`chillichess.ir`; the HTML carries no per-user data — all personalization is
+client-side). After a deploy, returning visitors can see the old page for up to
+5 minutes; purge the cache for `https://chillichess.ir/` if a change must land
+immediately. Building the image on the server is not viable either — 2GB RAM,
+and the uplink from the laptop has been too slow for a 360MB image transfer; a
+tiny asset patch (`docker cp` into the running container + purge) is the
+fallback used once, with the full-image deploy to follow when the network
+allows.
+
 Migration file names must have unique numeric prefixes — the CLI derives
 `supabase_migrations.version` from the prefix and `001_a.sql` vs `001_b.sql` collide
 and break `supabase db reset`. Date-prefixed names (`YYYYMMDD_topic.sql`) avoid this.
