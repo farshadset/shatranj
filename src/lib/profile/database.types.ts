@@ -1074,8 +1074,8 @@ export type Database = {
           p_fen: string
           p_pgn: string
           p_turn: string
-          p_white_time_ms: number
-          p_black_time_ms: number
+          p_white_time_ms: number | null
+          p_black_time_ms: number | null
           p_increment_ms: number
           p_expected_version: number
           p_winner?: string | null
@@ -1084,8 +1084,15 @@ export type Database = {
           p_active_since?: string | null
           p_status?: string
           p_clear_draw_offer?: boolean
+          p_moved_color?: string | null
         }
         Returns: Database['public']['Tables']['games']['Row']
+      }
+      read_game_clock: {
+        Args: {
+          p_room_id: string
+        }
+        Returns: Json
       }
       finish_game: {
         Args: {

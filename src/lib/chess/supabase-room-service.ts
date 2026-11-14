@@ -21,6 +21,7 @@ import {
   listLobbyGames,
   readFirstMoveState,
   readGame,
+  readGameClock,
   readRating,
   readGameChat,
   readGameMoves,
@@ -694,7 +695,7 @@ export class SupabaseRoomService {
 
   async getRoomSnapshot(roomId: string, token?: string): Promise<RoomSnapshot> {
     const settled = await this.readSettledRow(roomId, token);
-    return this.hydrate(settled.row, settled.firstMove);
+    return this.hydrate(settled.row, settled.firstMove, settled.drained);
   }
 
   /**
@@ -721,7 +722,7 @@ export class SupabaseRoomService {
     if (clientVersion !== undefined && settled.row.version === clientVersion) {
       return null;
     }
-    return this.hydrate(settled.row, settled.firstMove);
+    return this.hydrate(settled.row, settled.firstMove, settled.drained);
   }
 
   /**
@@ -735,7 +736,11 @@ export class SupabaseRoomService {
   private async readSettledRow(
     roomId: string,
     token?: string,
-  ): Promise<{ row: GameRow; firstMove: FirstMoveState | null }> {
+  ): Promise<{
+    row: GameRow;
+    firstMove: FirstMoveState | null;
+    drained: { whiteMs: number; blackMs: number } | null;
+  }> {
     const [sessionOutcome, rowOutcome] = await Promise.allSettled([
       token === undefined
         ? Promise.resolve(null)
@@ -749,9 +754,39 @@ export class SupabaseRoomService {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
     const settled = await this.settleExpiredFirstMove(row);
+
+    // The clock read runs only where there is a clock to read: a game in play
+    // against a person. Everything the call does — the drain and, when the
+    // time is gone, the settled loss — is work the database does on its own
+    // clock, so the verdict and the display both rest on the wall that
+    // stamped `active_since` instead of on this process's guess.
+    let drained: { whiteMs: number; blackMs: number } | null = null;
+    if (
+      settled.row.status === "active" &&
+      !settled.row.opponent_is_bot &&
+      settled.row.active_since !== null &&
+      settled.row.active_since !== undefined
+    ) {
+      const clock = await readGameClock(roomId);
+      if (clock?.settledRow) {
+        // The flag fell in that read. The rating is recorded here rather than
+        // inside the database because `apply_rated_result` is idempotent under
+        // `rated_applied` — two tabs settling at once record it once.
+        const winner =
+          clock.settledRow.winner === "white" || clock.settledRow.winner === "black"
+            ? clock.settledRow.winner
+            : "draw";
+        const rated = await this.recordRating(roomId, winner);
+        settled.row = rated ?? clock.settledRow;
+      } else if (clock) {
+        drained = { whiteMs: clock.whiteMs, blackMs: clock.blackMs };
+      }
+    }
+
     return {
-      row: await this.settleExpiredTimeout(settled.row),
+      row: settled.row,
       firstMove: settled.firstMove,
+      drained,
     };
   }
 
@@ -867,80 +902,6 @@ export class SupabaseRoomService {
     return { white: pick("white"), black: pick("black") };
   }
 
-  private async settleExpiredTimeout(row: GameRow): Promise<GameRow> {
-    if (row.status !== "active" || !row.active_since) return row;
-
-    // A bot game has no clock, so there is nothing here to run out. The row still
-    // carries a time control — the column is not nullable — so this guard is what
-    // keeps the stored number from being read as a deadline.
-    if (row.opponent_is_bot) return row;
-
-    const elapsed = Math.max(
-      0,
-      Date.now() - new Date(row.active_since).getTime(),
-    );
-    const turn = row.turn as PlayerColor;
-    const remaining =
-      turn === "white"
-        ? row.white_time_ms - elapsed
-        : row.black_time_ms - elapsed;
-    if (remaining > 0) return row;
-
-    try {
-      const winner = turn === "white" ? "black" : "white";
-      const finished = await applyGameMove({
-        roomId: row.room_id,
-        from: "",
-        to: "",
-        san: "",
-        piece: "",
-        fen: row.fen,
-        pgn: row.pgn,
-        turn,
-        whiteTimeMs: turn === "white" ? 0 : row.white_time_ms,
-        blackTimeMs: turn === "black" ? 0 : row.black_time_ms,
-        incrementMs: row.increment_ms,
-        expectedVersion: row.version,
-        status: "timeout",
-        winner,
-        drawReason: `${turn === "white" ? "White" : "Black"} ran out of time`,
-        lastMove: null,
-      });
-
-      // The rating, which this path used to skip.
-      //
-      // Every other way a game ends records one: the move that checkmates, the
-      // resignation, the agreed draw. A flag falling was the exception, and it was the
-      // wrong exception — it left the game finished, the winner recorded on it, and
-      // both ratings untouched, so a player who won by their opponent's clock was
-      // credited with a game and no points.
-      //
-      // It was rare when the fastest thing that could happen was a three-minute
-      // collapse, because the loser would usually come back and try to move, and
-      // `makeMove` rates that. Here it is the ordinary case: a correspondence game is
-      // decided by its loser not returning at all, which means the flag falling in a
-      // poll is not an edge but the normal way the game ends.
-      //
-      // Safe to call from a read because `apply_rated_result` is a no-op once
-      // `rated_applied` is set, under a row lock — so however many tabs notice at once,
-      // the rating moves once. `recordRating` swallows its own failures, which is the
-      // other half of it: a rating write must never cost a player their game, and by
-      // this point the game is already over whether this line runs or not.
-      const rated = await this.recordRating(row.room_id, winner);
-
-      // The rating deltas live on the row the write returned, not on the one the
-      // finish produced: without it the page's first finished snapshot would say
-      // nothing about what the result was worth.
-      return rated ?? finished;
-    } catch (error: unknown) {
-      if (error instanceof StaleGameVersionError) {
-        const fresh = await readGame(row.room_id);
-        if (fresh) return fresh;
-      }
-      throw error;
-    }
-  }
-
   /**
    * Records the Maia bot's move.
    *
@@ -1041,16 +1002,6 @@ export class SupabaseRoomService {
     /** Set when a caller has already established which seat it is acting for. */
     actingColor?: PlayerColor;
   }): Promise<RoomSnapshot> {
-    // The instant this move reached the server, taken before anything is awaited.
-    //
-    // Everything below costs Supabase round trips, and `elapsed` runs from this
-    // anchor to the moment the move arrived. Reading the clock after those round
-    // trips instead charged the player for the server's own latency: they would
-    // lose a few hundred milliseconds on every move for time they spent thinking
-    // rather than waiting. This is the earliest moment the server can honestly say
-    // the player had moved.
-    const receivedAt = Date.now();
-
     // Neither read depends on the other, and each costs a Supabase round trip, so
     // they are issued together. `allSettled` keeps the session error authoritative:
     // a rejected token must surface before the room is known to exist.
@@ -1074,34 +1025,19 @@ export class SupabaseRoomService {
       assertPlayerMayAct(row, session.player_id, color);
     }
 
-    // The side to move must be the caller, and its clock must still be alive.
-    // Both checks were present in the in-memory store and are part of the contract.
+    // The side to move must be the caller. Both checks were present in the
+    // in-memory store and are part of the contract.
     if ((row.turn as PlayerColor) !== color) {
       throw new ChessApiError(403, "NOT_YOUR_TURN", "It is not your turn.");
     }
-    // A flag runs on until someone acts on it, so the timeout has to be recorded
-    // here rather than just reported. Without this write the room would stay
-    // `active` forever and the opponent would never be told they won.
-    const preClocks = this.clocksAfterMove(row, color, receivedAt);
-    if (preClocks.timedOut) {
-      const winner: PlayerColor = color === "white" ? "black" : "white";
-      const finished = await finishGame({
-        roomId: input.roomId,
-        winner,
-        status: "timeout",
-        drawReason: `${color === "white" ? "White" : "Black"} ran out of time`,
-      });
-      const rated = await this.recordRating(input.roomId, winner);
-      if (finished || rated) {
-        throw new ChessApiError(
-          409,
-          "TIMEOUT",
-          `Time is up. ${winner === "white" ? "White" : "Black"} wins.`,
-          { snapshot: await this.hydrate(rated ?? finished!) },
-        );
-      }
-      throw new ChessApiError(409, "TIMEOUT", "Current player lost on time.");
-    }
+
+    // There is no clock check here on purpose. The database judges the mover's
+    // time inside `apply_game_move`, against its own clock, in the same locked
+    // transaction that writes the move: a move that arrives after the flag has
+    // fallen comes back as a settled timeout and is reported below. Charging
+    // the clock anywhere else — including with this process's own reading of
+    // when the request arrived — was the arrangement that let a player's
+    // remaining time depend on which wall the clock was hung on.
 
     // The opening window closed before anybody played. The game is over as an
     // abort before the move is even considered, so this is checked ahead of the
@@ -1139,8 +1075,6 @@ export class SupabaseRoomService {
       throw new ChessApiError(400, "INVALID_MOVE", "Illegal move.");
     }
 
-    const now = receivedAt;
-    const clocks = this.clocksAfterMove(row, color, now);
     const outcome = resolveOutcome(chess);
 
     const updated = await applyGameMove({
@@ -1155,14 +1089,36 @@ export class SupabaseRoomService {
       winner: outcome.winner,
       drawReason: outcome.drawReason,
       lastMove: { from: move.from, to: move.to, san: move.san },
-      whiteTimeMs: clocks.whiteTimeMs,
-      blackTimeMs: clocks.blackTimeMs,
       incrementMs: row.increment_ms,
       expectedVersion: row.version,
       status: outcome.status,
+      movedColor: color,
       // A move declines a pending draw offer, matching the in-memory rules.
       clearDrawOffer: true,
     });
+
+    // The database judged the clock in the same transaction that was to write
+    // the move, and the flag had already fallen: the move does not stand, the
+    // row came back finished, and the result is the loss on time. The board
+    // outcome the move would have produced is beside the point — a player
+    // whose flag fell first lost first, the way the rules read a flag.
+    if (updated.status === "timeout") {
+      const winner: PlayerColor =
+        updated.winner === "white" || updated.winner === "black"
+          ? updated.winner
+          : color === "white"
+            ? "black"
+            : "white";
+      // The rating rides on the settled row, before the error: the caller gets
+      // the deltas with the snapshot it is told the game ended on.
+      const rated = await this.recordRating(input.roomId, winner);
+      throw new ChessApiError(
+        409,
+        "TIMEOUT",
+        `Time is up. ${winner === "white" ? "White" : "Black"} wins.`,
+        { snapshot: await this.hydrate(rated ?? updated) },
+      );
+    }
 
     // A game can also end on the board itself: checkmate, stalemate, insufficient
     // material, threefold repetition or the fifty-move rule. Without this the most
@@ -1750,110 +1706,6 @@ export class SupabaseRoomService {
   }
 
   /**
-   * Applies elapsed clock time, declaring a timeout when a side runs out.
-   *
-   * Only the player on move is charged, and the stored anchor is advanced to
-   * `now` so the next tick charges only the new span. This mirrors
-   * applyTurnClock in the in-memory store.
-   */
-  async tickClock(roomId: string): Promise<RoomSnapshot> {
-    const row = await readGame(roomId);
-    if (!row) {
-      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
-    }
-    if (row.status !== "active" || !row.active_since) {
-      return this.hydrate(row);
-    }
-
-    // Nothing to charge and nothing to declare. A bot game is played without time,
-    // so its clock is served as it was stored rather than written back every poll.
-    if (row.opponent_is_bot) {
-      return this.hydrate(row);
-    }
-
-    const now = Date.now();
-    const elapsed = Math.max(0, now - new Date(row.active_since).getTime());
-    const turn = row.turn as PlayerColor;
-
-    const whiteTimeMs =
-      turn === "white"
-        ? Math.max(0, row.white_time_ms - elapsed)
-        : row.white_time_ms;
-    const blackTimeMs =
-      turn === "black"
-        ? Math.max(0, row.black_time_ms - elapsed)
-        : row.black_time_ms;
-    const timedOut = (turn === "white" ? whiteTimeMs : blackTimeMs) === 0;
-
-    const updated = await applyGameMove({
-      roomId,
-      from: "",
-      to: "",
-      san: "",
-      piece: "",
-      fen: row.fen,
-      pgn: row.pgn,
-      turn,
-      whiteTimeMs,
-      blackTimeMs,
-      incrementMs: row.increment_ms,
-      expectedVersion: row.version,
-      status: timedOut ? "timeout" : "active",
-      winner: timedOut ? (turn === "white" ? "black" : "white") : null,
-      drawReason: null,
-      lastMove: null,
-    });
-
-    return this.hydrate(updated);
-  }
-
-  /**
-   * Charges the mover for the time since the anchor and applies Fischer increment.
-   * Returns the timeout decision separately because a side reaching zero must be
-   * reported as a loss before any increment is granted.
-   */
-  private clocksAfterMove(
-    row: GameRow,
-    movedColor: PlayerColor,
-    now: number,
-  ): { whiteTimeMs: number; blackTimeMs: number; timedOut: boolean } {
-    // A bot game is played without time, so nothing is charged and nothing is
-    // granted. The stored numbers are returned untouched so that every reader of
-    // them — this room, a later one, the history page — sees the same untouched
-    // value rather than a clock that drained to nothing.
-    if (row.opponent_is_bot) {
-      return {
-        whiteTimeMs: row.white_time_ms,
-        blackTimeMs: row.black_time_ms,
-        timedOut: false,
-      };
-    }
-
-    const anchor = row.active_since
-      ? new Date(row.active_since).getTime()
-      : null;
-    const elapsed = anchor === null ? 0 : Math.max(0, now - anchor);
-
-    // The side that was on move burned the time; the waiting side did not.
-    let whiteTimeMs = row.white_time_ms;
-    let blackTimeMs = row.black_time_ms;
-    if (anchor !== null) {
-      if (row.turn === "white")
-        whiteTimeMs = Math.max(0, whiteTimeMs - elapsed);
-      else blackTimeMs = Math.max(0, blackTimeMs - elapsed);
-    }
-
-    const timedOut =
-      anchor !== null &&
-      (row.turn === "white" ? whiteTimeMs : blackTimeMs) === 0;
-
-    if (movedColor === "white") whiteTimeMs += row.increment_ms;
-    else blackTimeMs += row.increment_ms;
-
-    return { whiteTimeMs, blackTimeMs, timedOut };
-  }
-
-  /**
    * Ends the game when the opening countdown has run out.
    *
    * The abort itself lives in the database so that two players whose windows
@@ -1922,6 +1774,7 @@ export class SupabaseRoomService {
   private async hydrate(
     row: GameRow,
     preloadedFirstMove?: FirstMoveState | null,
+    drained?: { whiteMs: number; blackMs: number } | null,
   ): Promise<RoomSnapshot> {
     // Read-only here: resolving an expired countdown is the job of
     // settleExpiredFirstMove, which runs before hydrate is reached on the read and
@@ -1952,30 +1805,20 @@ export class SupabaseRoomService {
     // That is the shape of the report that brought this in — seconds still on the
     // bar the moment the result card said the seat had lost on time.
     //
-    // Drained here instead, with the same elapsed arithmetic the verdict itself
-    // runs (`settleExpiredTimeout`, `clocksAfterMove`), the number that arrives is
-    // the number the server will act on. The client then counts it down on its own
-    // clock between snapshots and re-bases on every new one, so no cross-clock
-    // comparison remains anywhere on the screen.
+    // The drain itself is also not done here. Subtracting this process's clock
+    // from Postgres's anchor put the same cross-clock comparison inside the
+    // server: the server and the database are two machines, and their distance
+    // is exactly the seconds a player gains or loses on the bar. `read_game_clock`
+    // drains on the database's own clock and hands the numbers over (`drained`),
+    // so every wall on the path — verdict, charge, display — is the same one.
     //
-    // A bot game keeps its stored numbers untouched — it has no clock to drain —
-    // and a finished game keeps its final values, which is what the result card
-    // reads back.
-    if (
-      row.status === "active" &&
-      !row.opponent_is_bot &&
-      row.active_since !== null &&
-      row.active_since !== undefined
-    ) {
-      const elapsed = Math.max(
-        0,
-        Date.now() - new Date(row.active_since).getTime(),
-      );
-      if (row.turn === "white") {
-        parts.whiteTimeMs = Math.max(0, parts.whiteTimeMs - elapsed);
-      } else {
-        parts.blackTimeMs = Math.max(0, parts.blackTimeMs - elapsed);
-      }
+    // Without `drained`, the row's values are passed through as they are: a
+    // snapshot built straight after a write carries clocks the database charged
+    // in that same write, and a bot game or a finished game has nothing that
+    // needs draining.
+    if (drained) {
+      parts.whiteTimeMs = drained.whiteMs;
+      parts.blackTimeMs = drained.blackMs;
     }
 
     return {

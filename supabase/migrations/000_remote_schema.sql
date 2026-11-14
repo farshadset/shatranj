@@ -207,7 +207,7 @@ CREATE INDEX puzzles_difficulty_rating_idx ON public.puzzles USING btree (diffic
 CREATE INDEX puzzles_opening_tags_idx ON public.puzzles USING gin (opening_tags);
 CREATE INDEX puzzles_themes_idx ON public.puzzles USING gin (themes);
 
--- ===== functions (61) =====
+-- ===== functions (62) =====
 CREATE OR REPLACE FUNCTION public.abort_expired_first_moves()
  RETURNS TABLE(room_id text)
  LANGUAGE plpgsql
@@ -378,7 +378,7 @@ begin
 end;
 $function$
 ;
-CREATE OR REPLACE FUNCTION public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text DEFAULT NULL::text, p_draw_reason text DEFAULT NULL::text, p_last_move jsonb DEFAULT NULL::jsonb, p_active_since timestamp with time zone DEFAULT NULL::timestamp with time zone, p_status text DEFAULT 'active'::text, p_clear_draw_offer boolean DEFAULT false)
+CREATE OR REPLACE FUNCTION public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text DEFAULT NULL::text, p_draw_reason text DEFAULT NULL::text, p_last_move jsonb DEFAULT NULL::jsonb, p_active_since timestamp with time zone DEFAULT NULL::timestamp with time zone, p_status text DEFAULT 'active'::text, p_clear_draw_offer boolean DEFAULT false, p_moved_color text DEFAULT NULL::text)
  RETURNS games
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -387,8 +387,77 @@ AS $function$
 declare
   v_game public.games;
   v_ply integer;
+  v_is_move boolean;
+  v_white_ms integer;
+  v_black_ms integer;
+  v_elapsed_ms double precision;
 begin
   perform pg_advisory_xact_lock(hashtextextended(p_room_id, 0));
+
+  select * into v_game from public.games where room_id = p_room_id;
+  if v_game.room_id is null then
+    raise exception 'STALE_VERSION' using errcode = '40001';
+  end if;
+
+  v_is_move := p_from <> '' or p_to <> '';
+
+  -- The clock is charged here, on the database's clock, for every real move in
+  -- a game that has one. A bot game has none — the stored numbers pass through
+  -- untouched, the same contract `clocksAfterMove` used to keep.
+  --
+  -- The verdict comes before the move: a player whose time was gone when the
+  -- write ran has not completed a move, so the position, the move record and
+  -- the opening window are left exactly as they were and the flag is what the
+  -- row says. Whoever moves first against an expired clock — the mover trying
+  -- again, a poll noticing — records the same loss either way.
+  if v_is_move and not v_game.opponent_is_bot and v_game.active_since is not null then
+    v_elapsed_ms := greatest(
+      0,
+      ceil(extract(epoch from (clock_timestamp() - v_game.active_since)) * 1000)
+    );
+    if v_game.turn = 'white' then
+      v_white_ms := greatest(0, floor(v_game.white_time_ms - v_elapsed_ms))::int;
+      v_black_ms := v_game.black_time_ms;
+    else
+      v_white_ms := v_game.white_time_ms;
+      v_black_ms := greatest(0, floor(v_game.black_time_ms - v_elapsed_ms))::int;
+    end if;
+
+    if (case when v_game.turn = 'white' then v_white_ms else v_black_ms end) <= 0 then
+      update public.games
+         set white_time_ms  = case when v_game.turn = 'white' then 0 else white_time_ms end,
+             black_time_ms  = case when v_game.turn = 'black' then 0 else black_time_ms end,
+             status         = 'timeout',
+             winner         = case when v_game.turn = 'white' then 'black' else 'white' end,
+             draw_reason    = case when v_game.turn = 'white'
+                                   then 'White ran out of time'
+                                   else 'Black ran out of time' end,
+             active_since   = null,
+             version        = version + 1,
+             updated_at     = clock_timestamp()
+       where room_id = p_room_id
+         and status = 'active'
+         and version = p_expected_version
+      returning * into v_game;
+
+      if v_game.room_id is null then
+        raise exception 'STALE_VERSION' using errcode = '40001';
+      end if;
+      return v_game;
+    end if;
+
+    -- The Fischer increment belongs to the mover who finished in time.
+    if v_game.turn = 'white' then
+      v_white_ms := v_white_ms + p_increment_ms;
+    else
+      v_black_ms := v_black_ms + p_increment_ms;
+    end if;
+  else
+    -- No clock to judge: the caller's numbers stand when it sent any, and the
+    -- stored ones do when it did not.
+    v_white_ms := coalesce(p_white_time_ms, v_game.white_time_ms);
+    v_black_ms := coalesce(p_black_time_ms, v_game.black_time_ms);
+  end if;
 
   update public.games
      set fen            = p_fen,
@@ -398,13 +467,13 @@ begin
          draw_reason    = p_draw_reason,
          last_move      = coalesce(p_last_move, last_move),
          draw_offer     = case when p_clear_draw_offer then null else draw_offer end,
-         white_time_ms  = p_white_time_ms,
-         black_time_ms  = p_black_time_ms,
+         white_time_ms  = v_white_ms,
+         black_time_ms  = v_black_ms,
          increment_ms   = p_increment_ms,
          active_since   = case
-                            when p_status in ('checkmate', 'draw', 'timeout') then null
-                            else coalesce(p_active_since, clock_timestamp())
-                          end,
+                           when p_status in ('checkmate', 'draw', 'timeout') then null
+                           else coalesce(p_active_since, clock_timestamp())
+                         end,
          status         = p_status,
          version        = version + 1,
          updated_at     = clock_timestamp()
@@ -416,7 +485,7 @@ begin
     raise exception 'STALE_VERSION' using errcode = '40001';
   end if;
 
-  if p_from <> '' or p_to <> '' then
+  if v_is_move then
     select coalesce(max(ply), 0) + 1 into v_ply from public.game_moves where room_id = p_room_id;
 
     insert into public.game_moves (
@@ -425,7 +494,7 @@ begin
     )
     values (
       p_room_id, v_ply, p_from, p_to, p_san, p_piece,
-      p_white_time_ms, p_black_time_ms
+      v_white_ms, v_black_ms
     )
     on conflict (room_id, ply) do nothing;
 
@@ -1821,6 +1890,73 @@ AS $function$
     0.0)
 $function$
 ;
+CREATE OR REPLACE FUNCTION public.read_game_clock(p_room_id text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_row public.games;
+  v_white_ms integer;
+  v_black_ms integer;
+  v_elapsed_ms double precision;
+begin
+  perform pg_advisory_xact_lock(hashtextextended(p_room_id, 0));
+
+  select * into v_row from public.games where room_id = p_room_id;
+  if v_row.room_id is null
+     or v_row.status <> 'active'
+     or v_row.opponent_is_bot
+     or v_row.active_since is null then
+    return jsonb_build_object(
+      'white_ms', null::int, 'black_ms', null::int, 'settled', null::jsonb
+    );
+  end if;
+
+  v_elapsed_ms := greatest(
+    0,
+    ceil(extract(epoch from (now() - v_row.active_since)) * 1000)
+  );
+  if v_row.turn = 'white' then
+    v_white_ms := greatest(0, floor(v_row.white_time_ms - v_elapsed_ms))::int;
+    v_black_ms := v_row.black_time_ms;
+  else
+    v_white_ms := v_row.white_time_ms;
+    v_black_ms := greatest(0, floor(v_row.black_time_ms - v_elapsed_ms))::int;
+  end if;
+
+  if (case when v_row.turn = 'white' then v_white_ms else v_black_ms end) > 0 then
+    return jsonb_build_object(
+      'white_ms', v_white_ms, 'black_ms', v_black_ms, 'settled', null::jsonb
+    );
+  end if;
+
+  update public.games
+     set white_time_ms  = case when v_row.turn = 'white' then 0 else white_time_ms end,
+         black_time_ms  = case when v_row.turn = 'black' then 0 else black_time_ms end,
+         status         = 'timeout',
+         winner         = case when v_row.turn = 'white' then 'black' else 'white' end,
+         draw_reason    = case when v_row.turn = 'white'
+                               then 'White ran out of time'
+                               else 'Black ran out of time' end,
+         active_since   = null,
+         version        = version + 1,
+         updated_at     = clock_timestamp()
+   where room_id = p_room_id
+     and status = 'active'
+  returning * into v_row;
+
+  return jsonb_build_object(
+    'white_ms',
+      case when v_row.turn = 'white' then 0 else v_row.white_time_ms end,
+    'black_ms',
+      case when v_row.turn = 'black' then 0 else v_row.black_time_ms end,
+    'settled', to_jsonb(v_row)
+  );
+end;
+$function$
+;
 CREATE OR REPLACE FUNCTION public.record_profile_view(p_profile_key text, p_viewer_key text)
  RETURNS void
  LANGUAGE plpgsql
@@ -2677,7 +2813,7 @@ grant REFERENCES on table public.puzzles to anon, authenticated, service_role;
 grant TRIGGER on table public.puzzles to anon, authenticated, service_role;
 grant TRUNCATE on table public.puzzles to anon, authenticated, service_role;
 
--- ===== routine_grants (61) =====
+-- ===== routine_grants (62) =====
 revoke all on function public.abort_expired_first_moves() from public;
 grant execute on function public.abort_expired_first_moves() to service_role;
 grant execute on function public.abort_expired_first_moves() to anon;
@@ -2690,8 +2826,8 @@ revoke all on function public.accept_rematch(p_old_room_id text, p_new_room_id t
 grant execute on function public.accept_rematch(p_old_room_id text, p_new_room_id text, p_white_player_id text, p_white_player_name text, p_black_player_id text, p_black_player_name text, p_time_control_ms integer, p_increment_ms integer, p_start_fen text) to service_role;
 revoke all on function public.add_game_chat(p_room_id text, p_id text, p_sender_color text, p_sender_name text, p_type text, p_value text) from public;
 grant execute on function public.add_game_chat(p_room_id text, p_id text, p_sender_color text, p_sender_name text, p_type text, p_value text) to service_role;
-revoke all on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean) from public;
-grant execute on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean) to service_role;
+revoke all on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean, p_moved_color text) from public;
+grant execute on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean, p_moved_color text) to service_role;
 revoke all on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) from public;
 grant execute on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) to service_role;
 grant execute on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) to anon;
@@ -2830,6 +2966,8 @@ revoke all on function public.read_engine_seconds() from public;
 grant execute on function public.read_engine_seconds() to service_role;
 grant execute on function public.read_engine_seconds() to anon;
 grant execute on function public.read_engine_seconds() to authenticated;
+revoke all on function public.read_game_clock(p_room_id text) from public;
+grant execute on function public.read_game_clock(p_room_id text) to service_role;
 revoke all on function public.record_profile_view(p_profile_key text, p_viewer_key text) from public;
 grant execute on function public.record_profile_view(p_profile_key text, p_viewer_key text) to service_role;
 revoke all on function public.record_puzzle_attempt(p_profile_id uuid, p_puzzle_id text, p_solved boolean, p_elapsed_ms integer, p_hint_used boolean) from public;

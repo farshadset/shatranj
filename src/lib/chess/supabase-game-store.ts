@@ -555,9 +555,22 @@ export interface MoveInput {
   winner?: PlayerColor | null
   drawReason?: string | null
   lastMove?: { from: string; to: string; san: string } | null
-  whiteTimeMs: number
-  blackTimeMs: number
+  /**
+   * The clocks are the database's business now.
+   *
+   * A real move writes none of these: the RPC charges the mover against the
+   * database's own clock, grants the increment and judges the flag itself, so
+   * the numbers that land on the row were measured where `active_since` was
+   * stamped rather than carried across from a wall that may not agree with it.
+   * They stay optional for the writes that have no clock to judge — a bot
+   * game's pass-through, a finish that touches nothing — where omitting them
+   * keeps the stored values.
+   */
+  whiteTimeMs?: number
+  blackTimeMs?: number
   incrementMs: number
+  /** The colour that made the move, sent only by the move path. */
+  movedColor?: PlayerColor | null
   expectedVersion: number
   status?: RoomStatus
   activeSince?: number | null
@@ -581,8 +594,8 @@ export async function applyGameMove(input: MoveInput): Promise<GameRow> {
     p_fen: input.fen,
     p_pgn: input.pgn,
     p_turn: input.turn,
-    p_white_time_ms: input.whiteTimeMs,
-    p_black_time_ms: input.blackTimeMs,
+    p_white_time_ms: input.whiteTimeMs ?? null,
+    p_black_time_ms: input.blackTimeMs ?? null,
     p_increment_ms: input.incrementMs,
     p_expected_version: input.expectedVersion,
     p_winner: input.winner ?? null,
@@ -591,6 +604,7 @@ export async function applyGameMove(input: MoveInput): Promise<GameRow> {
     p_active_since: toIso(input.activeSince),
     p_clear_draw_offer: input.clearDrawOffer ?? false,
     p_status: input.status ?? 'active',
+    p_moved_color: input.movedColor ?? null,
   })
   if (error) throw translateRpcError(error.message, error.code)
   // Every path that changes what a client would see goes through this write, so
@@ -612,6 +626,47 @@ export async function applyGameMove(input: MoveInput): Promise<GameRow> {
   }
 
   return data as GameRow
+}
+
+/**
+ * What the clock reads, judged by the database itself.
+ *
+ * `whiteMs`/`blackMs` are the seat's remaining time drained to `now()` in
+ * Postgres — the only numbers a snapshot should be built from, because every
+ * other arithmetic compares two walls that never met. `settledRow` is the
+ * finished game when the flag has fallen in the same read, already written
+ * under the room's advisory lock so concurrent polls cannot finish it twice.
+ *
+ * Null clocks mean there was nothing to read: a waiting room, a bot game with
+ * no clock, a game already over. The caller keeps what it has.
+ */
+export interface GameClockRead {
+  whiteMs: number
+  blackMs: number
+  settledRow: GameRow | null
+}
+
+export async function readGameClock(
+  roomId: string
+): Promise<GameClockRead | null> {
+  const admin = requireAdmin()
+  const { data, error } = await admin.rpc('read_game_clock', {
+    p_room_id: roomId,
+  })
+  if (error) throw translateRpcError(error.message, error.code)
+  const payload = data as {
+    white_ms: number | null
+    black_ms: number | null
+    settled: GameRow | null
+  } | null
+  if (!payload || payload.white_ms === null || payload.black_ms === null) {
+    return null
+  }
+  return {
+    whiteMs: payload.white_ms,
+    blackMs: payload.black_ms,
+    settledRow: payload.settled,
+  }
 }
 
 export async function finishGame(input: {
