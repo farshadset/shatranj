@@ -60,7 +60,9 @@ export function gameResultText(snapshot: RoomSnapshot): string {
       }
       return "بازی لغو شد — بازی بدون نتیجه بسته شد.";
     }
-    return `${snapshot.winner === "white" ? "سفید" : "مشکی"} برنده شد (پایان زمان)`;
+    return `${snapshot.winner === "white" ? "سفید" : "مشکی"} برنده شد (زمان ${
+      snapshot.winner === "white" ? "مشکی" : "سفید"
+    } تمام شد)`;
   }
   if (snapshot.status === "checkmate") {
     if (snapshot.drawReason?.includes("resigned")) {

@@ -106,6 +106,22 @@ export interface RoomSnapshot {
   blackTimeMs: number
   activeSince: number | null
   /**
+   * When this snapshot's clock values were computed, in the frame of whoever holds
+   * it.
+   *
+   * The server sends `whiteTimeMs`/`blackTimeMs` already drained to the moment it
+   * built the snapshot, so the room's own ticking needs no second clock: it counts
+   * down from the values as received and re-bases on every snapshot. The browser's
+   * clock is only ever compared against itself, which is what keeps a device a few
+   * seconds off the server from painting seconds that do not exist next to a
+   * verdict that says they are gone.
+   *
+   * Absent on a snapshot straight from the wire — the room stamps it when it adopts
+   * one — and set explicitly by an optimistic move, which computes its clocks in
+   * the browser and anchors them at that moment.
+   */
+  clocksTakenAt?: number
+  /**
    * What the game did to each seat's rating, when it was rated.
    *
    * Written to the row by `apply_rated_result` and reported here so the page can say

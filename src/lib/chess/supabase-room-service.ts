@@ -1941,6 +1941,43 @@ export class SupabaseRoomService {
     ]);
     const parts = gameRowToSnapshotParts(row);
 
+    // The clock is sent already drained to this moment, not as it stood at the
+    // last write.
+    //
+    // The stored value is what the side to move had left when their turn began,
+    // and `active_since` is when that was. A client that subtracts its own elapsed
+    // time from that pair is comparing two clocks that never met: the anchor is
+    // Postgres's, the browser's now is the device's, and a device whose clock sits
+    // a few seconds behind shows a few seconds that the server has already charged.
+    // That is the shape of the report that brought this in — seconds still on the
+    // bar the moment the result card said the seat had lost on time.
+    //
+    // Drained here instead, with the same elapsed arithmetic the verdict itself
+    // runs (`settleExpiredTimeout`, `clocksAfterMove`), the number that arrives is
+    // the number the server will act on. The client then counts it down on its own
+    // clock between snapshots and re-bases on every new one, so no cross-clock
+    // comparison remains anywhere on the screen.
+    //
+    // A bot game keeps its stored numbers untouched — it has no clock to drain —
+    // and a finished game keeps its final values, which is what the result card
+    // reads back.
+    if (
+      row.status === "active" &&
+      !row.opponent_is_bot &&
+      row.active_since !== null &&
+      row.active_since !== undefined
+    ) {
+      const elapsed = Math.max(
+        0,
+        Date.now() - new Date(row.active_since).getTime(),
+      );
+      if (row.turn === "white") {
+        parts.whiteTimeMs = Math.max(0, parts.whiteTimeMs - elapsed);
+      } else {
+        parts.blackTimeMs = Math.max(0, parts.blackTimeMs - elapsed);
+      }
+    }
+
     return {
       roomId: row.room_id,
       ...parts,

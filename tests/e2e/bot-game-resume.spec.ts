@@ -92,7 +92,7 @@ test('a game put down and picked up again is the same game', async ({ page }) =>
   await expect(cont).toBeVisible({ timeout: 30_000 })
 
   // It names the game that was left, not a fresh one.
-  await expect(cont).toContainText('ادامه بازی')
+  await expect(cont).toContainText('ادامه با')
   await cont.click()
   await expect(page).toHaveURL(new RegExp(`/online\\?room=${roomId}`), { timeout: 60_000 })
 

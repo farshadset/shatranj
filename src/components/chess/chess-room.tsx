@@ -240,6 +240,23 @@ function rematchClock(snapshot: RoomSnapshot): {
 }
 
 /**
+ * Adopts a snapshot from the server and stamps when its clocks became truth.
+ *
+ * The server drains the side-to-move's remaining time to the moment it built the
+ * snapshot, and this stamp is the moment that snapshot arrived here: the bar
+ * counts down from the values as received and re-bases on every snapshot, so the
+ * browser's clock is only ever compared against itself. Never against the
+ * server's anchor — a device a few seconds off the server would otherwise show
+ * time the server has already charged, which is the report that brought this in.
+ *
+ * Rolled-back and locally-edited snapshots keep the stamp they were adopted
+ * with, because their clock values did not change.
+ */
+function adoptSnapshot(next: RoomSnapshot): RoomSnapshot {
+  return { ...next, clocksTakenAt: next.clocksTakenAt ?? Date.now() };
+}
+
+/**
  * Where a follow-up game is published.
  *
  * A quick match for everything short of a day, because that is the queue a player who
@@ -1619,7 +1636,7 @@ export function ChessRoom() {
           nextTurn: response.snapshot.turn,
           nextStatus: response.snapshot.status,
         });
-        setSnapshot(response.snapshot);
+        setSnapshot(adoptSnapshot(response.snapshot));
         snapshotRef.current = response.snapshot;
         setError(null);
         // A move that ends the game carries the finished game in its own response,
@@ -1639,7 +1656,7 @@ export function ChessRoom() {
         // A move can be rejected and still end the game, when the clock had already
         // expired. Adopt the finished board instead of leaving a stale position up.
         if (cause instanceof ChessApiError && cause.snapshot) {
-          setSnapshot(cause.snapshot);
+          setSnapshot(adoptSnapshot(cause.snapshot));
           snapshotRef.current = cause.snapshot;
           // A refused move can still be the game's last: the clock expiring between
           // the click and the write is the scoreboard's arrival, not an error to
@@ -1885,7 +1902,7 @@ export function ChessRoom() {
           return;
         }
 
-        setSnapshot(nextSnapshot);
+        setSnapshot(adoptSnapshot(nextSnapshot));
         snapshotRef.current = nextSnapshot;
         if (
           nextSnapshot.status !== "active" &&
@@ -1984,7 +2001,7 @@ export function ChessRoom() {
     (nextSnapshot: RoomSnapshot, nextSession: RoomSession) => {
       const syncedSession = resolveSessionColor(nextSnapshot, nextSession);
       sessionRef.current = syncedSession; // update ref immediately
-      setSnapshot(nextSnapshot);
+      setSnapshot(adoptSnapshot(nextSnapshot));
       setSession(syncedSession);
       setError(null);
       setGameOverModalOpen(false);
@@ -2640,7 +2657,7 @@ export function ChessRoom() {
         roomId: snapshot.roomId,
         token: session.token,
       });
-      setSnapshot(response.snapshot);
+      setSnapshot(adoptSnapshot(response.snapshot));
       return true;
     } catch (cause) {
       reportError(cause, "Could not resign.");
@@ -2867,7 +2884,7 @@ export function ChessRoom() {
         kind,
         value: value.trim(),
       });
-      setSnapshot(response.snapshot);
+      setSnapshot(adoptSnapshot(response.snapshot));
     } catch (cause) {
       reportError(cause, "Could not send chat message.");
     } finally {
@@ -2882,7 +2899,7 @@ export function ChessRoom() {
         roomId: snapshot.roomId,
         token: session.token,
       });
-      setSnapshot(response.snapshot);
+      setSnapshot(adoptSnapshot(response.snapshot));
       // The offer lives in the room now, its prompt on the opponent's screen.
       // What happens next reaches this side through the room's own turns.
       showAppToast("درخواست برای حریف فرستاده شد.");
@@ -2915,7 +2932,7 @@ export function ChessRoom() {
         token: session.token,
         accept: true,
       });
-      setSnapshot(response.snapshot);
+      setSnapshot(adoptSnapshot(response.snapshot));
     } catch (cause) {
       reportError(cause, "Could not accept draw.");
     }
@@ -3005,7 +3022,7 @@ export function ChessRoom() {
         roomId: snapshot.roomId,
         token: session.token,
       });
-      setSnapshot(response.snapshot);
+      setSnapshot(adoptSnapshot(response.snapshot));
       setRematchOfferOpen(true);
     } catch (cause) {
       if (cause instanceof ChessApiError && cause.code === "OPPONENT_LEFT") {
@@ -3455,7 +3472,7 @@ export function ChessRoom() {
         roomId: snapshot.roomId,
         token: session.token,
       });
-      setSnapshot(response.snapshot);
+      setSnapshot(adoptSnapshot(response.snapshot));
     } catch (cause) {
       reportError(cause, "Could not abandon the opening.");
     } finally {
@@ -4607,7 +4624,7 @@ export function ChessRoom() {
                 moves={hydratedSnapshot.moves}
                 lead={materialLead[opponentColor]}
                 remainingMs={seatClockMs(opponentColor)}
-                activeSince={reviewedClocks ? null : hydratedSnapshot.activeSince}
+                activeSince={reviewedClocks ? null : (hydratedSnapshot.clocksTakenAt ?? null)}
                 running={seatIsRunning(opponentColor)}
                 result={seatResult(opponentColor)}
                 testIdPrefix="opponent"
@@ -4687,7 +4704,7 @@ export function ChessRoom() {
                 moves={hydratedSnapshot.moves}
                 lead={materialLead[playerColor]}
                 remainingMs={seatClockMs(playerColor)}
-                activeSince={reviewedClocks ? null : hydratedSnapshot.activeSince}
+                activeSince={reviewedClocks ? null : (hydratedSnapshot.clocksTakenAt ?? null)}
                 running={seatIsRunning(playerColor)}
                 result={seatResult(playerColor)}
                 testIdPrefix="own"

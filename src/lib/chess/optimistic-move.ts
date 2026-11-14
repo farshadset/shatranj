@@ -29,15 +29,19 @@ function play(chess: Chess, move: OptimisticMove): Move | null {
 /**
  * The clocks as they will stand once the server records `move`.
  *
- * A player's clock burns only the time since their turn began, and gains the
- * increment on moving — the same arithmetic the room service performs on the row,
- * restated here against the snapshot instead of against `active_since`.
+ * A player's clock burns only the time since the current snapshot's values were
+ * computed, and gains the increment on moving — the same arithmetic the room
+ * service performs on the row. The anchor is the snapshot's own stamp rather than
+ * the server's `activeSince` on purpose: the stamp and the clock values travel
+ * together in this browser's frame, so nothing here compares the browser's clock
+ * against the server's. On a snapshot that somehow carries no stamp the old
+ * anchor is the only one available, and it is used the way it always was.
  */
 function clocksAfterMove(
   snapshot: RoomSnapshot,
   now: number
 ): { whiteTimeMs: number; blackTimeMs: number } {
-  const anchor = snapshot.activeSince
+  const anchor = snapshot.clocksTakenAt ?? snapshot.activeSince
   const elapsed = anchor === null || anchor === undefined ? 0 : Math.max(0, now - anchor)
 
   let whiteTimeMs = snapshot.whiteTimeMs
@@ -117,6 +121,9 @@ export function applyOptimisticMove(
     moves: [...snapshot.moves, entry],
     whiteTimeMs,
     blackTimeMs,
+    // The clocks above are as of this instant, computed in this browser — say so,
+    // so the room's ticking re-bases here exactly as it does on a server snapshot.
+    clocksTakenAt: now,
     activeSince: now,
     // A move declines a draw offer, so the prompt must not outlive it.
     drawOffer: undefined,
