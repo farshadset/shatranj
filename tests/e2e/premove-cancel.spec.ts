@@ -15,19 +15,16 @@ test.beforeAll(requireDataApi)
  *
  * A finish skipped past the page's own move only reaches it through the polling
  * channel — the bot-move call the page makes (chess-room.tsx) discards the
- * snapshot the response carries — and the channel answers 304 while
- * `games.version` is unchanged. So a test that wants a finish the page keeps
- * must either write one the row actually carries, or hold the channel still.
- * Both rides below do one of those; a rewrite of a POST body alone is
- * overwritten the next poll, which is exactly how this suite used to lie.
+ * snapshot the response carries, so rewriting that body writes to nowhere — and
+ * the channel answers 304 while `games.version` is unchanged. So the finish test
+ * writes the finish the row actually carries, version bumped in the same guarded
+ * write, while the reply is still held.
  */
 
 /** A held route, released by the test when it wants the opponent to move. */
 class HeldBotMove {
   private release!: () => void
   private released = false
-  /** Set when the release should carry a rewritten, finished snapshot. */
-  private asGameOver: 'draw' | null = null
   readonly pending = new Promise<void>((resolve) => {
     this.release = resolve
   })
@@ -36,37 +33,12 @@ class HeldBotMove {
     if (!this.released) {
       await this.pending
       this.released = true
-      if (this.asGameOver) {
-        const response = await route.fetch()
-        const body = (await response.json()) as {
-          snapshot: { status: string; winner: string | null; drawReason: string | null }
-        }
-        // A stalemate-shaped finish rather than a mate: the position on the rewritten
-        // board is not actually mated, and a card that claims mate on a live board
-        // draws badges the board contradicts. The content-length of the original
-        // response is dropped with it — a rewritten body is not the length it asked for.
-        body.snapshot.status = 'draw'
-        body.snapshot.winner = null
-        body.snapshot.drawReason = 'stalemate'
-        await route.fulfill({
-          status: response.status(),
-          contentType: 'application/json',
-          body: JSON.stringify(body),
-        })
-        return
-      }
     }
     await route.continue()
   }
 
   /** Releases the held reply as an ordinary move. */
   releaseNow() {
-    this.release()
-  }
-
-  /** Releases the held reply with the game over in the snapshot it carries. */
-  finishAsGameOver() {
-    this.asGameOver = 'draw'
     this.release()
   }
 }
@@ -218,13 +190,18 @@ test('game over empties the queue and the result card names the finish', async (
   await page.route('**/api/chess/rooms/*/bot-move', (route) => held.handle(route))
 
   await startBotGame(page)
+  const roomId = new URL(page.url()).searchParams.get('room') ?? ''
   await enablePremoves(page)
   await clickMove(page, 'e2', 'e4')
   await clickMove(page, 'g1', 'f3')
   await expect(page.getByTestId('premove-queue-bar')).toContainText('۱ حرکت')
 
-  // The finish arrives in the snapshot the opponent's reply carries.
-  held.finishAsGameOver()
+  // The finish is written into the row while the opponent's reply is still held —
+  // the reply held back is what keeps the turn from arriving, which is what keeps
+  // the queue waiting instead of firing. Stalemate rather than a mate: the position
+  // on the board is not actually mated, and a card that claims mate on a live board
+  // draws badges the board contradicts.
+  await finishGameRow(roomId, { status: 'draw', winner: null, draw_reason: 'stalemate' })
 
   await expect(page.getByTestId('game-over-modal')).toBeVisible({ timeout: 30_000 })
   // The queue cannot outlive the game it was built for, and no move can be acted
@@ -242,11 +219,19 @@ test('the move that ends the game carries its own result card', async ({ page })
   // has to come from the move response itself; a poll's beat of silence after mate
   // reads as the page having nothing to say. A finish the player loses rather than
   // wins, because a win against the bot brings the stars card up in the modal's place.
+  //
+  // The rewrite alone is not enough: the response body is what the page adopts, but
+  // the row underneath still says the game is on, and the next poll would overwrite
+  // the finished snapshot with an active one — a card that shows for a beat and is
+  // gone. So the finish is written into the row in the same breath, version bumped,
+  // and every poll after agrees with the card the move response carried.
   await page.route('**/api/chess/rooms/*/move', async (route) => {
     const response = await route.fetch()
     const body = (await response.json()) as {
       snapshot: { status: string; winner: string | null; drawReason: string | null }
     }
+    const roomId = new URL(route.request().url()).pathname.split('/')[4] ?? ''
+    await finishGameRow(roomId, { status: 'timeout', winner: 'black', draw_reason: null })
     body.snapshot.status = 'timeout'
     body.snapshot.winner = 'black'
     body.snapshot.drawReason = null

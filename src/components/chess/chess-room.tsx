@@ -38,7 +38,7 @@ import { isSpeechRecognitionSupported } from "@/lib/chess/speech-recognition";
 import type { VoiceIntent } from "@/lib/chess/voice-command";
 import { VoiceControl } from "@/components/chess/voice-control";
 import { toPersianDigits } from "@/lib/news/format";
-import { Chess, SQUARES, Square, type Move } from "chess.js";
+import { Chess, SQUARES, Square, type Move, type PieceSymbol } from "chess.js";
 import { ChessBoard } from "./chess-board";
 import { BotWinModal, type BotWinStarStatus } from "./bot-win-modal";
 import { GameOverModal } from "./game-over-modal";
@@ -280,6 +280,15 @@ interface PendingPromotion {
 interface Premove {
   from: Square;
   to: Square;
+  /**
+   * The man the promise moves, stamped when it was queued.
+   *
+   * The board the promise is replayed onto has no list of promises to consult, so
+   * telling a promise that has already been sent — the man stands on `to` and `from`
+   * is empty — apart from one that has died on the way needs to know which man was
+   * supposed to arrive.
+   */
+  piece: PieceSymbol;
   promotion?: PromotionPiece;
 }
 
@@ -300,6 +309,68 @@ function isPremoveLegal(chess: Chess, premove: Premove): boolean {
         move.to === premove.to &&
         (move.promotion ?? undefined) === premove.promotion,
     );
+}
+
+/**
+ * The position as it would stand if the named side were on the move.
+ *
+ * `chess.js` answers "where can this piece go" for the side to move and for nobody
+ * else, so during the opponent's turn every question a pre-move asks has to be asked
+ * on a position with the player's own turn restored. Null when the restored position
+ * is not a position at all; the caller falls back to the unrestored one, which can
+ * still be drawn even though it cannot be asked about.
+ */
+function withOwnTurn(fen: string, ownTurn: "w" | "b"): Chess | null {
+  const fields = fen.split(" ");
+  if (fields.length < 4) return null;
+  fields[1] = ownTurn;
+  try {
+    return new Chess(fields.join(" "));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a queued pre-move is still drawn as part of the chain.
+ *
+ * Two answers count as yes. The strict one: the move is legal on the board it is
+ * being replayed onto. And the plan's own: the move is legal once the player's own
+ * men are lifted off the board, because those are pieces the plan itself may yet
+ * move out of the way — the same lift that offered the square when it was queued.
+ *
+ * Everything else is not drawn and the chain is shown stopping in front of it: a
+ * pawn faced by a piece it may not take straight ahead, a capture promised against
+ * a square nothing stands on, a move onto the enemy king. The opponent's men are
+ * never lifted — they are the one thing the plan does not control, and a reply that
+ * put one where the chain wants to go is what makes the chain stop.
+ */
+function premoveDrawable(
+  board: Chess,
+  premove: Premove,
+  ownColour: "w" | "b",
+): boolean {
+  const reachable = (chess: Chess) =>
+    chess
+      .moves({ square: premove.from, verbose: true })
+      .some(
+        (move) =>
+          move.to === premove.to &&
+          (move.promotion ?? undefined) === (premove.promotion ?? undefined),
+      );
+  if (reachable(board)) return true;
+  try {
+    const lifted = new Chess(board.fen());
+    for (const candidate of SQUARES) {
+      if (candidate === premove.from) continue;
+      const piece = lifted.get(candidate as Square);
+      if (!piece || piece.color !== ownColour || piece.type === "k") continue;
+      lifted.remove(candidate as Square);
+    }
+    return reachable(lifted);
+  } catch {
+    return false;
+  }
 }
 
 const PROMOTION_PIECE_IMAGE: Record<
@@ -1004,27 +1075,6 @@ export function ChessRoom() {
   const [premoveInFlight, setPremoveInFlight] = useState<Premove | null>(null);
 
   /**
-   * The position the chain started from, held for as long as there is a chain.
-   *
-   * The board rebuilds itself from the snapshot every time the queue changes, but the
-   * snapshot only ever catches up one move at a time: between the first promise landing
-   * on the server and the second being sent, the snapshot says the knight is on f3 and
-   * the queue says it is going to e5. Rebuilt from that, the second promise is played
-   * from an empty f3 and the piece is nowhere for a frame.
-   *
-   * So the board is rebuilt from where the chain began instead — a position the whole
-   * chain still fits into. It is released the moment the queue empties, so the next game,
-   * or a position no longer related to this chain, is never drawn from a stale start.
-   */
-  const [chainOriginFen, setChainOriginFen] = useState<string | null>(null);
-
-  /**
-   * The last promise of the chain, kept so the origin can be released only once a move
-   * that is not ours has landed.
-   */
-  const chainLastRef = useRef<Premove | null>(null);
-
-  /**
    * The queue as it stands, readable from a callback that is older than it.
    *
    * `queuePremove` is memoised on the snapshot, which does not change while the
@@ -1042,46 +1092,12 @@ export function ChessRoom() {
       : next;
   }, []);
 
-  /**
-   * Adds a pre-move, stamping the chain's origin if this is the first one.
-   *
-   * Stamped here rather than watched for in an effect because an effect runs a render
-   * too late: the board would be rebuilt from the live snapshot for that first frame,
-   * which is exactly the frame the piece is supposed to stay put through.
-   */
   const queuePremove = useCallback(
     (move: Omit<Premove, "promotion"> & { promotion?: string }) => {
-      const next = enqueuePremove(move as Premove);
-      setChainOriginFen((current) => current ?? snapshot?.fen ?? null);
-      chainLastRef.current = next[next.length - 1] ?? null;
-      setPremoves(next);
+      setPremoves(enqueuePremove(move as Premove));
     },
-    [enqueuePremove, snapshot?.fen],
+    [enqueuePremove],
   );
-
-  /**
-   * When the chain is really over.
-   *
-   * Not "the queue is empty": in the middle of a chain it is empty for a moment between
-   * one promise landing and the next being sent. Releasing the origin there would make the
-   * next promise be built on the live position, which is one move further on than the chain
-   * started, and the piece the player placed would jump back a square.
-   *
-   * So the origin survives an empty queue and is released only once the game has actually
-   * moved on — a snapshot whose last move is not one of ours — or the game has ended.
-   */
-  useEffect(() => {
-    if (premoves.length > 0 || premoveInFlight !== null) return;
-    const last = hydratedSnapshot?.lastMove ?? null;
-    const stillOurs =
-      chainLastRef.current !== null &&
-      last !== null &&
-      last.from === chainLastRef.current.from &&
-      last.to === chainLastRef.current.to;
-    if (stillOurs || chainLastRef.current === null) return;
-    setChainOriginFen(null);
-    chainLastRef.current = null;
-  }, [premoves.length, premoveInFlight, hydratedSnapshot?.lastMove, chainOriginFen]);
 
   /**
    * The chain as the board has to draw it.
@@ -1130,43 +1146,56 @@ export function ChessRoom() {
   );
 
   /**
-   * The board the player is actually looking at while the queue is being built.
+   * How much of the queued plan the real position still allows, and the board it
+   * leaves behind.
    *
-   * `chess.js` generates moves for the side to move and for no one else, so during the
-   * opponent's turn the knight on g1 offers nothing at all. Flipping the turn answers the
-   * question the player is really asking, and the queued moves are then played onto it so
-   * that a chain can be built at all.
+   * The queue is a plan made in advance, and the opponent's reply decides how much
+   * of it survives. The plan is replayed against the live snapshot one promise at a
+   * time and the first promise the position refuses ends the replay: the promises
+   * behind it were made *from* the square that one reaches, so a refusal there
+   * leaves them nowhere to start from. The pawn a knight has cut off shows on the
+   * square the knight allows, not on the one it forbids — and the knight stays
+   * standing there, because a plan may not erase the reply that stopped it.
+   *
+   * A promise is refused here only in a case it could never be rescued from: the
+   * same verdict the play-time check reaches, reached early enough to show. What
+   * *is* still drawn is a promise blocked only by the player's own men — an
+   * arrangement the plan itself may still change, and the same question
+   * `premoveTargets` asked when the square was offered.
+   *
+   * A promise that has already been sent is skipped rather than replayed: the
+   * optimistic snapshot carries it, so the square it starts from is empty and the
+   * man stands on the square it reached. That skip is also what keeps the rest of
+   * the chain drawn while the write is still in the air, which is why the replay
+   * starts from the snapshot and not from where the chain began — the snapshot is
+   * never behind a promise that has been sent, because `submitMove` applies it to
+   * the snapshot before it waits for the server.
    */
-  const premoveChess = useMemo(() => {
+  const simulatedChain = useMemo<{ board: Chess; chain: Premove[] } | null>(() => {
     if (!snapshot || !session?.color) return null;
-    const ownTurn = session.color === "white" ? "w" : "b";
-    // The chain's own starting position while there is a chain, the live one otherwise.
-    const baseFen = chainOriginFen ?? snapshot.fen;
-    const parts = baseFen.split(" ");
-    if (parts.length < 4) return new Chess(baseFen);
+    const ownColour: "w" | "b" = session.color === "white" ? "w" : "b";
+    const base = withOwnTurn(snapshot.fen, ownColour) ?? new Chess(snapshot.fen);
+    if (!isPremoveQueueActive) return { board: base, chain: [] };
 
-    const asOwnTurn = (fen: string) => {
-      const fields = fen.split(" ");
-      fields[1] = ownTurn;
-      return fields.join(" ");
-    };
-
-    let board: Chess;
-    try {
-      board = new Chess(asOwnTurn(parts.join(" ")));
-    } catch {
-      return new Chess(baseFen);
-    }
-    if (!isPremoveQueueActive) return board;
-
+    const chain: Premove[] = [];
+    let board = base;
     for (const premove of drawnPremoves) {
-      // Taken from `board` and thrown away rather than applied to it, so a pre-move that
-      // will not apply leaves nothing behind: clearing the square a capture aims at is
-      // what the move needs, and doing that to the real board and then being refused left
-      // the target square empty.
+      // Already on the snapshot (sent, optimistically applied, not yet sliced off
+      // the queue): nothing to draw, and no reason for the chain to stop on it.
+      const moved = board.get(premove.from);
+      const standing = board.get(premove.to);
+      if (
+        !moved &&
+        standing &&
+        standing.color === ownColour &&
+        standing.type === premove.piece
+      ) {
+        continue;
+      }
+      if (!premoveDrawable(board, premove, ownColour)) break;
+      // Copied rather than applied in place, so a promise that will not apply
+      // leaves nothing behind on the board the next promise is replayed from.
       const next = new Chess(board.fen());
-      const standing = next.get(premove.to);
-      if (standing && standing.type !== "k") next.remove(premove.to);
       try {
         next.move({
           from: premove.from,
@@ -1174,22 +1203,31 @@ export function ChessRoom() {
           promotion: premove.promotion,
         });
       } catch {
-        // The path may still be blocked by the player's own pieces, which the opponent may
-        // yet move out of it. The board being drawn is the position being planned on, not
-        // a legal one, so the piece is put on the square directly.
+        // Drawable but not legal yet — blocked by the player's own men. The board
+        // being drawn is the plan, not a position, so the man is put where the plan
+        // says, replacing whatever the plan clears. `premoveDrawable` has already
+        // refused every square no plan may clear.
         const moving = next.get(premove.from);
         if (!moving) break;
         next.remove(premove.from);
-        next.put({ type: moving.type, color: moving.color }, premove.to);
+        const promoted = moving.type === "p" && premove.to[1] === (ownColour === "w" ? "8" : "1");
+        next.put(
+          { type: promoted ? (premove.promotion ?? "q") : moving.type, color: moving.color },
+          premove.to,
+        );
       }
-      try {
-        board = new Chess(asOwnTurn(next.fen()));
-      } catch {
-        break;
-      }
+      chain.push(premove);
+      board = withOwnTurn(next.fen(), ownColour) ?? next;
     }
-    return board;
-}, [snapshot, session?.color, drawnPremoves, isPremoveQueueActive]);
+    return { board, chain };
+  }, [snapshot, session?.color, drawnPremoves, isPremoveQueueActive]);
+
+  /**
+   * The board the player is actually looking at while the queue is being built:
+   * the live position with the surviving promises already played onto it, and the
+   * player's own turn restored so the next promise of the chain can be chosen on it.
+   */
+  const premoveChess = useMemo(() => simulatedChain?.board ?? null, [simulatedChain]);
 
   /**
    * Which move in the list the board is currently showing, counted from zero.
@@ -1366,26 +1404,28 @@ export function ChessRoom() {
   }, [hydratedSnapshot?.lastMove]);
 
   /**
-   * The squares the queue touches, and the subset of them that are destinations.
+   * The squares the surviving chain covers, and the subset of them that are
+   * destinations.
    *
-   * Every destination, because each one is a square a piece has been promised to and
-   * is therefore drawn on. The last move's origin as well, because that is where the
-   * chain would carry on from and a square with nothing on it needs to say so. The
-   * earlier origins are left out: the chain has already been played out on the board,
-   * so they are empty squares the player has said nothing about.
+   * Both ends of every promise the chain still carries, because a promise is drawn
+   * as a journey: the square it stands on and the square it is headed for are both
+   * red until the move is made, and when it is made its origin stops being part of
+   * the plan — the mark there goes with it, which is how the chain is seen shortening
+   * one move at a time as the turns spend it. The square a stopped chain stands on
+   * stays red: it is the last place the plan still reaches.
    *
    * Empty while a past game is being reviewed, for the reason `checkSquare` is: the
    * board is showing a position that is not being played, and a pre-move marked on it
    * would claim the player has promised a move in a game they are only reading.
    */
   const premoveSquares = useMemo<Square[]>(() => {
-    if (reviewMoveIndex !== null || premoves.length === 0) return [];
-    const lastFrom = premoves[premoves.length - 1].from;
-    return Array.from(new Set([...premoves.map(({ to }) => to), lastFrom]));
-  }, [premoves, reviewMoveIndex]);
+    const chain = simulatedChain?.chain ?? [];
+    return Array.from(new Set(chain.flatMap(({ from, to }) => [from, to])));
+  }, [simulatedChain]);
   const premoveTargetSquares = useMemo<Square[]>(
-    () => (reviewMoveIndex === null ? premoves.map(({ to }) => to) : []),
-    [premoves, reviewMoveIndex],
+    () =>
+      Array.from(new Set((simulatedChain?.chain ?? []).map(({ to }) => to))),
+    [simulatedChain],
   );
   /**
    * Whichever promotion is being asked about, if either kind is open.
@@ -2383,12 +2423,25 @@ export function ChessRoom() {
       return;
     }
     if (isPremoveTurn) {
+      const mover = targetChess.get(selectedSquare);
+      if (!mover) {
+        // The man that was selected is not on the board the queue is built on any
+        // more, so there is nothing to promise a move for.
+        console.info("[ChessRoom] premove piece no longer on the board", {
+          selectedSquare,
+          square,
+        });
+        setSelectedSquare(null);
+        setMoveTargets([]);
+        return;
+      }
       console.info("[ChessRoom] queueing premove", {
         from: selectedSquare,
         to: square,
+        piece: mover.type,
         queued: premoves.length,
       });
-      queuePremove({ from: selectedSquare, to: square });
+      queuePremove({ from: selectedSquare, to: square, piece: mover.type });
       setSelectedSquare(null);
       setMoveTargets([]);
       return;
@@ -2490,7 +2543,7 @@ export function ChessRoom() {
           });
           return;
         }
-        queuePremove({ from: chosen.from, to: chosen.to });
+        queuePremove({ from: chosen.from, to: chosen.to, piece: chosen.piece });
         return;
       }
 
@@ -2511,7 +2564,7 @@ export function ChessRoom() {
       pendingPromotion,
       pendingPremove,
       reviewMoveIndex,
-      enqueuePremove,
+      queuePremove,
       submitMove,
     ],
   );
@@ -2526,6 +2579,7 @@ export function ChessRoom() {
         enqueuePremove({
           from: pendingPremove.from,
           to: pendingPremove.to,
+          piece: "p",
           promotion,
         }),
       );

@@ -154,6 +154,13 @@ test('the same piece can be queued twice, because it is shown where it is going'
   await clickMove(page, 'f3', 'g5')
   await expect(page.getByTestId('premove-queue-bar')).toContainText('۲ حرکت')
 
+  // The chain is drawn as a journey: both ends of both promises are red until the
+  // moves are made, so the square the knight has not left yet is marked as well —
+  // it does not stop being part of the plan just because a later promise exists.
+  await expect(page.getByTestId('chess-square-g1')).toHaveAttribute('data-premove', 'true')
+  await expect(page.getByTestId('chess-square-f3')).toHaveAttribute('data-premove', 'true')
+  await expect(page.getByTestId('chess-square-g5')).toHaveAttribute('data-premove', 'true')
+
   held.releaseNow()
   // Both are played, in order, one per opponent move.
   await expect(page.getByTestId('move-list')).toContainText('Nf3', { timeout: 30_000 })
@@ -195,15 +202,13 @@ test('a queued move is marked, plays itself, and the next one waits its turn', a
   await clickMove(page, 'b1', 'c3')
 
   // The destinations carry the mark and the pieces stand on them, which is what the
-  // next move in the chain is clicked on. The squares they left are empty and unmarked:
-  // the chain has been played out on the board, so those are squares the player has
-  // since said something else about.
+  // next move in the chain is clicked on.
   await expect(page.getByTestId('chess-square-f3')).toHaveAttribute('data-premove-target', 'true')
   await expect(page.getByTestId('chess-square-c3')).toHaveAttribute('data-premove-target', 'true')
-  await expect(page.getByTestId('chess-square-g1')).not.toHaveAttribute('data-premove', 'true')
-  // The knight on b1 has not moved yet, so its square is where the chain would carry
-  // on from and it is still marked. Only the knight that has already been played out
-  // of its origin is not.
+  // Both ends of both promises are marked: the square a knight has been promised to
+  // and the square it is leaving are part of the same plan, and neither stops being
+  // red until that promise is the one that gets played.
+  await expect(page.getByTestId('chess-square-g1')).toHaveAttribute('data-premove', 'true')
   await expect(page.getByTestId('chess-square-b1')).toHaveAttribute('data-premove', 'true')
   await expect(
     page.getByTestId('chess-square-f3').locator('[data-piece]'),
@@ -216,6 +221,12 @@ test('a queued move is marked, plays itself, and the next one waits its turn', a
 
   // The opponent's move is the trigger, and the first pre-move goes out on its own.
   await expect(page.getByTestId('move-list')).toContainText('Nf3', { timeout: 30_000 })
+  // The first promise is spent, and the mark it carried leaves with it: g1 is no
+  // longer part of the plan. What is still queued is the knight to c3, whose two
+  // squares are the only ones still red.
+  await expect(page.getByTestId('chess-square-g1')).not.toHaveAttribute('data-premove', 'true')
+  await expect(page.getByTestId('chess-square-b1')).toHaveAttribute('data-premove', 'true')
+  await expect(page.getByTestId('chess-square-c3')).toHaveAttribute('data-premove', 'true')
   // And when the opponent answers that, the second one follows it: the pair is played
   // in order rather than the second click having replaced the first.
   await expect(page.getByTestId('move-list')).toContainText('Nc3', { timeout: 30_000 })
@@ -224,6 +235,8 @@ test('a queued move is marked, plays itself, and the next one waits its turn', a
   // and the game on, the board is the real position again — the knight where it was
   // actually played, b1 empty, and no square still promising a move that is not coming.
   await expect(page.getByTestId('chess-square-b1').locator('[data-piece]')).toHaveCount(0)
+  await expect(page.getByTestId('chess-square-g1')).not.toHaveAttribute('data-premove', 'true')
+  await expect(page.getByTestId('chess-square-b1')).not.toHaveAttribute('data-premove', 'true')
   await expect(
     page.getByTestId('chess-square-c3').locator('[data-piece]'),
   ).toHaveAttribute('data-piece', 'wn')
@@ -264,10 +277,11 @@ test('the queue stops at five, and the sixth replaces the first', async ({ page 
   await clickMove(page, 'e2', 'e4')
 
   // Six moves for one opponent turn. Five is the cap, because the fifth is already
-  // five replies away.
-  // Chosen so each is legal on the board as the chain has left it: the knight vacates
-  // g1 before the rook goes there, and e2 is empty after the opening move so the queen
-  // and the bishop both have something to say.
+  // five replies away. Chosen so the chain can be drawn through them: the knight
+  // vacates g1 before the rook goes there, and e2 is empty after the opening move so
+  // the queen and the bishop both have somewhere to stand — though the bishop and the
+  // queen get there by the plan lifting the player's own men out of the way, which is
+  // drawing, not legality.
   for (const [from, to] of [
     ['g1', 'f3'],
     ['b1', 'c3'],
@@ -283,14 +297,24 @@ test('the queue stops at five, and the sixth replaces the first', async ({ page 
 
   // The sixth. It is taken rather than refused: refusing would leave the piece
   // selected with nothing to do with it, and the gesture has to keep meaning
-  // something. What it costs is the oldest entry.
+  // something. What it costs is the oldest entry — and the cost is visible: the
+  // knight-to-f3 promise is the one thrown away, so the plan's last link asks a
+  // knight to move from a square nothing stands on. A promise like that is not drawn:
+  // the chain stops on the queen's square, and neither f3 nor e5 is marked, though
+  // the queue itself still holds five.
   await clickMove(page, 'f3', 'e5')
   await expect(page.getByTestId('premove-queue-bar')).toContainText('۵ حرکت')
   await expect(page.getByTestId('chess-square-f3')).not.toHaveAttribute(
     'data-premove-target',
     'true',
   )
-  await expect(page.getByTestId('chess-square-e5')).toHaveAttribute('data-premove-target', 'true')
+  await expect(page.getByTestId('chess-square-e5')).not.toHaveAttribute('data-premove-target', 'true')
+  for (const square of ['c3', 'b5', 'g1', 'e2']) {
+    await expect(page.getByTestId(`chess-square-${square}`)).toHaveAttribute(
+      'data-premove-target',
+      'true',
+    )
+  }
 
   held.releaseNow()
 })
@@ -341,6 +365,53 @@ test('a queued move the opponent has taken off the board is dropped, not played'
       { timeout: 30_000 },
     )
     .toBe(false)
+})
+
+test('a chain stops where the position says it cannot go on', async ({ page }) => {
+  const held = new HeldBotMove()
+  await page.route(BOT_MOVE_ROUTE, (route) => held.handle(route))
+
+  await startBotGame(page)
+  await enablePremoves(page)
+  await clickMove(page, 'e2', 'e4')
+
+  // The pawn pushes a2-a3, and from where it is promised to stand it is promised a
+  // capture on b4 — a square nothing stands on, so the capture is a plan for "if
+  // something appears there". The plan cannot be carried past the push: until a
+  // black man is on b4 there is nothing to take, and the chain is drawn stopping on
+  // a3 rather than pretending the capture has somewhere to land.
+  await clickMove(page, 'a2', 'a3')
+  await expect(page.getByTestId('premove-queue-bar')).toContainText('۱ حرکت')
+  await clickMove(page, 'a3', 'b4')
+  await expect(page.getByTestId('premove-queue-bar')).toContainText('۲ حرکت')
+
+  // The pawn stands where the chain still reaches, not where its dead tail pointed.
+  await expect(
+    page.getByTestId('chess-square-a3').locator('[data-piece]'),
+  ).toHaveAttribute('data-piece', 'wp')
+  // Both ends of the promise that survives are red, and the square the dead promise
+  // was aimed at is marked by nothing.
+  await expect(page.getByTestId('chess-square-a2')).toHaveAttribute('data-premove', 'true')
+  await expect(page.getByTestId('chess-square-a3')).toHaveAttribute('data-premove', 'true')
+  await expect(page.getByTestId('chess-square-b4')).not.toHaveAttribute('data-premove', 'true')
+  await expect(page.getByTestId('chess-square-b4')).not.toHaveAttribute(
+    'data-premove-target',
+    'true',
+  )
+  await expect(page.getByTestId('chess-square-b4').locator('[data-piece]')).toHaveCount(0)
+
+  held.releaseNow()
+
+  // The push plays when the turn arrives; the capture behind it is judged on the
+  // position it would be played from, finds nothing to take, and the chain ends
+  // there — the pawn on a3, b4 still empty, nothing promised any more.
+  await expect(page.getByTestId('move-list')).toContainText('a3', { timeout: 30_000 })
+  await expect(page.getByTestId('premove-queue-bar')).toHaveCount(0)
+  await expect(
+    page.getByTestId('chess-square-a3').locator('[data-piece]'),
+  ).toHaveAttribute('data-piece', 'wp')
+  await expect(page.getByTestId('chess-square-b4').locator('[data-piece]')).toHaveCount(0)
+  await expect(page.getByTestId('chess-square-a3')).not.toHaveAttribute('data-premove', 'true')
 })
 
 test('turning the setting off throws the queue away', async ({ page }) => {
