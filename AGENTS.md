@@ -104,10 +104,17 @@ Arvan ekon has 2GB RAM and one core; a Next.js build on it starves the live site
    build step again.
 
 **The site lives only on Arvan; the laptop never hosts it.** chillichess.ir is a
-Cloudflare zone whose origin is the Arvan ekon (`193.176.243.70`, nginx on :80).
-The laptop's cloudflared `chilligame` tunnel once served `origin.chillichess.ir` —
-those ingress lines are removed, and no chillichess ingress may return. The laptop
-stack (OrbStack, `deploy/up.sh`) is for local verification only and must not face
+Cloudflare zone in DNS-only mode: the apex and `www` are plain A records to the
+Arvan ekon (`193.176.243.70`, nginx on 80 and 443). Visitors connect to Arvan
+directly — the Cloudflare proxy was removed because the edge is throttled or
+filtered on Iranian ISPs, and without it the site only opened behind a VPN.
+HTTPS on the origin is a Let's Encrypt cert at `/etc/chillichess/certs/`
+(copied from `/etc/letsencrypt/live/chillichess.ir/` by the renewal hook in
+`/etc/letsencrypt/renewal-hooks/deploy/`). If the record is ever re-proxied,
+the site goes dark for Iranian visitors again. The laptop's cloudflared
+`chilligame` tunnel once served `origin.chillichess.ir` — those ingress lines
+are removed, and no chillichess ingress may return. The laptop stack
+(OrbStack, `deploy/up.sh`) is for local verification only and must not face
 the public internet. If `https://chillichess.ir/` ever answers from the laptop,
 DNS/tunnel has drifted — fix it before anything else.
 
@@ -122,11 +129,9 @@ scripts/dump-remote-schema.py && npm run db:local:reset
 # 3. build on the laptop and ship the image (steps 1-3 of this section)
 ```
 
-Cloudflare edge-caches the home page HTML for 5 minutes (a Cache Rule in zone
-`chillichess.ir`; the HTML carries no per-user data — all personalization is
-client-side). After a deploy, returning visitors can see the old page for up to
-5 minutes; purge the cache for `https://chillichess.ir/` if a change must land
-immediately.
+Nothing caches the home page HTML any more: the Cloudflare proxy that used to
+hold it for 5 minutes is gone (DNS-only records), and nginx proxies HTML
+straight through. A deploy is visible on the next load.
 
 Migration file names must have unique numeric prefixes — the CLI derives
 `supabase_migrations.version` from the prefix and `001_a.sql` vs `001_b.sql` collide
