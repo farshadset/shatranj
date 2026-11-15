@@ -66,27 +66,65 @@ interface SessionPayload {
   name: string
 }
 
+/**
+ * Rooms here are built by inserting rows directly, never through the API.
+ * The web process now plays an active room in memory and only mirrors writes
+ * to the database, so a room that the API ever served would answer polls from
+ * memory and ignore whatever these tests plant. Inserting the row keeps the
+ * room unknown to the process: every move and read below runs the database's
+ * own paths, which is what this spec exists to hold to account.
+ */
 const pairUp = async (base: string, minutes = 5) => {
-  const created = await fetch(`${base}/api/chess/rooms`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: 'ساعت‌سنج',
-      timeControlMinutes: minutes,
-      incrementSeconds: 0,
-      clientId: 'g:clock-authority-w',
-    }),
-  }).then((r) => r.json() as Promise<{ snapshot: { roomId: string }, session: SessionPayload }>)
-  const roomId = created.snapshot.roomId
+  const { url, headers } = rest()
+  const roomId = `ca-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
   CREATED_ROOMS.add(roomId)
 
-  const joined = await fetch(`${base}/api/chess/rooms/${roomId}/join`, {
+  const insert = await fetch(`${url}/rest/v1/games`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: 'حریف', clientId: 'g:clock-authority-b' }),
-  }).then((r) => r.json() as Promise<{ snapshot: { roomId: string }, session: SessionPayload }>)
+    headers,
+    body: JSON.stringify({
+      room_id: roomId,
+      status: 'active',
+      fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      turn: 'white',
+      white_player_id: 'g:clock-authority-w',
+      black_player_id: 'g:clock-authority-b',
+      white_player: { id: 'g:clock-authority-w', name: 'ساعت‌سنج' },
+      black_player: { id: 'g:clock-authority-b', name: 'حریف' },
+      white_time_ms: minutes * 60000,
+      black_time_ms: minutes * 60000,
+      time_control_ms: minutes * 60000,
+      increment_ms: 0,
+      active_since: new Date().toISOString(),
+      version: 1,
+    }),
+  })
+  if (!insert.ok) throw new Error(`insert games failed: ${insert.status} ${await insert.text()}`)
 
-  return { roomId, white: created.session, black: joined.session }
+  const sessions: Record<string, SessionPayload> = {}
+  for (const seat of ['white', 'black']) {
+    const token = `ca-${seat}-${roomId}`
+    await fetch(`${url}/rest/v1/rpc/create_game_session`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        p_token: token,
+        p_room_id: roomId,
+        p_player_id: `g:clock-authority-${seat === 'white' ? 'w' : 'b'}`,
+        p_player_name: seat === 'white' ? 'ساعت‌سنج' : 'حریف',
+        p_color: seat,
+        p_client_id: `g:clock-authority-${seat}`,
+      }),
+    })
+    sessions[seat] = {
+      token,
+      playerId: `g:clock-authority-${seat === 'white' ? 'w' : 'b'}`,
+      color: seat,
+      name: seat === 'white' ? 'ساعت‌سنج' : 'حریف',
+    }
+  }
+
+  return { roomId, white: sessions.white, black: sessions.black }
 }
 
 const readRow = async (roomId: string) => {
@@ -172,19 +210,68 @@ test('a flag that has fallen is settled by the next read, on the database clock'
 
 test('a move that arrives after the flag does not stand', async () => {
   const base = 'http://127.0.0.1:3001'
-  const { roomId, white, black } = await pairUp(base)
-  await move(base, roomId, white.token, 'e2', 'e4')
-  const row = await readRow(roomId)
-  const version = Number(row?.version)
-  const fenAfterE4 = row?.fen
+  const { url, headers } = rest()
+  // Built straight in the database, one move deep, with black's flag already
+  // fallen. The room is unknown to the web process, so the move runs the
+  // database's own gate.
+  const roomId = `ca-after-flag-${Date.now()}`
+  CREATED_ROOMS.add(roomId)
+  const fenAfterE4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPPPPPP/RNBQKBNR b KQkq e3 0 1'
+  const inserted = await fetch(`${url}/rest/v1/games`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      room_id: roomId,
+      status: 'active',
+      fen: fenAfterE4,
+      pgn: '1. e4',
+      turn: 'black',
+      white_player_id: 'g:clock-authority-w',
+      black_player_id: 'g:clock-authority-b',
+      white_player: { id: 'g:clock-authority-w', name: 'ساعت‌سنج' },
+      black_player: { id: 'g:clock-authority-b', name: 'حریف' },
+      white_time_ms: 300000,
+      black_time_ms: 300,
+      time_control_ms: 300000,
+      increment_ms: 0,
+      active_since: new Date(Date.now() - 1500).toISOString(),
+      last_move: { from: 'e2', to: 'e4', san: 'e4' },
+      version: 2,
+      move_count: 1,
+    }),
+  })
+  if (!inserted.ok) throw new Error(`insert games failed: ${inserted.status} ${await inserted.text()}`)
+  await fetch(`${url}/rest/v1/game_moves`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      room_id: roomId,
+      ply: 1,
+      from_square: 'e2',
+      to_square: 'e4',
+      san: 'e4',
+      white_time_ms: 298000,
+      black_time_ms: 300000,
+    }),
+  })
+  for (const seat of ['white', 'black']) {
+    await fetch(`${url}/rest/v1/rpc/create_game_session`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        p_token: `ca-${seat}-${roomId}`,
+        p_room_id: roomId,
+        p_player_id: `g:clock-authority-${seat === 'white' ? 'w' : 'b'}`,
+        p_player_name: seat === 'white' ? 'ساعت‌سنج' : 'حریف',
+        p_color: seat,
+        p_client_id: `g:clock-authority-${seat}`,
+      }),
+    })
+  }
+  const white = { token: `ca-white-${roomId}` }
+  const black = { token: `ca-black-${roomId}` }
 
   // Black is to move and their clock is already gone.
-  await plantRow(
-    roomId,
-    { black_time_ms: 300, active_since: new Date(Date.now() - 1500).toISOString() },
-    version + 1,
-  )
-
   const res = await move(base, roomId, black.token, 'g8', 'f6')
   expect(res.status).toBe(409)
   expect(String((res.body.error as { code?: string })?.code)).toBe('TIMEOUT')
@@ -195,7 +282,6 @@ test('a move that arrives after the flag does not stand', async () => {
   const after = await readRow(roomId)
   // The position was never advanced: the move did not happen.
   expect(after?.fen).toBe(fenAfterE4)
-  const { url, headers } = rest()
   const moves = await fetch(`${url}/rest/v1/game_moves?room_id=eq.${roomId}&select=ply`, {
     headers,
   }).then((r) => r.json() as Promise<Array<unknown>>)

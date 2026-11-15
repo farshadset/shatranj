@@ -133,6 +133,101 @@ const playMove = async (
 };
 
 /**
+ * Builds a mid-game room straight in the database, never through the API.
+ *
+ * The web process now plays an active room in memory and only mirrors writes
+ * out, so a room the API ever served answers polls from that memory and a
+ * planted clock would be ignored. Inserting the row keeps the room unknown to
+ * the process: polls run the database's own read paths, which is what these
+ * tests hold to account — the drained clock the server hands over, and the
+ * verdict it settles.
+ */
+const plantMidGameRoom = async (request: APIRequestContext, stamp: string) => {
+  const url = supabaseEnv("SUPABASE_URL");
+  const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
+  const headers = {
+    apikey: key,
+    Authorization: `Bearer ${key}`,
+    "content-type": "application/json",
+  };
+  const roomId = `ocd-${stamp}`;
+  CREATED_ROOMS.add(roomId);
+  const inserted = await fetch(`${url}/rest/v1/games`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      room_id: roomId,
+      status: "active",
+      fen: "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+      pgn: "1. e4 e5",
+      turn: "white",
+      white_player_id: `g:ocd-w-${stamp}`,
+      black_player_id: `g:ocd-b-${stamp}`,
+      white_player: { id: `g:ocd-w-${stamp}`, name: "Skew-White" },
+      black_player: { id: `g:ocd-b-${stamp}`, name: "Skew-Black" },
+      white_time_ms: 300000,
+      black_time_ms: 300000,
+      time_control_ms: 300000,
+      increment_ms: 0,
+      active_since: new Date().toISOString(),
+      last_move: { from: "e7", to: "e5", san: "e5" },
+      move_count: 2,
+      version: 2,
+    }),
+  });
+  expect(inserted.ok, "planting the mid-game room should succeed").toBe(true);
+  await fetch(`${url}/rest/v1/game_moves`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify([
+      {
+        room_id: roomId,
+        ply: 1,
+        from_square: "e2",
+        to_square: "e4",
+        san: "e4",
+        white_time_ms: 299000,
+        black_time_ms: 300000,
+      },
+      {
+        room_id: roomId,
+        ply: 2,
+        from_square: "e7",
+        to_square: "e5",
+        san: "e5",
+        white_time_ms: 299000,
+        black_time_ms: 297000,
+      },
+    ]),
+  });
+  for (const seat of ["white", "black"]) {
+    await fetch(`${url}/rest/v1/rpc/create_game_session`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        p_token: `ocd-${seat}-${stamp}`,
+        p_room_id: roomId,
+        p_player_id: `g:ocd-${seat === "white" ? "w" : "b"}-${stamp}`,
+        p_player_name: seat === "white" ? "Skew-White" : "Skew-Black",
+        p_color: seat,
+        p_client_id: `g:ocd-${seat === "white" ? "w" : "b"}-${stamp}`,
+      }),
+    });
+  }
+  return {
+    roomId,
+    whiteToken: `ocd-white-${stamp}`,
+    whiteSession: {
+      token: `ocd-white-${stamp}`,
+      playerId: `g:ocd-w-${stamp}`,
+      color: "white",
+      name: "Skew-White",
+    },
+    blackToken: `ocd-black-${stamp}`,
+  };
+};
+
+/**
  * Hands the white seat four seconds and starts its clock now.
  *
  * The anchor is stamped from the test runner's clock, which here is the same host
@@ -240,11 +335,11 @@ const assertHonestFlagFall = async (
   request: APIRequestContext,
   page: Page,
 ) => {
-  // Four seconds, starting now, and this seat never moves again.
-  await giveWhiteFourSeconds(roomId);
-
   // Let the browser see the patched row before any bar reading counts: a snapshot
-  // still carrying the full five minutes is honest whatever it shows.
+  // still carrying the full five minutes is honest whatever it shows. The patch
+  // itself was stamped by the caller, before the room was ever served — once a
+  // room is held in memory, the process's own clock is the one that runs it and
+  // a later patch would be ignored.
   await expect
     .poll(async () => (await readRoom(request, roomId, whiteToken)).snapshot?.whiteTimeMs ?? 999_999, {
       timeout: 10_000,
@@ -293,13 +388,13 @@ test.describe("online clock display", () => {
     request,
   }) => {
     const stamp = `${Date.now()}`;
-    const { roomId, whiteToken, whiteSession, blackToken } = await pairUp(
+    const { roomId, whiteToken, whiteSession } = await plantMidGameRoom(
       request,
-      { name: "Skew-White", clientId: `g:skew-w-${stamp}` },
-      { name: "Skew-Black", clientId: `g:skew-b-${stamp}` },
+      stamp,
     );
-    await playMove(request, roomId, whiteToken, "e2", "e4");
-    await playMove(request, roomId, blackToken, "e7", "e5");
+    // Four seconds, starting now, and this seat never moves again. Stamped
+    // before the room is ever served: the first poll reads the patched clock.
+    await giveWhiteFourSeconds(roomId);
 
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
@@ -322,13 +417,13 @@ test.describe("online clock display", () => {
     request,
   }) => {
     const stamp = `${Date.now()}`;
-    const { roomId, whiteToken, whiteSession, blackToken } = await pairUp(
+    const { roomId, whiteToken, whiteSession } = await plantMidGameRoom(
       request,
-      { name: "Honest-White", clientId: `g:honest-w-${stamp}` },
-      { name: "Honest-Black", clientId: `g:honest-b-${stamp}` },
+      stamp,
     );
-    await playMove(request, roomId, whiteToken, "e2", "e4");
-    await playMove(request, roomId, blackToken, "e7", "e5");
+    // Four seconds, starting now, and this seat never moves again. Stamped
+    // before the room is ever served: the first poll reads the patched clock.
+    await giveWhiteFourSeconds(roomId);
 
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },

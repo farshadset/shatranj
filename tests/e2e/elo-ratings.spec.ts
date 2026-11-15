@@ -339,22 +339,19 @@ test.describe("elo ratings end to end", () => {
     const stamp = `${Date.now()}`;
     const whiteGuest = `elo-stale-w-${stamp}`;
     const blackGuest = `elo-stale-b-${stamp}`;
-    const minutes = nextTimeControl();
 
     await seed(request, whiteGuest, 1800);
     await seed(request, blackGuest, 1600);
-
-    const { roomId, whiteToken } = await pairUp(
-      request,
-      { name: "Stale-White", clientId: `g:${whiteGuest}` },
-      { name: "Stale-Black", clientId: `g:${blackGuest}` },
-      minutes,
-    );
 
     // Stalemate needs a position no opening reaches in a handful of moves, so the
     // stored FEN is set to one where a single queen move ends the game: Qe6-f7 leaves
     // the black king on h8 with no legal square and no check. The clock and the
     // opening timer are cleared so only the stalemate decides the game.
+    //
+    // The room itself is also built directly in the database: an active room that
+    // the API has ever served is held in memory by the web process, and a FEN
+    // patched underneath it would be ignored. An unknown room runs the database's
+    // own move path, which is the one that must accept the planted position.
     const url = supabaseEnv("SUPABASE_URL");
     const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
     expect(
@@ -366,18 +363,44 @@ test.describe("elo ratings end to end", () => {
       Authorization: `Bearer ${key}`,
       "Content-Type": "application/json",
     };
-    const placed = await fetch(`${url}/rest/v1/games?room_id=eq.${roomId}`, {
-      method: "PATCH",
+    const roomId = `elo-stale-${stamp}`;
+    CREATED_ROOMS.add(roomId);
+    const placed = await fetch(`${url}/rest/v1/games`, {
+      method: "POST",
       headers,
       body: JSON.stringify({
+        room_id: roomId,
+        status: "active",
         fen: "7k/8/4Q1K1/8/8/8/8/8 w - - 0 1",
         turn: "white",
+        white_player_id: whiteGuest,
+        black_player_id: blackGuest,
+        white_player: { id: whiteGuest, name: "Stale-White" },
+        black_player: { id: blackGuest, name: "Stale-Black" },
         white_time_ms: 1_800_000,
         black_time_ms: 1_800_000,
+        time_control_ms: 1_800_000,
+        increment_ms: 0,
         active_since: new Date().toISOString(),
       }),
     });
     expect(placed.ok, "the stalemate position should be storable").toBe(true);
+    const whiteToken = `elo-stale-white-${stamp}`;
+    for (const seat of ["white", "black"]) {
+      const res = await fetch(`${url}/rest/v1/rpc/create_game_session`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          p_token: `elo-stale-${seat}-${stamp}`,
+          p_room_id: roomId,
+          p_player_id: seat === "white" ? whiteGuest : blackGuest,
+          p_player_name: seat === "white" ? "Stale-White" : "Stale-Black",
+          p_color: seat,
+          p_client_id: seat === "white" ? whiteGuest : blackGuest,
+        }),
+      });
+      expect(res.ok, "planting the session should succeed").toBe(true);
+    }
     await fetch(`${url}/rest/v1/game_first_move?room_id=eq.${roomId}`, {
       method: "DELETE",
       headers,

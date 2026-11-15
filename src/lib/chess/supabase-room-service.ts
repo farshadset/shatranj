@@ -31,6 +31,19 @@ import {
   type GameRow,
 } from "./supabase-game-store";
 import { notifyRoomChanged } from "@/lib/chess/realtime-notify";
+import {
+  applyLiveMove,
+  drainLiveClock,
+  dropLiveRoom,
+  flushLiveRoom,
+  getLiveRoom,
+  maybeReconcileLiveRow,
+  liveChatRows,
+  liveMoveEntries,
+  rememberLiveChat,
+  seedLiveRoom,
+  type LiveRoom,
+} from "./live-room-overlay";
 import { unratedReason } from "@/lib/chess/rated-result";
 import { getSupabaseAdmin } from "@/lib/profile/supabase-persistence";
 import type {
@@ -689,13 +702,74 @@ export class SupabaseRoomService {
    * session read behind this is cached, so a player paying it once or twice a
    * minute is the whole cost.
    */
+  /**
+   * Brings the overlay's row back in step with a row the database just wrote.
+   *
+   * Control-plane actions run after a flush, so the only difference between
+   * the two rows is what the action itself changed — a finished status, an
+   * offer, a version bump. Without this sync the overlay would keep answering
+   * polls from the state before the action, and a resigned game could still
+   * be judged active enough to lose on time.
+   */
+  private syncLiveRow(roomId: string, dbRow: GameRow): void {
+    const live = getLiveRoom(roomId);
+    if (!live) return;
+    live.row = dbRow;
+    if (live.pending.length === 0) {
+      live.persistedVersion = dbRow.version;
+      try {
+        live.chess.load(dbRow.fen);
+      } catch {
+        // An unloadable position means the memory copy can no longer be
+        // trusted to play from: the room falls back to the database path.
+        dropLiveRoom(roomId);
+      }
+    }
+  }
+
   async assertSeat(roomId: string, token: string): Promise<void> {
     await requireSession(roomId, token);
   }
 
+  /**
+   * Carries every buffered write across before a control-plane action reads
+   * the database row.
+   *
+   * Resigning, draw offers, rematch offers and reports all work on the row
+   * they read back and hand its version to a guarded write. While moves are
+   * applied in memory the database row runs behind, so a control action taken
+   * against it would compute on a stale position and either lose the buffered
+   * moves in the finished row it writes or fail the CAS. Flushing first keeps
+   * those paths working exactly as written; on a room with nothing buffered
+   * this costs nothing at all.
+   */
+  private async ensureFlushed(roomId: string): Promise<void> {
+    const live = getLiveRoom(roomId);
+    if (!live || live.pending.length === 0) return;
+    try {
+      await flushLiveRoom(roomId);
+    } catch (error) {
+      console.warn(
+        "[live-room] flush before a control action failed",
+        roomId,
+        error,
+      );
+      throw new ChessApiError(
+        503,
+        "PERSISTENCE_UNAVAILABLE",
+        "Could not sync the game state. Try again.",
+      );
+    }
+  }
+
   async getRoomSnapshot(roomId: string, token?: string): Promise<RoomSnapshot> {
     const settled = await this.readSettledRow(roomId, token);
-    return this.hydrate(settled.row, settled.firstMove, settled.drained);
+    return this.hydrate(
+      settled.row,
+      settled.firstMove,
+      settled.drained,
+      settled.preloaded ?? null,
+    );
   }
 
   /**
@@ -722,7 +796,12 @@ export class SupabaseRoomService {
     if (clientVersion !== undefined && settled.row.version === clientVersion) {
       return null;
     }
-    return this.hydrate(settled.row, settled.firstMove, settled.drained);
+    return this.hydrate(
+      settled.row,
+      settled.firstMove,
+      settled.drained,
+      settled.preloaded ?? null,
+    );
   }
 
   /**
@@ -740,26 +819,139 @@ export class SupabaseRoomService {
     row: GameRow;
     firstMove: FirstMoveState | null;
     drained: { whiteMs: number; blackMs: number } | null;
+    preloaded?: { moves: MoveHistoryEntry[]; chat: ChatMessage[] } | null;
   }> {
-    const [sessionOutcome, rowOutcome] = await Promise.allSettled([
-      token === undefined
-        ? Promise.resolve(null)
-        : requireSession(roomId, token),
-      readGame(roomId),
-    ]);
-    if (sessionOutcome.status === "rejected") throw sessionOutcome.reason;
-    if (rowOutcome.status === "rejected") throw rowOutcome.reason;
-    const row = rowOutcome.value;
-    if (!row) {
-      throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
+    let live = getLiveRoom(roomId);
+    if (!live) {
+      const [sessionOutcome, rowOutcome] = await Promise.allSettled([
+        token === undefined
+          ? Promise.resolve(null)
+          : requireSession(roomId, token),
+        readGame(roomId),
+      ]);
+      if (sessionOutcome.status === "rejected") throw sessionOutcome.reason;
+      if (rowOutcome.status === "rejected") throw rowOutcome.reason;
+      const row = rowOutcome.value;
+      if (!row) {
+        throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
+      }
+      if (row.status === "active") {
+        const seeded = await seedLiveRoom(row);
+        if (seeded) return this.settleLiveRoom(seeded);
+      }
+      const settled = await this.settleExpiredFirstMove(row);
+      return this.settleClockFromDatabase(roomId, settled);
     }
-    const settled = await this.settleExpiredFirstMove(row);
 
-    // The clock read runs only where there is a clock to read: a game in play
-    // against a person. Everything the call does — the drain and, when the
-    // time is gone, the settled loss — is work the database does on its own
-    // clock, so the verdict and the display both rest on the wall that
-    // stamped `active_since` instead of on this process's guess.
+    if (live.row.status !== "active") {
+      // The game is over and the mirror has carried every write across: the
+      // database now holds the complete record, so the overlay retires and the
+      // reads go back to the row exactly as they did before it existed.
+      await flushLiveRoom(roomId);
+      dropLiveRoom(roomId);
+      return this.readSettledRow(roomId, token);
+    }
+
+    // A rejected token must still surface before anything else is answered.
+    if (token !== undefined) await requireSession(roomId, token);
+    return this.settleLiveRoom(live);
+  }
+
+  /**
+   * Settles a room that is being played in memory.
+   *
+   * The row is the overlay's; the clock is drained on the same wall the moves
+   * were charged on, and the opening countdown is settled against the same
+   * row. No database read happens here at all — a poll of a live room costs
+   * nothing but the session lookup, which its own cache answers — beyond the
+   * reconciliation the overlay runs at most once per window, in the
+   * background, to notice a row the outside world has finished.
+   */
+  private async settleLiveRoom(live: LiveRoom): Promise<{
+    row: GameRow;
+    firstMove: FirstMoveState | null;
+    drained: { whiteMs: number; blackMs: number } | null;
+    preloaded: { moves: MoveHistoryEntry[]; chat: ChatMessage[] };
+  }> {
+    const settled = await this.settleExpiredFirstMove(live.row);
+    live.row = settled.row;
+    if (live.pending.length === 0) live.persistedVersion = live.row.version;
+
+    let drained: { whiteMs: number; blackMs: number } | null = null;
+    if (live.row.status === "active") {
+      const clock = drainLiveClock(live);
+      if (clock.settled) {
+        // The flag fell on the read. The mirror carries the settled row across
+        // before the rating is recorded, because the rating write reads the
+        // game back from the database.
+        try {
+          await flushLiveRoom(live.row.room_id);
+        } catch (error) {
+          console.warn(
+            "[live-room] settled timeout mirror failed, retrying later",
+            live.row.room_id,
+            error,
+          );
+        }
+        const winner =
+          live.row.winner === "white" || live.row.winner === "black"
+            ? live.row.winner
+            : "draw";
+        try {
+          const rated = await this.recordRating(live.row.room_id, winner);
+          if (rated) {
+            live.row.rating_white_delta = rated.rating_white_delta;
+            live.row.rating_black_delta = rated.rating_black_delta;
+            live.row.rated_applied = rated.rated_applied;
+          }
+        } catch (error) {
+          console.warn(
+            "[live-room] could not record the rating for a settled timeout",
+            live.row.room_id,
+            error,
+          );
+        }
+        drained = {
+          whiteMs: live.row.white_time_ms,
+          blackMs: live.row.black_time_ms,
+        };
+      } else {
+        drained = { whiteMs: clock.whiteMs, blackMs: clock.blackMs };
+      }
+    }
+
+    if (live.row.status === "active") {
+      maybeReconcileLiveRow(live);
+    }
+
+    return {
+      row: live.row,
+      firstMove: settled.firstMove,
+      drained,
+      preloaded: {
+        moves: liveMoveEntries(live),
+        chat: liveChatRows(live).map(toChatMessage),
+      },
+    };
+  }
+
+  /**
+   * Settles the clock on the database's wall, for a room not held in memory.
+   *
+   * Everything the call does — the drain and, when the time is gone, the
+   * settled loss — is work the database does on its own clock, so the verdict
+   * and the display both rest on the wall that stamped `active_since` instead
+   * of on this process's guess.
+   */
+  private async settleClockFromDatabase(
+    roomId: string,
+    settled: SettledFirstMove,
+  ): Promise<{
+    row: GameRow;
+    firstMove: FirstMoveState | null;
+    drained: { whiteMs: number; blackMs: number } | null;
+    preloaded?: { moves: MoveHistoryEntry[]; chat: ChatMessage[] } | null;
+  }> {
     let drained: { whiteMs: number; blackMs: number } | null = null;
     if (
       settled.row.status === "active" &&
@@ -922,7 +1114,9 @@ export class SupabaseRoomService {
     promotion?: "q" | "r" | "b" | "n";
   }): Promise<RoomSnapshot> {
     const session = await requireSession(input.roomId, input.token);
-    const row = await readGame(input.roomId);
+    const live = getLiveRoom(input.roomId);
+    const row =
+      live && live.row.status === "active" ? live.row : await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
@@ -960,7 +1154,9 @@ export class SupabaseRoomService {
     color: PlayerColor;
   }> {
     const session = await requireSession(input.roomId, input.token);
-    const row = await readGame(input.roomId);
+    const live = getLiveRoom(input.roomId);
+    const row =
+      live && live.row.status === "active" ? live.row : await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
     }
@@ -1002,6 +1198,111 @@ export class SupabaseRoomService {
     /** Set when a caller has already established which seat it is acting for. */
     actingColor?: PlayerColor;
   }): Promise<RoomSnapshot> {
+    // A room being played in memory answers from memory: the session comes
+    // from its cache, the row is the overlay's, the move is applied and
+    // mirrored off the critical path. The database path below runs only for
+    // the first touch of a room in this process.
+    const live = getLiveRoom(input.roomId);
+    if (live && live.row.status !== "active") {
+      // A finished game the overlay still holds: carry the mirror across and
+      // retire it, then let the database path serve the complete row.
+      await this.ensureFlushed(input.roomId);
+      dropLiveRoom(input.roomId);
+    } else if (live) {
+      const session = await requireSession(input.roomId, input.token);
+      const color = input.actingColor ?? requiredColor(session.color);
+      if (input.actingColor === undefined) {
+        assertPlayerMayAct(live.row, session.player_id, color);
+      }
+      if ((live.row.turn as PlayerColor) !== color) {
+        throw new ChessApiError(403, "NOT_YOUR_TURN", "It is not your turn.");
+      }
+
+      // The opening window is settled against the same row, so a move that
+      // arrives after the window expired aborts the game instead of being
+      // accepted — the same verdict the database path hands down.
+      const aborted = await this.settleExpiredFirstMove(live.row);
+      live.row = aborted.row;
+      if (live.row !== aborted.row || live.pending.length === 0) {
+        // A re-read that came back from the database after an abort: the
+        // overlay's mirror point moves up with it, since nothing is buffered
+        // in a room that has not yet seen a move.
+        if (live.pending.length === 0) live.persistedVersion = live.row.version;
+      }
+      if (live.row.status !== "active") {
+        throw new ChessApiError(
+          409,
+          "GAME_ABORTED",
+          "The game was abandoned because neither side made the first move.",
+          { snapshot: await this.hydrateFromLive(live) },
+        );
+      }
+
+      const applied = applyLiveMove(live, {
+        from: input.from,
+        to: input.to,
+        promotion: input.promotion,
+      });
+      if ("code" in applied) {
+        throw new ChessApiError(
+          applied.code === "INVALID_MOVE" ? 400 : 500,
+          applied.code,
+          applied.code === "INVALID_MOVE"
+            ? "Illegal move."
+            : "Stored position could not be loaded.",
+        );
+      }
+
+      // The verdict came before the move, the way the rules read a flag: the
+      // move does not stand, the row records the loss on time, and the rating
+      // rides on the settled row before the error.
+      if (applied.kind === "flagged") {
+        const winner: PlayerColor =
+          live.row.winner === "white" || live.row.winner === "black"
+            ? live.row.winner
+            : color === "white"
+              ? "black"
+              : "white";
+        try {
+          await flushLiveRoom(input.roomId);
+        } catch (error) {
+          console.warn(
+            "[live-room] settled timeout mirror failed, retrying later",
+            input.roomId,
+            error,
+          );
+        }
+        await this.recordRating(input.roomId, winner);
+        throw new ChessApiError(
+          409,
+          "TIMEOUT",
+          `Time is up. ${winner === "white" ? "White" : "Black"} wins.`,
+          { snapshot: await this.hydrateFromLive(live) },
+        );
+      }
+
+      if (applied.ended) {
+        // The result must be in the database before the rating reads it back,
+        // but not in front of the player: the mirror has just been queued, so
+        // awaiting it here only delays the result card by one write.
+        try {
+          await flushLiveRoom(input.roomId);
+          await this.recordRating(
+            input.roomId,
+            (applied.row.winner ?? "draw") as "white" | "black" | "draw",
+          );
+        } catch (error) {
+          console.warn(
+            "[live-room] could not mirror or rate a finished game yet",
+            input.roomId,
+            error,
+          );
+        }
+      }
+
+      return this.hydrateFromLive(live);
+    }
+
     // Neither read depends on the other, and each costs a Supabase round trip, so
     // they are issued together. `allSettled` keeps the session error authoritative:
     // a rejected token must surface before the room is known to exist.
@@ -1130,6 +1431,14 @@ export class SupabaseRoomService {
       rated = await this.recordRating(input.roomId, result);
     }
 
+    // Every move after this one is applied in memory: the row the write just
+    // returned is exactly the state the overlay should hold.
+    if (updated.status === "active") {
+      const existing = getLiveRoom(input.roomId);
+      if (existing) this.syncLiveRow(input.roomId, updated);
+      else await seedLiveRoom(updated);
+    }
+
     return this.hydrate(rated ?? updated);
   }
 
@@ -1138,6 +1447,7 @@ export class SupabaseRoomService {
     token: string;
   }): Promise<RoomSnapshot> {
     const session = await requireSession(input.roomId, input.token);
+    await this.ensureFlushed(input.roomId);
     const row = await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
@@ -1147,6 +1457,7 @@ export class SupabaseRoomService {
     }
     await abortFirstMoveByPlayer(input.roomId, session.player_id);
     const finished = await readGame(input.roomId);
+    if (finished) this.syncLiveRow(input.roomId, finished);
     return this.hydrate(finished ?? row);
   }
 
@@ -1155,6 +1466,7 @@ export class SupabaseRoomService {
     token: string;
   }): Promise<RoomSnapshot> {
     const session = await requireSession(input.roomId, input.token);
+    await this.ensureFlushed(input.roomId);
     const row = await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
@@ -1190,7 +1502,9 @@ export class SupabaseRoomService {
       status: "checkmate",
     });
     const rated = await this.recordRating(input.roomId, winner);
-    return this.hydrate(rated ?? finished ?? row);
+    const finalRow = rated ?? finished ?? row;
+    this.syncLiveRow(input.roomId, finalRow);
+    return this.hydrate(finalRow);
   }
 
   async offerDraw(input: {
@@ -1199,6 +1513,7 @@ export class SupabaseRoomService {
     accept: boolean;
   }): Promise<RoomSnapshot> {
     const session = await requireSession(input.roomId, input.token);
+    await this.ensureFlushed(input.roomId);
     const row = await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
@@ -1251,7 +1566,9 @@ export class SupabaseRoomService {
       status: "draw",
     });
     const rated = await this.recordRating(input.roomId, "draw");
-    return this.hydrate(rated ?? finished ?? row);
+    const finalRow = rated ?? finished ?? row;
+    this.syncLiveRow(input.roomId, finalRow);
+    return this.hydrate(finalRow);
   }
 
   /**
@@ -1266,6 +1583,7 @@ export class SupabaseRoomService {
     token: string;
   }): Promise<RoomSnapshot> {
     const session = await requireSession(input.roomId, input.token);
+    await this.ensureFlushed(input.roomId);
     const row = await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
@@ -1326,6 +1644,7 @@ export class SupabaseRoomService {
           kind: "draw",
           offer: null,
         });
+        this.syncLiveRow(input.roomId, updated);
         return this.hydrate(updated);
       } catch (error) {
         console.warn("[draw] decline could not clear the offer", error);
@@ -1334,6 +1653,7 @@ export class SupabaseRoomService {
     }
 
     const clearedRow = await readGame(input.roomId);
+    if (clearedRow) this.syncLiveRow(input.roomId, clearedRow);
     notifyRoomChanged(input.roomId);
     return this.hydrate(clearedRow ?? row);
   }
@@ -1343,6 +1663,7 @@ export class SupabaseRoomService {
     token: string;
   }): Promise<RoomSnapshot> {
     const session = await requireSession(input.roomId, input.token);
+    await this.ensureFlushed(input.roomId);
     const row = await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
@@ -1387,6 +1708,7 @@ export class SupabaseRoomService {
       offer,
       expectedVersion: row.version,
     });
+    this.syncLiveRow(input.roomId, updated);
     return this.hydrate(updated);
   }
 
@@ -1400,6 +1722,7 @@ export class SupabaseRoomService {
     token: string;
   }): Promise<RoomSnapshot> {
     const session = await requireSession(input.roomId, input.token);
+    await this.ensureFlushed(input.roomId);
     const row = await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
@@ -1417,6 +1740,7 @@ export class SupabaseRoomService {
       offer: null,
       expectedVersion: row.version,
     });
+    this.syncLiveRow(input.roomId, updated);
     return this.hydrate(updated);
   }
 
@@ -1433,6 +1757,7 @@ export class SupabaseRoomService {
     token: string;
   }): Promise<RoomSnapshot> {
     const session = await requireSession(input.roomId, input.token);
+    await this.ensureFlushed(input.roomId);
     const row = await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
@@ -1453,6 +1778,7 @@ export class SupabaseRoomService {
       offer: null,
       expectedVersion: row.version,
     });
+    this.syncLiveRow(input.roomId, updated);
     return this.hydrate(updated);
   }
 
@@ -1466,6 +1792,7 @@ export class SupabaseRoomService {
     token: string;
   }): Promise<{ snapshot: RoomSnapshot; session: RoomSession }> {
     const session = await requireSession(input.roomId, input.token);
+    await this.ensureFlushed(input.roomId);
     const row = await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
@@ -1583,6 +1910,7 @@ export class SupabaseRoomService {
     reason?: string;
   }): Promise<{ reported: boolean }> {
     const session = await requireSession(input.roomId, input.token);
+    await this.ensureFlushed(input.roomId);
     const row = await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
@@ -1667,6 +1995,7 @@ export class SupabaseRoomService {
     value: string;
   }): Promise<RoomSnapshot> {
     const session = await requireSession(input.roomId, input.token);
+    await this.ensureFlushed(input.roomId);
     const row = await readGame(input.roomId);
     if (!row) {
       throw new ChessApiError(404, "ROOM_NOT_FOUND", "Room not found.");
@@ -1685,15 +2014,28 @@ export class SupabaseRoomService {
     // recorded as white (the "from white's side" label in the UI) while every
     // mutation stays blocked by requiredColor.
     const color = (session.color ?? "white") as PlayerColor;
+    const chatRow = {
+      room_id: input.roomId,
+      id: randomUUID(),
+      sender_color: color as string,
+      sender_name: session.player_name,
+      type: input.kind,
+      value,
+      created_at: new Date().toISOString(),
+    };
     const { addGameChat } = await import("./supabase-game-store");
     await addGameChat({
       roomId: input.roomId,
-      id: randomUUID(),
+      id: chatRow.id,
       senderColor: color,
       senderName: session.player_name,
       type: input.kind,
       value,
     });
+    // A live room serves its chat from memory, so the message just written
+    // joins the cached rows here rather than waiting for the next read.
+    const live = getLiveRoom(input.roomId);
+    if (live) rememberLiveChat(live, chatRow);
 
     // `add_game_chat` does not bump `games.version`, and polling answers 304 when
     // the version is unchanged, so an opponent watching their own version never
@@ -1701,6 +2043,16 @@ export class SupabaseRoomService {
     // the other player; the CAS keeps concurrent writers from clobbering a move.
     const { bumpGameVersion } = await import("./supabase-game-store");
     await bumpGameVersion(input.roomId, row.version);
+    // The bump happened on the database's version, which the overlay's row
+    // tracks one write behind: raise both together, or the next poll compares
+    // against a version the chat never moved and the message stays invisible
+    // to a reconnecting player.
+    const liveRoom = getLiveRoom(input.roomId);
+    if (liveRoom) {
+      liveRoom.row.version += 1;
+      liveRoom.row.updated_at = new Date().toISOString();
+      liveRoom.persistedVersion = liveRoom.row.version;
+    }
 
     return this.getRoomSnapshot(input.roomId, input.token);
   }
@@ -1775,6 +2127,7 @@ export class SupabaseRoomService {
     row: GameRow,
     preloadedFirstMove?: FirstMoveState | null,
     drained?: { whiteMs: number; blackMs: number } | null,
+    preloaded?: { moves: MoveHistoryEntry[]; chat: ChatMessage[] } | null,
   ): Promise<RoomSnapshot> {
     // Read-only here: resolving an expired countdown is the job of
     // settleExpiredFirstMove, which runs before hydrate is reached on the read and
@@ -1785,13 +2138,32 @@ export class SupabaseRoomService {
     // rather than in sequence: waiting on moves+chat first and only then asking
     // for the timer added a whole extra round trip to every snapshot the poll
     // and the move response returned.
-    const [moves, chat, firstMove] = await Promise.all([
-      readGameMoves(row.room_id),
-      readGameChat(row.room_id),
-      row.status === "active"
-        ? this.readOpeningTimer(row, preloadedFirstMove)
-        : NO_FIRST_MOVE_TIMER,
-    ]);
+    let moves: MoveHistoryEntry[];
+    let chat: ChatMessage[];
+    let firstMove: FirstMoveState | null;
+    if (preloaded) {
+      // A live room already holds its moves and chat; only the opening
+      // countdown may still need its one read.
+      moves = preloaded.moves;
+      chat = preloaded.chat;
+      firstMove =
+        preloadedFirstMove !== undefined && preloadedFirstMove !== null
+          ? preloadedFirstMove
+          : row.status === "active"
+            ? await this.readOpeningTimer(row)
+            : NO_FIRST_MOVE_TIMER;
+    } else {
+      const [moveRows, chatRows, timer] = await Promise.all([
+        readGameMoves(row.room_id),
+        readGameChat(row.room_id),
+        row.status === "active"
+          ? this.readOpeningTimer(row, preloadedFirstMove)
+          : NO_FIRST_MOVE_TIMER,
+      ]);
+      moves = moveRows.map(toMoveEntry);
+      chat = chatRows.map(toChatMessage);
+      firstMove = timer;
+    }
     const parts = gameRowToSnapshotParts(row);
 
     // The clock is sent already drained to this moment, not as it stood at the
@@ -1824,9 +2196,9 @@ export class SupabaseRoomService {
     return {
       roomId: row.room_id,
       ...parts,
-      moves: moves.map(toMoveEntry),
-      chatMessages: chat.map(toChatMessage),
-      firstMove,
+      moves,
+      chatMessages: chat,
+      firstMove: firstMove ?? NO_FIRST_MOVE_TIMER,
       // Sent as a duration rather than as an absolute instant on purpose.
       //
       // The client needs to know how much of its matchmaking window is left, and
@@ -1845,6 +2217,21 @@ export class SupabaseRoomService {
       createdAt: new Date(row.created_at).getTime(),
       updatedAt: new Date(row.updated_at).getTime(),
     };
+  }
+
+  /**
+   * Builds a snapshot from a room being played in memory.
+   *
+   * The moves and the chat come from the overlay, so the response costs no
+   * database read at all. The clocks need no drain: every value in the row was
+   * charged on this wall when it was written, and the side to move's anchor
+   * was set at that same moment.
+   */
+  private hydrateFromLive(live: LiveRoom): Promise<RoomSnapshot> {
+    return this.hydrate(live.row, undefined, null, {
+      moves: liveMoveEntries(live),
+      chat: liveChatRows(live).map(toChatMessage),
+    });
   }
 
   /**

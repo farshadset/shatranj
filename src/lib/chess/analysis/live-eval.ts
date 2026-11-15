@@ -10,6 +10,8 @@ import { reconstructPositions, terminalEvaluationOf } from '../anti-cheat/replay
 import { readGameForAnalysis } from '../anti-cheat/store'
 import { evaluationInWhiteFrame } from './engine-opinion'
 import { DEFAULT_REVIEW_DEPTH } from '../review-depth'
+import { getLiveRoom } from '../live-room-overlay'
+import type { StoredMove } from '../anti-cheat/types'
 import type { PlayerColor } from '../types'
 
 /**
@@ -27,6 +29,34 @@ const IDENTITY = {
   engineDepth: LIVE_DEPTH,
   engineVariant: ENGINE_VARIANT_NAME,
   answerVersion: ANSWER_VERSION,
+}
+
+/**
+ * The bot game as the overlay holds it, shaped like the analyser's game read.
+ *
+ * Only a live, active room qualifies: once the game has ended the overlay is
+ * gone and the database row is complete, so the stored read is the truth again.
+ */
+function liveGameForBotEval(
+  roomId: string,
+): { roomId: string; startFen: string; moves: StoredMove[] } | null {
+  const live = getLiveRoom(roomId)
+  if (!live || live.row.status !== 'active' || live.moveEntries.length === 0) {
+    return null
+  }
+  return {
+    roomId: live.row.room_id,
+    startFen: live.row.start_fen,
+    moves: live.moveEntries.map((entry, index) => ({
+      ply: index + 1,
+      san: entry.san,
+      fromSquare: entry.from,
+      toSquare: entry.to,
+      createdAt: new Date(entry.createdAt),
+      whiteTimeMs: entry.whiteTimeMs,
+      blackTimeMs: entry.blackTimeMs,
+    })),
+  }
 }
 
 export interface LiveBotEval {
@@ -126,21 +156,27 @@ async function ensureAnswers(fens: string[]): Promise<Map<string, EngineAnswer>>
 /**
  * Judges one move of a bot game, and stores the positions it asked about.
  *
- * The game is read from the database rather than from the caller's snapshot. The
- * snapshot in the browser is the thing being graded, and a client that could send its
- * own move list could ask for the verdict on a game it did not play.
+ * The game is read from the live overlay when the room is held in this process's
+ * memory, and from the database otherwise — the same rule the room's other
+ * mid-game reads follow, and for the same reason: a checkpointed game's newest
+ * moves may not have reached the database yet, and grading a list without them
+ * would refuse the very ply the board just played.
  *
- * `ply` is the move the caller saw land. It is not always the newest one in the
- * database: the bot moves 700ms after the player, and the room's review request can
- * arrive after that reply has been written. Grading "whatever is latest" then would
- * silently grade the bot's move and never answer for the player's, so the caller names
- * the ply it asked about and the server refuses one the database has not reached yet.
+ * The snapshot in the browser is not consulted even now: it is the thing being
+ * graded, and a client that could send its own move list could ask for the
+ * verdict on a game it did not play.
+ *
+ * `ply` is the move the caller saw land. It is not always the newest one: the bot
+ * moves 700ms after the player, and the room's review request can arrive after
+ * that reply. Grading "whatever is latest" would silently grade the bot's move
+ * and never answer for the player's, so the caller names the ply it asked about
+ * and the server refuses one the game does not have yet.
  */
 export async function getLiveBotEval(
   roomId: string,
   ply?: number,
 ): Promise<LiveBotEval> {
-  const game = await readGameForAnalysis(roomId)
+  const game = liveGameForBotEval(roomId) ?? (await readGameForAnalysis(roomId))
   if (!game || game.moves.length === 0) {
     throw new ChessApiError(404, 'ROOM_NOT_ANALYSABLE', 'این بازی حرکتی برای ارزیابی ندارد.')
   }

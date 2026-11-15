@@ -196,12 +196,21 @@ test('game over empties the queue and the result card names the finish', async (
   await clickMove(page, 'g1', 'f3')
   await expect(page.getByTestId('premove-queue-bar')).toContainText('۱ حرکت')
 
-  // The finish is written into the row while the opponent's reply is still held —
-  // the reply held back is what keeps the turn from arriving, which is what keeps
-  // the queue waiting instead of firing. Stalemate rather than a mate: the position
-  // on the board is not actually mated, and a card that claims mate on a live board
-  // draws badges the board contradicts.
-  await finishGameRow(roomId, { status: 'draw', winner: null, draw_reason: 'stalemate' })
+  // The finish lands while the opponent's reply is still held — the reply held
+  // back is what keeps the turn from arriving, which is what keeps the queue
+  // waiting instead of firing. The finish goes through the app itself (a
+  // resignation), because a room the web process is playing in memory answers
+  // polls from that memory: a row patched underneath it would never reach the
+  // page.
+  const token = await page.evaluate((room) => {
+    const raw = localStorage.getItem(`realtime-chess-session:${room}`)
+    return raw ? ((JSON.parse(raw) as { session?: { token?: string } }).session?.token ?? '') : ''
+  }, roomId)
+  expect(token, 'the planted seat should hold a session').toBeTruthy()
+  const resigned = await page.request.post(`/api/chess/rooms/${roomId}/resign`, {
+    data: { token },
+  })
+  expect(resigned.status(), 'the resignation should be accepted').toBe(200)
 
   await expect(page.getByTestId('game-over-modal')).toBeVisible({ timeout: 30_000 })
   // The queue cannot outlive the game it was built for, and no move can be acted
