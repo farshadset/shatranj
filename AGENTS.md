@@ -67,14 +67,49 @@ npm run db:local:reset        # recreate the local database and apply it
 
 ## Deploying
 
-**Build first, then deploy the built image — never a source-only push.** The rule the
-user has asked twice now for:
+**The Arvan server never builds. Build the image on the laptop first, ship the image,
+and let the server only load and run it.** The rule the user has asked three times
+now, in these words: «اول بیلد کن، بعد ایمیجش را دیپلوی کن تا به هاست فشار نیاید». The
+Arvan ekon has 2GB RAM and one core; a Next.js build on it starves the live site.
 
-1. `npm run build` (or `deploy/up.sh`, which builds the `chillichess-web:local` image
-   and starts it). Verify it: `curl -s http://127.0.0.1:3000/api/health`.
-2. Only then `deploy/sync-to-server.sh root@<ip>` for a server target, or
-   `CHESS_STACK=arvan deploy/sync-to-server.sh` for Arvan — each of those builds on
-   the server, so never treat the rsync alone as "deployed".
+1. Build the amd64 image locally (`chillichess-web:amd64`):
+
+   ```bash
+   SUPA_URL=$(grep '^NEXT_PUBLIC_SUPABASE_URL=' .env.production | cut -d= -f2-)
+   SUPA_KEY=$(grep '^NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=' .env.production | cut -d= -f2-)
+   docker buildx build --platform linux/amd64 -f docker/web.Dockerfile \
+     --build-arg NEXT_PUBLIC_SUPABASE_URL="$SUPA_URL" \
+     --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$SUPA_KEY" \
+     --build-arg NEXT_PUBLIC_CHESS_API_BASE_URL= \
+     -t chillichess-web:amd64 --load .
+   ```
+
+2. Ship the image, not the source. With a registry (none configured yet — the
+   eventual path is `deploy/arvan/build-image.sh` with `IMAGE=`), push and the
+   server pulls. Without one, transfer the image over SSH:
+
+   ```bash
+   docker save chillichess-web:amd64 | gzip | ssh root@193.176.243.70 \
+     'gunzip | docker load && docker tag chillichess-web:amd64 chillichess-web:local'
+   ```
+
+   The laptop-to-Arvan uplink has failed a 360MB transfer once; `docker save |
+   gzip` halves it, and the rsync's source side can wait for a good network — a
+   tiny asset patch (`docker cp` into the running container + purge) is the
+   fallback used once.
+3. On the server, make sure `.env.production` has `WEB_IMAGE=chillichess-web:local`,
+   then `CHESS_STACK=arvan deploy/up.sh` — with `WEB_IMAGE` set it skips the build
+   and (re)starts the loaded image. Rsync the source (`deploy/sync-to-server.sh
+   root@193.176.243.70`) only to keep the checkout aligned; it must not become the
+   build step again.
+
+**The site lives only on Arvan; the laptop never hosts it.** chillichess.ir is a
+Cloudflare zone whose origin is the Arvan ekon (`193.176.243.70`, nginx on :80).
+The laptop's cloudflared `chilligame` tunnel once served `origin.chillichess.ir` —
+those ingress lines are removed, and no chillichess ingress may return. The laptop
+stack (OrbStack, `deploy/up.sh`) is for local verification only and must not face
+the public internet. If `https://chillichess.ir/` ever answers from the laptop,
+DNS/tunnel has drifted — fix it before anything else.
 
 DB migrations go before the app deploy, in this order:
 
@@ -84,18 +119,14 @@ npm run db:local:reset && npm test
 # 2. apply to the hosted project, then refresh the local dump
 scripts/apply-migration.py supabase/migrations/<new>.sql   # or the Supabase MCP tools
 scripts/dump-remote-schema.py && npm run db:local:reset
-# 3. build and deploy the image (step 1 of this section)
+# 3. build on the laptop and ship the image (steps 1-3 of this section)
 ```
 
 Cloudflare edge-caches the home page HTML for 5 minutes (a Cache Rule in zone
 `chillichess.ir`; the HTML carries no per-user data — all personalization is
 client-side). After a deploy, returning visitors can see the old page for up to
 5 minutes; purge the cache for `https://chillichess.ir/` if a change must land
-immediately. Building the image on the server is not viable either — 2GB RAM,
-and the uplink from the laptop has been too slow for a 360MB image transfer; a
-tiny asset patch (`docker cp` into the running container + purge) is the
-fallback used once, with the full-image deploy to follow when the network
-allows.
+immediately.
 
 Migration file names must have unique numeric prefixes — the CLI derives
 `supabase_migrations.version` from the prefix and `001_a.sql` vs `001_b.sql` collide
