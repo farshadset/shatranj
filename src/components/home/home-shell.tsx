@@ -2792,7 +2792,7 @@ function ProfileContent(props: ProfileContentProps) {
                       data-testid={`friends-incoming-row-${requester}`}
                     >
                       <p className="min-w-0 flex-1 truncate text-sm text-slate-100">
-                        درخواست دوستی{" "}
+                        درخواست{" "}
                         <button
                           type="button"
                           onClick={() => onOpenUserProfile(requester)}
