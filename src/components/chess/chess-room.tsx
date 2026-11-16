@@ -565,10 +565,13 @@ function MoveNavIcon({
 /**
  * How many pre-moves can be lined up for one turn of the opponent.
  *
- * chess.com's cap, and kept because it is the point at which the queue stops being a
- * plan and starts being a wish list: the fifth move is five opponent replies away.
+ * Twenty, so a whole attack can be planned. It is a hard stop, not a rolling
+ * window: when the queue is full the next pre-move is refused with a toast, and
+ * the seat opens up only when the chain plays out or is cancelled. Silently
+ * dropping the oldest entry was rejected for exactly the reason the cap speaks —
+ * a plan that rewrites itself without being asked is a wish list, not a plan.
  */
-const PREMOVE_QUEUE_LIMIT = 5;
+const PREMOVE_QUEUE_LIMIT = 20;
 
 /** How long the bot appears to think before it moves. */
 const BOT_THINK_TIME_MS = 700;
@@ -1102,16 +1105,27 @@ export function ChessRoom() {
   const premovesRef = useRef<Premove[]>(premoves);
   premovesRef.current = premoves;
 
-  const enqueuePremove = useCallback((premove: Premove): Premove[] => {
-    const next = [...premovesRef.current, premove];
-    return next.length > PREMOVE_QUEUE_LIMIT
-      ? next.slice(next.length - PREMOVE_QUEUE_LIMIT)
-      : next;
+  /**
+   * Appends to the queue, or answers null when the queue is full.
+   *
+   * Full means refused, not trimmed: the oldest pre-move belongs to the player,
+   * and dropping it because a twenty-first was asked would rewrite their plan
+   * without telling them. The callers turn null into the toast that explains why
+   * the click did not land.
+   */
+  const enqueuePremove = useCallback((premove: Premove): Premove[] | null => {
+    if (premovesRef.current.length >= PREMOVE_QUEUE_LIMIT) return null;
+    return [...premovesRef.current, premove];
   }, []);
 
   const queuePremove = useCallback(
     (move: Omit<Premove, "promotion"> & { promotion?: string }) => {
-      setPremoves(enqueuePremove(move as Premove));
+      const next = enqueuePremove(move as Premove);
+      if (next === null) {
+        showAppToast("شما به سقف پری‌موو رسیدید.", "error");
+        return;
+      }
+      setPremoves(next);
     },
     [enqueuePremove],
   );
@@ -2592,14 +2606,17 @@ export function ChessRoom() {
         ...pendingPremove,
         promotion,
       });
-      setPremoves(
-        enqueuePremove({
-          from: pendingPremove.from,
-          to: pendingPremove.to,
-          piece: "p",
-          promotion,
-        }),
-      );
+      const next = enqueuePremove({
+        from: pendingPremove.from,
+        to: pendingPremove.to,
+        piece: "p",
+        promotion,
+      });
+      if (next === null) {
+        showAppToast("شما به سقف پری‌موو رسیدید.", "error");
+      } else {
+        setPremoves(next);
+      }
       setPendingPremove(null);
       return;
     }
@@ -4720,10 +4737,12 @@ export function ChessRoom() {
                     {toPersianDigits(String(premoves.length))} حرکت در صف است
                     {premoves.length >= PREMOVE_QUEUE_LIMIT ? (
                       // Said rather than left to be found out: once the queue is full
-                      // the next move drops the first one, which is a decision the
-                      // player is making without being told what it costs.
+                      // a new pre-move is refused until the chain has played out or
+                      // been cancelled, so the player knows why the clicks stopped
+                      // landing.
                       <span className="block text-[10px] leading-4 text-[#8f8a84]">
-                        صف پر است؛ حرکت بعدی اولی را جایگزین می‌کند.
+                        صف پر است؛ تا اجرا یا لغو پری‌مووهای صف، پری‌موو جدید ثبت
+                        نمی‌شود.
                       </span>
                     ) : null}
                   </span>

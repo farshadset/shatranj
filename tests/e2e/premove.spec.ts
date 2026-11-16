@@ -268,7 +268,9 @@ test('a right click takes the queued plan back', async ({ page }) => {
   held.releaseNow()
 })
 
-test('the queue stops at five, and the sixth replaces the first', async ({ page }) => {
+test('the queue stops at twenty, and the next pre-move is refused until the plan shrinks', async ({
+  page,
+}) => {
   const held = new HeldBotMove()
   await page.route(BOT_MOVE_ROUTE, (route) => held.handle(route))
 
@@ -276,45 +278,35 @@ test('the queue stops at five, and the sixth replaces the first', async ({ page 
   await enablePremoves(page)
   await clickMove(page, 'e2', 'e4')
 
-  // Six moves for one opponent turn. Five is the cap, because the fifth is already
-  // five replies away. Chosen so the chain can be drawn through them: the knight
-  // vacates g1 before the rook goes there, and e2 is empty after the opening move so
-  // the queen and the bishop both have somewhere to stand — though the bishop and the
-  // queen get there by the plan lifting the player's own men out of the way, which is
-  // drawing, not legality.
-  for (const [from, to] of [
-    ['g1', 'f3'],
-    ['b1', 'c3'],
-    ['f1', 'b5'],
-    ['h1', 'g1'],
-    ['d1', 'e2'],
-  ]) {
-    await clickMove(page, from, to)
+  // Twenty entries, queued the way a plan is: the knight shuttles f3 <-> g1, every
+  // hop legal from the position the last one lands on, so what the test exercises
+  // is the cap, not the plan.
+  for (let index = 0; index < 10; index += 1) {
+    await clickMove(page, 'g1', 'f3')
+    await clickMove(page, 'f3', 'g1')
   }
-  await expect(page.getByTestId('premove-queue-bar')).toContainText('۵ حرکت')
-  // The first is still there, because the cap has not been reached yet.
-  await expect(page.getByTestId('chess-square-f3')).toHaveAttribute('data-premove-target', 'true')
+  const bar = page.getByTestId('premove-queue-bar')
+  await expect(bar).toContainText('۲۰ حرکت')
+  await expect(bar).toContainText('صف پر است')
 
-  // The sixth. It is taken rather than refused: refusing would leave the piece
-  // selected with nothing to do with it, and the gesture has to keep meaning
-  // something. What it costs is the oldest entry — and the cost is visible: the
-  // knight-to-f3 promise is the one thrown away, so the plan's last link asks a
-  // knight to move from a square nothing stands on. A promise like that is not drawn:
-  // the chain stops on the queen's square, and neither f3 nor e5 is marked, though
-  // the queue itself still holds five.
-  await clickMove(page, 'f3', 'e5')
-  await expect(page.getByTestId('premove-queue-bar')).toContainText('۵ حرکت')
-  await expect(page.getByTestId('chess-square-f3')).not.toHaveAttribute(
-    'data-premove-target',
-    'true',
-  )
-  await expect(page.getByTestId('chess-square-e5')).not.toHaveAttribute('data-premove-target', 'true')
-  for (const square of ['c3', 'b5', 'g1', 'e2']) {
-    await expect(page.getByTestId(`chess-square-${square}`)).toHaveAttribute(
-      'data-premove-target',
-      'true',
-    )
-  }
+  // The twenty-first is refused, and the refusal is said: the toast names the cap,
+  // the queue is still twenty, and the squares the refused move would have touched
+  // carry no mark. Nothing is taken away to make room — the plan stays as it was.
+  await clickMove(page, 'b1', 'c3')
+  await expect(page.getByTestId('app-toast-message')).toContainText('شما به سقف پری‌موو رسیدید')
+  await expect(bar).toContainText('۲۰ حرکت')
+  await expect(page.getByTestId('chess-square-b1')).not.toHaveAttribute('data-premove', 'true')
+  await expect(page.getByTestId('chess-square-c3')).not.toHaveAttribute('data-premove-target', 'true')
+
+  // Taking one entry back (right-click on a square the plan passes through) opens
+  // the seat again: the same move now queues without being refused.
+  await page.getByTestId('chess-square-g1').click({ button: 'right' })
+  await expect(bar).toContainText('۱۹ حرکت')
+  await expect(bar).not.toContainText('صف پر است')
+
+  await clickMove(page, 'b1', 'c3')
+  await expect(bar).toContainText('۲۰ حرکت')
+  await expect(page.getByTestId('chess-square-c3')).toHaveAttribute('data-premove-target', 'true')
 
   held.releaseNow()
 })
