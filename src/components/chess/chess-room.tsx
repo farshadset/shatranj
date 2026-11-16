@@ -47,7 +47,7 @@ import type { LiveBotEval } from "@/lib/chess/analysis/live-eval";
 import { MoveList } from "./move-list";
 import { RoomLikeShare } from "./room-like-share";
 import { PlayerStrip, PlayerStripResult } from "./player-strip";
-import type { ConnectionState } from "./connection-bars";
+import { connectionLevel, type ConnectionState } from "./connection-bars";
 import { unratedReason } from "@/lib/chess/rated-result";
 import { materialByColour } from "@/lib/chess/captured";
 import { suggestMaiaMove } from "@/lib/chess/maia/engine";
@@ -904,6 +904,10 @@ export function ChessRoom() {
    */
   const [ownConnection, setOwnConnection] = useState<ConnectionState | null>(null);
   const [opponentConnection, setOpponentConnection] = useState<ConnectionState | null>(null);
+  // Mirrors of the two states above, read inside the subscription callback so the
+  // "has anything changed" test can run without closing over stale state.
+  const ownConnectionRef = useRef<ConnectionState | null>(null);
+  const opponentConnectionRef = useRef<ConnectionState | null>(null);
 
   /**
    * Which of the two things the panel shows: the conversation, or the game's moves.
@@ -2024,15 +2028,37 @@ export function ChessRoom() {
           setError(notFound ? ROOM_GONE_MESSAGE : message);
         },
         onConnection: (update) => {
-          setOwnConnection({ lagMs: update.ownLagMs, down: update.ownDown });
+          // Painted only when the marks would actually change, not on every poll:
+          // the room re-renders often enough already, and a lag figure drifting a
+          // few milliseconds inside one bar's bucket is not a new picture. Without
+          // this, every poll — even the 304s between moves — forced one.
+          const own: ConnectionState = { lagMs: update.ownLagMs, down: update.ownDown };
+          const ownPrevious = ownConnectionRef.current;
+          if (
+            ownPrevious === null ||
+            connectionLevel(own) !== connectionLevel(ownPrevious) ||
+            own.down !== ownPrevious.down
+          ) {
+            ownConnectionRef.current = own;
+            setOwnConnection(own);
+          }
           // The opponent is as gone as their reports are old: ten seconds is about
           // three missed polls on the cadence an active game runs at, so a network
           // that blips for one poll does not flip their mark.
           if (update.opponent) {
-            setOpponentConnection({
+            const opponent: ConnectionState = {
               lagMs: update.opponent.lagMs,
               down: update.opponent.ageMs > 10_000,
-            });
+            };
+            const opponentPrevious = opponentConnectionRef.current;
+            if (
+              opponentPrevious === null ||
+              connectionLevel(opponent) !== connectionLevel(opponentPrevious) ||
+              opponent.down !== opponentPrevious.down
+            ) {
+              opponentConnectionRef.current = opponent;
+              setOpponentConnection(opponent);
+            }
           }
         },
       });

@@ -20,7 +20,7 @@ export interface ConnectionState {
 const HEIGHTS = [4, 7, 10, 13];
 
 /** `lagMs` to a lit-bar count: 4 under 250ms, 3 under half a second, 2 under a second, else 1. */
-function litCount(state: ConnectionState): number {
+export function connectionLevel(state: ConnectionState): number {
   if (state.down || state.lagMs === null) return 0;
   if (state.lagMs < 250) return 4;
   if (state.lagMs < 500) return 3;
@@ -39,7 +39,7 @@ export function ConnectionBars({
   isOwn: boolean;
   testId: string;
 }) {
-  const level = litCount(state);
+  const level = connectionLevel(state);
   // Three and four read as healthy and share the green; two is a link that works
   // but hesitates; one is a link on the way down; zero means the reports stopped.
   const litColor =
