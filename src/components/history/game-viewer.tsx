@@ -547,7 +547,7 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
             the same direct children the room's aside has, so on a tall column the
             list grows to the board's height instead of stopping short. */}
         <aside
-          className="mx-auto flex w-full flex-col overflow-hidden bg-[#262421] pt-4 lg:order-last lg:min-h-0 lg:pt-0"
+          className="mx-auto flex w-full flex-col overflow-hidden bg-[#1E1E1E] pt-4 lg:order-last lg:min-h-0 lg:pt-0"
           style={{ maxWidth: 'min(100%, calc(100dvh - 140px))' }}
         >
           <section className="overflow-hidden">
@@ -701,7 +701,7 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
           ) : (
             <MoveList
               moves={moves}
-              surface="#262421"
+              surface="#1e1e1e"
               fill
               showClock={hasClock}
               activeIndex={index - 1}
