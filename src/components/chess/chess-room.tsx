@@ -882,6 +882,22 @@ export function ChessRoom() {
     null,
   );
   const [isRetryingMatch, setIsRetryingMatch] = useState(false);
+  /**
+   * Set when the automatic renewal could not run — a network that would not carry
+   * the requeue, a server that refused it. The panel then shows the failed-search
+   * state with its working retry button, because a search that cannot renew itself
+   * is exactly the situation that state exists to describe.
+   */
+  const [autoRetryFailed, setAutoRetryFailed] = useState(false);
+  const autoRetryFailedRef = useRef(false);
+  /**
+   * Latest handles for the renewal timer, which is scheduled when the ticket lapses
+   * and must act on the room as it stands then, not as it stood when the effect ran.
+   * Mirror-written in render like the search state above, because the timer fires
+   * between renders and a stale closure would requeue against an abandoned room.
+   */
+  const retryMatchRef = useRef<() => void>(() => {});
+  const panelDismissedRef = useRef(false);
   const recoveringSeatRef = useRef(false);
   const leftQueueRef = useRef<string | null>(null);
   /**
@@ -2884,12 +2900,16 @@ export function ChessRoom() {
       !snapshot ||
       !session ||
       session.color !== "white" ||
-      snapshot.status !== "waiting"
+      snapshot.status !== "waiting" ||
+      // The automatic renewal and a manual press can both arrive; the second one
+      // would abandon the first caller's brand-new room, so one request at a time.
+      isRetryingMatch
     ) {
       return;
     }
     setIsRetryingMatch(true);
     setError(null);
+    setAutoRetryFailed(false);
     // The panel is offered again for the new search. It is reset on the room
     // turning "waiting" from something else, but a retry goes from one waiting room
     // to another — so without this the reader who closed the panel gets nothing on
@@ -2925,6 +2945,9 @@ export function ChessRoom() {
         unsubscribeRef.current?.refresh();
         return;
       }
+      // The renewal could not run, and the panel must say so instead of sitting on
+      // a "searching" card over a queue this page has silently dropped out of.
+      setAutoRetryFailed(true);
       reportError(cause, "Could not retry matchmaking.");
     } finally {
       setIsRetryingMatch(false);
@@ -3634,6 +3657,12 @@ export function ChessRoom() {
           Math.ceil((searchStateRef.current.expiresAt - Date.now()) / 1000),
         );
 
+  // The mirrors the renewal timer reads, kept current the way the search state is:
+  // written in render, read between renders.
+  retryMatchRef.current = () => void handleRetryMatch();
+  panelDismissedRef.current = isWaitingPanelDismissed;
+  autoRetryFailedRef.current = autoRetryFailed;
+
   useEffect(() => {
     if (!isWaitingForOpponent || searchStateRef.current.expiresAt === null)
       return;
@@ -3681,6 +3710,20 @@ export function ChessRoom() {
   useEffect(() => {
     if (!isOpponentSearchOver) return;
     unsubscribeRef.current?.refresh();
+    // The lapse does not end the search; it ends one ticket. The refresh above gets
+    // a moment to hand back a match the countdown just missed, and then the page
+    // requeues on the player's behalf — the same call the retry button makes, so
+    // the old room is handed back rather than left behind in the queue. Without
+    // this, two people who opened the page minutes apart were both shown "no
+    // opponent found" forever, each waiting for the other to press the button
+    // during the same fifteen seconds. The search stops when the reader closes the
+    // panel — that is what closing means — and a renewal that failed leaves the
+    // panel in its failed state rather than spinning on.
+    const timer = window.setTimeout(() => {
+      if (panelDismissedRef.current || autoRetryFailedRef.current) return;
+      retryMatchRef.current();
+    }, 1_500);
+    return () => window.clearTimeout(timer);
   }, [isOpponentSearchOver]);
 
   const isBoardDisabled =
@@ -4863,11 +4906,18 @@ export function ChessRoom() {
               {isWaitingForOpponent && !isWaitingPanelDismissed ? (
                 <WaitingPanel
                   variant={
-                    isWaitingOnOpponentTimeout
-                      ? isOpponentSearchOver
-                        ? "noOpponent"
-                        : "waitingFriend"
-                      : "searching"
+                    /* The lapse of one ticket is not a failed search: the page
+                       requeues itself and the countdown of the fresh ticket takes
+                       over, so the panel stays on its searching card. The failed
+                       state is reserved for a renewal the page could not carry
+                       out — that is when "no opponent found" is true. */
+                    autoRetryFailed
+                      ? "noOpponent"
+                      : isOpponentSearchOver
+                        ? "searching"
+                        : isWaitingOnOpponentTimeout
+                          ? "waitingFriend"
+                          : "searching"
                   }
                   onClose={() => void handleLeaveWaitingQueue()}
                   searchSecondsLeft={searchSecondsLeft}

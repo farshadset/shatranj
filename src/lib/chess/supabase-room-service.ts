@@ -103,14 +103,17 @@ import { resolveOutcome, type MoveOutcome } from "./outcome";
  * authority over when a player stops being matchable has to be the same code that
  * puts them in the queue.
  *
- * Fifteen seconds is short, and deliberately so. It was chosen as "long enough
- * that two people pressing play online at the same moment find each other", and
- * the panel that appears at the end of it offers three ways forward — retry,
- * share a link, play the bot. A window that ran on much past that point would
- * leave someone watching a countdown for a queue the site had already given up
- * on for them.
+ * It was fifteen seconds, on the argument that the queue answers itself — two
+ * people pressing play at the same moment find each other inside it. It did not
+ * hold: on a site this size people rarely arrive within the same fifteen seconds,
+ * and the queue's own record showed one guest alone in it for ten minutes while
+ * the other kept cycling through the same expired window. A minute is what two
+ * people opening the page around the same time actually need, and the page
+ * re-queues them automatically when the ticket lapses, so the window is the first
+ * chance to be found rather than the only one. The panel keeps offering retry,
+ * share and the bot for the whole search, not just after it has failed.
  */
-export const MATCHMAKING_TICKET_SECONDS = 15;
+export const MATCHMAKING_TICKET_SECONDS = 60;
 
 /**
  * The instant a matchmaking ticket minted now lapses, as an ISO timestamp.

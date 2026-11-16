@@ -211,59 +211,47 @@ export function WaitingPanel({
             </div>
           ) : null}
 
-          {/* Actions keep the win card's hierarchy: one filled action the reader came
-              for, one quieter full-width alternative, and a text link for the thing
-              that is a way out rather than the next step. While the search is still
-              running the only action offered is the bot, because NN/G's rule for
-              anything past ten seconds is that the reader needs a way to spend the
-              time or to stop waiting; "try again" beside a live search would be asking
-              for a decision nobody has been given. */}
+          {/* The exits are always on the panel, not only once the search has failed,
+              because the search now renews its own ticket: a queue that can run for
+              minutes must keep its ways out within reach the whole time — share the
+              link, switch to the bot, or requeue immediately — instead of holding
+              them until the countdown has run out. The one that requeues is drawn
+              while its request is in flight, and it is the same call the automatic
+              renewal makes, so pressing it early is the search doing again what it
+              was always going to do. */}
           <div className="mt-6 flex flex-col gap-2">
-            {isSearching ? (
-              <a
-                href="/bot"
-                data-testid="waiting-bot-btn"
-                className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]"
-              >
-                <Bot className="h-5 w-5 shrink-0" />
-                بازی با ربات
-              </a>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={onRetry}
-                  disabled={isRetryingMatch}
-                  data-testid="waiting-retry-btn"
-                  className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <RefreshCw
-                    className={[
-                      "h-5 w-5 shrink-0",
-                      isRetryingMatch ? "animate-spin" : "",
-                    ].join(" ")}
-                  />
-                  {isRetryingMatch ? "در حال تلاش..." : "تلاش مجدد"}
-                </button>
-                <button
-                  type="button"
-                  onClick={onShare}
-                  data-testid="waiting-share-btn"
-                  className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#403d39] px-3 py-2.5 text-sm font-semibold text-[#e6e2da] shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.6),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#4a4744] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.06),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]"
-                >
-                  <Share2 className="h-5 w-5 shrink-0" />
-                  اشتراک‌گذاری لینک
-                </button>
-                <a
-                  href="/bot"
-                  data-testid="waiting-bot-btn"
-                  className="mt-1 flex items-center justify-center gap-2 text-xs font-semibold text-[#8f8a84] transition-colors hover:text-[#d9d4cd]"
-                >
-                  <Bot className="h-4 w-4 shrink-0" />
-                  بازی با ربات
-                </a>
-              </>
-            )}
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={isRetryingMatch}
+              data-testid="waiting-retry-btn"
+              className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <RefreshCw
+                className={[
+                  "h-5 w-5 shrink-0",
+                  isRetryingMatch ? "animate-spin" : "",
+                ].join(" ")}
+              />
+              {isRetryingMatch ? "در حال تلاش..." : "تلاش مجدد"}
+            </button>
+            <button
+              type="button"
+              onClick={onShare}
+              data-testid="waiting-share-btn"
+              className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#403d39] px-3 py-2.5 text-sm font-semibold text-[#e6e2da] shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.6),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#4a4744] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.06),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]"
+            >
+              <Share2 className="h-5 w-5 shrink-0" />
+              اشتراک‌گذاری لینک
+            </button>
+            <a
+              href="/bot"
+              data-testid="waiting-bot-btn"
+              className="mt-1 flex items-center justify-center gap-2 text-xs font-semibold text-[#8f8a84] transition-colors hover:text-[#d9d4cd]"
+            >
+              <Bot className="h-4 w-4 shrink-0" />
+              بازی با ربات
+            </a>
           </div>
         </div>
       </section>

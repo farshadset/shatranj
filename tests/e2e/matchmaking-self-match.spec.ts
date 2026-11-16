@@ -178,6 +178,51 @@ test.describe('guest identity', () => {
   })
 })
 
+test.describe('the search keeps itself alive', () => {
+  test('an expired ticket renews itself instead of reporting no opponent', async ({ page }) => {
+    test.setTimeout(150_000)
+    // /online quick-matches on arrival and may be seated as black into a room
+    // somebody else left waiting. A room we merely joined has no panel, so the
+    // loop keeps trying until quick match finds nothing and gives us our own.
+    let ownRoomId = ''
+    for (let attempt = 0; attempt < 5 && !ownRoomId; attempt += 1) {
+      await page.goto('/online')
+      await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
+      const panel = await page
+        .getByTestId('waiting-actions-panel')
+        .isVisible({ timeout: 12_000 })
+        .catch(() => false)
+      if (panel) {
+        ownRoomId = new URL(page.url()).searchParams.get('room') ?? ''
+      } else {
+        await page.evaluate(() => localStorage.clear())
+      }
+    }
+    expect(ownRoomId, 'quick match never produced a room this player created').toBeTruthy()
+    CREATED_ROOMS.add(ownRoomId)
+
+    // While the search runs the panel offers its exits and never claims failure.
+    await expect(page.getByTestId('waiting-retry-btn')).toBeVisible()
+    await expect(page.getByTestId('waiting-title-not-found')).toHaveCount(0)
+
+    // The ticket lapses. Nobody presses anything: the page requeues itself, which
+    // shows up as the room id changing under the same open panel — the old room
+    // handed back, a fresh ticket minted, the countdown running again.
+    await expect
+      .poll(
+        async () => new URL(page.url()).searchParams.get('room'),
+        { timeout: 110_000, intervals: [2_000] },
+      )
+      .not.toBe(ownRoomId)
+    const renewedRoomId = new URL(page.url()).searchParams.get('room') ?? ''
+    expect(renewedRoomId).toBeTruthy()
+    CREATED_ROOMS.add(renewedRoomId)
+
+    await expect(page.getByTestId('waiting-actions-panel')).toBeVisible()
+    await expect(page.getByTestId('waiting-title-not-found')).toHaveCount(0)
+  })
+})
+
 test.describe('matchmaking self-match guard', () => {
   test('repeated retries never seat a client opposite itself', async ({ request }) => {
     const name = 'Guest-SelfMatch'
