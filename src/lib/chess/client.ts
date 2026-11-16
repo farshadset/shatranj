@@ -1054,8 +1054,12 @@ export function subscribeToRoom(input: {
     const payload = (await response.json()) as SnapshotResponse & ApiErrorPayload
     if (!response.ok) {
       input.onError?.(payload.error?.message ?? 'Live updates stopped.')
-      // A rejected token will never start working again, so stop retrying.
-      if (response.status === 401 || response.status === 403) return false
+      // A rejected token will never start working again, and neither will a room
+      // id that no longer exists: leaving a search deletes its row, and nothing
+      // ever recreates a room id. Polling a deleted room went on forever — the
+      // same 404 every three seconds, and the red line with it.
+      if (response.status === 401 || response.status === 403 || response.status === 404)
+        return false
       delayMs = 3_000
       return true
     }

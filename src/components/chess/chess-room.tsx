@@ -660,6 +660,17 @@ const SESSION_GONE_MESSAGE =
   "نشست این بازی در این مرورگر معتبر نیست. لازم نیست از حساب خارج شوی — فقط دوباره وارد بازی شو.";
 
 /**
+ * The room this page is pointed at no longer exists.
+ *
+ * A waiting row is deleted the moment its search is handed back, and old rooms are
+ * pruned after a day, so a 404 from the live channel is terminal: no poll will ever
+ * bring it back. An English red line repeating forever was what the reader saw — this
+ * says it in the page's language and offers the way back, once.
+ */
+const ROOM_GONE_MESSAGE =
+  "این اتاق دیگر وجود ندارد. جستجو را دوباره از «بازی‌ها» شروع کن.";
+
+/**
  * Failures this page cannot get out of, and what to do about each.
  *
  * Most of them are worth a line on the page and a retry button: a dropped connection
@@ -1987,15 +1998,19 @@ export function ChessRoom() {
         onSnapshot: applySnapshot,
         // Through the same door as every other call: a seat this channel can no
         // longer read is a seat to take back, not a line to show. The channel stops
-        // itself on a 401 anyway (client.ts), so this is about what is said while it
-        // winds down.
+        // itself on a 401 or a 404 anyway (client.ts) — a deleted room is terminal —
+        // so this is about what is said while it winds down.
         onError: (message: string) => {
+          // A room this browser left is not news: the leaving path flags it before
+          // it cancels, and a poll in flight at that moment can still answer 404.
+          if (leftQueueRef.current === roomId) return;
           const gone = message.toLowerCase().includes("session");
           if (gone) {
             void recoverSeat();
             return;
           }
-          setError(message);
+          const notFound = message.toLowerCase().includes("not found");
+          setError(notFound ? ROOM_GONE_MESSAGE : message);
         },
       });
     },
@@ -2770,6 +2785,13 @@ export function ChessRoom() {
     setIsWaitingPanelDismissed(true);
     const current = snapshot;
     if (!current || current.status !== "waiting") return;
+    // Flagged before the cancel, not after: a poll that was already in flight when
+    // the row was deleted comes back 404 at the same moment the cancel resolves,
+    // and without the flag it would paint the room-gone banner over a queue this
+    // browser just left on purpose. Cleared again on failure, because a failed
+    // cancel usually means the room was matched in that instant — a game
+    // recoverSeat has to stay able to take back.
+    leftQueueRef.current = current.roomId;
     try {
       await cancelLobbyRoom({
         roomId: current.roomId,
@@ -2782,12 +2804,16 @@ export function ChessRoom() {
       // Nothing should try to give this seat back. The reader closed the panel,
       // which is how they said they are done waiting; the live channel may still
       // call once more on its way out, and it must not reopen the queue they left.
-      leftQueueRef.current = current.roomId;
       // Nothing to write back. A snapshot is either a live game or a seat waiting
       // for one; there is no status for "no longer in the queue", and inventing one
       // would leave every other reader of this snapshot guessing. The room is out
       // of line server-side, which is the thing that mattered.
+      // The channel itself has to go too: cancelling deleted the row, so the first
+      // thing the channel would otherwise do is start polling a room that no longer
+      // exists — a 404 every three seconds and the red line above it.
+      disconnectEvents();
     } catch (cause) {
+      leftQueueRef.current = null;
       // The room may have been matched in the moment between the click and the
       // request. That is a game the reader is in, not an error to shout about.
       if (!isStaleWaitingRoom(cause)) {
@@ -4531,6 +4557,20 @@ export function ChessRoom() {
               data-testid="room-session-gone"
             >
               <span>{SESSION_GONE_MESSAGE}</span>
+              <a
+                href="/online"
+                className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78]"
+              >
+                برگشت به بازی‌ها
+              </a>
+            </div>
+          ) : error === ROOM_GONE_MESSAGE ? (
+            /* Same calm shape: the room is gone, not the page. No poll runs any more. */
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] bg-[#2F2C29] px-4 py-3 text-sm text-[#e6e3de] ring-1 ring-inset ring-[#3f3b38]"
+              data-testid="room-not-found"
+            >
+              <span>{ROOM_GONE_MESSAGE}</span>
               <a
                 href="/online"
                 className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78]"
