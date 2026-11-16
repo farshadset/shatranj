@@ -1,4 +1,4 @@
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import localFont from 'next/font/local'
 import { AppToast } from '@/components/ui/app-toast'
 import { PwaClient } from '@/components/pwa/pwa-client'
@@ -34,8 +34,6 @@ export const metadata: Metadata = {
   title: 'ChilliChess - Realtime Chess Arena',
   description: 'High-performance full-stack real-time chess web app built with Next.js.',
   manifest: '/manifest.webmanifest',
-  themeColor: '#020617',
-  viewport: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
@@ -50,6 +48,30 @@ export const metadata: Metadata = {
   },
 }
 
+/**
+ * One viewport declaration, and only here.
+ *
+ * This used to live as a string inside `metadata` and as a second hand-written
+ * `<meta>` tag in the `<head>` below — three declarations, of which Next 14
+ * ignored the string form and served its own default instead, and Safari merged
+ * the two real tags in a way that dropped `maximum-scale`. The served page then
+ * allowed zooming, which on a phone meant the reload of a finished game came
+ * back at the zoom the tab held before it, and a double-tap on the result
+ * card's buttons zoomed again. Declared once here in the typed form Next
+ * renders exactly once.
+ *
+ * `maximumScale: 1` is what stops the unwanted zoom (iOS keeps pinch-to-zoom
+ * for accessibility regardless; Android reads `userScalable: false` too).
+ */
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+  viewportFit: 'cover',
+  themeColor: '#020617',
+}
+
 export default function RootLayout({
   children,
 }: {
@@ -61,10 +83,7 @@ export default function RootLayout({
     // render Persian copy but no ancestor of theirs set a direction, which left
     // their text aligned as if it were Latin.
     <html lang="fa" dir="rtl">
-      <head>
-        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-        <meta name="theme-color" content="#020617" />
-      </head>
+      <head />
       <body className={`${estedad.variable} antialiased`}>
         {children}
         {/* The site's one notification outlet, mounted here so every page — board,
