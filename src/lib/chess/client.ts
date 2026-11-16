@@ -936,6 +936,23 @@ export interface RoomSubscription {
 }
 
 /**
+ * What one poll learned about the two connections in a game.
+ *
+ * `ownLagMs` is the round trip this browser just measured, smoothed; null after a
+ * failed poll, because a failure is not a slow connection, it is a lost one.
+ * `ownDown` waits for two consecutive failures before it is believed, since a
+ * single dropped request is normal on a mobile network. `opponent` is what the
+ * server relayed from the other seat's polls, with how long ago it was reported —
+ * the server has not heard from them in ten seconds, that is the reader's cue to
+ * show them as disconnected. Null when there is no other human seat to report.
+ */
+export interface RoomConnectionUpdate {
+  ownLagMs: number | null
+  ownDown: boolean
+  opponent: { lagMs: number; ageMs: number } | null
+}
+
+/**
  * Live updates for a room.
  *
  * Two paths, and both are always there. The fast one is a request held open on this
@@ -963,6 +980,7 @@ export function subscribeToRoom(input: {
   version: number
   onSnapshot: (snapshot: RoomSnapshot) => void
   onError?: (message: string) => void
+  onConnection?: (update: RoomConnectionUpdate) => void
 }): RoomSubscription {
   let cancelled = false
   let currentVersion = input.version
@@ -972,6 +990,15 @@ export function subscribeToRoom(input: {
   const hasChannel = true
   let channelHealthy = hasChannel
   let lastKnockAt = 0
+
+  // Connection quality comes free from the poll itself. Every request was going out
+  // anyway, so timing it costs nothing and there is no ping of its own to schedule
+  // — and the same request is what carries the figure to the server, for the
+  // opponent's bars, and brings the opponent's figure back in the response headers.
+  // The smoothing is a 0.7/0.3 exponential average, which forgets one bad sample in
+  // about three polls without letting a single spike repaint the bars.
+  let ownLagEwma: number | null = null
+  let failedStreak = 0
   /**
    * Whether this room is silent because nobody has played, rather than because
    * nothing is being written.
@@ -1018,15 +1045,50 @@ export function subscribeToRoom(input: {
    */
   const requestSnapshot = async (): Promise<boolean> => {
     // The token travels in a header, not the query string, so it cannot leak into
-    // server logs, browser history, or a Referer header.
-    const response = await fetch(
-      apiUrl(`/api/chess/rooms/${input.roomId}?version=${currentVersion}`),
-      {
-        method: 'GET',
-        cache: 'no-store',
-        headers: tokenHeader(input.token),
-      }
-    )
+    // server logs, browser history, or a Referer header. The lag figure rides the
+    // same header line: the previous poll's round trip, since this poll's own has
+    // not happened yet.
+    const startedAt = performance.now()
+    let response: Response
+    try {
+      response = await fetch(
+        apiUrl(`/api/chess/rooms/${input.roomId}?version=${currentVersion}`),
+        {
+          method: 'GET',
+          cache: 'no-store',
+          headers: {
+            ...tokenHeader(input.token),
+            ...(ownLagEwma !== null ? { 'x-chess-lag': String(Math.round(ownLagEwma)) } : {}),
+          },
+        }
+      )
+    } catch (cause) {
+      failedStreak += 1
+      ownLagEwma = null
+      input.onConnection?.({
+        ownLagMs: null,
+        ownDown: failedStreak >= 2,
+        opponent: null,
+      })
+      throw cause
+    }
+    // The response arriving is the sample: body parsing is not the network.
+    const roundTripMs = performance.now() - startedAt
+    ownLagEwma = ownLagEwma === null ? roundTripMs : ownLagEwma * 0.7 + roundTripMs * 0.3
+    failedStreak = 0
+
+    const opponentLagHeader = response.headers.get('x-opponent-lag')
+    const opponent = opponentLagHeader !== null
+      ? {
+          lagMs: Number(opponentLagHeader) || 0,
+          ageMs: Number(response.headers.get('x-opponent-lag-age')) || 0,
+        }
+      : null
+    input.onConnection?.({
+      ownLagMs: Math.round(ownLagEwma),
+      ownDown: false,
+      opponent,
+    })
 
     if (response.status === 304) {
       // Nothing changed.

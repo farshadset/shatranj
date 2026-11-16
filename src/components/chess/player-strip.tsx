@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Bot, User } from "lucide-react";
 
 import { CapturedPieces } from "./captured-pieces";
+import { ConnectionBars, type ConnectionState } from "./connection-bars";
 import { LiveClock } from "./live-clock";
 import { RatingSuspicionMark } from "./rating-suspicion-mark";
 import { botFaceForRating } from "@/lib/chess/bot-ladder";
@@ -67,6 +68,7 @@ export function PlayerStrip({
   profileHref = null,
   variationToggle = null,
   showClock = true,
+  connection = null,
 }: {
   /** The seat this tag describes. */
   color: PlayerColor;
@@ -149,6 +151,14 @@ export function PlayerStrip({
    * takes the room the clock would have occupied.
    */
   showClock?: boolean;
+  /**
+   * The seat's connection quality, when the page knows it.
+   *
+   * The room passes its own seat and the opponent's; a seat with nothing to
+   * report — a bot, a queue with no opponent yet — passes null and draws nothing,
+   * because bars that only ever mean "unknown" are not information.
+   */
+  connection?: ConnectionState | null;
 }) {
   /* The scroll box the history runs in, so the reader can be kept at the freshest
      move: the answer grows one ply at a time and the newest move is the one they are
@@ -360,6 +370,13 @@ export function PlayerStrip({
               deviation={deviation}
               ownRating={testIdPrefix === "own"}
             />
+            {connection ? (
+              <ConnectionBars
+                state={connection}
+                isOwn={testIdPrefix === "own"}
+                testId={`${testIdPrefix}-connection`}
+              />
+            ) : null}
             {result ? (
               <ResultLabel result={result} testIdPrefix={testIdPrefix} />
             ) : null}

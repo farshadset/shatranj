@@ -31,6 +31,7 @@ import {
   type GameRow,
 } from "./supabase-game-store";
 import { notifyRoomChanged } from "@/lib/chess/realtime-notify";
+import { recordSeatLag, opponentLag } from "./connection-lag";
 import {
   applyLiveMove,
   drainLiveClock,
@@ -791,17 +792,40 @@ export class SupabaseRoomService {
     roomId: string,
     token: string | undefined,
     clientVersion: number | undefined,
-  ): Promise<RoomSnapshot | null> {
+    clientLagMs?: number,
+  ): Promise<{
+    snapshot: RoomSnapshot | null;
+    opponentLag: { lagMs: number; ageMs: number } | null;
+  }> {
     const settled = await this.readSettledRow(roomId, token);
-    if (clientVersion !== undefined && settled.row.version === clientVersion) {
-      return null;
+    // The caller's seat decides whose lag is read and whose is written. The session
+    // is already resolved inside readSettledRow, and its cache answers this second
+    // lookup, so the attribution is free.
+    const session = token === undefined ? null : await requireSession(roomId, token);
+    const seat = session
+      ? settled.row.white_player_id === session.player_id
+        ? "white"
+        : "black"
+      : null;
+    if (seat) {
+      recordSeatLag(roomId, seat, clientLagMs ?? 0);
     }
-    return this.hydrate(
-      settled.row,
-      settled.firstMove,
-      settled.drained,
-      settled.preloaded ?? null,
-    );
+    const opponentLagState =
+      !settled.row.opponent_is_bot && seat && settled.row.status === "active"
+        ? opponentLag(roomId, seat)
+        : null;
+    if (clientVersion !== undefined && settled.row.version === clientVersion) {
+      return { snapshot: null, opponentLag: opponentLagState };
+    }
+    return {
+      snapshot: await this.hydrate(
+        settled.row,
+        settled.firstMove,
+        settled.drained,
+        settled.preloaded ?? null,
+      ),
+      opponentLag: opponentLagState,
+    };
   }
 
   /**

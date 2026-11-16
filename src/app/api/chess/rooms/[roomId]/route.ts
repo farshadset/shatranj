@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
 import { asApiError, jsonResponse, normalizeRoomId } from '@/lib/chess/http'
+import { MAX_REPORTED_LAG_MS } from '@/lib/chess/connection-lag'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,6 +22,12 @@ interface RouteContext {
  * change: the third player to `joinRoom` is refused with ROOM_FULL, so there is no
  * spectator role to read without a session. Requiring the token stops the endpoint
  * from being a public dump of every room id on the instance.
+ *
+ * Connection quality rides the same poll in both directions. The caller reports the
+ * round-trip time it measured on `x-chess-lag`, and the answer carries what the other
+ * seat last reported on `x-opponent-lag`/`x-opponent-lag-age` — set on the 304 too,
+ * since headers cost nothing and the bars should not wait for a move to change.
+ * No extra request, no database write.
  */
 export async function GET(request: NextRequest, context: RouteContext): Promise<Response> {
   try {
@@ -36,6 +43,9 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
       )
     }
 
+    const rawLag = request.headers.get('x-chess-lag')
+    const clientLagMs = rawLag === null ? undefined : Number(rawLag)
+
     // getRoomSnapshot resolves the session, so an invalid token fails here rather
     // than leaking the room.
     //
@@ -46,17 +56,24 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
     // nothing to send.
     const clientIsCurrent =
       Number.isFinite(clientVersion) && clientVersion > 0 ? clientVersion : undefined
-    const snapshot = await getSupabaseRoomService().getRoomSnapshotIfChanged(
+    const result = await getSupabaseRoomService().getRoomSnapshotIfChanged(
       roomId,
       token,
-      clientIsCurrent
+      clientIsCurrent,
+      Number.isFinite(clientLagMs) ? clientLagMs : 0
     )
 
-    if (snapshot === null) {
-      return new Response(null, { status: 304 })
+    const headers: Record<string, string> = {}
+    if (result.opponentLag) {
+      headers['x-opponent-lag'] = String(Math.min(Math.max(Math.round(result.opponentLag.lagMs), 0), MAX_REPORTED_LAG_MS))
+      headers['x-opponent-lag-age'] = String(Math.round(result.opponentLag.ageMs))
     }
 
-    return jsonResponse({ snapshot })
+    if (result.snapshot === null) {
+      return new Response(null, { status: 304, headers })
+    }
+
+    return jsonResponse({ snapshot: result.snapshot }, 200, headers)
   } catch (error: unknown) {
     const apiError = asApiError(error)
     return jsonResponse({ error: { code: apiError.code, message: apiError.message } }, apiError.status)

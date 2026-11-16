@@ -47,6 +47,7 @@ import type { LiveBotEval } from "@/lib/chess/analysis/live-eval";
 import { MoveList } from "./move-list";
 import { RoomLikeShare } from "./room-like-share";
 import { PlayerStrip, PlayerStripResult } from "./player-strip";
+import type { ConnectionState } from "./connection-bars";
 import { unratedReason } from "@/lib/chess/rated-result";
 import { materialByColour } from "@/lib/chess/captured";
 import { suggestMaiaMove } from "@/lib/chess/maia/engine";
@@ -893,6 +894,16 @@ export function ChessRoom() {
    */
   const [isWaitingPanelDismissed, setIsWaitingPanelDismissed] = useState(false);
   const [botLevelId, setBotLevelId] = useState(DEFAULT_BOT_TIER_ID);
+  /**
+   * The two connection marks beside the names.
+   *
+   * The room's own connection is what its polls measure; the opponent's is relayed
+   * by the server from what their polls report. Both start unknown — no bars until
+   * a poll has actually answered, because bars that mean "nothing measured yet"
+   * would be a guess drawn as a fact.
+   */
+  const [ownConnection, setOwnConnection] = useState<ConnectionState | null>(null);
+  const [opponentConnection, setOpponentConnection] = useState<ConnectionState | null>(null);
 
   /**
    * Which of the two things the panel shows: the conversation, or the game's moves.
@@ -2011,6 +2022,18 @@ export function ChessRoom() {
           }
           const notFound = message.toLowerCase().includes("not found");
           setError(notFound ? ROOM_GONE_MESSAGE : message);
+        },
+        onConnection: (update) => {
+          setOwnConnection({ lagMs: update.ownLagMs, down: update.ownDown });
+          // The opponent is as gone as their reports are old: ten seconds is about
+          // three missed polls on the cadence an active game runs at, so a network
+          // that blips for one poll does not flip their mark.
+          if (update.opponent) {
+            setOpponentConnection({
+              lagMs: update.opponent.lagMs,
+              down: update.opponent.ageMs > 10_000,
+            });
+          }
         },
       });
     },
@@ -4687,6 +4710,7 @@ export function ChessRoom() {
                 testIdPrefix="opponent"
                 profileHref={seatProfileHref(opponentColor)}
                 showClock={!isBotGame}
+                connection={opponentConnection}
               />
               {cheatingWarning && (
                 <CheatingWarningBanner
@@ -4767,6 +4791,7 @@ export function ChessRoom() {
                 testIdPrefix="own"
                 profileHref={seatProfileHref(playerColor)}
                 showClock={!isBotGame}
+                connection={ownConnection}
               />
               {isPremoveQueueActive ? (
                 <div

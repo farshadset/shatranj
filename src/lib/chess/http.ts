@@ -2,8 +2,8 @@ import { ChessApiError } from './api-error'
 
 export { ChessApiError }
 
-export function jsonResponse(payload: unknown, status = 200): Response {
-  return Response.json(payload, { status })
+export function jsonResponse(payload: unknown, status = 200, headers?: Record<string, string>): Response {
+  return Response.json(payload, { status, headers })
 }
 
 /**
