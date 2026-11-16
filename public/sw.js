@@ -7,23 +7,25 @@
 // 1. never touch /api/. Realtime chess correctness depends on every request
 //    reaching the room server; one cached poll could show a move that was
 //    taken back and freeze the board for both players.
-// 2. never cache HTML navigations. The project already carries a scar from
-//    stale bundles serving old code (.next silent staleness), and a worker
-//    holding yesterday's document would look exactly the same way, but only
-//    offline-lucky clients.
+// 2. no HTML navigation is ever pinned. The install-time `addAll` once held the
+//    homepage, which froze yesterday's document (and yesterday's chunk hashes)
+//    in the cache until the worker reinstalled — served exactly when the network
+//    flaked, so the page crashed with dead chunk URLs. HTML is network-first;
+//    the shell cache only ever holds the newest successful document as the
+//    offline fallback, refreshed on every visit.
 // 3. cache-first is reserved for content-pinned assets: build-hashed chunks,
 //    fonts, piece art, the engine wasm. Those never change under the same
 //    URL, so a hit is always correct.
 
-const VERSION = 'chilli-v2'
+const VERSION = 'chilli-v3'
 const SHELL_CACHE = `${VERSION}-shell`
 const ASSET_CACHE = `${VERSION}-assets`
 
 // The offline chess room plays against a bundled, scripted bot, so the shell
 // keeps only what that page needs — no engine download is required to play
-// with zero bars of signal.
+// with zero bars of signal. The offline page itself is re-saved on every
+// successful visit to it (rule 2), so this list is a first-run seed only.
 const SHELL_ASSETS = [
-  '/',
   '/offline',
   '/manifest.webmanifest',
   '/icons/pwa/icon-192.png',
@@ -78,17 +80,29 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Pages go to the network first and fall back to the offline room, which
-  // itself lives in the shell cache. Nothing about an online document is
-  // pinned here, per the staleness rule above.
+  // Pages go to the network first. Every successful response refreshes this
+  // page's copy in the shell cache, so the offline fallback is always the
+  // newest document this browser has actually seen — never an install-time
+  // fossil pointing at chunk hashes a later deploy deleted.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(() =>
-        caches
-          .match(request)
-          .then((hit) => hit || caches.match('/offline'))
-          .then((hit) => hit || Response.error())
-      )
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone()
+            caches
+              .open(SHELL_CACHE)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => {})
+          }
+          return response
+        })
+        .catch(() =>
+          caches
+            .match(request)
+            .then((hit) => hit || caches.match('/offline'))
+            .then((hit) => hit || Response.error())
+        )
     )
     return
   }
