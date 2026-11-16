@@ -12,8 +12,8 @@ export const metadata: Metadata = {
 /**
  * A finished game, opened at its own address.
  *
- * The room's own frame, on the page the history rows open into: the rail, the navy
- * desk behind the board, the light board column — nothing added to it and nothing
+ * The room's own frame, on the page the history rows open into: the rail, the room's
+ * grey desk behind the board, the light board column — nothing added to it and nothing
  * of the game taken away. The date travels in the address because chess.com needs
  * it: it publishes no endpoint for a single game, so the loader has to know which
  * month's archive to ask for.
@@ -43,7 +43,7 @@ export default function GamePage({
 
   return (
     <main
-      className="flex min-h-screen flex-col bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:flex-row lg:pb-2 lg:bg-[#080D1E]"
+      className="flex min-h-screen flex-col bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:flex-row lg:pb-2 lg:bg-[#262626]"
       data-testid="game-page"
     >
       <PageRail activeDestinationId="game" />
