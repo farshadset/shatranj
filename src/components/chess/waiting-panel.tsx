@@ -211,30 +211,32 @@ export function WaitingPanel({
             </div>
           ) : null}
 
-          {/* The exits are always on the panel, not only once the search has failed,
-              because the search now renews its own ticket: a queue that can run for
-              minutes must keep its ways out within reach the whole time — share the
-              link, switch to the bot, or requeue immediately — instead of holding
-              them until the countdown has run out. The one that requeues is drawn
-              while its request is in flight, and it is the same call the automatic
-              renewal makes, so pressing it early is the search doing again what it
-              was always going to do. */}
+          {/* The exits sit with the search from its first second, not only after it
+              has failed: a queue that renews its own ticket can run for minutes, and
+              its ways out — share the link, switch to the bot — must stay within
+              reach the whole time. The one exit the live search does not offer is
+              "try again": the page is already requeueing on the reader's behalf, so
+              a retry button beside a running search would claim the search needs
+              help it has not asked for. It appears only when the renewal could not
+              run and the search really has stopped. */}
           <div className="mt-6 flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={onRetry}
-              disabled={isRetryingMatch}
-              data-testid="waiting-retry-btn"
-              className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <RefreshCw
-                className={[
-                  "h-5 w-5 shrink-0",
-                  isRetryingMatch ? "animate-spin" : "",
-                ].join(" ")}
-              />
-              {isRetryingMatch ? "در حال تلاش..." : "تلاش مجدد"}
-            </button>
+            {!isSearching ? (
+              <button
+                type="button"
+                onClick={onRetry}
+                disabled={isRetryingMatch}
+                data-testid="waiting-retry-btn"
+                className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={[
+                    "h-5 w-5 shrink-0",
+                    isRetryingMatch ? "animate-spin" : "",
+                  ].join(" ")}
+                />
+                {isRetryingMatch ? "در حال تلاش..." : "تلاش مجدد"}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={onShare}

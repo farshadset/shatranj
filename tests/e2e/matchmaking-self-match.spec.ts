@@ -201,8 +201,12 @@ test.describe('the search keeps itself alive', () => {
     expect(ownRoomId, 'quick match never produced a room this player created').toBeTruthy()
     CREATED_ROOMS.add(ownRoomId)
 
-    // While the search runs the panel offers its exits and never claims failure.
-    await expect(page.getByTestId('waiting-retry-btn')).toBeVisible()
+    // While the search runs the panel offers its ways out but no "try again" —
+    // the page is requeueing on its own, so the button would claim otherwise —
+    // and it never claims failure.
+    await expect(page.getByTestId('waiting-retry-btn')).toHaveCount(0)
+    await expect(page.getByTestId('waiting-share-btn')).toBeVisible()
+    await expect(page.getByTestId('waiting-bot-btn')).toBeVisible()
     await expect(page.getByTestId('waiting-title-not-found')).toHaveCount(0)
 
     // The ticket lapses. Nobody presses anything: the page requeues itself, which
@@ -219,6 +223,7 @@ test.describe('the search keeps itself alive', () => {
     CREATED_ROOMS.add(renewedRoomId)
 
     await expect(page.getByTestId('waiting-actions-panel')).toBeVisible()
+    await expect(page.getByTestId('waiting-retry-btn')).toHaveCount(0)
     await expect(page.getByTestId('waiting-title-not-found')).toHaveCount(0)
   })
 })
