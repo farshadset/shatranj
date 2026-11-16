@@ -59,7 +59,6 @@ export type Overview = {
   profiles: number
   guestRatings: number
   newsDrafts: number
-  suspiciousUserLogins: number
   cheat: {
     reports: number
     flaggedAnalyses: number
@@ -86,11 +85,19 @@ export type Overview = {
 export async function getOverview(): Promise<Overview> {
   const admin = requireClient()
 
-  const count = (
-    build: Parameters<typeof countOf>[0],
-  ) => countOf(build)
-
   const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString()
+
+  // Every read below goes into `Promise.all` as a live request — not `count(await ...)`,
+  // because an `await` inside the array literal runs before `Promise.all` is called at
+  // all, and eighteen sequential round trips to the hosted database from the Arvan
+  // server cost six to eight seconds: long enough that the dashboard read as a hang
+  // behind the loading screen. Fired together they cost one round trip. The *OrZero
+  // helpers guard reads whose tables the migrations may not have; the two untyped reads
+  // keep their "unknown, not zero" handling below.
+  const countOfQuery = (build: PromiseLike<{ count: number | null }>): Promise<number> =>
+    Promise.resolve(build).then((query) => query.count ?? 0)
+  const countOfQueryOrZero = (build: PromiseLike<{ count: number | null }>): Promise<number> =>
+    countOfQuery(build).catch(() => 0)
 
   const [
     total,
@@ -108,59 +115,58 @@ export async function getOverview(): Promise<Overview> {
     newsDrafts,
     cheatReports,
     flaggedAnalyses,
-    suspiciousUserLogins,
     usageResult,
     controlsResult,
   ] = await Promise.all([
-    count(await admin.from('games').select('room_id', { count: 'exact', head: true })),
-    count(await admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'waiting')),
-    count(await admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'active')),
-    count(await admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'checkmate')),
-    count(await admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'draw')),
-    count(await admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'timeout')),
-    count(
-      await admin
+    countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true })),
+    countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'waiting')),
+    countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'active')),
+    countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'checkmate')),
+    countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'draw')),
+    countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'timeout')),
+    countOfQuery(
+      admin
         .from('games')
         .select('room_id', { count: 'exact', head: true })
         .eq('status', 'active')
         .eq('opponent_is_bot', true),
     ),
-    count(
-      await admin
+    countOfQuery(
+      admin
         .from('game_sessions')
         .select('room_id', { count: 'exact', head: true })
         .gte('last_seen_at', fiveMinutesAgo),
     ),
-    count(
-      await admin
+    countOfQueryOrZero(
+      admin
         .from('game_sessions')
         .select('client_id', { count: 'exact', head: true })
         .gte('last_seen_at', fiveMinutesAgo),
-    ).catch(() => 0),
-    count(
-      await admin
+    ),
+    countOfQueryOrZero(
+      admin
         .from('puzzle_ratings')
         .select('player_key', { count: 'exact', head: true })
         .gte('last_played_at', fiveMinutesAgo),
-    ).catch(() => 0),
-    count(await admin.from('profiles').select('id', { count: 'exact', head: true })),
-    count(await admin.from('game_sessions').select('client_id', { count: 'exact', head: true })),
-    count(
-      await admin
-        .from('cheat_reports')
-        .select('id', { count: 'exact', head: true }),
-    ).catch(() => 0),
-    // `news_articles` is not in the generated types either, so it reads through the
-    // same cast the voiding columns do.
-    count(
-      await admin
+    ),
+    countOfQuery(admin.from('profiles').select('id', { count: 'exact', head: true })),
+    countOfQuery(admin.from('game_sessions').select('client_id', { count: 'exact', head: true })),
+    // Each name gets the table it says: news drafts from `news_articles`, cheat reports
+    // from `cheat_reports`, flagged analyses from `game_strength_analyses`. The block as
+    // first written had these queries rotated one position against the names — the news
+    // card read the cheat-report count, the reports figure read news drafts, and
+    // "suspicious logins" read the flagged analyses, a number whose own table does not
+    // exist anywhere in the schema — so `suspiciousUserLogins` is gone from the Overview
+    // and the dashboard card reads the cheat-report count instead.
+    countOfQuery(
+      admin
         .from('news_articles' as never)
         .select('key', { count: 'exact', head: true })
         .is('approved_at', null),
     ),
-    count(await admin.from('cheat_reports').select('id', { count: 'exact', head: true })),
-    count(
-      await admin
+    countOfQueryOrZero(admin.from('cheat_reports').select('id', { count: 'exact', head: true })),
+    countOfQuery(
+      admin
         .from('game_strength_analyses')
         .select('room_id', { count: 'exact', head: true })
         .neq('verdict', 'clean'),
@@ -226,7 +232,6 @@ export async function getOverview(): Promise<Overview> {
     profiles,
     guestRatings: guests,
     newsDrafts,
-    suspiciousUserLogins: suspiciousUserLogins || 0,
     cheat: {
       reports: cheatReports,
       flaggedAnalyses,

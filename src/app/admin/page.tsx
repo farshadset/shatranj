@@ -150,8 +150,8 @@ export default async function AdminPage({
             testId="admin-stat-puzzle"
           />
           <StatCard
-            label="ورود مشکوک"
-            value={overview.suspiciousUserLogins}
+            label="گزارش‌های تقلب"
+            value={overview.cheat.reports}
             testId="admin-stat-suspicious"
             href="/admin/anti-cheat"
           />
