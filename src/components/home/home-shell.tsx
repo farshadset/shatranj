@@ -2973,6 +2973,38 @@ function ProfileContent(props: ProfileContentProps) {
                         >
                           <PlusIcon />
                         </button>
+                      ) : result.relation === "incoming" ? (
+                        /* A stranger found by search who has already asked to be
+                           friends shows the same two answers the requests list
+                           does, because the question is the same question — the
+                           label "request from them" described it and left the
+                           reader to go find where answering actually happens. */
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRespondFriendRequest(result.username, "accept")
+                            }
+                            disabled={friendsLoading}
+                            data-testid={`friends-accept-${result.username}`}
+                            className="inline-flex items-center justify-center rounded-md bg-emerald-500 p-1.5 text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+                            aria-label={`تایید درخواست ${result.username}`}
+                          >
+                            <CheckIcon />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRespondFriendRequest(result.username, "reject")
+                            }
+                            disabled={friendsLoading}
+                            data-testid={`friends-reject-${result.username}`}
+                            className="inline-flex items-center justify-center rounded-md bg-rose-500 p-1.5 text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+                            aria-label={`رد درخواست ${result.username}`}
+                          >
+                            <CrossIcon />
+                          </button>
+                        </div>
                       ) : (
                         <span
                           className={[
@@ -2984,9 +3016,7 @@ function ProfileContent(props: ProfileContentProps) {
                         >
                           {result.relation === "friend"
                             ? "دوست"
-                            : result.relation === "incoming"
-                              ? "درخواست از او"
-                              : "درخواست ارسال شده"}
+                            : "درخواست ارسال شده"}
                         </span>
                       )}
                     </div>

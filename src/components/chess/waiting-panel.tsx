@@ -214,29 +214,34 @@ export function WaitingPanel({
           {/* The exits sit with the search from its first second, not only after it
               has failed: a queue that renews its own ticket can run for minutes, and
               its ways out — share the link, switch to the bot — must stay within
-              reach the whole time. The one exit the live search does not offer is
-              "try again": the page is already requeueing on the reader's behalf, so
-              a retry button beside a running search would claim the search needs
-              help it has not asked for. It appears only when the renewal could not
-              run and the search really has stopped. */}
+              reach the whole time. "Try again" stays on the panel through the live
+              search too, but inert and washed out: the page is requeueing on the
+              reader's behalf, so pressing it now would say nothing, and the faded
+              face is what tells the reader the button is resting rather than gone.
+              It comes back to life when the renewal could not run and the search
+              really has stopped. */}
           <div className="mt-6 flex flex-col gap-2">
-            {!isSearching ? (
-              <button
-                type="button"
-                onClick={onRetry}
-                disabled={isRetryingMatch}
-                data-testid="waiting-retry-btn"
-                className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <RefreshCw
-                  className={[
-                    "h-5 w-5 shrink-0",
-                    isRetryingMatch ? "animate-spin" : "",
-                  ].join(" ")}
-                />
-                {isRetryingMatch ? "در حال تلاش..." : "تلاش مجدد"}
-              </button>
-            ) : null}
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={isRetryingMatch || isSearching}
+              data-testid="waiting-retry-btn"
+              className={[
+                "flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed",
+                // A resting control is dimmer than a busy one: the standard disabled
+                // wash is 60%, the resting search drops it to 40% so the difference
+                // between "waiting" and "cannot be used at all" survives the glance.
+                isSearching ? "opacity-40" : "disabled:opacity-60",
+              ].join(" ")}
+            >
+              <RefreshCw
+                className={[
+                  "h-5 w-5 shrink-0",
+                  isRetryingMatch ? "animate-spin" : "",
+                ].join(" ")}
+              />
+              {isRetryingMatch ? "در حال تلاش..." : "تلاش مجدد"}
+            </button>
             <button
               type="button"
               onClick={onShare}
