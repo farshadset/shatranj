@@ -35,10 +35,29 @@ interface FriendsOverviewResponse {
   username?: string
   friends?: string[]
   friendPresence?: Array<{ username: string; online: boolean }>
+  /**
+   * The account on screen's own pending lists, read against the visitor: the
+   * target's `incomingRequests` holds the requests the target has received —
+   * one of them can be this reader's own sent request — and the target's
+   * `outgoingRequests` holds the requests the target has sent, one of which
+   * may be waiting for this reader's answer.
+   */
+  incomingRequests?: string[]
+  outgoingRequests?: string[]
   joinedAt?: number
   /** Whether this reader may be told the account is online; null means not told. */
   presence?: boolean | null
 }
+
+type FriendRelation = 'none' | 'friend' | 'incoming' | 'outgoing'
+
+/**
+ * The visit's button language, shared by every state the relation row can
+ * take: the same body, the same press, and only the colour and the label
+ * change — the page's add button drawn in emerald for yes, rose for no.
+ */
+const relationButtonClass =
+  'flex items-center justify-center gap-1.5 rounded-[4px] px-3 py-2 text-xs font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(16,34,54,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(16,34,54,0.5)] disabled:cursor-not-allowed disabled:opacity-60'
 
 interface RatingResponse {
   categories?: Array<{
@@ -95,6 +114,15 @@ export function UserProfilePage({ target }: { target: string }) {
   const [viewsCount, setViewsCount] = useState<number | null>(null)
   const [ratingCategories, setRatingCategories] = useState<RatingCategoryStat[]>([])
   const [isSendingFriendRequest, setIsSendingFriendRequest] = useState(false)
+  /** How this reader stands with the account on screen: drives the button row. */
+  const [targetRelation, setTargetRelation] = useState<FriendRelation>('none')
+  const [isResponding, setIsResponding] = useState(false)
+  /**
+   * Bumped after a friend action lands so the overview is read again — the
+   * accept and the removal both change the account's friends count on the
+   * facts strap, and the strap should say so without a page reload.
+   */
+  const [socialTick, setSocialTick] = useState(0)
 
   /**
    * The account on screen changed, so the previous one's numbers go with it.
@@ -109,6 +137,7 @@ export function UserProfilePage({ target }: { target: string }) {
     setRatingCategories([])
     setViewsCount(null)
     setTargetOnline(null)
+    setTargetRelation('none')
   }, [trimmedTarget, viewer])
 
   /**
@@ -176,6 +205,29 @@ export function UserProfilePage({ target }: { target: string }) {
         setFriendsCount(Array.isArray(overview.friends) ? overview.friends.length : 0)
         setTargetOnline(typeof overview.presence === 'boolean' ? overview.presence : null)
 
+        // The visitor's stance with the account on screen, measured against the
+        // account's own lists: being among its `friends` is the friendship; being
+        // in its `incomingRequests` means this reader already sent a request that
+        // sits unanswered; being in its `outgoingRequests` means the account has
+        // asked this reader, and the visitor's button row is the place that
+        // question gets answered. Case-insensitive against display names: the
+        // stored name keeps the account's own casing, the reader's is lower.
+        {
+          const visitor = (viewerName || viewer).trim().toLowerCase()
+          const holds = (names: string[] | undefined) =>
+            Array.isArray(names) && Boolean(visitor) &&
+            names.some((name) => typeof name === 'string' && name.trim().toLowerCase() === visitor)
+          setTargetRelation(
+            holds(overview.friends)
+              ? 'friend'
+              : holds(overview.outgoingRequests)
+                ? 'incoming'
+                : holds(overview.incomingRequests)
+                  ? 'outgoing'
+                  : 'none',
+          )
+        }
+
         if (ratingResponse.ok) {
           const payload = (await ratingResponse.json().catch(() => ({}))) as RatingResponse
           setViewsCount(typeof payload.views === 'number' ? payload.views : 0)
@@ -205,7 +257,7 @@ export function UserProfilePage({ target }: { target: string }) {
     return () => {
       cancelled = true
     }
-  }, [trimmedTarget, viewer, ratingRefreshTick])
+  }, [trimmedTarget, viewer, viewerName, ratingRefreshTick, socialTick])
 
   /**
    * The visit is recorded, once per mount, the same POST the peek used — the
@@ -250,10 +302,92 @@ export function UserProfilePage({ target }: { target: string }) {
         return
       }
       showAppToast(`درخواست دوستی برای ${trimmedTarget} ارسال شد.`, 'success')
+      // The request now sits on the account's incoming list, so the row reads
+      // "sent" rather than offering a second one.
+      setTargetRelation('outgoing')
     } catch {
       showAppToast('خطا در ارسال درخواست دوستی.')
     } finally {
       setIsSendingFriendRequest(false)
+    }
+  }
+
+  /**
+   * Answers the account's own request — the state that arrives with the
+   * account in its `outgoingRequests` list. Accepting makes the two friends;
+   * rejecting returns the row to its unacquainted state. Either way the
+   * overview is read again afterwards, because acceptance moves the account's
+   * friends count on the facts strap.
+   */
+  const handleRespondToTargetRequest = async (respond: 'accept' | 'reject') => {
+    const fromUsername = (viewerName || viewer).trim()
+    if (!fromUsername) {
+      showAppToast('ابتدا وارد حساب کاربری شوید.')
+      return
+    }
+    setIsResponding(true)
+    try {
+      const response = await fetch('/api/profile?action=respondFriendRequest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: fromUsername,
+          fromUsername: trimmedTarget,
+          action: respond,
+        }),
+      })
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: { message?: string }
+      }
+      if (!response.ok) {
+        showAppToast(payload.error?.message ?? 'پاسخ به درخواست دوستی انجام نشد.')
+        return
+      }
+      setTargetRelation(respond === 'accept' ? 'friend' : 'none')
+      setSocialTick((tick) => tick + 1)
+      showAppToast(
+        respond === 'accept'
+          ? `درخواست ${trimmedTarget} تایید شد.`
+          : `درخواست ${trimmedTarget} رد شد.`,
+      )
+    } catch {
+      showAppToast('خطا در ثبت پاسخ درخواست دوستی.')
+    } finally {
+      setIsResponding(false)
+    }
+  }
+
+  /** Ends the friendship with the account on screen; the row returns to its offer. */
+  const handleRemoveTargetFriend = async () => {
+    const fromUsername = (viewerName || viewer).trim()
+    if (!fromUsername) {
+      showAppToast('ابتدا وارد حساب کاربری شوید.')
+      return
+    }
+    setIsResponding(true)
+    try {
+      const response = await fetch('/api/profile?action=removeFriend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: fromUsername,
+          friendUsername: trimmedTarget,
+        }),
+      })
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: { message?: string }
+      }
+      if (!response.ok) {
+        showAppToast(payload.error?.message ?? 'حذف دوست انجام نشد.')
+        return
+      }
+      setTargetRelation('none')
+      setSocialTick((tick) => tick + 1)
+      showAppToast(`${trimmedTarget} از لیست دوستان حذف شد.`)
+    } catch {
+      showAppToast('خطا در حذف دوست.')
+    } finally {
+      setIsResponding(false)
     }
   }
 
@@ -396,18 +530,77 @@ export function UserProfilePage({ target }: { target: string }) {
               </span>
             </div>
             {!isLoading && trimmedTarget.toLowerCase() !== viewerName.toLowerCase() ? (
-              <button
-                type="button"
-                onClick={handleSendFriendRequest}
-                disabled={isSendingFriendRequest}
-                data-testid="profile-add-friend"
-                className="mt-3 -ml-2 flex w-[calc(100%_-_0.5rem)] items-center justify-center gap-1.5 rounded-[4px] bg-[#2F5F8F] px-3 py-2 text-xs font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(16,34,54,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A73A8] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(16,34,54,0.5)] disabled:cursor-not-allowed disabled:opacity-60 lg:mx-auto lg:w-[480px]"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
-                  <path d="M19 11H13V5h-2v6H5v2h6v6h2v-6h6z" fill="currentColor" />
-                </svg>
-                {isSendingFriendRequest ? 'در حال ارسال…' : 'افزودن دوست'}
-              </button>
+              targetRelation === 'incoming' ? (
+                /* The account has asked this reader to be friends, so the row
+                    is the question's answer: two buttons where the add button
+                    would lie. Accepting makes them friends and the row becomes
+                    the undo; rejecting dissolves the request and the row
+                    returns to its offer. */
+                <div className="mt-3 -ml-2 flex w-[calc(100%_-_0.5rem)] gap-2 lg:mx-auto lg:w-[480px]">
+                  <button
+                    type="button"
+                    onClick={() => handleRespondToTargetRequest('accept')}
+                    disabled={isResponding}
+                    data-testid="profile-accept-friend"
+                    className={`${relationButtonClass} flex-1 bg-emerald-700 hover:bg-emerald-600`}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
+                      <path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" fill="currentColor" />
+                    </svg>
+                    {isResponding ? '…' : 'تایید دوستی'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRespondToTargetRequest('reject')}
+                    disabled={isResponding}
+                    data-testid="profile-reject-friend"
+                    className={`${relationButtonClass} flex-1 bg-rose-800 hover:bg-rose-700`}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
+                      <path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z" fill="currentColor" />
+                    </svg>
+                    {isResponding ? '…' : 'رد دوستی'}
+                  </button>
+                </div>
+              ) : targetRelation === 'friend' ? (
+                <button
+                  type="button"
+                  onClick={handleRemoveTargetFriend}
+                  disabled={isResponding}
+                  data-testid="profile-remove-friend"
+                  className={`${relationButtonClass} mt-3 w-[calc(100%_-_0.5rem)] bg-rose-800 hover:bg-rose-700 lg:mx-auto lg:w-[480px]`}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
+                    <path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z" fill="currentColor" />
+                  </svg>
+                  {isResponding ? '…' : 'لغو دوستی'}
+                </button>
+              ) : targetRelation === 'outgoing' ? (
+                /* The reader's own request is still on the account's desk: the
+                    offer would send a second one that the route refuses, so
+                    the row says where things stand instead. */
+                <button
+                  type="button"
+                  disabled
+                  data-testid="profile-outgoing-request"
+                  className={`${relationButtonClass} mt-3 w-[calc(100%_-_0.5rem)] bg-[#2F5F8F] lg:mx-auto lg:w-[480px]`}
+                >
+                  درخواست ارسال شده
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSendFriendRequest}
+                  disabled={isSendingFriendRequest}
+                  data-testid="profile-add-friend"
+                  className={`${relationButtonClass} mt-3 -ml-2 w-[calc(100%_-_0.5rem)] bg-[#2F5F8F] hover:bg-[#3A73A8] lg:mx-auto lg:w-[480px]`}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
+                    <path d="M19 11H13V5h-2v6H5v2h6v6h2v-6h6z" fill="currentColor" />
+                  </svg>
+                  {isSendingFriendRequest ? 'در حال ارسال…' : 'افزودن دوست'}
+                </button>
+              )
             ) : null}
           </div>
         </div>
