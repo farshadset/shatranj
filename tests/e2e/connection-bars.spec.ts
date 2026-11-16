@@ -91,6 +91,130 @@ test('a bot game shows the own bars and never the opponent bars', async ({ page 
   await expect(page.getByTestId('opponent-connection')).toHaveCount(0)
 })
 
+test('cutting the network blinks the own mark red and starts the countdown', async ({ page }) => {
+  await page.goto('/bot')
+  await page.getByTestId('bot-level-300').click()
+  await expect(page).toHaveURL(/\/online\?room=/, { timeout: 60_000 })
+  CREATED_ROOMS.add(new URL(page.url()).searchParams.get('room') ?? '')
+  await expect(page.getByTestId('chess-square-e2')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId('own-connection')).toBeVisible({ timeout: 30_000 })
+
+  // The wire goes dead: every poll the page tries now fails.
+  await page.route('**/api/chess/rooms/**', (route) => route.abort())
+
+  // Two failed polls is what the page believes: the mark goes silent and the
+  // server's thirty-second verdict appears beside it, counting.
+  await expect(page.getByTestId('own-connection')).toHaveAttribute('data-level', '0', {
+    timeout: 30_000,
+  })
+  await expect(page.getByTestId('own-connection-countdown')).toBeVisible()
+  await expect(page.getByTestId('own-connection-countdown')).toContainText('ثانیه')
+
+  // The wire comes back: the mark recovers and the countdown is gone.
+  await page.unroute('**/api/chess/rooms/**')
+  await expect
+    .poll(
+      async () =>
+        Number((await page.getByTestId('own-connection').getAttribute('data-level')) ?? '0'),
+      { timeout: 30_000 },
+    )
+    .toBeGreaterThanOrEqual(1)
+  await expect(page.getByTestId('own-connection-countdown')).toHaveCount(0)
+})
+
+test('the silence rule decides the game like the clock does', async ({ request }) => {
+  const stamp = Date.now()
+  const match = async (name: string, clientId: string) => {
+    const response = await request.post('/api/chess/rooms', {
+      data: {
+        name,
+        timeControlMinutes: 10,
+        incrementSeconds: 2,
+        quickMatch: true,
+        clientId,
+      },
+    })
+    const body = await response.json()
+    if (body?.snapshot?.roomId) CREATED_ROOMS.add(body.snapshot.roomId)
+    return body
+  }
+
+  const a = await match(`Guest-SilentA${stamp}`, `silentA-${stamp}`)
+  const b = await match(`Guest-SilentB${stamp}`, `silentB-${stamp}`)
+  const roomId = a.snapshot.roomId
+  const tokenA = a.session.token
+  const tokenB = b.session.token
+  expect(roomId).toBe(b.snapshot.roomId)
+  expect(b.session.color).toBe('black')
+
+  const poll = async (token: string, version: number) => {
+    const response = await request.get(`/api/chess/rooms/${roomId}?version=${version}`, {
+      headers: { 'x-room-token': token, 'x-chess-lag': '120' },
+    })
+    return response
+  }
+
+  // Both seats report once, then the game starts properly, so nothing else can
+  // end it: no opening abort, no clock with under thirty seconds left.
+  await poll(tokenA, 0)
+  const bFirst = await poll(tokenB, 0)
+  const version = (await bFirst.json()).snapshot.version
+  await request.post(`/api/chess/rooms/${roomId}/move`, {
+    data: { token: tokenA, from: 'e2', to: 'e4' },
+  })
+  await request.post(`/api/chess/rooms/${roomId}/move`, {
+    data: { token: tokenB, from: 'e7', to: 'e5' },
+  })
+  await poll(tokenB, version)
+
+  // Seat A walks away. Seat B stays at the board, polling, the way a player
+  // waiting for a move does — and the poll is what keeps their witness fresh.
+  for (let tick = 0; tick < 10; tick += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 4_000))
+    await poll(tokenB, 0)
+  }
+
+  // The verdict: A lost it for silence, B won it, and the row says why.
+  const verdict = await poll(tokenB, 0)
+  const snapshot = (await verdict.json()).snapshot
+  expect(snapshot.status).toBe('timeout')
+  expect(snapshot.winner).toBe('black')
+  expect(String(snapshot.drawReason)).toContain('abandoned')
+})
+
+test('a bot game is never settled by the silence rule', async ({ request }) => {
+  const created = await request.post('/api/chess/rooms', {
+    data: {
+      name: `Guest-BotSilence${Date.now()}`,
+      timeControlMinutes: 10,
+      incrementSeconds: 2,
+      botLevelId: '300',
+    },
+  })
+  const body = await created.json()
+  const roomId = body.snapshot.roomId
+  const token = body.session.token
+  CREATED_ROOMS.add(roomId)
+
+  // One poll registers the human seat; the bot's seat never reports, so the room
+  // never has the shape the sweeper settles. The move closes the opening window
+  // so nothing else can end it while the silence runs.
+  await request.get(`/api/chess/rooms/${roomId}?version=0`, {
+    headers: { 'x-room-token': token, 'x-chess-lag': '120' },
+  })
+  await request.post(`/api/chess/rooms/${roomId}/move`, {
+    data: { token, from: 'e2', to: 'e4' },
+  })
+
+  // Longer than the grace: the human never comes back, and the bot has no clock
+  // and no browser. The game must still be sitting there, offerable again.
+  await new Promise((resolve) => setTimeout(resolve, 36_000))
+  const after = await request.get(`/api/chess/rooms/${roomId}?version=0`, {
+    headers: { 'x-room-token': token, 'x-chess-lag': '120' },
+  })
+  expect((await after.json()).snapshot.status).toBe('active')
+})
+
 test('a matched game lights both names bars', async ({ browser }) => {
   const first = await browser.newContext()
   const pageA = await first.newPage()

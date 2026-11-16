@@ -31,7 +31,7 @@ import {
   type GameRow,
 } from "./supabase-game-store";
 import { notifyRoomChanged } from "@/lib/chess/realtime-notify";
-import { recordSeatLag, opponentLag } from "./connection-lag";
+import { recordSeatLag, opponentLag, startDisconnectSweeper } from "./connection-lag";
 import {
   applyLiveMove,
   drainLiveClock,
@@ -726,6 +726,43 @@ export class SupabaseRoomService {
         dropLiveRoom(roomId);
       }
     }
+  }
+
+  /**
+   * Ends a game whose loser has gone silent past the disconnect grace.
+   *
+   * Called by the connection sweeper, which has already established that the other
+   * seat is watching. The verdict is written the way every server-decided ending
+   * is: `finish_game` for the row and the doorbell, then the rating. The result
+   * lands as a timeout whose reason says why, which is what the result card and the
+   * analysis page already know how to read.
+   *
+   * Idempotent by re-checking the row immediately before the write: a player who
+   * came back inside the grace has a fresh report behind them, so the sweeper would
+   * not have called, and a game that ended any other way is simply not active
+   * anymore. The bot exemption is doubled here because a bot has no browser to go
+   * silent with, and its game has no clock to fall back on.
+   */
+  async abandonDisconnectedSeat(roomId: string, loserSeat: PlayerColor): Promise<boolean> {
+    const row = await readGame(roomId);
+    if (!row || row.status !== "active" || row.opponent_is_bot) return false;
+    // Buffered moves are the loser's own play and belong in the record before the
+    // verdict lands on it.
+    await this.ensureFlushed(roomId);
+    const current = (await readGame(roomId)) ?? row;
+    if (current.status !== "active") return false;
+    const winner: PlayerColor = loserSeat === "white" ? "black" : "white";
+    const finished = await finishGame({
+      roomId,
+      winner,
+      drawReason: "abandoned: opponent disconnected",
+      status: "timeout",
+    });
+    if (!finished) return false;
+    await this.recordRating(roomId, winner);
+    const finalRow = (await readGame(roomId)) ?? finished;
+    this.syncLiveRow(roomId, finalRow);
+    return true;
   }
 
   async assertSeat(roomId: string, token: string): Promise<void> {
@@ -2698,8 +2735,9 @@ export function getSupabaseRoomService(): SupabaseRoomService {
   const globalForService = globalThis as unknown as {
     supabaseRoomService?: SupabaseRoomService;
   };
-  globalForService.supabaseRoomService ??= new SupabaseRoomService();
-  return globalForService.supabaseRoomService;
+  const service = (globalForService.supabaseRoomService ??= new SupabaseRoomService());
+  startDisconnectSweeper((roomId, seat) => service.abandonDisconnectedSeat(roomId, seat));
+  return service;
 }
 
 export { StaleGameVersionError, RoomFullError };

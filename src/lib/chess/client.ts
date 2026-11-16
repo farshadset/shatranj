@@ -949,6 +949,14 @@ export interface RoomSubscription {
 export interface RoomConnectionUpdate {
   ownLagMs: number | null
   ownDown: boolean
+  /**
+   * When this browser's last poll that actually answered, in client time.
+   *
+   * The server counts a silent seat's grace from the same moment — its last
+   * answered poll — so a countdown drawn against this figure runs on the wall the
+   * verdict is written on, rather than on the wall that noticed the silence.
+   */
+  ownLastSuccessAt: number | null
   opponent: { lagMs: number; ageMs: number } | null
 }
 
@@ -999,6 +1007,7 @@ export function subscribeToRoom(input: {
   // about three polls without letting a single spike repaint the bars.
   let ownLagEwma: number | null = null
   let failedStreak = 0
+  let lastSuccessAt: number | null = null
   /**
    * Whether this room is silent because nobody has played, rather than because
    * nothing is being written.
@@ -1068,6 +1077,7 @@ export function subscribeToRoom(input: {
       input.onConnection?.({
         ownLagMs: null,
         ownDown: failedStreak >= 2,
+        ownLastSuccessAt: lastSuccessAt,
         opponent: null,
       })
       throw cause
@@ -1076,6 +1086,7 @@ export function subscribeToRoom(input: {
     const roundTripMs = performance.now() - startedAt
     ownLagEwma = ownLagEwma === null ? roundTripMs : ownLagEwma * 0.7 + roundTripMs * 0.3
     failedStreak = 0
+    lastSuccessAt = Date.now()
 
     const opponentLagHeader = response.headers.get('x-opponent-lag')
     const opponent = opponentLagHeader !== null
@@ -1087,6 +1098,7 @@ export function subscribeToRoom(input: {
     input.onConnection?.({
       ownLagMs: Math.round(ownLagEwma),
       ownDown: false,
+      ownLastSuccessAt: lastSuccessAt,
       opponent,
     })
 

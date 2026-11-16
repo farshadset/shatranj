@@ -2034,6 +2034,11 @@ export function ChessRoom() {
           // this, every poll — even the 304s between moves — forced one.
           const own: ConnectionState = { lagMs: update.ownLagMs, down: update.ownDown };
           const ownPrevious = ownConnectionRef.current;
+          // The silence is stamped from the last poll that answered, not from the
+          // moment the failure was noticed: that stamp is the wall the server's
+          // thirty-second verdict is written on, and the countdown beside the bars
+          // reads the same wall.
+          own.downAt = own.down ? update.ownLastSuccessAt : null;
           if (
             ownPrevious === null ||
             connectionLevel(own) !== connectionLevel(ownPrevious) ||
@@ -2042,15 +2047,18 @@ export function ChessRoom() {
             ownConnectionRef.current = own;
             setOwnConnection(own);
           }
-          // The opponent is as gone as their reports are old: ten seconds is about
-          // three missed polls on the cadence an active game runs at, so a network
+          // The opponent is as gone as their reports are old: six seconds is about
+          // two missed polls on the cadence an active game runs at, so a network
           // that blips for one poll does not flip their mark.
           if (update.opponent) {
             const opponent: ConnectionState = {
               lagMs: update.opponent.lagMs,
-              down: update.opponent.ageMs > 10_000,
+              down: update.opponent.ageMs > 6_000,
             };
             const opponentPrevious = opponentConnectionRef.current;
+            // Stamped where the opponent's own mark is: from their last report,
+            // which is where the server's grace is counting from for them.
+            opponent.downAt = opponent.down ? Date.now() - update.opponent.ageMs : null;
             if (
               opponentPrevious === null ||
               connectionLevel(opponent) !== connectionLevel(opponentPrevious) ||
