@@ -4717,10 +4717,9 @@ export function ChessRoom() {
           {/* The air above the board belongs to the board, not to the page.
 
               A board hard against the top edge of the window reads as clipped, so it
-              keeps a little air — two pixels' worth of eight rather than sixteen: the
-              reader called sixteen pixels an empty band above the page, and the strip
-              and the board beneath it now sit close enough to the top edge that the
-              room reads as starting where the window does. The air is drawn in the
+              keeps two pixels of air: the reader asked for less than eight, and at two
+              the strip and the board beneath it sit flush enough to the top edge that
+              the room reads as starting where the window does. The air is drawn in the
               board's own colour rather than the page's, because the alternative is a
               band of navy across the top of the screen with the board sitting on it —
               which looks like the padding is a gap in the layout rather than space
@@ -4736,7 +4735,7 @@ export function ChessRoom() {
               without it the background carried on all the way down past the board and the
               desk underneath became the board's colour too. Sizing to the content is what
               makes "above the board" mean above the board and nowhere else. */}
-          <div className="flex flex-col items-center gap-3 bg-[#1e1e1e] pt-2 lg:order-first lg:self-start">
+          <div className="flex flex-col items-center gap-3 bg-[#1e1e1e] pt-0.5 lg:order-first lg:self-start">
             {/* One column, one width: the two player tags and the board share the
                 same edges, because on chess.com they are a single object and a
                 seam between them reads as a layout bug. */}
