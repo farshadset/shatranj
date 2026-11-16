@@ -62,6 +62,13 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3000"
+    # The default resolvers answer `*.supabase.co` with two Cloudflare edges, one of
+    # which drops this box's SYNs for seconds at a time — every new connection the
+    # server opens to the database paid a one-to-five second connect. Shecan returns
+    # different edges that connect in under a hundred milliseconds, every time.
+    dns:
+      - 178.22.122.100
+      - 185.51.200.2
     # Not published: only the gateway can reach it. The health check in the image is
     # what the gateway waits on.
     expose:
