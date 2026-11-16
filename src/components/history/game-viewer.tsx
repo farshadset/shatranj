@@ -467,7 +467,7 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
           58px strips sit around a board capped at (100dvh - 140px), which is a
           column of (100dvh - 8px) in all. */}
       <div className="grid flex-1 grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:h-[calc(100dvh-8px)] lg:flex-none lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto] lg:gap-y-4">
-        <div className="flex flex-col items-center bg-[#1e1e1e] pt-4 lg:order-first lg:self-start">
+        <div className="flex flex-col items-center bg-[#1e1e1e] pt-0.5 lg:order-first lg:self-start">
           {/* One width for the whole stack: the two strips and the board share the
               same edges, and height is what bounds it, exactly as in the room. */}
           <div
