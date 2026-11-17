@@ -994,9 +994,10 @@ test.describe("elo ratings end to end", () => {
     expect(seeker.body.snapshot.players.white.name).toBe("W");
   });
 
-  test("matchmaking searches before offering retry and share", async ({
+  test("matchmaking searches with resting exits and renews its own ticket", async ({
     page,
   }) => {
+    test.setTimeout(180_000);
     await page.goto("/");
     await page.evaluate(() => localStorage.clear());
     await page.reload();
@@ -1006,7 +1007,8 @@ test.describe("elo ratings end to end", () => {
     await page.getByTestId("online-time-option-30-0").click();
     await page.getByTestId("guest-level-improver").click();
     await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
-    CREATED_ROOMS.add(new URL(page.url()).searchParams.get("room") ?? "");
+    const firstRoomId = new URL(page.url()).searchParams.get("room") ?? "";
+    CREATED_ROOMS.add(firstRoomId);
 
     const panel = page.getByTestId("waiting-actions-panel");
     await expect(panel).toBeVisible();
@@ -1019,32 +1021,26 @@ test.describe("elo ratings end to end", () => {
     await expect(page.getByTestId("waiting-share-btn")).toBeVisible();
     await expect(page.getByTestId("waiting-search-progress")).toBeVisible();
 
-    // Once the search window closes, the two options appear.
-    await expect(page.getByTestId("waiting-searching-text")).toHaveCount(0, {
-      timeout: 20_000,
-    });
-    await expect(page.getByTestId("waiting-retry-btn")).toBeVisible();
-    await expect(page.getByTestId("waiting-share-btn")).toBeVisible();
-    await expect(page.getByTestId("waiting-title-not-found")).toContainText(
-      "حریفی پیدا نشد",
-    );
-
-    // Retrying moves the player into a new room, and that new room gets the whole
-    // search window again rather than reporting "nobody found" straight away.
-    const exhaustedRoom = new URL(page.url()).searchParams.get("room") ?? "";
-    await page.getByTestId("waiting-retry-btn").click();
+    // The ticket lapses. Nothing is pressed: the page requeues itself, which
+    // shows up as the room id changing under the same open panel. The "not
+    // found" card is reserved for a renewal that genuinely failed, and the
+    // renewal is covered end to end by the self-match suite; here it only has
+    // to hold for a queue with nobody in it.
     await expect
-      .poll(() => new URL(page.url()).searchParams.get("room") ?? "", {
-        timeout: 20_000,
-      })
-      .not.toBe(exhaustedRoom);
-    CREATED_ROOMS.add(new URL(page.url()).searchParams.get("room") ?? "");
+      .poll(
+        () => new URL(page.url()).searchParams.get("room") ?? "",
+        { timeout: 110_000, intervals: [2_000] },
+      )
+      .not.toBe(firstRoomId);
+    const renewedRoomId = new URL(page.url()).searchParams.get("room") ?? "";
+    expect(renewedRoomId).toBeTruthy();
+    CREATED_ROOMS.add(renewedRoomId);
 
-    await expect(page.getByTestId("waiting-searching-text")).toBeVisible({
-      timeout: 20_000,
-    });
+    await expect(page.getByTestId("waiting-actions-panel")).toBeVisible();
+    await expect(page.getByTestId("waiting-searching-text")).toBeVisible();
     await expect(page.getByTestId("waiting-retry-btn")).toBeDisabled();
     await expect(page.getByTestId("waiting-search-progress")).toBeVisible();
+    await expect(page.getByTestId("waiting-title-not-found")).toHaveCount(0);
   });
 
   test("the ratings endpoint reflects a change instead of a cached response", async ({

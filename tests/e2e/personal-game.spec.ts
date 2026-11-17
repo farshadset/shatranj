@@ -129,8 +129,8 @@ test('the setup page offers the unfinished game back and the card reaches it', a
 
   await page.goto('/personal/setup')
   const card = page.getByTestId('personal-resume-card')
+  // The card is the compact header button now; it says only "continue".
   await expect(card).toContainText('ادامه بازی')
-  await expect(card).toContainText('1 حرکت بازی شده')
   await card.click()
 
   await page.getByTestId('chess-square-e4').waitFor()

@@ -43,9 +43,14 @@ export const adminPassword = (): string => envValue('ADMIN_PASSWORD')
  * Goes through the real form rather than writing the cookie, on purpose: a helper that
  * set the cookie by hand would keep passing if the sign-in route broke, and the sign-in
  * route is the part most worth having a test on.
+ *
+ * The `next` query is the sign-in page's own redirect target, and its fallback is the
+ * desk itself — so without it the form lands the browser on /admin and this helper,
+ * which hands the caller a page that is already on the reader's news page, would wait
+ * on /news forever.
  */
 export const signInAsAdmin = async (page: Page): Promise<void> => {
-  await page.goto('/admin')
+  await page.goto(`/admin?next=${encodeURIComponent('/news')}`)
   await page.getByTestId('admin-password-input').fill(adminPassword())
   await page.getByTestId('admin-login-submit').click()
   // A full load follows the sign-in, so the cookie is in place by the time this resolves.

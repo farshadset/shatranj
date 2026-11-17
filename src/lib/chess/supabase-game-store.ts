@@ -897,7 +897,11 @@ export async function seedProfileStartingRating(
   // `player_category_ratings` is not in the generated types this store reads
   // through, so the write goes by the same escape hatch the bot-star store uses:
   // the row shape is asserted by the values it sends, and nowhere else.
-  const guarded = admin.from('profiles').update({ rating: bounded })
+  // The count has to be asked for on the update itself: chained `.select()`
+  // ignores a count option in this postgrest-js (the PATCH keeps count=null),
+  // which read as "no rows matched" and skipped the category write every time —
+  // the cards then kept the starting number however the seed was called.
+  const guarded = admin.from('profiles').update({ rating: bounded }, { count: 'exact' })
     .eq('rating_key', ratingKey)
     .eq('games_played', 0)
     .select('rating_key')

@@ -83,8 +83,27 @@ const settleGameHistory = async (page: Page) => {
     .toBe(true)
 }
 
-const openPuzzleTab = async (page: Page) => {
+const openPuzzleTab = async (page: Page, answered = true) => {
   await page.goto('/')
+  if (answered) {
+    // Answer the start question before it is asked: a fresh guest sits at a
+    // provisional rating, and the level question would stand over the board and
+    // swallow every click the tests below make. Seeding the answer as «همه
+    // سطوح» is what the tests play against — the unfiltered catalogue — and it
+    // is the same key the pick writes, so the page reads it as answered.
+    await page.evaluate(() => {
+      // The key carries the player identity, so it needs the same client id the
+      // app would read: keep the one present or mint one the app will adopt.
+      const clientId =
+        window.localStorage.getItem('realtime-chess-client-id') ??
+        window.crypto.randomUUID()
+      window.localStorage.setItem('realtime-chess-client-id', clientId)
+      window.localStorage.setItem(
+        `chilli-puzzle-start-level:g:${clientId}`,
+        'all',
+      )
+    })
+  }
   // Whichever nav is on screen. The sidebar is the desktop one and Playwright's
   // viewport is desktop, but the choice is polled rather than assumed: the layout
   // hook deliberately renders the footer first and switches a paint later, so a
@@ -164,6 +183,30 @@ const shownPuzzleRating = async (page: Page) =>
 /** The id of the puzzle currently on the board. */
 const shownPuzzleId = async (page: Page) => (await page.getByTestId('puzzle-id').textContent())!.trim()
 
+/** Which square holds which piece, read off the rendered board. */
+const pieceMapOf = (page: Page) =>
+  page.$$eval('[data-testid^="chess-square-"]', (nodes) => {
+    const map: Record<string, string> = {}
+    for (const node of nodes) {
+      const img = node.querySelector('img')
+      if (!img) continue
+      const match = img.getAttribute('src')!.match(/cburnett\/([wb])([PNBRQK])\.svg/)
+      if (!match) continue
+      map[node.getAttribute('data-testid')!.replace('chess-square-', '')] = `${match[1]}${match[2].toLowerCase()}`
+    }
+    return map
+  })
+
+/** The id of the level radio that currently carries the choice. */
+const checkedDifficulty = (page: Page) =>
+  page.evaluate(() =>
+    (
+      document.querySelector(
+        'input[name="puzzle-difficulty"]:checked',
+      ) as HTMLInputElement | null
+    )?.value ?? null,
+  )
+
 /**
  * Moves to the next puzzle and returns its id.
  *
@@ -222,6 +265,32 @@ test.describe('puzzle tab', () => {
 
     await expect(page.locator('[data-testid^="puzzle-theme-"]').first()).toBeVisible()
     await expect(page.getByTestId('puzzle-solved-count')).toHaveText('0')
+  })
+
+  test('a fresh player is asked their level, and the answer is remembered', async ({ page }) => {
+    // No seeded answer: openPuzzleTab's default writes one, and the question
+    // this test exists for would never be asked to a player it was answered for.
+    await openPuzzleTab(page, false)
+
+    const intro = page.getByTestId('puzzle-start-level')
+    await expect(intro).toBeVisible()
+    // The pick pins the difficulty through the ordinary control, so the level
+    // select reads the answer rather than a second, quieter default.
+    await page.getByTestId('puzzle-start-level-easy').click()
+    await expect(intro).toHaveCount(0)
+
+    // The answer is written where a later visit reads it: the question is not
+    // asked again of a player who has already given it.
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const clientId = window.localStorage.getItem('realtime-chess-client-id')
+          return clientId
+            ? window.localStorage.getItem(`chilli-puzzle-start-level:g:${clientId}`)
+            : null
+        }),
+      )
+      .toBe('easy')
   })
 
   test('rejects a wrong move and accepts the solution, counting the solve', async ({ page }) => {
@@ -327,17 +396,6 @@ test.describe('puzzle tab', () => {
     )
 
     // The board must never have advanced.
-    const pieceMap = await page.$$eval('[data-testid^="chess-square-"]', (nodes) => {
-      const map: Record<string, string> = {}
-      for (const node of nodes) {
-        const img = node.querySelector('img')
-        if (!img) continue
-        const match = img.getAttribute('src')!.match(/cburnett\/([wb])([PNBRQK])\.svg/)
-        if (!match) continue
-        map[node.getAttribute('data-testid')!.replace('chess-square-', '')] = `${match[1]}${match[2].toLowerCase()}`
-      }
-      return map
-    })
     const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
     const expectedMap: Record<string, string> = {}
     new Chess(startFen).board().forEach((row, rankIdx) => {
@@ -346,7 +404,13 @@ test.describe('puzzle tab', () => {
         expectedMap[`${files[fileIdx]}${8 - rankIdx}`] = `${piece.color}${piece.type}`
       })
     })
-    expect(pieceMap).toEqual(expectedMap)
+    // The board must never have advanced: the rejected piece is back where it
+    // started. The revert is animated, so the map is polled until the piece has
+    // finished arriving rather than read while it is still on its way back —
+    // a single read mid-animation finds the origin square briefly empty.
+    await expect
+      .poll(async () => pieceMapOf(page), { timeout: 5_000 })
+      .toEqual(expectedMap)
 
     // Still playable: the mistake is not fatal and the streak is untouched.
     await expect(page.getByTestId('chess-square-a1')).toBeEnabled()
@@ -535,15 +599,25 @@ test.describe('puzzle tab', () => {
     await openPuzzleTab(page)
     await openPuzzleLevel(page)
 
-    await page.getByTestId('puzzle-difficulty').selectOption('easy')
-    await page.waitForTimeout(300)
-    const easy = await shownPuzzleRating(page)
-    expect(easy).toBeLessThan(1200)
+    // The control is a row of native radios; picking one re-serves inside its
+    // band, which the board shows within a beat. The inputs are sr-only, so the
+    // pick lands on the label tile that wraps each one — the tile a reader
+    // presses — rather than on the hidden input's coordinates.
+    const pickLevel = async (id: string) => {
+      await page
+        .locator('label')
+        .filter({ has: page.getByTestId(`puzzle-difficulty-${id}`) })
+        .click()
+    }
+    await pickLevel('easy')
+    await expect
+      .poll(() => shownPuzzleRating(page), { timeout: 15_000 })
+      .toBeLessThan(1200)
 
-    await page.getByTestId('puzzle-difficulty').selectOption('expert')
-    await page.waitForTimeout(300)
-    const hard = await shownPuzzleRating(page)
-    expect(hard).toBeGreaterThanOrEqual(2400)
+    await pickLevel('expert')
+    await expect
+      .poll(() => shownPuzzleRating(page), { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(2400)
   })
 
   test('skip moves to another, unplayed puzzle', async ({ page }) => {
@@ -576,14 +650,19 @@ test.describe('puzzle tab', () => {
     await page.keyboard.press('ArrowRight')
     await expect.poll(() => activePly(page)).toBe(start)
 
-    // An arrow inside a form belongs to the form: the level dropdown has five
-    // options and changes itself with the keyboard, which is how it is used.
+    // An arrow inside a form belongs to the form: the level control is a row of
+    // native radios, and an arrow over a focused radio moves the choice — which
+    // legitimately resets the board to a puzzle inside the new band — without
+    // also walking the move list one row.
     await openPuzzleLevel(page)
-    await page.getByTestId('puzzle-difficulty').focus()
+    await page.getByTestId('puzzle-difficulty-all').focus()
     await page.keyboard.press('ArrowLeft')
-    await page.waitForTimeout(300)
-    await expect.poll(() => activePly(page)).toBe(start)
-    await expect(page.getByTestId('puzzle-difficulty')).not.toHaveValue('easy')
+    await expect
+      .poll(() => checkedDifficulty(page))
+      .not.toBe('all')
+    await expect
+      .poll(() => activePly(page))
+      .not.toBe(start - 1)
   })
 
   test('the walk row reads left to right, whichever way the page is', async ({ page }) => {

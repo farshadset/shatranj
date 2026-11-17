@@ -207,7 +207,7 @@ CREATE INDEX puzzles_difficulty_rating_idx ON public.puzzles USING btree (diffic
 CREATE INDEX puzzles_opening_tags_idx ON public.puzzles USING gin (opening_tags);
 CREATE INDEX puzzles_themes_idx ON public.puzzles USING gin (themes);
 
--- ===== functions (62) =====
+-- ===== functions (63) =====
 CREATE OR REPLACE FUNCTION public.abort_expired_first_moves()
  RETURNS TABLE(room_id text)
  LANGUAGE plpgsql
@@ -378,7 +378,7 @@ begin
 end;
 $function$
 ;
-CREATE OR REPLACE FUNCTION public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text DEFAULT NULL::text, p_draw_reason text DEFAULT NULL::text, p_last_move jsonb DEFAULT NULL::jsonb, p_active_since timestamp with time zone DEFAULT NULL::timestamp with time zone, p_status text DEFAULT 'active'::text, p_clear_draw_offer boolean DEFAULT false, p_moved_color text DEFAULT NULL::text)
+CREATE OR REPLACE FUNCTION public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text DEFAULT NULL::text, p_draw_reason text DEFAULT NULL::text, p_last_move jsonb DEFAULT NULL::jsonb, p_active_since timestamp with time zone DEFAULT NULL::timestamp with time zone, p_status text DEFAULT 'active'::text, p_clear_draw_offer boolean DEFAULT false, p_moved_color text DEFAULT NULL::text, p_lag_refund_ms integer DEFAULT 0)
  RETURNS games
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -403,17 +403,26 @@ begin
 
   -- The clock is charged here, on the database's clock, for every real move in
   -- a game that has one. A bot game has none — the stored numbers pass through
-  -- untouched, the same contract `clocksAfterMove` used to keep.
+  -- untouched, the same contract `clocksAfterMove` used to keep. A mirror
+  -- write has no `p_moved_color`: the charge was made where the move was
+  -- applied, and this function records it rather than judging it again.
   --
   -- The verdict comes before the move: a player whose time was gone when the
   -- write ran has not completed a move, so the position, the move record and
   -- the opening window are left exactly as they were and the flag is what the
   -- row says. Whoever moves first against an expired clock — the mover trying
   -- again, a poll noticing — records the same loss either way.
-  if v_is_move and not v_game.opponent_is_bot and v_game.active_since is not null then
+  if v_is_move and p_moved_color is not null
+     and not v_game.opponent_is_bot and v_game.active_since is not null then
     v_elapsed_ms := greatest(
       0,
       ceil(extract(epoch from (clock_timestamp() - v_game.active_since)) * 1000)
+    );
+    -- The refund can soften a move but never pay for time that was not
+    -- spent: it is clamped to the elapsed it is subtracted from.
+    v_elapsed_ms := greatest(
+      0,
+      v_elapsed_ms - least(coalesce(p_lag_refund_ms, 0), v_elapsed_ms)
     );
     if v_game.turn = 'white' then
       v_white_ms := greatest(0, floor(v_game.white_time_ms - v_elapsed_ms))::int;
@@ -1140,6 +1149,13 @@ begin
     p_black_player_id      => p_black_player_id
   );
 end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.db_clock_ms()
+ RETURNS double precision
+ LANGUAGE sql
+AS $function$
+  select extract(epoch from clock_timestamp()) * 1000.0
 $function$
 ;
 CREATE OR REPLACE FUNCTION public.expire_first_move_timer(p_room_id text)
@@ -2813,7 +2829,7 @@ grant REFERENCES on table public.puzzles to anon, authenticated, service_role;
 grant TRIGGER on table public.puzzles to anon, authenticated, service_role;
 grant TRUNCATE on table public.puzzles to anon, authenticated, service_role;
 
--- ===== routine_grants (62) =====
+-- ===== routine_grants (63) =====
 revoke all on function public.abort_expired_first_moves() from public;
 grant execute on function public.abort_expired_first_moves() to service_role;
 grant execute on function public.abort_expired_first_moves() to anon;
@@ -2826,8 +2842,8 @@ revoke all on function public.accept_rematch(p_old_room_id text, p_new_room_id t
 grant execute on function public.accept_rematch(p_old_room_id text, p_new_room_id text, p_white_player_id text, p_white_player_name text, p_black_player_id text, p_black_player_name text, p_time_control_ms integer, p_increment_ms integer, p_start_fen text) to service_role;
 revoke all on function public.add_game_chat(p_room_id text, p_id text, p_sender_color text, p_sender_name text, p_type text, p_value text) from public;
 grant execute on function public.add_game_chat(p_room_id text, p_id text, p_sender_color text, p_sender_name text, p_type text, p_value text) to service_role;
-revoke all on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean, p_moved_color text) from public;
-grant execute on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean, p_moved_color text) to service_role;
+revoke all on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean, p_moved_color text, p_lag_refund_ms integer) from public;
+grant execute on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean, p_moved_color text, p_lag_refund_ms integer) to service_role;
 revoke all on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) from public;
 grant execute on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) to service_role;
 grant execute on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) to anon;
@@ -2858,6 +2874,8 @@ revoke all on function public.create_game_with_start_fen(p_room_id text, p_fen t
 grant execute on function public.create_game_with_start_fen(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text, p_matchmaking_open boolean, p_opponent_is_bot boolean, p_white_player jsonb, p_black_player jsonb, p_white_player_id text, p_black_player_id text, p_start_fen text) to service_role;
 grant execute on function public.create_game_with_start_fen(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text, p_matchmaking_open boolean, p_opponent_is_bot boolean, p_white_player jsonb, p_black_player jsonb, p_white_player_id text, p_black_player_id text, p_start_fen text) to anon;
 grant execute on function public.create_game_with_start_fen(p_room_id text, p_fen text, p_time_control_ms integer, p_increment_ms integer, p_status text, p_matchmaking_open boolean, p_opponent_is_bot boolean, p_white_player jsonb, p_black_player jsonb, p_white_player_id text, p_black_player_id text, p_start_fen text) to authenticated;
+revoke all on function public.db_clock_ms() from public;
+grant execute on function public.db_clock_ms() to service_role;
 revoke all on function public.expire_first_move_timer(p_room_id text) from public;
 grant execute on function public.expire_first_move_timer(p_room_id text) to service_role;
 grant execute on function public.expire_first_move_timer(p_room_id text) to anon;

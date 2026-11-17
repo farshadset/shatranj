@@ -5,7 +5,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { adminCookieHeader, signInAsAdmin } from './helpers/admin'
 
-const SELECTED_TIME_CLASS = /bg-emerald-500\/15/
+// The selected tile paints itself with the panel's custom palette (inline rgba of
+// #749bbf), not an emerald token the class regex used to match.
+const SELECTED_TIME_CLASS = /bg-\[rgba\(116,155,191,0\.22\)\]/
 // Creating a room round-trips through Next dev compilation on a cold server, so the
 // redirect is not instantaneous the way an assertion's 5s default assumes.
 const ROOM_URL_TIMEOUT = 30_000
@@ -200,16 +202,46 @@ const cleanupTrackedCategoryRatings = async () => {
 /**
  * The room snapshot endpoint is token-gated: a bare `fetch` from the page returns
  * 401, so any assertion that inspects server state has to reuse the session the app
- * already persisted.
+ * already persisted — under the room's own key, which is where every seat is
+ * written since sessions went one-per-room.
  */
 const readRoomSnapshot = (targetPage: Page, roomId: string) =>
   targetPage.evaluate(async (id) => {
-    const raw = localStorage.getItem('realtime-chess-session')
+    const raw = localStorage.getItem(`realtime-chess-session:${id}`)
     const token = raw ? ((JSON.parse(raw) as { session?: { token?: string } }).session?.token ?? '') : ''
     const response = await fetch(`/api/chess/rooms/${id}`, { headers: { 'x-room-token': token } })
     const payload = await response.json()
     return payload.snapshot ?? null
   }, roomId)
+
+/**
+ * Navigates by whichever nav is on screen. The layout hook paints the footer
+ * first and switches a beat later, so a click decided during that first paint
+ * can land on a bar that is already gone; the settled state decides instead —
+ * on a desktop viewport that is the rail, on a phone the bar, which is the
+ * only nav the phone has.
+ */
+const navToTab = async (targetPage: Page, tab: string) => {
+  // The two bars name the home tab differently: the rail calls it the game
+  // tab, the bar keeps "home".
+  const sidebarId = tab === 'home' ? 'game' : tab
+  const sidebar = targetPage.getByTestId(`sidebar-item-${sidebarId}`)
+  const footer = targetPage.getByTestId(`footer-tab-${tab}`)
+  for (let waited = 0; waited < 15_000; waited += 250) {
+    const sidebarUp = await sidebar.isVisible().catch(() => false)
+    const footerUp = await footer.isVisible().catch(() => false)
+    if (sidebarUp && !footerUp) {
+      await sidebar.click()
+      return
+    }
+    if (footerUp && !sidebarUp) {
+      await footer.click()
+      return
+    }
+    await targetPage.waitForTimeout(250)
+  }
+  throw new Error(`neither nav for ${tab} settled on screen`)
+}
 
 const registerUser = async (targetPage: Page, username: string, password = 'secret123') => {
   trackedProfiles.add(username.trim().toLowerCase())
@@ -228,18 +260,18 @@ const registerUser = async (targetPage: Page, username: string, password = 'secr
       })
     })
     .toBe('ok')
-  await targetPage.getByTestId('footer-tab-profile').click()
+  await navToTab(targetPage, 'profile')
   await targetPage.getByTestId('profile-mode-register').click()
   await targetPage.getByTestId('profile-name-input').fill(username)
   await targetPage.getByTestId('profile-password-input').fill(password)
   await targetPage.getByTestId('profile-confirm-password-input').fill(password)
   await targetPage.getByTestId('profile-register-btn').click()
   await expect(targetPage.getByTestId('profile-username-value')).toContainText(username)
-  await targetPage.getByTestId('footer-tab-home').click()
+  await navToTab(targetPage, 'home')
 }
 
 const openProfile = async (targetPage: Page) => {
-  await targetPage.getByTestId('footer-tab-profile').click()
+  await navToTab(targetPage, 'profile')
   await expect(targetPage.getByTestId('profile-username-value')).toBeVisible()
 }
 
@@ -251,6 +283,10 @@ const becomeFriends = async (
 ) => {
   await openProfile(requester)
   await openProfile(receiver)
+  // The profile section keeps its own inner tabs now: the search box lives under
+  // the friends tab, not the overview the section opens on.
+  await requester.getByTestId('profile-tab-friends').click()
+  await receiver.getByTestId('profile-tab-friends').click()
   await requester.getByTestId('friends-search-input').fill(receiverName)
   await expect(requester.getByTestId(`friends-send-request-${receiverName}`)).toBeVisible({ timeout: 10000 })
   await requester.getByTestId(`friends-send-request-${receiverName}`).click()
@@ -264,7 +300,7 @@ const becomeFriends = async (
  * menu (online play, friend play) have to navigate back explicitly.
  */
 const returnHome = async (targetPage: Page) => {
-  await targetPage.getByTestId('footer-tab-home').click()
+  await navToTab(targetPage, 'home')
   await expect(targetPage.getByTestId('online-time-option-3-2')).toBeVisible()
 }
 
@@ -357,7 +393,7 @@ test.describe('Home actions and profile registration', () => {
     await registerUser(page, user)
 
     // The cards live on the profile panel, so that is where they are looked at.
-    await page.getByTestId('footer-tab-profile').click()
+    await navToTab(page, 'profile')
     await expect(page.getByTestId('profile-rating-blitz')).toHaveText('1200')
 
     // Switching to the panel reads it too, and that read has to be over before the
@@ -387,9 +423,19 @@ test.describe('Home actions and profile registration', () => {
     expect(seeded).toBe(true)
     await expect(page.getByTestId('profile-rating-blitz')).toHaveText('1200')
 
-    // Coming back to the tab is the arrival the cards wait for.
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-    await expect(page.getByTestId('profile-rating-blitz')).toHaveText('1560')
+    // Coming back to the tab is the arrival the cards wait for. One focus can
+    // land inside the panel's 1.5s arrival throttle — a social read re-stamps
+    // it — so the arrival is offered again until the cards take it.
+    await expect
+      .poll(
+        async () => {
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+          await page.waitForTimeout(400)
+          return (await page.getByTestId('profile-rating-blitz').textContent())?.trim()
+        },
+        { timeout: 12_000, intervals: [1_600] },
+      )
+      .toBe('1560')
   })
 
   test('online time control defaults to blitz 3+2 and persists last choice', async ({ page }) => {
@@ -1028,40 +1074,67 @@ test.describe('Home actions and profile registration', () => {
   // "this was translated again just now", which is the whole guarantee.
   test('a translated article is kept, not translated again', async ({ page, request }) => {
     await signInAsAdmin(page)
-    await expect(page.getByTestId('news-filter-all')).toBeVisible({ timeout: 30_000 })
-    const href = await page.getByTestId('news-card').first().getAttribute('href')
-    expect(href).toMatch(/^\/news\/.+/)
-
     const cookie = await adminCookieHeader(page)
     const auth = { headers: { cookie } }
 
-    const first = await request.get(
-      `/api/news/article?slug=${href!.replace('/news/', '')}`,
-      auth
+    // Nothing is guaranteed to be published when the suite runs — the filters, and with
+    // them the card this test reads, only exist once at least one story is live. One
+    // draft published here, unticked again on the way out.
+    const drafts = await request.get('/api/admin/news?limit=5', auth)
+    expect(drafts.status()).toBe(200)
+    const draft = (await drafts.json()).articles.find(
+      (a: { approvedAt: string | null }) => a.approvedAt === null,
     )
-    expect(first.status()).toBe(200)
-    const firstBody = await first.json()
+    test.skip(!draft, 'no draft is waiting to be published for this run')
+    await request.post('/api/admin/news', { ...auth, data: { publish: [draft.id] } })
 
-    const second = await request.get(
-      `/api/news/article?slug=${href!.replace('/news/', '')}`,
-      auth
-    )
-    expect(second.status()).toBe(200)
-    const secondBody = await second.json()
+    try {
+      // The sign-in left the page on /news from before the publish — a reload
+      // picks up the story the way the card test picks its own up.
+      await page.goto('/news')
+      await expect(page.getByTestId('news-filter-all')).toBeVisible({ timeout: 30_000 })
+      const href = await page.getByTestId('news-card').first().getAttribute('href')
+      expect(href).toMatch(/^\/news\/.+/)
 
-    // Whether the first call had to translate depends on whether a previous run already
-    // did, so it is asserted only one way round: by the second call the translation must
-    // already be on disk.
-    expect(secondBody.wasTranslatedEarlier).toBe(true)
+      // The body is translated in the background now: the first call answers with
+      // the readable original and starts the Persian work, so the stored answer is
+      // waited for rather than assumed — the translator is the rate-limited part.
+      const articleResponse = async () =>
+        request.get(`/api/news/article?slug=${href!.replace('/news/', '')}`, auth)
+      let firstBody: { title: string; blocks: unknown[] } | null = null
+      await expect
+        .poll(
+          async () => {
+            const response = await articleResponse()
+            if (!response.ok) return false
+            const body = await response.json()
+            if (!body.wasTranslatedEarlier) return false
+            firstBody = body
+            return true
+          },
+          { timeout: 90_000, intervals: [3_000] },
+        )
+        .toBe(true)
 
-    // And the two answers are the same article, not two different renderings of it.
-    expect(secondBody.title).toBe(firstBody.title)
-    expect(secondBody.blocks).toEqual(firstBody.blocks)
+      const second = await articleResponse()
+      expect(second.status()).toBe(200)
+      const secondBody = await second.json()
 
-    // A publisher that cannot be read still answers, with a body of nothing rather than
-    // an error — otherwise one slow site takes the article page down with it.
-    const missing = await request.get('/api/news/article?slug=not-a-real-article', auth)
-    expect(missing.status()).toBe(404)
+      // And the two answers are the same stored article, not two different renderings.
+      expect(secondBody.wasTranslatedEarlier).toBe(true)
+      expect(secondBody.title).toBe(firstBody!.title)
+      expect(secondBody.blocks).toEqual(firstBody!.blocks)
+
+      // A publisher that cannot be read still answers, with a body of nothing rather than
+      // an error — otherwise one slow site takes the article page down with it.
+      const missing = await request.get('/api/news/article?slug=not-a-real-article', auth)
+      expect(missing.status()).toBe(404)
+    } finally {
+      await request.post('/api/admin/news', {
+        ...auth,
+        data: { unpublish: [draft.id] },
+      })
+    }
   })
 
   test('friend play shows friends with online indicator', async ({ page, context }) => {
@@ -1084,7 +1157,8 @@ test.describe('Home actions and profile registration', () => {
 
     await expect(page.getByTestId('friend-play-panel')).toBeVisible()
     await expect(page.getByTestId(`friend-play-row-${userB}`)).toBeVisible()
-    await expect(page.getByTestId(`friend-play-status-dot-${userB}`)).toHaveClass(/bg-emerald-500/)
+    // Online paints #80B84B, offline #4A5758 (home-shell friend row dot).
+    await expect(page.getByTestId(`friend-play-status-dot-${userB}`)).toHaveClass(/bg-\[#80B84B\]/)
 
     await secondContext.close()
   })
@@ -1159,7 +1233,8 @@ test.describe('Home actions and profile registration', () => {
     // The opponent is marked as a bot by the picture at the end of its row, and
     // named for the rung that was chosen rather than for a person.
     await expect(page.getByTestId('opponent-avatar-bot')).toBeVisible()
-    await expect(page.getByTestId('opponent-name')).toHaveText('آسان')
+    // The 1500 rung's own ladder name (bot-ladder.ts), not a difficulty word.
+    await expect(page.getByTestId('opponent-name')).toHaveText('کاوه')
 
     await page.getByTestId('chess-square-e2').click()
     await page.getByTestId('chess-square-e4').click()
@@ -1197,8 +1272,8 @@ test.describe('Home actions and profile registration', () => {
     // Send request from A to B, then cancel it.
     await openProfile(page)
     await openProfile(secondPage)
-    await page.getByTestId('profile-panel-friends').click()
-    await secondPage.getByTestId('profile-panel-friends').click()
+    await page.getByTestId('profile-tab-friends').click()
+    await secondPage.getByTestId('profile-tab-friends').click()
     await page.getByTestId('friends-search-input').fill(userB)
     await expect(page.getByTestId(`friends-send-request-${userB}`)).toBeVisible()
     await page.getByTestId(`friends-send-request-${userB}`).click()
@@ -1218,33 +1293,33 @@ test.describe('Home actions and profile registration', () => {
     await expect(secondPage.getByTestId('friends-list')).toContainText(userA)
 
     // B sees notification from A and marks all read.
-    await secondPage.getByTestId('profile-panel-notifications').click()
+    await secondPage.getByTestId('profile-tab-notifications').click()
     await expect(secondPage.getByTestId('notifications-list')).toContainText('درخواست دوستی')
     await secondPage.getByTestId('notifications-mark-all-read').click()
     await expect(secondPage.getByTestId('notifications-unread-count')).toHaveCount(0)
 
     // A sees acceptance notification.
-    await page.getByTestId('profile-panel-notifications').click()
+    await page.getByTestId('profile-tab-notifications').click()
     await expect(page.getByTestId('notifications-list')).toContainText('درخواست دوستی شما را تایید کرد')
 
     // Unfriend from A and verify removal.
-    await page.getByTestId('profile-panel-friends').click()
+    await page.getByTestId('profile-tab-friends').click()
     await page.getByTestId(`friends-remove-${userB}`).click()
     await expect(page.getByTestId(`friends-list-row-${userB}`)).toHaveCount(0)
 
-    await secondPage.getByTestId('profile-panel-friends').click()
+    await secondPage.getByTestId('profile-tab-friends').click()
     await expect(secondPage.getByTestId(`friends-list-row-${userA}`)).toHaveCount(0)
 
-    await secondPage.getByTestId('profile-panel-notifications').click()
+    await secondPage.getByTestId('profile-tab-notifications').click()
     await expect(secondPage.getByTestId('notifications-list')).toContainText('از لیست دوستان حذف کرد')
 
     await page.getByTestId('profile-logout-btn').click()
     await expect(page.getByTestId('profile-login-btn')).toBeVisible()
-    await page.getByTestId('footer-tab-home').click()
-    await page.getByTestId('footer-tab-profile').click()
+    await navToTab(page, 'home')
+    await navToTab(page, 'profile')
     await expect(page.getByTestId('profile-login-btn')).toBeVisible()
 
-    await page.getByTestId('footer-tab-home').click()
+    await navToTab(page, 'home')
     await page.getByTestId('online-time-option-10-2').click()
     await answerLevelPromptIfShown(page)
     await startOnlinePlay(page)
@@ -1277,6 +1352,17 @@ test.describe('the phone bar', () => {
 test.describe('the address follows the rail', () => {
   test('a section picked in the rail is named in the address, so a refresh comes back to it', async ({ page }) => {
     await page.goto('/')
+    // The puzzle section opens its level question over a fresh guest, and that
+    // overlay swallows every rail click this test makes. This test is about the
+    // address, not the question, so the answer is planted the way the puzzle
+    // tests plant it — the same key the pick would have written.
+    await page.evaluate(() => {
+      const clientId =
+        window.localStorage.getItem('realtime-chess-client-id') ??
+        window.crypto.randomUUID()
+      window.localStorage.setItem('realtime-chess-client-id', clientId)
+      window.localStorage.setItem(`chilli-puzzle-start-level:g:${clientId}`, 'all')
+    })
     await expect(page.getByTestId('puzzle-content')).toHaveCount(0)
 
     await page.getByTestId('sidebar-item-puzzle').click()
@@ -1304,15 +1390,19 @@ test.describe('room layout', () => {
     await page.goto('/')
     await page.evaluate(() => localStorage.clear())
     await page.reload()
-    await page.getByTestId('online-time-option-30-0').click()
-    await page.getByTestId('online-time-option-3-2').click()
+    // Picking a time control asks the guest their level first, and the question
+    // is a fixed overlay — it has to be answered before any further tile
+    // responds. On the phone the pool is the mobile bar's own tiles.
+    const tileId = viewport.width < 640 ? 'mobile-online-time-option-3-2' : 'online-time-option-3-2'
+    await page.getByTestId(tileId).click()
+    await expect(page.getByTestId('guest-level-prompt')).toBeVisible({ timeout: 30_000 })
     await page.getByTestId('guest-level-improver').click()
     await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
     await expect(page.getByTestId('chess-square-a1')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId('move-list')).toBeVisible()
   }
 
-  test('on a wide screen the chat and move list sit to the right of the board', async ({ page }) => {
+  test('on a wide screen the chat and move list sit beside the board', async ({ page }) => {
     await enterRoom(page, { width: 1440, height: 900 })
 
     // The board keeps first place in the DOM, so the two columns are told apart by
@@ -1323,11 +1413,17 @@ test.describe('room layout', () => {
     const board = (await boardColumn.boundingBox())!
     const side = (await sidebar.boundingBox())!
 
-    expect(side.x, 'the sidebar should be to the right of the board').toBeGreaterThan(board.x)
-    // And the sidebar must not steal the board's width: it is the fixed column. The
-    // grid is written `lg:grid-cols-[360px_minmax(0,1fr)]`, and 360 is what keeps the
-    // move list's clock column from being truncated on a 1440px viewport.
-    expect(Math.round(side.width)).toBe(360)
+    // The page is RTL, so the grid's first column — the board, `lg:grid-cols-[minmax(0,1fr)_300px]`
+    // — starts at the right edge, and the fixed 300px panel sits to the left of it.
+    // What matters is that the two share one row and do not overlap.
+    expect(side.x, 'the sidebar should be beside the board, not above it').toBeLessThan(board.x)
+    expect(side.x + side.width, 'the sidebar should not overlap the board').toBeLessThanOrEqual(
+      board.x + 1
+    )
+    expect(Math.round(board.y)).toBe(Math.round(side.y))
+    // And the sidebar must not steal the board's width: it is the fixed column. 300 is
+    // what keeps the move list's clock column from being truncated on a 1440px viewport.
+    expect(Math.round(side.width)).toBe(300)
     expect(board.width).toBeGreaterThan(500)
   })
 
