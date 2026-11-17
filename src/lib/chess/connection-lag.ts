@@ -2,9 +2,11 @@
  * Where each seat's connection quality is kept.
  *
  * The number is the round-trip time a browser measured on its own poll and sent
- * back in an `x-chess-lag` header, so it is a claim about its own connection and
- * nothing more — display data, clamped to a wide window and never trusted with a
- * decision. Kept in memory beside the live-room overlay rather than in the
+ * back in an `x-chess-lag` header, so it is a claim about its own connection —
+ * display data, clamped to a wide window. One decision now reads it: the
+ * mover's lag refund, which the bank in `lag-compensation.ts` bounds to a few
+ * seconds per game, so a padded claim buys a padded refund only inside that
+ * bank. Kept in memory beside the live-room overlay rather than in the
  * database: a lag figure changes with every poll, and a write per poll per player
  * is exactly the kind of load the shared database must not carry for something a
  * dot on a name explains.
@@ -16,7 +18,26 @@ interface LagEntry {
   at: number;
 }
 
-const records = new Map<string, { white?: LagEntry; black?: LagEntry }>();
+/**
+ * The records live on `globalThis`, not in this module, for the same reason the
+ * live-room overlay's rooms do: Next compiles every route into its own bundle,
+ * so a module-level `Map` is a different map in the route that records a seat's
+ * poll and the route that charges its move. The lag refund reads the figure the
+ * poll wrote — across that boundary, the one object every bundle shares is the
+ * only place the two can meet.
+ */
+const RECORDS_KEY = "__chillichessLagRecords";
+
+type LagRecords = Map<string, { white?: LagEntry; black?: LagEntry }>;
+
+function records(): LagRecords {
+  const scope = globalThis as unknown as Record<string, unknown>;
+  const existing = scope[RECORDS_KEY] as LagRecords | undefined;
+  if (existing) return existing;
+  const created: LagRecords = new Map();
+  scope[RECORDS_KEY] = created;
+  return created;
+}
 
 /** A report older than this is housekeeping, not state. */
 const ENTRY_TTL_MS = 10 * 60_000;
@@ -45,31 +66,31 @@ const WITNESS_FRESH_MS = 15_000;
  * full sweeps per second across a map of a few hundred entries is nothing.
  */
 function sweep(now: number): void {
-  if (records.size > RECORDS_LIMIT * 0.9) {
-    for (const [roomId, seats] of records) {
+  if (records().size > RECORDS_LIMIT * 0.9) {
+    for (const [roomId, seats] of records()) {
       if (now - (seats.white?.at ?? seats.black?.at ?? 0) > ENTRY_TTL_MS) {
-        records.delete(roomId);
+        records().delete(roomId);
       }
     }
   }
-  while (records.size > RECORDS_LIMIT) {
-    const oldest = records.keys().next();
+  while (records().size > RECORDS_LIMIT) {
+    const oldest = records().keys().next();
     if (oldest.done) return;
-    records.delete(oldest.value);
+    records().delete(oldest.value);
   }
 }
 
 export function recordSeatLag(roomId: string, seat: "white" | "black", lagMs: number): void {
   const now = Date.now();
   const clamped = Math.min(Math.max(Math.round(lagMs), 0), MAX_REPORTED_LAG_MS);
-  const room = records.get(roomId) ?? {};
+  const room = records().get(roomId) ?? {};
   room[seat] = { lagMs: clamped, at: now };
-  records.set(roomId, room);
+  records().set(roomId, room);
   sweep(now);
 }
 
 /**
- * What the other seat last reported, and how long ago.
+ * What the OTHER seat last reported, and how long ago.
  *
  * `ageMs` is what lets the reader's page say "disconnected": the value stops
  * changing the moment the opponent stops polling, and the age is the witness.
@@ -78,10 +99,23 @@ export function opponentLag(
   roomId: string,
   seat: "white" | "black",
 ): { lagMs: number; ageMs: number } | null {
-  const room = records.get(roomId);
+  const room = records().get(roomId);
   const other = seat === "white" ? room?.black : room?.white;
   if (!other) return null;
   return { lagMs: other.lagMs, ageMs: Math.max(0, Date.now() - other.at) };
+}
+
+/**
+ * What THIS seat last reported about its own connection.
+ *
+ * The lag refund reads the mover's own claim on the move about to be charged;
+ * the bank in `lag-compensation.ts` is what bounds acting on it. `null` when
+ * the seat has never polled — no claim, no refund.
+ */
+export function seatLag(roomId: string, seat: "white" | "black"): number | null {
+  const own = seat === "white" ? records().get(roomId)?.white : records().get(roomId)?.black;
+  if (!own) return null;
+  return own.lagMs;
 }
 
 /**
@@ -111,7 +145,7 @@ export function startDisconnectSweeper(settle: DisconnectSettle): void {
 
   const sweep = async () => {
     const now = Date.now();
-    for (const [roomId, seats] of records) {
+    for (const [roomId, seats] of records()) {
       const white = seats.white;
       const black = seats.black;
       // Both seats reporting is the shape of a live two-player game; anything else
@@ -137,7 +171,7 @@ export function startDisconnectSweeper(settle: DisconnectSettle): void {
         // re-registers on its next poll, and a room that could not be settled is
         // left to the clock it already has. Without this the sweep would ask the
         // same finished question every 2.5 seconds for as long as the row lived.
-        records.delete(roomId);
+        records().delete(roomId);
       }
     }
   };

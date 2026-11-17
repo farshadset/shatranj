@@ -571,6 +571,12 @@ export interface MoveInput {
   incrementMs: number
   /** The colour that made the move, sent only by the move path. */
   movedColor?: PlayerColor | null
+  /**
+   * How much of the mover's elapsed time the server has bounded to connection
+   * lag. The database subtracts it from the elapsed it measured, before both
+   * the charge and the flag verdict, and never below zero.
+   */
+  lagRefundMs?: number
   expectedVersion: number
   status?: RoomStatus
   activeSince?: number | null
@@ -605,6 +611,7 @@ export async function applyGameMove(input: MoveInput): Promise<GameRow> {
     p_clear_draw_offer: input.clearDrawOffer ?? false,
     p_status: input.status ?? 'active',
     p_moved_color: input.movedColor ?? null,
+    p_lag_refund_ms: Math.max(0, Math.round(input.lagRefundMs ?? 0)),
   })
   if (error) throw translateRpcError(error.message, error.code)
   // Every path that changes what a client would see goes through this write, so
@@ -667,6 +674,22 @@ export async function readGameClock(
     blackMs: payload.black_ms,
     settledRow: payload.settled,
   }
+}
+
+/**
+ * The database's time right now, in milliseconds.
+ *
+ * The midpoint of the caller's own timestamps around the call bounds the
+ * reading to half a round trip; the overlay uses it to measure how far its
+ * wall sits from the wall that stamps `active_since`.
+ */
+export async function readDbClockMs(): Promise<number> {
+  const admin = requireAdmin()
+  const { data, error } = await admin.rpc('db_clock_ms')
+  if (error) throw translateRpcError(error.message, error.code)
+  const ms = typeof data === 'number' ? data : Number(data)
+  if (!Number.isFinite(ms)) throw new GamePersistenceError('db_clock_ms returned no number')
+  return ms
 }
 
 export async function finishGame(input: {

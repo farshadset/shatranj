@@ -8,6 +8,7 @@ import {
   type GameChatRow,
   type GameRow,
 } from "./supabase-game-store";
+import { dbClockNow, ensureDbClockFresh } from "./db-clock";
 import { notifyRoomChanged } from "@/lib/chess/realtime-notify";
 import { resolveOutcome } from "./outcome";
 import type {
@@ -184,9 +185,12 @@ export function seedLiveRoom(row: GameRow): Promise<LiveRoom | null> {
 
   const seed = (async () => {
     try {
+      // The offset measurement rides the same wait as the reads: a room's
+      // first charge must not run against an unmeasured wall.
       const [moves, chat] = await Promise.all([
         readGameMoves(row.room_id),
         readGameChat(row.room_id),
+        ensureDbClockFresh(),
       ]);
       const chess = new Chess();
       chess.load(row.fen);
@@ -253,12 +257,19 @@ export interface LiveMoveError {
  * `apply_game_move` reads them in: a player whose time was gone has not
  * completed a move, so the position is left as it was and the row records the
  * loss on time. The remaining time is charged against the anchor the previous
- * move set — the process's own wall, the same wall the doorbell and every
- * snapshot read run on, so the verdict and the display can never disagree.
+ * move set, read on the database's wall — the anchor may have been stamped by
+ * `join_game`, a database-path move or this process, and `dbClockNow` is the
+ * one wall every one of them shares, so the verdict here and the verdict a
+ * database-path move hands down can never disagree by the distance between
+ * two rooms' clocks.
+ *
+ * `lagRefundMs` is the server-bounded part of the elapsed that was connection
+ * rather than thought. It is clamped to the elapsed it is subtracted from: a
+ * laggy move can cost nothing, but never pays the mover.
  */
 export function applyLiveMove(
   live: LiveRoom,
-  input: { from: string; to: string; promotion?: string },
+  input: { from: string; to: string; promotion?: string; lagRefundMs?: number },
 ):
   | { kind: "flagged"; row: GameRow }
   | { kind: "applied"; row: GameRow; ended: boolean; move: Move }
@@ -286,7 +297,9 @@ export function applyLiveMove(
   let nextAnchor: number | null = null;
 
   if (!row.opponent_is_bot && row.active_since) {
-    const elapsed = Math.max(0, Date.now() - Date.parse(row.active_since));
+    const rawElapsed = Math.max(0, dbClockNow() - Date.parse(row.active_since));
+    const refund = Math.max(0, Math.round(input.lagRefundMs ?? 0));
+    const elapsed = Math.max(0, rawElapsed - Math.min(refund, rawElapsed));
     if (row.turn === "white") {
       whiteMs = Math.max(0, Math.floor(whiteMs - elapsed));
     } else {
@@ -305,7 +318,7 @@ export function applyLiveMove(
     } else {
       blackMs += row.increment_ms;
     }
-    nextAnchor = Date.now();
+    nextAnchor = dbClockNow();
   }
 
   const buffered: BufferedWrite = {
@@ -375,9 +388,12 @@ export function applyLiveMove(
  *
  * Mirrors `read_game_clock`: the non-moving side's number is whatever was
  * stored, the mover's is the stored remainder less the time since their turn
- * began. When the remainder is gone the loss is written into the live row and
- * its mirror write is buffered — the caller must flush and record the rating
- * before answering, so the database row the history reads is the settled one.
+ * began, read on the database's wall — the same wall `read_game_clock` would
+ * drain on, so a room that hops from the overlay to the database path does
+ * not change what the clock says. When the remainder is gone the loss is
+ * written into the live row and its mirror write is buffered — the caller
+ * must flush and record the rating before answering, so the database row the
+ * history reads is the settled one.
  */
 export function drainLiveClock(live: LiveRoom): {
   whiteMs: number;
@@ -393,7 +409,7 @@ export function drainLiveClock(live: LiveRoom): {
     return { whiteMs: row.white_time_ms, blackMs: row.black_time_ms, settled: false };
   }
 
-  const elapsed = Math.max(0, Date.now() - Date.parse(row.active_since));
+  const elapsed = Math.max(0, dbClockNow() - Date.parse(row.active_since));
   let whiteMs = row.white_time_ms;
   let blackMs = row.black_time_ms;
   if (row.turn === "white") {
@@ -470,10 +486,10 @@ function settleTimeout(live: LiveRoom): void {
  * rethrown to the caller and a timer picks the mirror up again — the game
  * continues from memory either way, and the database catches up.
  *
- * Clocks are sent through the pass-through branch (no `movedColor`): the
- * database must not charge again on its own wall, because the charge was
- * already made here when the move was applied. The mirror records what memory
- * decided.
+ * Clocks ride the pass-through branch: the write carries no `movedColor`,
+ * which is what keeps the database from charging again on its own wall — the
+ * charge was already made here when the move was applied, and the mirror
+ * records what memory decided.
  */
 export function flushLiveRoom(roomId: string): Promise<void> {
   const live = liveRooms().get(roomId);

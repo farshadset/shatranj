@@ -1085,6 +1085,7 @@ export type Database = {
           p_status?: string
           p_clear_draw_offer?: boolean
           p_moved_color?: string | null
+          p_lag_refund_ms?: number | null
         }
         Returns: Database['public']['Tables']['games']['Row']
       }
@@ -1093,6 +1094,10 @@ export type Database = {
           p_room_id: string
         }
         Returns: Json
+      }
+      db_clock_ms: {
+        Args: Record<string, never>
+        Returns: number
       }
       finish_game: {
         Args: {

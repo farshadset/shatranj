@@ -24,8 +24,19 @@ test.beforeAll(requireDataApi);
 const CREATED_ROOMS = new Set<string>();
 /** How far behind the server the test browser's clock is held. */
 const SKEW_MS = 8_000;
+/**
+ * The clock the seat is handed when the patch lands, and everything the page has
+ * to get done before its first poll.
+ *
+ * Four seconds was the first value and it lost races: a dev server that has
+ * never served the room pages compiles them for longer than the clock runs, so
+ * the flag fell while the page was still loading and the card was up before the
+ * sampler had read the bar once. The routes are now warmed on a throwaway room
+ * first, and the budget is wide enough that a slow load cannot eat it.
+ */
+const CLOCK_BUDGET_MS = 8_000;
 /** Generous ceiling on what an honest bar may show once the patch has landed. */
-const HONEST_CEILING_S = 5.5;
+const HONEST_CEILING_S = CLOCK_BUDGET_MS / 1000 + 1.5;
 /**
  * The bar must have actually reached zero before the card may say the seat lost
  * on time.
@@ -228,7 +239,7 @@ const plantMidGameRoom = async (request: APIRequestContext, stamp: string) => {
 };
 
 /**
- * Hands the white seat four seconds and starts its clock now.
+ * Hands the white seat CLOCK_BUDGET_MS and starts its clock now.
  *
  * The anchor is stamped from the test runner's clock, which here is the same host
  * as the local Postgres, so runner time and database time agree — the skew under
@@ -238,7 +249,7 @@ const plantMidGameRoom = async (request: APIRequestContext, stamp: string) => {
  * and a poll whose clientVersion still matches would be answered with a 304 and
  * never carry the patched clock to the room at all.
  */
-const giveWhiteFourSeconds = async (roomId: string) => {
+const giveWhiteFreshClock = async (roomId: string) => {
   const url = supabaseEnv("SUPABASE_URL");
   const key = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
   const headers = {
@@ -256,7 +267,7 @@ const giveWhiteFourSeconds = async (roomId: string) => {
     method: "PATCH",
     headers,
     body: JSON.stringify({
-      white_time_ms: 4000,
+      white_time_ms: CLOCK_BUDGET_MS,
       active_since: new Date().toISOString(),
       version: row.version + 1,
     }),
@@ -329,6 +340,26 @@ const plantWhiteSeat = async (
   await expect(page.getByTestId("own-clock")).toBeVisible();
 };
 
+/**
+ * Pays the room pages' compile tax on a throwaway room, before any clock under
+ * test runs.
+ *
+ * The patched clock is stamped before the room is ever served and its budget
+ * starts at that stamp, so everything the real visit will compile has to be
+ * compiled already. A visit is the only way to do that: the page shell alone
+ * does not load the room view. A throwaway room with a full five minutes on
+ * the clock is planted, visited until its bar is on the screen, and left.
+ */
+const warmRoomPages = async (page: Page, request: APIRequestContext) => {
+  const { roomId, whiteSession } = await plantMidGameRoom(
+    request,
+    `${Date.now()}-warm`,
+  );
+  await plantWhiteSeat(page, roomId, whiteSession);
+  await expect(page.getByTestId("own-clock")).toBeVisible();
+  await page.goto("about:blank");
+};
+
 const assertHonestFlagFall = async (
   roomId: string,
   whiteToken: string,
@@ -345,7 +376,7 @@ const assertHonestFlagFall = async (
       timeout: 10_000,
       intervals: [250],
     })
-    .toBeLessThanOrEqual(4_500);
+    .toBeLessThanOrEqual(CLOCK_BUDGET_MS + 500);
 
   const { samples, modalSeen } = await sampleWhiteClockUntilResult(page);
 
@@ -387,15 +418,6 @@ test.describe("online clock display", () => {
     browser,
     request,
   }) => {
-    const stamp = `${Date.now()}`;
-    const { roomId, whiteToken, whiteSession } = await plantMidGameRoom(
-      request,
-      stamp,
-    );
-    // Four seconds, starting now, and this seat never moves again. Stamped
-    // before the room is ever served: the first poll reads the patched clock.
-    await giveWhiteFourSeconds(roomId);
-
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
     });
@@ -405,6 +427,15 @@ test.describe("online clock display", () => {
     await page.clock.install({ time: Date.now() - SKEW_MS });
 
     try {
+      await warmRoomPages(page, request);
+      const stamp = `${Date.now()}`;
+      const { roomId, whiteToken, whiteSession } = await plantMidGameRoom(
+        request,
+        stamp,
+      );
+      // CLOCK_BUDGET_MS, starting now, and this seat never moves again. Stamped
+      // before the room is ever served: the first poll reads the patched clock.
+      await giveWhiteFreshClock(roomId);
       await plantWhiteSeat(page, roomId, whiteSession);
       await assertHonestFlagFall(roomId, whiteToken, request, page);
     } finally {
@@ -416,21 +447,21 @@ test.describe("online clock display", () => {
     browser,
     request,
   }) => {
-    const stamp = `${Date.now()}`;
-    const { roomId, whiteToken, whiteSession } = await plantMidGameRoom(
-      request,
-      stamp,
-    );
-    // Four seconds, starting now, and this seat never moves again. Stamped
-    // before the room is ever served: the first poll reads the patched clock.
-    await giveWhiteFourSeconds(roomId);
-
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
     });
     const page = await context.newPage();
 
     try {
+      await warmRoomPages(page, request);
+      const stamp = `${Date.now()}`;
+      const { roomId, whiteToken, whiteSession } = await plantMidGameRoom(
+        request,
+        stamp,
+      );
+      // CLOCK_BUDGET_MS, starting now, and this seat never moves again. Stamped
+      // before the room is ever served: the first poll reads the patched clock.
+      await giveWhiteFreshClock(roomId);
       await plantWhiteSeat(page, roomId, whiteSession);
       await assertHonestFlagFall(roomId, whiteToken, request, page);
     } finally {

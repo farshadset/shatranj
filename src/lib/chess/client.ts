@@ -923,6 +923,21 @@ const KNOCK_MIN_INTERVAL_MS = 250
 const QUIET_POLL_MAX_MS = 60_000
 
 /**
+ * How long the held doorbell request may go without any answer at all.
+ *
+ * The endpoint holds a request for fifteen seconds and answers `{changed:false}`
+ * even when nothing happened, so a working channel answers at least once every
+ * fifteen-plus-one round trip. Twenty seconds without any answer — no knock, no
+ * quiet answer, nothing — is a channel that forwards nothing, and this is the
+ * number that decides when the client stops believing in it and polls tightly
+ * until the next answer comes. It must exceed the server's hold with room for a
+ * slow network, because a false trip here costs nothing but one aborted request,
+ * while a late trip costs the tight interval's worth of delay on every move
+ * until detection.
+ */
+const CHANNEL_WATCHDOG_MS = 20_000
+
+/**
  * A live subscription to one room.
  *
  * Callable, so every existing holder keeps treating it as the unsubscribe it always
@@ -993,7 +1008,8 @@ export function subscribeToRoom(input: {
   let cancelled = false
   let currentVersion = input.version
   // The doorbell now comes from this origin, so it is there by construction. The
-  // loop below notices when it stops answering and keeps retrying; the poll is the
+  // loop below notices when it stops answering — the watchdog demotes the poll
+  // to the tight interval until an answer arrives again — and the poll is the
   // safety net either way.
   const hasChannel = true
   let channelHealthy = hasChannel
@@ -1185,20 +1201,22 @@ export function subscribeToRoom(input: {
   }
 
   /**
-   * Acts on a knock: skips the wait and asks now.
+   * Acts on a reason to poll ahead of the interval.
    *
    * The pending timer is dropped first, because leaving it would put a second poll
    * on the wire moments after this one for no reason.
    *
-   * Arriving at all also re-marks the channel as working, which is what lets the
-   * client recover on its own from a dropped socket: once the socket is back, the
-   * next knock puts it on the relaxed interval again without anything else having
-   * to notice that it had gone.
+   * Only a knock marks the channel as working again. A knock is the doorbell
+   * delivering; the other reasons are the page's own initiative or the watchdog's
+   * surrender, and neither is evidence the channel has come back. This is what
+   * lets the client recover on its own from a dropped channel: once answers start
+   * arriving again — a knock, or merely a quiet `{changed:false}` — the next poll
+   * puts it on the relaxed interval without anything else having to notice.
    */
-  const pollNow = (): void => {
+  const pollNow = (source: 'knock' | 'refresh' | 'watchdog' = 'knock'): void => {
     if (cancelled) return
     const now = Date.now()
-    channelHealthy = true
+    if (source === 'knock') channelHealthy = true
     if (now - lastKnockAt < KNOCK_MIN_INTERVAL_MS) return
     lastKnockAt = now
     if (timer !== null) {
@@ -1211,7 +1229,8 @@ export function subscribeToRoom(input: {
   void poll()
 
   /**
-   * Holds the doorbell open, and reopens it when the answer comes back.
+   * Holds the doorbell open, reopens it when the answer comes back, and judges
+   * it when nothing comes back at all.
    *
    * The endpoint holds a request for 15 seconds and answers `{changed:false}` when
    * nothing happened, so a quiet room costs one cheap request every 15 seconds per
@@ -1232,6 +1251,21 @@ export function subscribeToRoom(input: {
       signalsAbort = controller
       let changed = false
       let answered = false
+      // A held request answers within the server's hold plus one round trip, and
+      // the watchdog guards exactly that gap. A channel can fail quietly: a proxy
+      // that holds the request without forwarding it, a network that drops the
+      // connection without the browser noticing — nothing reports an error, so the
+      // held request just never answers. Firing aborts it and demotes the channel,
+      // which is what puts the poll back on the tight interval it would have had
+      // with no channel at all, and forces one poll now rather than waiting out
+      // the relaxed interval first.
+      let watchdog: number | null = window.setTimeout(() => {
+        watchdog = null
+        if (cancelled || quietByNature) return
+        channelHealthy = false
+        controller.abort()
+        pollNow('watchdog')
+      }, CHANNEL_WATCHDOG_MS)
       try {
         const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/events`), {
           method: 'GET',
@@ -1239,16 +1273,26 @@ export function subscribeToRoom(input: {
           headers: tokenHeader(input.token),
           signal: controller.signal,
         })
-        if (response.status === 401 || response.status === 403) return
+        if (response.status === 401 || response.status === 403) {
+          if (watchdog !== null) window.clearTimeout(watchdog)
+          return
+        }
         if (response.ok) {
           const payload = (await response.json()) as { changed?: boolean }
           answered = true
           changed = payload.changed === true
           failures = 0
+          // Any answer is the channel answering again — a quiet
+          // `{changed:false}` as much as a knock. This is what lets a demoted
+          // channel recover during a quiet stretch, when the only thing the
+          // endpoint has to say is that nothing happened, and a knock never
+          // comes to carry the news.
+          channelHealthy = true
         }
       } catch {
         // Aborted or dropped. Both fall through to the backoff below.
       }
+      if (watchdog !== null) window.clearTimeout(watchdog)
       if (signalsClosed) return
       if (changed) {
         pollNow()
@@ -1265,36 +1309,24 @@ export function subscribeToRoom(input: {
   void listenForChanges()
 
   /**
-   * Marks the channel unhealthy once it has been quiet for a whole interval.
+   * Why the watchdog exempts a room that is quiet by nature.
    *
-   * The relaxed interval is only safe while knocks are arriving, and a channel can
-   * fail quietly: a proxy that holds the socket open without forwarding, a network
-   * that drops the connection without the browser noticing. In those cases nothing
-   * reports an error, so the only way to find out is that the doorbell has not rung
-   * for longer than it should have.
+   * A live game cannot be silent past the watchdog's window — the clocks are
+   * running, and a timeout settles and rings on its own — so twenty seconds
+   * without any answer means the channel is not delivering, and polling tightly
+   * is the only way the room keeps up. A waiting room is silent by construction
+   * too, but it is the client most dependent on the doorbell: the one event it
+   * waits for — an opponent claiming the seat — decides whether the search is
+   * still alive, so it is judged with everyone else.
    *
-   * A live game cannot be silent for this long — the clocks are running, and a
-   * timeout settles and rings on its own — so silence past this point means the
-   * knock is not coming. The client then polls at the tight interval again, which
-   * is what it would have done had it never had a channel at all.
-   *
-   * Except in a room that is quiet by nature, where a knock is not supposed to be
-   * coming and polling tightly for the gap is the whole cost. Demoting the channel
-   * there would buy nothing — the interval below does not escalate on an `active`
-   * room — and would put a correspondence game on a 300ms poll for the entire week it
-   * is allowed to take. The price of not demoting is that a genuinely dead socket in
-   * a correspondence game is noticed by the next successful poll rather than by the
-   * detector, which is the right trade for a room whose fastest possible event is
-   * days away.
-   *
-   * A room still waiting for an opponent is silent by construction: nothing happens
-   * in it, so nothing rings. That silence is exactly the case this used to exempt,
-   * on the grounds that a channel which had not knocked yet should not be judged. It
-   * is the wrong way round. A player sitting in a waiting room is the client most
-   * dependent on the doorbell, because the one event they are waiting for — an
-   * opponent claiming their seat — is the event that decides whether they are still
-   * searching. Exempting them left them on the relaxed interval with no doorbell
-   * behind it, so a missed knock was only ever repaired by a multi-second poll.
+   * A correspondence game is the exception, and it is not a small one. Its held
+   * requests answer `{changed:false}` on the same fifteen-second hold as
+   * everyone's, so only a genuinely dead channel ever trips the watchdog — but
+   * tripping it there would put the game on a 300ms poll for the entire week it
+   * is allowed to take, for an event that cannot happen more than once in days.
+   * The price of not judging it is that a dead channel there is noticed by the
+   * next poll rather than by the watchdog, which is the right trade for a room
+   * whose fastest possible event is days away.
    */
   const unsubscribe = (): void => {
     cancelled = true
@@ -1316,7 +1348,7 @@ export function subscribeToRoom(input: {
    * checked. `refresh` is what lets it check first.
    */
   unsubscribe.refresh = (): void => {
-    pollNow()
+    pollNow('refresh')
   }
 
   return unsubscribe
