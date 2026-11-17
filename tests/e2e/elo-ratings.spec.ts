@@ -1011,10 +1011,12 @@ test.describe("elo ratings end to end", () => {
     const panel = page.getByTestId("waiting-actions-panel");
     await expect(panel).toBeVisible();
 
-    // While it is still looking, only the searching state is offered.
+    // While it is still looking, the exits stay on the panel but the retry
+    // button rests: the page requeues on the reader's behalf, so pressing it
+    // now would say nothing (d36af15).
     await expect(page.getByTestId("waiting-searching-text")).toBeVisible();
-    await expect(page.getByTestId("waiting-retry-btn")).toHaveCount(0);
-    await expect(page.getByTestId("waiting-share-btn")).toHaveCount(0);
+    await expect(page.getByTestId("waiting-retry-btn")).toBeDisabled();
+    await expect(page.getByTestId("waiting-share-btn")).toBeVisible();
     await expect(page.getByTestId("waiting-search-progress")).toBeVisible();
 
     // Once the search window closes, the two options appear.
@@ -1041,7 +1043,7 @@ test.describe("elo ratings end to end", () => {
     await expect(page.getByTestId("waiting-searching-text")).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.getByTestId("waiting-retry-btn")).toHaveCount(0);
+    await expect(page.getByTestId("waiting-retry-btn")).toBeDisabled();
     await expect(page.getByTestId("waiting-search-progress")).toBeVisible();
   });
 

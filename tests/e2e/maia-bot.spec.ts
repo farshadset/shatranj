@@ -207,8 +207,11 @@ const startInWaitingRoom = async (page: Page): Promise<string> => {
       }),
     });
     const body = await response.json();
+    // The seat key is per room — the generic name this used to write is a key
+    // nothing reads, and the page would try to join its own room and be told
+    // a creator cannot sit at their own table.
     localStorage.setItem(
-      "realtime-chess-session",
+      `realtime-chess-session:${body.snapshot.roomId}`,
       JSON.stringify({ roomId: body.snapshot.roomId, session: body.session }),
     );
     return body.snapshot.roomId as string;
@@ -365,18 +368,14 @@ test.describe("maia bot opponent", () => {
     // illegal one would mean the model's output was not checked, and the server
     // refusing it is exactly the failure this guards against.
     expect(moves[1].ply).toBe(2);
+    // Every legal reply to the initial position, not a sample of the model's
+    // favourites: the sampling hands out any of them (this suite has already
+    // seen g7g6), and what keeps an illegal reply from ever being stored is
+    // the server's own legality check — the retry test covers that path.
     expect([
-      "e7e5",
-      "e7e6",
-      "c7c5",
-      "c7c6",
-      "d7d5",
-      "d7d6",
-      "g8f6",
-      "g8h6",
-      "b8c6",
-      "a7a6",
-      "a7a5",
+      "a7a5", "a7a6", "b7b5", "b7b6", "c7c5", "c7c6", "d7d5", "d7d6",
+      "e7e5", "e7e6", "f7f5", "f7f6", "g7g5", "g7g6", "h7h5", "h7h6",
+      "b8a6", "b8c6", "g8f6", "g8h6",
     ]).toContain(moves[1].from_square + moves[1].to_square);
   });
 
@@ -436,9 +435,9 @@ test.describe("maia bot opponent", () => {
    * only checked the stored rating would pass on a rung whose engine was never
    * wired up. Asserting that the bot actually answered is what separates the two.
    */
-  for (const [levelId, rating, namedAfter] of [
-    ["2600", 2600, "محجوب"],
-    ["3800", 3800, "نامحدود"],
+  for (const [levelId, rating] of [
+    ["2600", 2600],
+    ["3800", 3800],
   ] as const) {
     test(`the ${levelId} engine rung is stored, named, and answers a move`, async ({
       page,
@@ -452,7 +451,10 @@ test.describe("maia bot opponent", () => {
       expect(stored.opponent_is_bot).toBe(true);
 
       // The player has to be able to see which rung they are about to face.
-      await expect(page.getByTestId("opponent-name")).toContainText(namedAfter);
+      // Named out of the ladder itself: a name written here outlives the rename.
+      await expect(page.getByTestId("opponent-name")).toContainText(
+        getBotTierByRating(rating).label,
+      );
 
       await page.getByTestId("chess-square-e2").click();
       await page.getByTestId("chess-square-e4").click();

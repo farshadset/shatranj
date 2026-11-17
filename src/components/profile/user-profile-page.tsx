@@ -82,14 +82,18 @@ interface CategoryEntry {
 
 /**
  * This browser's signed-in name, the one key the rest of the site keeps. Lower
- * case, trimmed, and dropped the moment it stops looking like a username — the
- * visitor is then treated as signed out, and a signed-out look at a profile
- * records nothing.
+ * case and trimmed; non-empty means signed in, the same rule the home shell
+ * applies to this key. It must stay that loose: register only demands three
+ * characters, so accounts exist whose names carry dashes, spaces or Persian
+ * letters, and the old `[a-z0-9_]` gate turned exactly those users into
+ * anonymous visitors on every profile visit — their pending friend requests
+ * became invisible, and the page offered "افزودن دوست" to someone who was
+ * actually being asked to accept one. A stale value here only costs a failed
+ * lookup in the store, which reads as the plain no-relation state.
  */
 function readViewerName(): string {
   if (typeof window === 'undefined') return ''
-  const stored = localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim().toLowerCase() ?? ''
-  return /^[a-z0-9_]{3,24}$/.test(stored) ? stored : ''
+  return localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim().toLowerCase() ?? ''
 }
 
 export function UserProfilePage({ target }: { target: string }) {

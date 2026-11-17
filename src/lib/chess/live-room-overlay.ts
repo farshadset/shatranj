@@ -539,8 +539,21 @@ async function drainPending(live: LiveRoom): Promise<void> {
       // row has been closed by something outside this process — the hourly
       // clock closer, most plausibly. Memory has no business arguing with a
       // finished row, so the buffer is dropped and the row adopted.
-      if (error instanceof StaleGameVersionError && (await adoptExternallyFinishedRow(live))) {
-        return;
+      if (error instanceof StaleGameVersionError) {
+        const outside = await adoptExternallyFinishedRow(live);
+        if (outside === "adopted") return;
+        if (outside === "missing") {
+          // The row itself is gone: a test's cleanup deletes rooms out from
+          // under a still-live overlay, and a retried write against no row
+          // would hammer the database every couple of seconds forever.
+          // Nothing is left to mirror.
+          console.warn(
+            "[live-room] row has vanished, dropping the mirror:",
+            live.row.room_id,
+          );
+          dropLiveRoom(live.row.room_id);
+          return;
+        }
       }
       if (attempts >= 3) {
         console.error(
@@ -602,19 +615,26 @@ function clearCheckpointTimer(live: LiveRoom): void {
 /**
  * Reads the row and adopts it when something outside this process finished it.
  *
- * Returns false when the row is unreachable or still active — the caller keeps
- * its retry schedule. Adopting keeps the buffered writes from being replayed
- * over a finished game, which is what an unbounded CAS retry would do.
+ * Returns what the read found: `adopted` when the row was finished outside and
+ * memory has accepted it, `active` when the row still exists and is running —
+ * including when the read itself failed this moment — and `missing` when there
+ * is no row at all any more.
  */
-async function adoptExternallyFinishedRow(live: LiveRoom): Promise<boolean> {
+type OutsideRow = "adopted" | "active" | "missing";
+
+async function adoptExternallyFinishedRow(
+  live: LiveRoom,
+): Promise<OutsideRow> {
   let row: GameRow | null = null;
   try {
     row = await readGame(live.row.room_id);
   } catch {
-    return false;
+    // Unreachable this moment; the caller keeps its retry schedule.
+    return "active";
   }
-  if (!row || row.status === "active") return false;
-  return adoptRow(live, row);
+  if (!row) return "missing";
+  if (row.status === "active") return "active";
+  return adoptRow(live, row) ? "adopted" : "missing";
 }
 
 /**
