@@ -23,7 +23,7 @@ import { readArticleBody } from "./body-store";
 
 /** A pause, used where this process must not ask a stranger's server twice at once. */
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-import type { NewsStore, StoredArticle } from "./store";
+import type { NewsDeskStatus, NewsStore, StoredArticle } from "./store";
 
 /** Where the articles are kept. Resolved once, so every refresh agrees. */
 const newsStore: NewsStore = getNewsStore();
@@ -67,6 +67,14 @@ export interface NewsArticle {
   approvedAt: string | null;
   /** A picture to show on the card, when the feed gave one this site will fetch. */
   imageUrl: string | null;
+  /**
+   * Whether the headline is in Persian rather than the English it arrived in.
+   *
+   * The reader's feed drops the untranslated ones; the desk shows them because they are
+   * exactly what the scrape's retry pass is working on, and a row the administrator
+   * cannot see is a row nobody can decide about.
+   */
+  isTranslated: boolean;
 }
 
 export interface NewsFeedResult {
@@ -258,6 +266,7 @@ async function buildFeed(): Promise<NewsFeedResult> {
         // This is the only place in the pipeline that knows a story exists, and it is
         // deliberately not the place that decides anybody should read it.
         approvedAt: null,
+        isTranslated: false,
         titleOriginal: item.title,
         // Cut at a word boundary: a teaser sliced mid-word ends in half a word in a
         // language where that is much more visible than in English.
@@ -517,6 +526,8 @@ function toArticle(article: {
     imageUrl: article.imageUrl ?? fallbackImageUrl,
     publishedAt: article.publishedAt,
     approvedAt: article.approvedAt ?? null,
+    isTranslated:
+      isPersian(article.title) || article.title !== article.titleOriginal,
   };
 }
 
@@ -598,41 +609,73 @@ async function toFeedArticles(articles: StoredArticle[]): Promise<NewsArticle[]>
   return articles
     .map((article) => toArticle(article, heroes.get(article.key) ?? null))
     .filter((article) => article.approvedAt !== null)
-    .filter(
-      (article) =>
-        isPersian(article.title) || article.title !== article.titleOriginal,
-    );
+    .filter((article) => article.isTranslated);
 }
 
+export interface NewsDeskOptions {
+  limit?: number;
+  offset?: number;
+  query?: string;
+  status?: NewsDeskStatus;
+  sourceId?: string;
+  sort?: "newest" | "oldest";
+}
+
+export interface NewsDeskResult {
+  articles: NewsArticle[];
+  /** Rows matching the active status, search and source; the pager's number. */
+  total: number;
+  /** Rows matching search and source, regardless of status, for the tabs. */
+  publishedCount: number;
+  draftCount: number;
+}
+
+/** How many rows the desk asks for at most; more than this is a page nobody reads. */
+const DESK_MAX_LIMIT = 96;
+
 /**
- * Every stored article for the administrator's desk, drafts included.
+ * A page of the archive for the administrator's desk, drafts included.
  *
  * Deliberately not `getNewsFeed`: that one answers a reader's question and so has to
  * return only what a reader may see. This one answers the administrator's, which is the
- * opposite question — what is waiting to be decided — and it must not filter, or the
- * desk could not show what has not been published yet.
+ * opposite question — what is waiting to be decided — and it must not filter by
+ * publication, or the desk could not show what has not been published yet.
  *
  * Bypasses the snapshot on purpose. The desk is where a decision is made about a row
  * that the snapshot was built before, so reading a cached answer here would show a
  * publish that has already happened as still pending until the ten minutes are up.
+ *
+ * Untranslated rows are kept too. The reader's feed hides them because one English
+ * headline among Persian ones reads as a fault; the desk needs them because they are
+ * what the scrape's retry pass is working on, and a row nobody can see is a row nobody
+ * can decide about.
  */
-export async function getNewsDesk(options: { limit?: number } = {}): Promise<NewsArticle[]> {
-  const limit = Math.max(1, Math.floor(options.limit ?? 200));
-  const stored = await newsStore.listArticles(limit);
-  return toFeedArticlesIncludingDrafts(stored);
-}
+export async function getNewsDesk(
+  options: NewsDeskOptions = {},
+): Promise<NewsDeskResult> {
+  const limit = Math.min(
+    DESK_MAX_LIMIT,
+    Math.max(1, Math.floor(options.limit ?? 24)),
+  );
+  const offset = Math.max(0, Math.floor(options.offset ?? 0));
+  const page = await newsStore.searchArticles({
+    limit,
+    offset,
+    query: options.query?.trim() || undefined,
+    status: options.status ?? "all",
+    sourceId: options.sourceId || undefined,
+    sort: options.sort ?? "newest",
+  });
 
-/** The same mapping as the reader's feed, without the publication filter. */
-async function toFeedArticlesIncludingDrafts(
-  articles: StoredArticle[],
-): Promise<NewsArticle[]> {
-  const heroes = await readStoredHeroImages(articles);
-  return articles
-    .map((article) => toArticle(article, heroes.get(article.key) ?? null))
-    .filter(
-      (article) =>
-        isPersian(article.title) || article.title !== article.titleOriginal,
-    );
+  const heroes = await readStoredHeroImages(page.articles);
+  return {
+    articles: page.articles.map((article) =>
+      toArticle(article, heroes.get(article.key) ?? null),
+    ),
+    total: page.matching,
+    publishedCount: page.published,
+    draftCount: page.drafts,
+  };
 }
 
 export async function getNewsFeed(

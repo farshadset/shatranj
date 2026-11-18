@@ -1,5 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { NewsStore, StoredArticle } from './store'
+import type {
+  NewsDeskPage,
+  NewsDeskQuery,
+  NewsStore,
+  StoredArticle,
+} from './store'
 
 /**
  * News in the database.
@@ -57,6 +62,24 @@ const TABLE = 'news_articles'
  * an opaque 414 is worse than splitting the work, so it is split.
  */
 const INSERT_BATCH_SIZE = 50
+
+/**
+ * The PostgREST `or` expression behind the desk's search box.
+ *
+ * Commas and parentheses are the filter language's own separators, so they are removed
+ * rather than sent and rejected. `%` and `_` stay wildcards: an administrator typing one
+ * gets the broader search the character means in SQL, not an error.
+ */
+function deskSearch(query: string | undefined): string | null {
+  const needle = query?.trim().replace(/[(),]/g, ' ').slice(0, 80)
+  if (!needle) return null
+  const pattern = `%${needle}%`
+  return [
+    `title.ilike.${pattern}`,
+    `title_original.ilike.${pattern}`,
+    `summary.ilike.${pattern}`,
+  ].join(',')
+}
 
 export function createSupabaseNewsStore(client: SupabaseClient): NewsStore {
   /**
@@ -276,6 +299,76 @@ export function createSupabaseNewsStore(client: SupabaseClient): NewsStore {
             .limit(limit),
         )
         return (rows as NewsRow[]).map(fromRow)
+      })
+    },
+
+    async searchArticles(options: NewsDeskQuery): Promise<NewsDeskPage> {
+      return run(async () => {
+        const search = deskSearch(options.query)
+        const ascending = options.sort === 'oldest'
+
+        const base = client.from(TABLE).select('*')
+        const bySource = options.sourceId
+          ? base.eq('source_id', options.sourceId)
+          : base
+        const bySearch = search ? bySource.or(search) : bySource
+        const byStatus =
+          options.status === 'published'
+            ? bySearch.not('approved_at', 'is', null)
+            : options.status === 'draft'
+              ? bySearch.is('approved_at', null)
+              : bySearch
+
+        const rows = unwrap(
+          await byStatus
+            .order('published_at', { ascending, nullsFirst: false })
+            .order('fetched_at', { ascending })
+            // A stable last key: without it, rows sharing both timestamps can move between
+            // pages between two requests, and one of them is never seen.
+            .order('key', { ascending: true })
+            .range(options.offset, options.offset + options.limit - 1),
+        )
+
+        // The tabs need both counts while one of them is selected, so the count queries
+        // ignore the status filter. They keep the search and source filters, because a
+        // tab that said ۱۸۶ beside a search that found four would be answering a
+        // different question from the one the page is asking.
+        const count = async (status?: 'published' | 'draft'): Promise<number> => {
+          const countBase = client
+            .from(TABLE)
+            .select('key', { count: 'exact', head: true })
+          const countBySource = options.sourceId
+            ? countBase.eq('source_id', options.sourceId)
+            : countBase
+          const countBySearch = search ? countBySource.or(search) : countBySource
+          const countQuery =
+            status === 'published'
+              ? countBySearch.not('approved_at', 'is', null)
+              : status === 'draft'
+                ? countBySearch.is('approved_at', null)
+                : countBySearch
+          const { count: value, error } = await countQuery
+          if (error) throw new Error(`[news] supabase ${error.message}`)
+          return value ?? 0
+        }
+
+        const [published, drafts] = await Promise.all([
+          count('published'),
+          count('draft'),
+        ])
+        const matching =
+          options.status === 'published'
+            ? published
+            : options.status === 'draft'
+              ? drafts
+              : published + drafts
+
+        return {
+          articles: (rows as NewsRow[]).map(fromRow),
+          matching,
+          published,
+          drafts,
+        }
       })
     },
 

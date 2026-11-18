@@ -3,16 +3,21 @@ import { jsonResponse } from '@/lib/chess/http'
 import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
 import { getNewsStore } from '@/lib/news/store-provider'
 import { getNewsDesk, invalidateNewsFeed } from '@/lib/news/aggregator'
+import { NEWS_SOURCES } from '@/lib/news/sources'
 
 /**
  * The administrator's desk over the news archive: every article, published or not, and
  * the one call that moves an article between the two.
  *
- * `GET` is the whole archive because the question this answers is "what is waiting to be
- * decided", which is the opposite of the reader's question on `/api/news`. `POST` is the
- * only way publication changes, and it re-reads the archive through the desk rather than
- * trusting the body it was sent, so a client cannot claim a row is published without the
- * store saying so.
+ * `GET` is one page of the archive, narrowed by the desk's own filters — search text,
+ * publication state, source, order, limit and offset — because the question this answers
+ * is "what is waiting to be decided", which is the opposite of the reader's question on
+ * `/api/news`. Paging belongs here rather than in the browser: the archive is kept
+ * forever, so filtering a downloaded slice would quietly stop finding older rows.
+ *
+ * `POST` is the only way publication changes, and it re-reads the archive through the
+ * desk rather than trusting the body it was sent, so a client cannot claim a row is
+ * published without the store saying so.
  */
 
 export const dynamic = 'force-dynamic'
@@ -31,17 +36,58 @@ export async function GET(request: Request): Promise<Response> {
     )
   }
 
-  const raw = new URL(request.url).searchParams.get('limit')
-  const parsed = Number(raw)
-  const limit = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 200
+  const parameters = new URL(request.url).searchParams
+
+  const limitRaw = parameters.get('limit')
+  const limitValue = limitRaw === null ? Number.NaN : Number(limitRaw)
+  const limit =
+    Number.isFinite(limitValue) && limitValue > 0
+      ? Math.min(96, Math.floor(limitValue))
+      : 24
+
+  const offsetRaw = parameters.get('offset')
+  const offsetValue = offsetRaw === null ? Number.NaN : Number(offsetRaw)
+  const offset =
+    Number.isFinite(offsetValue) && offsetValue > 0
+      ? Math.floor(offsetValue)
+      : 0
+
+  const query = (parameters.get('q') ?? '').trim().slice(0, 80)
+
+  const statusRaw = parameters.get('status')
+  const status =
+    statusRaw === 'draft' || statusRaw === 'published' ? statusRaw : 'all'
+
+  // Only a configured source is a filter. An arbitrary string would be answered with
+  // zero rows and look like an empty archive rather than a bad link.
+  const sourceRaw = (parameters.get('source') ?? '').trim()
+  const sourceId = NEWS_SOURCES.some((source) => source.id === sourceRaw)
+    ? sourceRaw
+    : undefined
+
+  const sort = parameters.get('sort') === 'oldest' ? 'oldest' : 'newest'
 
   try {
-    const articles = await getNewsDesk({ limit })
+    const page = await getNewsDesk({
+      limit,
+      offset,
+      query: query || undefined,
+      status,
+      sourceId,
+      sort,
+    })
     return jsonResponse(
       {
-        articles,
-        publishedCount: articles.filter((a) => a.approvedAt !== null).length,
-        draftCount: articles.filter((a) => a.approvedAt === null).length,
+        articles: page.articles,
+        total: page.total,
+        publishedCount: page.publishedCount,
+        draftCount: page.draftCount,
+        limit,
+        offset,
+        sources: NEWS_SOURCES.map((source) => ({
+          id: source.id,
+          label: source.label,
+        })),
       },
       200,
     )

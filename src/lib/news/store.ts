@@ -69,6 +69,35 @@ export interface StoredArticle {
   approvedAt?: string | null;
 }
 
+/** How the desk filters the archive by publication state. */
+export type NewsDeskStatus = "all" | "draft" | "published";
+
+/** One page request from the administrator's desk. */
+export interface NewsDeskQuery {
+  limit: number;
+  offset: number;
+  /** Searched in the Persian title, the original title and the summary. */
+  query?: string;
+  status?: NewsDeskStatus;
+  /** One source id, or nothing for all of them. */
+  sourceId?: string;
+  sort?: "newest" | "oldest";
+}
+
+/**
+ * A page of the archive and the counts the status tabs show.
+ *
+ * `matching` is the number the pager walks: it obeys the status filter. `published` and
+ * `drafts` deliberately do not, because the tabs have to keep both numbers visible while
+ * one of them is selected.
+ */
+export interface NewsDeskPage {
+  articles: StoredArticle[];
+  matching: number;
+  published: number;
+  drafts: number;
+}
+
 export interface NewsStore {
   /** Whether articles can actually be kept between refreshes. */
   readonly isPersistent: boolean;
@@ -156,6 +185,16 @@ export interface NewsStore {
    * every article ever scraped.
    */
   listArticles(limit: number): Promise<StoredArticle[]>;
+  /**
+   * A page of the archive chosen the way the desk asks: search text, publication state,
+   * source and order, plus the totals the status tabs need.
+   *
+   * Separate from `listArticles`, which the reader's feed and the offline scripts use and
+   * which has to keep answering "the newest N" without a filter. Paging has to happen in
+   * the store rather than here: the archive is kept forever, so fetching it all to filter
+   * in memory is a page that gets slower every month.
+   */
+  searchArticles(options: NewsDeskQuery): Promise<NewsDeskPage>;
   /** How many articles are stored, for the page's own summary line. */
   count(): Promise<number>;
 }

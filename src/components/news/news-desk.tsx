@@ -1,11 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NewsArticle } from "@/lib/news/aggregator";
 import { slugFor } from "@/lib/news/slug";
+import {
+  formatPersianDate,
+  formatRelativeTime,
+  toPersianDigits,
+} from "@/lib/news/format";
 
 /**
- * The administrator's desk: every scraped article, and a tick on the ones a reader sees.
+ * The administrator's desk: every scraped article, and the decisions about which
+ * readers see.
  *
  * ## Why this is a separate screen from the news page
  *
@@ -13,6 +19,14 @@ import { slugFor } from "@/lib/news/slug";
  * published", which is the other half and cannot be derived from the first — a draft is
  * invisible there by design, so the page could not even list what it is missing. They
  * read the same store and nothing else; the only difference is the filter.
+ *
+ * ## Why the desk asks the server for pages
+ *
+ * The archive is kept forever, and the scrape can add six months in one sitting. The
+ * desk therefore sends its search, status, source, order and page to the API rather
+ * than fetching a large list and filtering in the browser: a client-side filter would
+ * silently stop finding rows past the first hundred, and reading the whole archive on
+ * every keystroke is the opposite of what a search box should do.
  *
  * ## The tick, and what it does not do
  *
@@ -25,14 +39,32 @@ import { slugFor } from "@/lib/news/slug";
  * thing worth being careful about is the publish, and that one is deliberate enough on
  * its own. What is not undoable here is nothing: both directions are reversible from this
  * same screen.
+ *
+ * An untranslated article cannot be published: the reader's feed drops it, so the tick
+ * would look like it worked while nothing appeared. It can still be withdrawn, because
+ * a row that was published before its translation failed must be removable.
  */
 
 type DeskArticle = NewsArticle;
+type DeskStatus = "all" | "draft" | "published";
+type DeskSort = "newest" | "oldest";
+type LoadState = "loading" | "ready" | "error";
+
+interface DeskSource {
+  id: string;
+  label: string;
+}
 
 interface DeskResponse {
   articles: DeskArticle[];
+  /** Rows matching the active status, search and source. */
+  total: number;
+  /** Rows matching search and source, regardless of status. */
   publishedCount: number;
   draftCount: number;
+  limit: number;
+  offset: number;
+  sources: DeskSource[];
 }
 
 /**
@@ -49,17 +81,38 @@ interface BackfillOutcomeResponse {
   rateLimited: boolean;
 }
 
-type LoadState = "loading" | "ready" | "error";
-
+const PAGE_SIZES = [24, 48, 96] as const;
 const BACKFILL_WAIT_MS = 20000;
+const SEARCH_DEBOUNCE_MS = 300;
+
+const STATUS_TABS: ReadonlyArray<{ id: DeskStatus; label: string }> = [
+  { id: "all", label: "همه" },
+  { id: "draft", label: "پیش‌نویس" },
+  { id: "published", label: "منتشرشده" },
+];
+
+function persianNumber(value: number): string {
+  return toPersianDigits(value.toLocaleString("fa-IR"));
+}
 
 export function NewsDesk() {
   const [state, setState] = useState<LoadState>("loading");
-  const [articles, setArticles] = useState<DeskArticle[]>([]);
+  const [data, setData] = useState<DeskResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [status, setStatus] = useState<DeskStatus>("all");
+  const [source, setSource] = useState("");
+  const [sort, setSort] = useState<DeskSort>("newest");
+  const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
+  const [offset, setOffset] = useState(0);
+
   /** Keys with a request in flight, so one slow row does not lock the whole desk. */
   const [busy, setBusy] = useState<Set<string>>(new Set());
-  const [showDrafts, setShowDrafts] = useState(true);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
   /** The scrape's live progress, shown while it walks the six months. */
   const [scrape, setScrape] = useState<{
     running: boolean;
@@ -68,11 +121,53 @@ export function NewsDesk() {
     done: boolean;
   } | null>(null);
 
+  /** The newest request wins; a slow earlier one must not overwrite a newer answer. */
+  const request = useRef<AbortController | null>(null);
+  const selectAll = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => request.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setDebouncedQuery(query.trim()),
+      SEARCH_DEBOUNCE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  // A filter change is a new question, so it starts at the first page without a
+  // selection carried over from a row that may not even be on the screen any more.
+  useEffect(() => {
+    setOffset(0);
+  }, [debouncedQuery, status, source, sort, pageSize]);
+
+  useEffect(() => {
+    setSelected(new Set());
+  }, [debouncedQuery, status, source, sort, pageSize, offset]);
+
   const load = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+
     setError(null);
+    setRefreshing(true);
+
     try {
-      const response = await fetch("/api/admin/news?limit=200", {
+      const parameters = new URLSearchParams({
+        limit: String(pageSize),
+        offset: String(offset),
+        status,
+        sort,
+      });
+      if (debouncedQuery) parameters.set("q", debouncedQuery);
+      if (source) parameters.set("source", source);
+
+      const response = await fetch(`/api/admin/news?${parameters.toString()}`, {
         cache: "no-store",
+        signal: controller.signal,
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as {
@@ -81,27 +176,210 @@ export function NewsDesk() {
         throw new Error(payload?.error?.message ?? "خبرها در دسترس نیست.");
       }
       const payload = (await response.json()) as DeskResponse;
-      setArticles(payload.articles ?? []);
+      if (controller.signal.aborted) return;
+      setData(payload);
       setState("ready");
     } catch (cause) {
+      if (
+        controller.signal.aborted ||
+        (cause instanceof DOMException && cause.name === "AbortError")
+      ) {
+        return;
+      }
       setError(cause instanceof Error ? cause.message : "خبرها در دسترس نیست.");
-      setState("error");
+      setState((current) => (current === "ready" ? "ready" : "error"));
+    } finally {
+      if (!controller.signal.aborted) setRefreshing(false);
     }
-  }, []);
+  }, [debouncedQuery, status, source, sort, pageSize, offset]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A row can fall off the end after a publish shrinks the filtered list; walk back to
+  // the last page that still has rows rather than showing an empty screen over a pager
+  // that says there are five.
+  useEffect(() => {
+    if (!data) return;
+    if (data.total > 0 && offset >= data.total) {
+      setOffset(Math.max(0, Math.floor((data.total - 1) / pageSize) * pageSize));
+    }
+  }, [data, offset, pageSize]);
+
+  const articles = data?.articles ?? [];
+  const publishedCount = data?.publishedCount ?? 0;
+  const draftCount = data?.draftCount ?? 0;
+  const totalMatching = data?.total ?? 0;
+  const filtered = debouncedQuery !== "" || source !== "" || status !== "all";
+
+  const allSelected =
+    articles.length > 0 &&
+    articles.every((article) => selected.has(article.id));
+
+  useEffect(() => {
+    if (selectAll.current) {
+      selectAll.current.indeterminate = selected.size > 0 && !allSelected;
+    }
+  }, [selected, allSelected]);
+
+  const selectedRows = useMemo(
+    () => articles.filter((article) => selected.has(article.id)),
+    [articles, selected],
+  );
+  const selectedPublishable = selectedRows.filter(
+    (article) => article.approvedAt === null && article.isTranslated,
+  ).length;
+  const selectedPublished = selectedRows.filter(
+    (article) => article.approvedAt !== null,
+  ).length;
+
+  const toggleSelected = useCallback((id: string) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const selectAllOnPage = useCallback(
+    (checked: boolean) => {
+      setSelected(
+        checked ? new Set(articles.map((article) => article.id)) : new Set(),
+      );
+    },
+    [articles],
+  );
+
+  const toggle = useCallback(
+    async (article: DeskArticle) => {
+      const publishing = article.approvedAt === null;
+      if (publishing && !article.isTranslated) return;
+
+      const id = article.id;
+      const approvedAt = publishing ? new Date().toISOString() : null;
+
+      setSelected((current) => {
+        if (!current.has(id)) return current;
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+      setBusy((current) => new Set(current).add(id));
+
+      // Optimistic: a tick that waits for a round trip before it moves reads as a broken
+      // control. The reload below is the truth, and puts the row back if the store
+      // disagrees.
+      setData((current) => {
+        if (!current) return current;
+        const stillMatches =
+          status === "all" || (status === "published") === publishing;
+        return {
+          ...current,
+          articles: stillMatches
+            ? current.articles.map((row) =>
+                row.id === id ? { ...row, approvedAt } : row,
+              )
+            : current.articles.filter((row) => row.id !== id),
+          total: stillMatches ? current.total : Math.max(0, current.total - 1),
+          publishedCount: Math.max(
+            0,
+            current.publishedCount + (publishing ? 1 : -1),
+          ),
+          draftCount: Math.max(0, current.draftCount + (publishing ? -1 : 1)),
+        };
+      });
+
+      try {
+        const response = await fetch("/api/admin/news", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            publishing ? { publish: [id] } : { unpublish: [id] },
+          ),
+        });
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => null)) as {
+            error?: { message?: string };
+          } | null;
+          throw new Error(payload?.error?.message ?? "تغییر وضعیت انجام نشد.");
+        }
+        // The store has it; the reload is the truth for the counts and for the row that
+        // just left the active tab.
+        void load();
+      } catch (cause) {
+        // Reload first, then speak: `load` clears the last error when it starts, so a
+        // message set before it would be wiped before a person could read it.
+        await load();
+        setError(
+          cause instanceof Error ? cause.message : "تغییر وضعیت انجام نشد.",
+        );
+      } finally {
+        setBusy((current) => {
+          const next = new Set(current);
+          next.delete(id);
+          return next;
+        });
+      }
+    },
+    [load, status],
+  );
+
+  const bulkUpdate = useCallback(
+    async (publishing: boolean) => {
+      const keys = selectedRows
+        .filter((article) =>
+          publishing
+            ? article.approvedAt === null && article.isTranslated
+            : article.approvedAt !== null,
+        )
+        .map((article) => article.id);
+      if (keys.length === 0) return;
+
+      setError(null);
+      setBusy((current) => new Set([...current, ...keys]));
+      try {
+        const response = await fetch("/api/admin/news", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            publishing ? { publish: keys } : { unpublish: keys },
+          ),
+        });
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => null)) as {
+            error?: { message?: string };
+          } | null;
+          throw new Error(
+            payload?.error?.message ?? "تغییر وضعیت انجام نشد.",
+          );
+        }
+        setSelected(new Set());
+        void load();
+      } catch (cause) {
+        await load();
+        setError(
+          cause instanceof Error ? cause.message : "تغییر وضعیت انجام نشد.",
+        );
+      } finally {
+        setBusy((current) => {
+          const next = new Set(current);
+          for (const key of keys) next.delete(key);
+          return next;
+        });
+      }
+    },
+    [load, selectedRows],
+  );
 
   /**
    * The six-month scrape, run to completion from one click.
    *
    * The endpoint does one batch per call and reports what is left, so a walk that would
    * die on the request wall as one request instead becomes several calls the desk makes
-   * with a pause between them — the same pacing the translation endpoint asked of the
-   * offline script, paid here in waiting rather than in JavaScript. Refreshing the list
-   * once at the end, not every batch, keeps the desk from re-rendering a grid of cards it
-   * is only half-deciding about.
+   * with a pause between them. Refreshing the list once at the end, not every batch, keeps
+   * the desk from re-rendering a grid of cards it is only half-deciding about.
    */
   const runBackfill = useCallback(async () => {
     setScrape({ running: true, completed: 0, remaining: 0, done: false });
@@ -131,9 +409,7 @@ export function NewsDesk() {
           if (payload.rateLimited) {
             // A wholesale refusal clears on its own; waiting here is cheaper than a
             // message that ends the walk.
-            await new Promise((resolve) =>
-              setTimeout(resolve, BACKFILL_WAIT_MS),
-            );
+            await new Promise((resolve) => setTimeout(resolve, BACKFILL_WAIT_MS));
             continue;
           }
           break;
@@ -143,11 +419,11 @@ export function NewsDesk() {
           break;
         }
       } catch (cause) {
+        setScrape({ running: false, completed, remaining: 0, done: false });
+        await load();
         setError(
           cause instanceof Error ? cause.message : "اسکرپ اخبار انجام نشد.",
         );
-        setScrape({ running: false, completed, remaining: 0, done: false });
-        await load();
         return;
       }
     }
@@ -155,66 +431,7 @@ export function NewsDesk() {
     await load();
   }, [load]);
 
-  const toggle = useCallback(
-    async (article: DeskArticle) => {
-      const key = article.id;
-      const publishing = article.approvedAt === null;
-
-      // Optimistic: a tick that waits for a round trip before it moves reads as a broken
-      // control. The revert below puts the row back if the store disagrees.
-      setArticles((current) =>
-        current.map((row) =>
-          row.id === key
-            ? {
-                ...row,
-                approvedAt: publishing ? new Date().toISOString() : null,
-              }
-            : row,
-        ),
-      );
-      setBusy((current) => new Set(current).add(key));
-
-      try {
-        const response = await fetch("/api/admin/news", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            publishing ? { publish: [key] } : { unpublish: [key] },
-          ),
-        });
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => null)) as {
-            error?: { message?: string };
-          } | null;
-          throw new Error(payload?.error?.message ?? "تغییر وضعیت انجام نشد.");
-        }
-      } catch (cause) {
-        setError(
-          cause instanceof Error ? cause.message : "تغییر وضعیت انجام نشد.",
-        );
-        // Put the row back the way the store still has it.
-        await load();
-      } finally {
-        setBusy((current) => {
-          const next = new Set(current);
-          next.delete(key);
-          return next;
-        });
-      }
-    },
-    [load],
-  );
-
-  const published = useMemo(
-    () => articles.filter((article) => article.approvedAt !== null).length,
-    [articles],
-  );
-  const drafts = articles.length - published;
-  const shown = showDrafts
-    ? articles
-    : articles.filter((a) => a.approvedAt !== null);
-
-  if (state === "loading") {
+  if (state === "loading" && !data) {
     return (
       <div
         className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
@@ -223,20 +440,23 @@ export function NewsDesk() {
         {Array.from({ length: 6 }).map((_, index) => (
           <div
             key={index}
-            className="h-40 animate-pulse rounded-2xl border border-slate-800 bg-slate-900/40"
+            className="h-52 animate-pulse rounded-2xl border border-slate-800 bg-slate-900/40"
           />
         ))}
       </div>
     );
   }
 
-  if (state === "error") {
+  if (state === "error" && !data) {
     return (
       <div
         className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center"
         data-testid="news-desk-error"
+        role="alert"
       >
-        <p className="text-sm font-bold text-red-200">{error}</p>
+        <p className="text-sm font-bold text-red-200">
+          {error ?? "خبرها در دسترس نیست."}
+        </p>
         <button
           type="button"
           onClick={() => void load()}
@@ -269,9 +489,9 @@ export function NewsDesk() {
               className="text-xs text-amber-300"
               data-testid="news-desk-scrape-progress"
             >
-              {scrape.completed.toLocaleString("fa-IR")} خبر اضافه شد
+              {persianNumber(scrape.completed)} خبر اضافه شد
               {scrape.remaining > 0
-                ? " · " + scrape.remaining.toLocaleString("fa-IR") + " مانده"
+                ? " · " + persianNumber(scrape.remaining) + " مانده"
                 : ""}
             </span>
           ) : null}
@@ -284,7 +504,7 @@ export function NewsDesk() {
                   archives already held. Said plainly, so a stored month is not mistaken
                   for a lost one. */}
               {scrape.completed > 0
-                ? `تمام شد — ${scrape.completed.toLocaleString("fa-IR")} خبر به پیش‌نویس‌ها اضافه شد`
+                ? `تمام شد — ${persianNumber(scrape.completed)} خبر به پیش‌نویس‌ها اضافه شد`
                 : "چیز تازه‌ای نبود — خبرهای ۶ ماه اخیر قبلاً ذخیره شده‌اند."}
             </span>
           ) : null}
@@ -294,51 +514,228 @@ export function NewsDesk() {
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-slate-400">
-          <span className="font-bold text-emerald-300">
-            {published.toLocaleString("fa-IR")}
-          </span>{" "}
-          منتشرشده ·{" "}
-          <span className="font-bold text-amber-300">
-            {drafts.toLocaleString("fa-IR")}
-          </span>{" "}
-          پیش‌نویس
-        </p>
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-400">
-          <input
-            type="checkbox"
-            checked={showDrafts}
-            onChange={(event) => setShowDrafts(event.target.checked)}
-            data-testid="news-desk-show-drafts"
-            className="h-4 w-4 accent-cyan-400"
-          />
-          نمایش پیش‌نویس‌ها
-        </label>
+      <div
+        className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/40 p-3"
+        data-testid="news-desk-filters"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[220px] flex-1">
+            <input
+              type="text"
+              inputMode="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="جستجو در عنوان، عنوان اصلی یا خلاصه…"
+              aria-label="جستجو در خبرها"
+              data-testid="news-desk-search"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 pe-9 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+            />
+            {query ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  setDebouncedQuery("");
+                }}
+                aria-label="پاک کردن جستجو"
+                className="absolute end-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 transition hover:text-slate-100"
+              >
+                ×
+              </button>
+            ) : null}
+          </div>
+
+          <select
+            value={source}
+            onChange={(event) => setSource(event.target.value)}
+            aria-label="منبع خبر"
+            data-testid="news-desk-source"
+            className="rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
+          >
+            <option value="">همه منابع</option>
+            {(data?.sources ?? []).map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={sort}
+            onChange={(event) => setSort(event.target.value as DeskSort)}
+            aria-label="ترتیب نمایش"
+            data-testid="news-desk-sort"
+            className="rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
+          >
+            <option value="newest">تازه‌ترین</option>
+            <option value="oldest">قدیمی‌ترین</option>
+          </select>
+
+          <select
+            value={pageSize}
+            onChange={(event) => setPageSize(Number(event.target.value))}
+            aria-label="تعداد در صفحه"
+            data-testid="news-desk-page-size"
+            className="rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
+          >
+            {PAGE_SIZES.map((size) => (
+              <option key={size} value={size}>
+                {persianNumber(size)} در صفحه
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => void load()}
+            disabled={refreshing}
+            data-testid="news-desk-refresh"
+            className="rounded-xl border border-slate-700 px-3 py-2 text-xs font-bold text-slate-300 transition hover:border-cyan-600 hover:text-cyan-200 disabled:opacity-50"
+          >
+            {refreshing ? "در حال به‌روزرسانی…" : "تازه‌سازی"}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            className="flex flex-wrap gap-1"
+            role="group"
+            aria-label="وضعیت انتشار"
+          >
+            {STATUS_TABS.map((tab) => {
+              const count =
+                tab.id === "published"
+                  ? publishedCount
+                  : tab.id === "draft"
+                    ? draftCount
+                    : publishedCount + draftCount;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={status === tab.id}
+                  onClick={() => setStatus(tab.id)}
+                  data-testid={`news-desk-status-${tab.id}`}
+                  className={[
+                    "rounded-full px-3 py-1.5 text-xs font-bold transition",
+                    status === tab.id
+                      ? "bg-cyan-400 text-slate-950"
+                      : "bg-slate-800/60 text-slate-300 hover:bg-slate-700",
+                  ].join(" ")}
+                >
+                  {tab.label}{" "}
+                  <span className="opacity-70">{persianNumber(count)}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-400">
+            <input
+              ref={selectAll}
+              type="checkbox"
+              checked={allSelected}
+              disabled={articles.length === 0}
+              onChange={(event) => selectAllOnPage(event.target.checked)}
+              data-testid="news-desk-select-all"
+              className="h-4 w-4 accent-cyan-400 disabled:opacity-40"
+            />
+            انتخاب همه در این صفحه
+          </label>
+        </div>
       </div>
+
+      {selected.size > 0 ? (
+        <div
+          className="flex flex-wrap items-center gap-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-2"
+          data-testid="news-desk-bulk"
+        >
+          <span className="text-xs font-bold text-cyan-200">
+            {persianNumber(selected.size)} انتخاب‌شده
+          </span>
+          <button
+            type="button"
+            onClick={() => void bulkUpdate(true)}
+            disabled={selectedPublishable === 0 || busy.size > 0}
+            data-testid="news-desk-bulk-publish"
+            className="rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            انتشار انتخاب‌شده‌ها ({persianNumber(selectedPublishable)})
+          </button>
+          <button
+            type="button"
+            onClick={() => void bulkUpdate(false)}
+            disabled={selectedPublished === 0 || busy.size > 0}
+            data-testid="news-desk-bulk-unpublish"
+            className="rounded-lg border border-amber-500/50 px-3 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            برداشتن از انتشار ({persianNumber(selectedPublished)})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelected(new Set())}
+            data-testid="news-desk-bulk-clear"
+            className="text-xs text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline"
+          >
+            لغو انتخاب
+          </button>
+        </div>
+      ) : null}
 
       {error ? (
         <p
           className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-200"
           data-testid="news-desk-inline-error"
+          role="alert"
         >
           {error}
         </p>
       ) : null}
 
-      {shown.length === 0 ? (
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+        <span data-testid="news-desk-page-info">
+          {totalMatching === 0
+            ? "خبری نیست"
+            : `${persianNumber(offset + 1)}–${persianNumber(
+                Math.min(offset + articles.length, totalMatching),
+              )} از ${persianNumber(totalMatching)}`}
+        </span>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setOffset(Math.max(0, offset - pageSize))}
+            disabled={offset === 0 || refreshing}
+            data-testid="news-desk-prev"
+            className="rounded-lg border border-slate-700 px-3 py-1.5 font-bold text-slate-300 transition hover:border-slate-500 disabled:opacity-40"
+          >
+            قبلی
+          </button>
+          <button
+            type="button"
+            onClick={() => setOffset(offset + pageSize)}
+            disabled={offset + pageSize >= totalMatching || refreshing}
+            data-testid="news-desk-next"
+            className="rounded-lg border border-slate-700 px-3 py-1.5 font-bold text-slate-300 transition hover:border-slate-500 disabled:opacity-40"
+          >
+            بعدی
+          </button>
+        </div>
+      </div>
+
+      {articles.length === 0 ? (
         <p
           className="rounded-2xl border border-slate-800 bg-slate-900/40 p-8 text-center text-sm text-slate-400"
           data-testid="news-desk-empty"
         >
-          {articles.length === 0
-            ? "هنوز خبری جمع نشده است. همین صفحه را تازه کنید."
-            : "همه‌ی خبرها منتشر شده‌اند."}
+          {filtered
+            ? "چیزی با این فیلترها پیدا نشد."
+            : "هنوز خبری جمع نشده است. دکمهٔ اسکرپ را بزنید یا صفحه را تازه کنید."}
         </p>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {shown.map((article) => {
+          {articles.map((article) => {
             const isPublished = article.approvedAt !== null;
+            const untranslated = !article.isTranslated;
             return (
               <article
                 key={article.id}
@@ -350,45 +747,94 @@ export function NewsDesk() {
                 ].join(" ")}
                 data-testid={`news-desk-row-${article.id}`}
               >
-                <div className="aspect-[16/9] w-full overflow-hidden bg-slate-800">
-                  {article.imageUrl ? (
-                    // The proxy, same as the reader's card: publishers' pictures are not
-                    // ours to hotlink and most refuse a direct request anyway.
-                    <img
-                      src={`/api/news/image?url=${encodeURIComponent(article.imageUrl)}`}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      className="h-full w-full object-cover"
+                <div className="relative">
+                  <DeskThumb
+                    imageUrl={article.imageUrl}
+                    label={article.sourceLabel}
+                  />
+                  <label className="absolute start-2 top-2 flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-slate-950/70 backdrop-blur">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(article.id)}
+                      onChange={() => toggleSelected(article.id)}
+                      data-testid={`news-desk-select-${article.id}`}
+                      aria-label={`انتخاب ${article.title}`}
+                      className="h-4 w-4 accent-cyan-400"
                     />
+                  </label>
+                  {isPublished ? (
+                    <span className="absolute end-2 top-2 rounded-md bg-emerald-500/90 px-2 py-0.5 text-[10px] font-bold text-slate-950">
+                      منتشر شده
+                    </span>
                   ) : null}
                 </div>
 
                 <div className="flex flex-1 flex-col gap-2 p-3">
-                  <p className="text-xs font-medium text-slate-400">
-                    {article.sourceLabel}
-                  </p>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span className="font-medium text-slate-400">
+                      {article.sourceLabel}
+                    </span>
+                    {article.publishedAt ? (
+                      <time
+                        dateTime={article.publishedAt}
+                        title={
+                          formatPersianDate(article.publishedAt) ?? undefined
+                        }
+                      >
+                        {formatRelativeTime(article.publishedAt)}
+                      </time>
+                    ) : null}
+                  </div>
+
                   <h3 className="line-clamp-3 text-sm font-bold leading-6 text-slate-100">
                     {article.title}
                   </h3>
+
+                  {untranslated ? (
+                    <p className="rounded-lg bg-amber-500/10 px-2 py-1 text-[11px] leading-5 text-amber-300">
+                      ترجمه نشده — اسکرپ بعدی دوباره ترجمه را امتحان می‌کند.
+                    </p>
+                  ) : null}
+
+                  {article.titleOriginal &&
+                  article.titleOriginal !== article.title ? (
+                    <p
+                      dir="ltr"
+                      lang="en"
+                      className="line-clamp-1 text-[11px] leading-5 text-slate-500"
+                    >
+                      {article.titleOriginal}
+                    </p>
+                  ) : null}
+
                   <p className="line-clamp-2 text-xs leading-5 text-slate-500">
                     {article.summary}
                   </p>
 
                   <div className="mt-auto flex items-center justify-between gap-2 pt-2">
-                    <a
-                      href={`/news/${slugFor(article.id)}`}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      className="text-xs text-slate-500 underline-offset-2 hover:text-slate-300 hover:underline"
-                    >
-                      پیش‌نمایش
-                    </a>
+                    <div className="flex items-center gap-3">
+                      <a
+                        href={`/news/${slugFor(article.id)}`}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="text-xs text-slate-500 underline-offset-2 hover:text-slate-300 hover:underline"
+                      >
+                        پیش‌نمایش
+                      </a>
+                      <a
+                        href={article.link}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="text-xs text-slate-500 underline-offset-2 hover:text-slate-300 hover:underline"
+                      >
+                        متن اصلی ↗
+                      </a>
+                    </div>
                     <label className="flex cursor-pointer items-center gap-2 text-xs font-bold">
                       <input
                         type="checkbox"
                         checked={isPublished}
-                        disabled={busy.has(article.id)}
+                        disabled={busy.has(article.id) || (untranslated && !isPublished)}
                         onChange={() => void toggle(article)}
                         data-testid={`news-desk-toggle-${article.id}`}
                         className="h-4 w-4 accent-emerald-400 disabled:opacity-50"
@@ -397,12 +843,19 @@ export function NewsDesk() {
                         className={
                           isPublished ? "text-emerald-300" : "text-slate-400"
                         }
+                        title={
+                          isPublished && article.approvedAt
+                            ? `منتشرشده ${formatRelativeTime(article.approvedAt)} — ${formatPersianDate(article.approvedAt) ?? ""}`
+                            : undefined
+                        }
                       >
                         {busy.has(article.id)
                           ? "…"
                           : isPublished
                             ? "منتشر شده"
-                            : "پیش‌نویس"}
+                            : untranslated
+                              ? "در انتظار ترجمه"
+                              : "پیش‌نویس"}
                       </span>
                     </label>
                   </div>
@@ -410,6 +863,48 @@ export function NewsDesk() {
               </article>
             );
           })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The card's picture, or the publisher's name where a picture failed.
+ *
+ * The proxy can fail for reasons the list cannot know — a publisher withdrew the image
+ * after the feed carried it — and an empty grey box looks like a CSS bug rather than a
+ * missing picture.
+ */
+function DeskThumb({
+  imageUrl,
+  label,
+}: {
+  imageUrl: string | null;
+  label: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [imageUrl]);
+
+  return (
+    <div className="aspect-[16/9] w-full overflow-hidden bg-slate-800">
+      {imageUrl && !failed ? (
+        // The proxy, same as the reader's card: publishers' pictures are not ours to
+        // hotlink and most refuse a direct request anyway.
+        <img
+          src={`/api/news/image?url=${encodeURIComponent(imageUrl)}`}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center text-[11px] font-bold text-slate-600">
+          {label}
         </div>
       )}
     </div>

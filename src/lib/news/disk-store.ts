@@ -1,7 +1,12 @@
 import { readFile, writeFile, mkdir, rename, stat, unlink } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
-import type { NewsStore, StoredArticle } from "./store";
+import type {
+  NewsDeskPage,
+  NewsDeskQuery,
+  NewsStore,
+  StoredArticle,
+} from "./store";
 
 /**
  * News on the local disk, as a JSON file.
@@ -105,14 +110,47 @@ async function writeFile_(file: NewsFile): Promise<void> {
   await rename(TEMP_FILE, DATA_FILE);
 }
 
-/** Newest first, with undated articles after dated ones. Mirrors the aggregator's order. */
+/**
+ * Newest first, with undated articles after dated ones. Mirrors the aggregator's order.
+ *
+ * The key breaks a tie so two articles with the same timestamps cannot swap places
+ * between requests; a pager that reorders its own rows loses an article between pages.
+ */
 function byNewest(a: StoredArticle, b: StoredArticle): number {
+  let order = 0;
   if (a.publishedAt && b.publishedAt) {
-    return Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
+    order = Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
+  } else if (a.publishedAt) {
+    order = -1;
+  } else if (b.publishedAt) {
+    order = 1;
   }
-  if (a.publishedAt) return -1;
-  if (b.publishedAt) return 1;
-  return Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt);
+  if (order !== 0) return order;
+  const fetched = Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt);
+  return fetched !== 0 ? fetched : a.key.localeCompare(b.key);
+}
+
+/** Oldest first, with undated articles last and the same stable tie-break. */
+function byOldest(a: StoredArticle, b: StoredArticle): number {
+  let order = 0;
+  if (a.publishedAt && b.publishedAt) {
+    order = Date.parse(a.publishedAt) - Date.parse(b.publishedAt);
+  } else if (a.publishedAt) {
+    order = 1;
+  } else if (b.publishedAt) {
+    order = -1;
+  }
+  if (order !== 0) return order;
+  const fetched = Date.parse(a.fetchedAt) - Date.parse(b.fetchedAt);
+  return fetched !== 0 ? fetched : a.key.localeCompare(b.key);
+}
+
+/** Whether a stored article contains the search text anywhere a reader may have read it. */
+function matchesSearch(article: StoredArticle, needle: string): boolean {
+  if (!needle) return true;
+  return [article.title, article.titleOriginal, article.summary].some((text) =>
+    text.toLowerCase().includes(needle),
+  );
 }
 
 /**
@@ -273,6 +311,38 @@ export function createDiskNewsStore(): NewsStore {
       // A copy before sorting: `file.articles` is the order they were added, and sorting
       // it in place would leave the file's own ordering changed for whoever reads it next.
       return [...file.articles].sort(byNewest).slice(0, limit);
+    },
+
+    async searchArticles(options: NewsDeskQuery): Promise<NewsDeskPage> {
+      const file = await readFile_();
+      const needle = options.query?.trim().toLowerCase() ?? "";
+      const searched = file.articles.filter((article) => {
+        if (options.sourceId && article.sourceId !== options.sourceId) return false;
+        return matchesSearch(article, needle);
+      });
+
+      const published = searched.filter((article) => article.approvedAt != null).length;
+      const drafts = searched.length - published;
+      const status = options.status ?? "all";
+      const matching =
+        status === "published"
+          ? searched.filter((article) => article.approvedAt != null)
+          : status === "draft"
+            ? searched.filter((article) => article.approvedAt == null)
+            : searched;
+
+      const sorted = [...matching].sort(
+        options.sort === "oldest" ? byOldest : byNewest,
+      );
+      return {
+        articles: sorted.slice(
+          options.offset,
+          options.offset + options.limit,
+        ),
+        matching: matching.length,
+        published,
+        drafts,
+      };
     },
 
     async count(): Promise<number> {
