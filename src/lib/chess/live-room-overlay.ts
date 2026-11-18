@@ -96,6 +96,10 @@ interface BufferedWrite {
   activeSince: number | null;
   status: string;
   clearDrawOffer: boolean;
+  /** What the mover claimed its round trip was; recorded on the move row. */
+  lagClaimMs: number;
+  /** The refund the server offered this move, recorded on the move row. */
+  lagRefundMs: number;
   /** When the write entered the buffer; the idle checkpoint is measured from it. */
   bufferedAt: number;
 }
@@ -265,11 +269,18 @@ export interface LiveMoveError {
  *
  * `lagRefundMs` is the server-bounded part of the elapsed that was connection
  * rather than thought. It is clamped to the elapsed it is subtracted from: a
- * laggy move can cost nothing, but never pays the mover.
+ * laggy move can cost nothing, but never pays the mover. `lagClaimMs` is the
+ * figure that bound it, carried into the mirror so the move row can show both.
  */
 export function applyLiveMove(
   live: LiveRoom,
-  input: { from: string; to: string; promotion?: string; lagRefundMs?: number },
+  input: {
+    from: string;
+    to: string;
+    promotion?: string;
+    lagRefundMs?: number;
+    lagClaimMs?: number;
+  },
 ):
   | { kind: "flagged"; row: GameRow }
   | { kind: "applied"; row: GameRow; ended: boolean; move: Move }
@@ -295,10 +306,10 @@ export function applyLiveMove(
   let whiteMs = row.white_time_ms;
   let blackMs = row.black_time_ms;
   let nextAnchor: number | null = null;
+  const refund = Math.max(0, Math.round(input.lagRefundMs ?? 0));
 
   if (!row.opponent_is_bot && row.active_since) {
     const rawElapsed = Math.max(0, dbClockNow() - Date.parse(row.active_since));
-    const refund = Math.max(0, Math.round(input.lagRefundMs ?? 0));
     const elapsed = Math.max(0, rawElapsed - Math.min(refund, rawElapsed));
     if (row.turn === "white") {
       whiteMs = Math.max(0, Math.floor(whiteMs - elapsed));
@@ -344,6 +355,10 @@ export function applyLiveMove(
     status: outcome.status,
     // A move declines a pending draw offer, matching the database rules.
     clearDrawOffer: true,
+    // The clock above spent `refund`; the move row is where the policy becomes
+    // auditable, so the claim and the refund travel with the mirror.
+    lagClaimMs: Math.max(0, Math.round(input.lagClaimMs ?? 0)),
+    lagRefundMs: refund,
     bufferedAt: Date.now(),
   };
 
@@ -468,6 +483,8 @@ function settleTimeout(live: LiveRoom): void {
     activeSince: null,
     status: "timeout",
     clearDrawOffer: false,
+    lagClaimMs: 0,
+    lagRefundMs: 0,
     bufferedAt: Date.now(),
   });
   notifyRoomChanged(row.room_id);
@@ -528,6 +545,8 @@ async function drainPending(live: LiveRoom): Promise<void> {
         activeSince: item.activeSince,
         status: item.status as RoomStatus,
         clearDrawOffer: item.clearDrawOffer,
+        lagClaimMs: item.lagClaimMs,
+        lagRefundMs: item.lagRefundMs,
       });
       live.persistedVersion = persisted.version;
       live.pending.shift();

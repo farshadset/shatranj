@@ -37,7 +37,7 @@ create table if not exists public.game_analysis_queue (room_id text not null, en
 create table if not exists public.game_chat (id text not null, room_id text not null, sender_color text not null, sender_name text not null default ''::text, type text not null default 'text'::text, value text not null, created_at timestamp with time zone not null default now());
 create table if not exists public.game_first_move (room_id text not null, started_at timestamp with time zone not null, seconds integer not null, cleared_at timestamp with time zone, aborted_at timestamp with time zone);
 create table if not exists public.game_invites (id text not null default gen_random_uuid(), from_id uuid not null, to_id uuid not null, room_id text not null, time_control_minutes integer not null, increment_seconds integer not null, status text not null default 'pending'::text, created_at timestamp with time zone not null default now());
-create table if not exists public.game_moves (id bigint generated always as identity not null, room_id text not null, ply integer not null, from_square text not null, to_square text not null, san text not null, piece text, white_time_ms integer not null default 0, black_time_ms integer not null default 0, created_at timestamp with time zone not null default now());
+create table if not exists public.game_moves (id bigint generated always as identity not null, room_id text not null, ply integer not null, from_square text not null, to_square text not null, san text not null, piece text, white_time_ms integer not null default 0, black_time_ms integer not null default 0, created_at timestamp with time zone not null default now(), lag_claim_ms integer not null default 0, lag_refund_ms integer not null default 0);
 create table if not exists public.game_reviews (room_id text not null, payload jsonb not null, engine_depth integer not null, review_version text not null, computed_at timestamp with time zone not null default now());
 create table if not exists public.game_sessions (token_hash text not null, room_id text not null, player_id text not null, player_name text not null, color text, client_id text not null default ''::text, created_at timestamp with time zone not null default now(), last_seen_at timestamp with time zone not null default now());
 create table if not exists public.game_strength_analyses (room_id text not null, white_key text, black_key text, white_p25_elo integer, white_p50_elo integer, black_p25_elo integer, black_p50_elo integer, white_tail_gap integer, black_tail_gap integer, white_think_cv real, black_think_cv real, white_forced_move_ms real, black_forced_move_ms real, white_branching_move_ms real, black_branching_move_ms real, white_top_move_rate real, black_top_move_rate real, white_mean_cp_loss real, black_mean_cp_loss real, white_score real, black_score real, verdict text not null default 'clean'::text, detail jsonb not null default '{}'::jsonb, analyzer_version text not null, analyzed_at timestamp with time zone not null default now(), review_label review_label default 'not_reviewed'::review_label, white_deviation double precision, black_deviation double precision);
@@ -378,7 +378,7 @@ begin
 end;
 $function$
 ;
-CREATE OR REPLACE FUNCTION public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text DEFAULT NULL::text, p_draw_reason text DEFAULT NULL::text, p_last_move jsonb DEFAULT NULL::jsonb, p_active_since timestamp with time zone DEFAULT NULL::timestamp with time zone, p_status text DEFAULT 'active'::text, p_clear_draw_offer boolean DEFAULT false, p_moved_color text DEFAULT NULL::text, p_lag_refund_ms integer DEFAULT 0)
+CREATE OR REPLACE FUNCTION public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text DEFAULT NULL::text, p_draw_reason text DEFAULT NULL::text, p_last_move jsonb DEFAULT NULL::jsonb, p_active_since timestamp with time zone DEFAULT NULL::timestamp with time zone, p_status text DEFAULT 'active'::text, p_clear_draw_offer boolean DEFAULT false, p_moved_color text DEFAULT NULL::text, p_lag_refund_ms integer DEFAULT 0, p_lag_claim_ms integer DEFAULT 0)
  RETURNS games
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -396,7 +396,7 @@ begin
 
   select * into v_game from public.games where room_id = p_room_id;
   if v_game.room_id is null then
-    raise exception 'STALE_VERSION' using errcode = '40001';
+    raise sqlstate 'PT409' using message = 'STALE_VERSION';
   end if;
 
   v_is_move := p_from <> '' or p_to <> '';
@@ -450,7 +450,7 @@ begin
       returning * into v_game;
 
       if v_game.room_id is null then
-        raise exception 'STALE_VERSION' using errcode = '40001';
+        raise sqlstate 'PT409' using message = 'STALE_VERSION';
       end if;
       return v_game;
     end if;
@@ -491,7 +491,7 @@ begin
   returning * into v_game;
 
   if v_game.room_id is null then
-    raise exception 'STALE_VERSION' using errcode = '40001';
+    raise sqlstate 'PT409' using message = 'STALE_VERSION';
   end if;
 
   if v_is_move then
@@ -499,11 +499,13 @@ begin
 
     insert into public.game_moves (
       room_id, ply, from_square, to_square, san, piece,
-      white_time_ms, black_time_ms
+      white_time_ms, black_time_ms, lag_claim_ms, lag_refund_ms
     )
     values (
       p_room_id, v_ply, p_from, p_to, p_san, p_piece,
-      v_white_ms, v_black_ms
+      v_white_ms, v_black_ms,
+      greatest(0, coalesce(p_lag_claim_ms, 0)),
+      greatest(0, coalesce(p_lag_refund_ms, 0))
     )
     on conflict (room_id, ply) do nothing;
 
@@ -1483,7 +1485,7 @@ begin
    for update;
 
   if v_game.room_id is null then
-    raise exception 'STALE_VERSION' using errcode = '40001';
+    raise sqlstate 'PT409' using message = 'STALE_VERSION';
   end if;
 
   if v_game.lobby_open
@@ -2285,7 +2287,7 @@ begin
   returning * into v_game;
 
   if v_game.room_id is null then
-    raise exception 'STALE_VERSION' using errcode = '40001';
+    raise sqlstate 'PT409' using message = 'STALE_VERSION';
   end if;
 
   return v_game;
@@ -2842,8 +2844,8 @@ revoke all on function public.accept_rematch(p_old_room_id text, p_new_room_id t
 grant execute on function public.accept_rematch(p_old_room_id text, p_new_room_id text, p_white_player_id text, p_white_player_name text, p_black_player_id text, p_black_player_name text, p_time_control_ms integer, p_increment_ms integer, p_start_fen text) to service_role;
 revoke all on function public.add_game_chat(p_room_id text, p_id text, p_sender_color text, p_sender_name text, p_type text, p_value text) from public;
 grant execute on function public.add_game_chat(p_room_id text, p_id text, p_sender_color text, p_sender_name text, p_type text, p_value text) to service_role;
-revoke all on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean, p_moved_color text, p_lag_refund_ms integer) from public;
-grant execute on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean, p_moved_color text, p_lag_refund_ms integer) to service_role;
+revoke all on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean, p_moved_color text, p_lag_refund_ms integer, p_lag_claim_ms integer) from public;
+grant execute on function public.apply_game_move(p_room_id text, p_from text, p_to text, p_san text, p_piece text, p_fen text, p_pgn text, p_turn text, p_white_time_ms integer, p_black_time_ms integer, p_increment_ms integer, p_expected_version integer, p_winner text, p_draw_reason text, p_last_move jsonb, p_active_since timestamp with time zone, p_status text, p_clear_draw_offer boolean, p_moved_color text, p_lag_refund_ms integer, p_lag_claim_ms integer) to service_role;
 revoke all on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) from public;
 grant execute on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) to service_role;
 grant execute on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) to anon;

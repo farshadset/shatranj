@@ -287,6 +287,8 @@ export type Database = {
           created_at: string
           from_square: string
           id: number
+          lag_claim_ms: number
+          lag_refund_ms: number
           piece: string | null
           ply: number
           room_id: string
@@ -299,6 +301,8 @@ export type Database = {
           created_at?: string
           from_square: string
           id?: never
+          lag_claim_ms?: number
+          lag_refund_ms?: number
           piece?: string | null
           ply: number
           room_id: string
@@ -311,6 +315,8 @@ export type Database = {
           created_at?: string
           from_square?: string
           id?: never
+          lag_claim_ms?: number
+          lag_refund_ms?: number
           piece?: string | null
           ply?: number
           room_id?: string
@@ -1086,6 +1092,7 @@ export type Database = {
           p_clear_draw_offer?: boolean
           p_moved_color?: string | null
           p_lag_refund_ms?: number | null
+          p_lag_claim_ms?: number | null
         }
         Returns: Database['public']['Tables']['games']['Row']
       }

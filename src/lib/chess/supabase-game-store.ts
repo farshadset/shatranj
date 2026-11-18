@@ -577,6 +577,12 @@ export interface MoveInput {
    * the charge and the flag verdict, and never below zero.
    */
   lagRefundMs?: number
+  /**
+   * What the mover last claimed its own round trip was. It decides nothing
+   * here; it is recorded on the move alongside the refund so the policy can
+   * be read back instead of trusted.
+   */
+  lagClaimMs?: number
   expectedVersion: number
   status?: RoomStatus
   activeSince?: number | null
@@ -612,6 +618,7 @@ export async function applyGameMove(input: MoveInput): Promise<GameRow> {
     p_status: input.status ?? 'active',
     p_moved_color: input.movedColor ?? null,
     p_lag_refund_ms: Math.max(0, Math.round(input.lagRefundMs ?? 0)),
+    p_lag_claim_ms: Math.max(0, Math.round(input.lagClaimMs ?? 0)),
   })
   if (error) throw translateRpcError(error.message, error.code)
   // Every path that changes what a client would see goes through this write, so

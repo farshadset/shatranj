@@ -123,8 +123,10 @@ const readRow = async (roomId: string) => {
 
 const readMoveRows = async (roomId: string) => {
   const { url, headers } = rest()
-  return fetch(`${url}/rest/v1/game_moves?room_id=eq.${roomId}&select=ply,white_time_ms,black_time_ms&order=ply.asc`, { headers })
-    .then((r) => r.json() as Promise<Array<Record<string, unknown>>>)
+  return fetch(
+    `${url}/rest/v1/game_moves?room_id=eq.${roomId}&select=ply,white_time_ms,black_time_ms,lag_claim_ms,lag_refund_ms&order=ply.asc`,
+    { headers }
+  ).then((r) => r.json() as Promise<Array<Record<string, unknown>>>)
 }
 
 /** Polls the room, optionally claiming how long the browser's own round trip took. */
@@ -221,6 +223,29 @@ test('a claimed lag softens the charge inside the seat bank, and no further', as
   const blackMs = Number(afterFourth.blackTimeMs)
   expect(blackMs).toBeGreaterThanOrEqual(298_300)
   expect(blackMs).toBeLessThanOrEqual(299_700)
+
+  // The refund policy is written down on the move rows, not just acted on:
+  // what each seat claimed and what the bank actually let it draw. Without
+  // these two columns the only evidence was the resulting clock, which cannot
+  // say whether a move was cheap because of lag or because nobody thought.
+  await expect
+    .poll(async () => (await readMoveRows(roomId)).length, { timeout: 15_000 })
+    .toBe(4)
+  const lagRows = await readMoveRows(roomId)
+  const lagged = lagRows.map((row) => ({
+    ply: Number(row.ply),
+    claim: Number(row.lag_claim_ms),
+    refund: Number(row.lag_refund_ms),
+  }))
+  expect(lagged).toEqual([
+    { ply: 1, claim: 5_000, refund: 3_000 },
+    { ply: 2, claim: 4_000, refund: 3_000 },
+    // White's bank fell to one second and refilled by one: the claim was
+    // five seconds, the bank paid one.
+    { ply: 3, claim: 5_000, refund: 1_000 },
+    // A poll with no claim reported a perfect connection.
+    { ply: 4, claim: 0, refund: 0 },
+  ])
 })
 
 test('the database wall the overlay reads against answers in milliseconds', async () => {

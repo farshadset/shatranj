@@ -1255,19 +1255,28 @@ export class SupabaseRoomService {
   }
 
   /**
-   * The lag refund the mover may draw for the move about to be charged.
+   * The lag the mover claims and the refund it may draw for the move about to
+   * be charged.
    *
    * Three bounds, the smallest of which is spent: the seat's own claim about
    * its connection (a browser-reported figure, so it can be padded), the
    * per-seat bank that survives within the game, and — inside the charge
    * itself — the elapsed time, which no refund may exceed. A bot game has no
-   * clock and a stopped anchor has no charge, so there is nothing to bound.
+   * clock and a stopped anchor has no charge, so there is nothing to bound —
+   * the claim is still read, because the move row records it as the network
+   * sample the server saw.
    */
-  private planMoveLagRefund(roomId: string, color: PlayerColor, row: GameRow): number {
-    if (row.opponent_is_bot || !row.active_since) return 0;
-    const claimed = seatLag(roomId, color) ?? 0;
+  private planMoveLag(
+    roomId: string,
+    color: PlayerColor,
+    row: GameRow,
+  ): { claimMs: number; refundMs: number } {
+    const claimMs = Math.max(0, seatLag(roomId, color) ?? 0);
+    if (row.opponent_is_bot || !row.active_since) {
+      return { claimMs, refundMs: 0 };
+    }
     const bank = planLagRefund(roomId, color, row.time_control_ms, row.increment_ms);
-    return Math.max(0, Math.min(bank, claimed));
+    return { claimMs, refundMs: Math.max(0, Math.min(bank, claimMs)) };
   }
 
   /**
@@ -1333,12 +1342,13 @@ export class SupabaseRoomService {
         );
       }
 
-      const lagRefundMs = this.planMoveLagRefund(input.roomId, color, live.row);
+      const lag = this.planMoveLag(input.roomId, color, live.row);
       const applied = applyLiveMove(live, {
         from: input.from,
         to: input.to,
         promotion: input.promotion,
-        lagRefundMs,
+        lagRefundMs: lag.refundMs,
+        lagClaimMs: lag.claimMs,
       });
       if ("code" in applied) {
         throw new ChessApiError(
@@ -1351,7 +1361,7 @@ export class SupabaseRoomService {
       }
       // The move stood, flagged or not: the refund was applied to the charge,
       // so the bank draws it. A bot game or a stopped clock never planned one.
-      this.commitMoveLagRefund(input.roomId, color, lagRefundMs, live.row);
+      this.commitMoveLagRefund(input.roomId, color, lag.refundMs, live.row);
 
       // The verdict came before the move, the way the rules read a flag: the
       // move does not stand, the row records the loss on time, and the rating
@@ -1478,7 +1488,7 @@ export class SupabaseRoomService {
 
     const outcome = resolveOutcome(chess);
 
-    const lagRefundMs = this.planMoveLagRefund(input.roomId, color, row);
+    const lag = this.planMoveLag(input.roomId, color, row);
     const updated = await applyGameMove({
       roomId: input.roomId,
       from: move.from,
@@ -1495,13 +1505,14 @@ export class SupabaseRoomService {
       expectedVersion: row.version,
       status: outcome.status,
       movedColor: color,
-      lagRefundMs,
+      lagRefundMs: lag.refundMs,
+      lagClaimMs: lag.claimMs,
       // A move declines a pending draw offer, matching the in-memory rules.
       clearDrawOffer: true,
     });
     // The move stood — a settled timeout is still a charge the refund was
     // applied to — so the bank draws it. A throw above leaves the bank alone.
-    this.commitMoveLagRefund(input.roomId, color, lagRefundMs, row);
+    this.commitMoveLagRefund(input.roomId, color, lag.refundMs, row);
 
     // The database judged the clock in the same transaction that was to write
     // the move, and the flag had already fallen: the move does not stand, the
