@@ -23,8 +23,9 @@ create sequence if not exists public.puzzle_attempts_id_seq;
 -- ===== enums (1) =====
 create type review_label as enum ('no_assistance', 'assistance_found', 'insufficient', 'not_reviewed');
 
--- ===== tables (36) =====
+-- ===== tables (37) =====
 create table if not exists public.account_links (id uuid not null default gen_random_uuid(), provider text not null, owner_username text not null, owner_kind text not null default 'account'::text, external_id text, external_username text not null, display_name text, avatar_url text, country text, title text, joined_at timestamp with time zone, verified boolean not null default false, verification_method text not null default 'username_only'::text, ratings jsonb not null default '{}'::jsonb, stats jsonb not null default '{}'::jsonb, token_ciphertext text, token_created_at timestamp with time zone, last_synced_at timestamp with time zone, last_imported_at timestamp with time zone, last_sync_error text, imported_game_count integer not null default 0, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now());
+create table if not exists public.admin_credentials (id boolean not null default true, password_hash text not null, updated_at timestamp with time zone not null default now());
 create table if not exists public.admin_passkeys (id uuid not null default gen_random_uuid(), credential_id text not null, public_key bytea not null, counter bigint not null default 0, device_name text, transports text[], attestation_type text, aaguid text, created_at timestamp with time zone not null default now(), last_used_at timestamp with time zone);
 create table if not exists public.anti_cheat_settings (id boolean not null default true, armed boolean not null default false, min_agreeing_signals integer not null default 3, min_games_flagged integer not null default 5, min_baseline_samples integer not null default 5, warning_cooldown_days integer not null default 30, min_plies integer not null default 16, skip_opening_plies integer not null default 8, engine_depth integer not null default 8, updated_at timestamp with time zone not null default now());
 create table if not exists public.bot_stars (client_id text not null, bot_tier_id text not null, stars smallint not null, accuracy numeric(5,2), room_id text not null, updated_at timestamp with time zone not null default now());
@@ -71,8 +72,9 @@ create or replace view public.confirmed_clean_games as
    FROM game_strength_analyses
   WHERE review_label = 'no_assistance'::review_label;;
 
--- ===== constraints (93) =====
+-- ===== constraints (95) =====
 alter table public.account_links add constraint account_links_pkey PRIMARY KEY (id);
+alter table public.admin_credentials add constraint admin_credentials_pkey PRIMARY KEY (id);
 alter table public.admin_passkeys add constraint admin_passkeys_pkey PRIMARY KEY (id);
 alter table public.anti_cheat_settings add constraint anti_cheat_settings_pkey PRIMARY KEY (id);
 alter table public.bot_stars add constraint bot_stars_pkey PRIMARY KEY (client_id, bot_tier_id);
@@ -118,6 +120,7 @@ alter table public.provider_game_reviews add constraint provider_game_reviews_id
 alter table public.account_links add constraint account_links_owner_kind_check CHECK ((owner_kind = ANY (ARRAY['account'::text, 'guest'::text])));
 alter table public.account_links add constraint account_links_provider_check CHECK ((provider = ANY (ARRAY['lichess'::text, 'chesscom'::text])));
 alter table public.account_links add constraint account_links_verification_method_check CHECK ((verification_method = ANY (ARRAY['oauth'::text, 'username_only'::text])));
+alter table public.admin_credentials add constraint admin_credentials_singleton CHECK (id);
 alter table public.anti_cheat_settings add constraint anti_cheat_settings_id_check CHECK (id);
 alter table public.bot_stars add constraint bot_stars_accuracy_check CHECK (((accuracy >= (0)::numeric) AND (accuracy <= (100)::numeric)));
 alter table public.bot_stars add constraint bot_stars_stars_check CHECK (((stars >= 1) AND (stars <= 3)));
@@ -2604,8 +2607,9 @@ $function$
 CREATE TRIGGER game_moves_count AFTER INSERT ON public.game_moves FOR EACH ROW EXECUTE FUNCTION games_count_moves();
 CREATE TRIGGER games_mark_ended BEFORE INSERT OR UPDATE OF status ON public.games FOR EACH ROW EXECUTE FUNCTION mark_game_ended();
 
--- ===== rls (36) =====
+-- ===== rls (37) =====
 alter table account_links enable row level security;
+alter table admin_credentials enable row level security;
 alter table admin_passkeys enable row level security;
 alter table anti_cheat_settings enable row level security;
 alter table bot_stars enable row level security;
@@ -2649,7 +2653,7 @@ alter table puzzles enable row level security;
 grant usage on schema public to postgres, anon, authenticated, service_role;
 create schema if not exists graphql_public;
 
--- ===== table_grants (211) =====
+-- ===== table_grants (231) =====
 grant DELETE on table public.account_links to service_role;
 grant INSERT on table public.account_links to service_role;
 grant REFERENCES on table public.account_links to anon, authenticated, service_role;
@@ -2657,9 +2661,20 @@ grant SELECT on table public.account_links to service_role;
 grant TRIGGER on table public.account_links to anon, authenticated, service_role;
 grant TRUNCATE on table public.account_links to anon, authenticated, service_role;
 grant UPDATE on table public.account_links to service_role;
-grant REFERENCES on table public.admin_passkeys to anon, authenticated, service_role;
-grant TRIGGER on table public.admin_passkeys to anon, authenticated, service_role;
-grant TRUNCATE on table public.admin_passkeys to anon, authenticated, service_role;
+grant DELETE on table public.admin_credentials to service_role;
+grant INSERT on table public.admin_credentials to service_role;
+grant REFERENCES on table public.admin_credentials to service_role;
+grant SELECT on table public.admin_credentials to service_role;
+grant TRIGGER on table public.admin_credentials to service_role;
+grant TRUNCATE on table public.admin_credentials to service_role;
+grant UPDATE on table public.admin_credentials to service_role;
+grant DELETE on table public.admin_passkeys to service_role;
+grant INSERT on table public.admin_passkeys to service_role;
+grant REFERENCES on table public.admin_passkeys to service_role;
+grant SELECT on table public.admin_passkeys to service_role;
+grant TRIGGER on table public.admin_passkeys to service_role;
+grant TRUNCATE on table public.admin_passkeys to service_role;
+grant UPDATE on table public.admin_passkeys to service_role;
 grant DELETE on table public.anti_cheat_settings to service_role;
 grant INSERT on table public.anti_cheat_settings to service_role;
 grant REFERENCES on table public.anti_cheat_settings to service_role;
@@ -2711,9 +2726,10 @@ grant SELECT on table public.engine_budget to service_role;
 grant TRIGGER on table public.engine_budget to anon, authenticated, service_role;
 grant TRUNCATE on table public.engine_budget to anon, authenticated, service_role;
 grant UPDATE on table public.engine_budget to service_role;
-grant REFERENCES on table public.feature_usage to anon, authenticated, service_role;
-grant TRIGGER on table public.feature_usage to anon, authenticated, service_role;
-grant TRUNCATE on table public.feature_usage to anon, authenticated, service_role;
+grant REFERENCES on table public.feature_usage to service_role;
+grant SELECT on table public.feature_usage to service_role;
+grant TRIGGER on table public.feature_usage to service_role;
+grant TRUNCATE on table public.feature_usage to service_role;
 grant DELETE on table public.friendships to service_role;
 grant INSERT on table public.friendships to service_role;
 grant REFERENCES on table public.friendships to service_role;
@@ -2736,6 +2752,7 @@ grant TRIGGER on table public.game_chat to service_role;
 grant TRUNCATE on table public.game_chat to service_role;
 grant UPDATE on table public.game_chat to service_role;
 grant REFERENCES on table public.game_first_move to service_role;
+grant SELECT on table public.game_first_move to service_role;
 grant TRIGGER on table public.game_first_move to service_role;
 grant TRUNCATE on table public.game_first_move to service_role;
 grant DELETE on table public.game_invites to service_role;
@@ -2781,6 +2798,7 @@ grant TRIGGER on table public.games to service_role;
 grant TRUNCATE on table public.games to service_role;
 grant UPDATE on table public.games to service_role;
 grant REFERENCES on table public.guest_ratings to service_role;
+grant SELECT on table public.guest_ratings to service_role;
 grant TRIGGER on table public.guest_ratings to service_role;
 grant TRUNCATE on table public.guest_ratings to service_role;
 grant DELETE on table public.imported_games to service_role;
@@ -2843,24 +2861,30 @@ grant SELECT on table public.provider_game_reviews to service_role;
 grant TRIGGER on table public.provider_game_reviews to anon, authenticated, service_role;
 grant TRUNCATE on table public.provider_game_reviews to anon, authenticated, service_role;
 grant UPDATE on table public.provider_game_reviews to service_role;
-grant REFERENCES on table public.puzzle_attempts to anon, authenticated, service_role;
-grant TRIGGER on table public.puzzle_attempts to anon, authenticated, service_role;
-grant TRUNCATE on table public.puzzle_attempts to anon, authenticated, service_role;
-grant REFERENCES on table public.puzzle_player_stats to anon, authenticated, service_role;
-grant TRIGGER on table public.puzzle_player_stats to anon, authenticated, service_role;
-grant TRUNCATE on table public.puzzle_player_stats to anon, authenticated, service_role;
-grant REFERENCES on table public.puzzle_progress to anon, authenticated, service_role;
-grant TRIGGER on table public.puzzle_progress to anon, authenticated, service_role;
-grant TRUNCATE on table public.puzzle_progress to anon, authenticated, service_role;
+grant REFERENCES on table public.puzzle_attempts to service_role;
+grant SELECT on table public.puzzle_attempts to service_role;
+grant TRIGGER on table public.puzzle_attempts to service_role;
+grant TRUNCATE on table public.puzzle_attempts to service_role;
+grant REFERENCES on table public.puzzle_player_stats to service_role;
+grant SELECT on table public.puzzle_player_stats to service_role;
+grant TRIGGER on table public.puzzle_player_stats to service_role;
+grant TRUNCATE on table public.puzzle_player_stats to service_role;
+grant REFERENCES on table public.puzzle_progress to service_role;
+grant SELECT on table public.puzzle_progress to service_role;
+grant TRIGGER on table public.puzzle_progress to service_role;
+grant TRUNCATE on table public.puzzle_progress to service_role;
 grant REFERENCES on table public.puzzle_ratings to service_role;
+grant SELECT on table public.puzzle_ratings to service_role;
 grant TRIGGER on table public.puzzle_ratings to service_role;
 grant TRUNCATE on table public.puzzle_ratings to service_role;
 grant REFERENCES on table public.puzzle_seen to service_role;
+grant SELECT on table public.puzzle_seen to service_role;
 grant TRIGGER on table public.puzzle_seen to service_role;
 grant TRUNCATE on table public.puzzle_seen to service_role;
-grant REFERENCES on table public.puzzles to anon, authenticated, service_role;
-grant TRIGGER on table public.puzzles to anon, authenticated, service_role;
-grant TRUNCATE on table public.puzzles to anon, authenticated, service_role;
+grant REFERENCES on table public.puzzles to service_role;
+grant SELECT on table public.puzzles to service_role;
+grant TRIGGER on table public.puzzles to service_role;
+grant TRUNCATE on table public.puzzles to service_role;
 
 -- ===== routine_grants (64) =====
 revoke all on function public.abort_expired_first_moves() from public;
