@@ -24,6 +24,7 @@ import { usePieceSkin } from "@/lib/chess/piece-skin-preference";
 import { useReviewDepth } from "@/hooks/use-review-depth";
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from "@/lib/chess/board-skins";
 import { usePremovePreference } from "@/lib/chess/premove-preference";
+import { premoveTargets } from "@/lib/chess/premove-targets";
 import { useVoicePreference } from "@/lib/chess/voice-preference";
 import { useAnnouncePreference } from "@/lib/chess/announce-preference";
 import { showAppToast } from "@/components/ui/app-toast";
@@ -156,78 +157,6 @@ function formatTimer(ms: number): string {
  * before the range was widened looks like, and the bottom is what a game with no clock
  * — a bot game, which is stored with a nominal control — looks like.
  */
-/**
- * The squares a pre-move can be pointed at, from a position with this player's turn
- * already restored.
- *
- * Ordinary legal moves, plus one case the rules hide and a pre-move needs: the
- * square a friendly piece is standing on, which the opponent may be about to take.
- * The bishop is lining up on my rook; the knight that will take the bishop afterwards
- * has nowhere to aim, because in the position on the board that square holds my own
- * rook and nothing may move onto it. So the same question is asked a second time on
- * a board with my other pieces lifted — what this piece could reach if they were not
- * in the way. A move that will not apply when the turn comes is dropped then, which
- * is the same verdict, reached by the real position instead of this one.
- *
- * The king is never among the lifted pieces and never among the answers: moving onto
- * one's own king is not a plan under any turn of the board.
- */
-function premoveTargets(
-  chess: Chess,
-  square: Square,
-  ownColour: "w" | "b",
-): Square[] {
-  const targets = new Set<Square>(
-    chess.moves({ square, verbose: true }).map((move) => move.to as Square),
-  );
-
-  // A pawn's square directly ahead, occupied or not. It is the plan the whole
-  // pre-move is usually about — the piece in front is the one the opponent may take
-  // away, and the pawn pushes the moment it is gone — and `chess.js` will not offer
-  // it, because pushing onto an occupied square is not a move. The plan is still
-  // legal; it is just not legal *yet*. It is dropped without fuss if the opponent
-  // leaves the piece where it is.
-  const piece = chess.get(square);
-  if (piece && piece.type === "p" && ownColour === piece.color) {
-    const rank = Number(square[1]);
-    // Straight ahead, occupied or not — the plan the whole pre-move is usually
-    // about, and `chess.js` will not offer an occupied push.
-    if (rank >= 2 && rank <= 7) {
-      targets.add(`${square[0]}${rank + 1}` as Square);
-    }
-    // Both diagonals, empty or occupied. A pre-move reads "if an enemy piece is
-    // standing there, take it": the opponent's reply is what decides whether the
-    // piece is there when the turn comes, so the square is offered regardless of
-    // what occupies it now, and the move simply dies at that moment if the answer
-    // was nothing. Without this the pawn could not line up a capture it can only
-    // know about after the reply.
-    if (rank >= 2 && rank <= 7) {
-      const file = square.charCodeAt(0);
-      const landing = rank + 1;
-      if (file > 97) targets.add(`${String.fromCharCode(file - 1)}${landing}` as Square);
-      if (file < 104) targets.add(`${String.fromCharCode(file + 1)}${landing}` as Square);
-    }
-  }
-
-  try {
-    const open = new Chess(chess.fen());
-    for (const candidate of SQUARES) {
-      if (candidate === square) continue;
-      const piece = open.get(candidate as Square);
-      if (!piece || piece.type === "k") continue;
-      open.remove(candidate as Square);
-    }
-    for (const move of open.moves({ square, verbose: true })) {
-      targets.add(move.to as Square);
-    }
-  } catch {
-    // A board this lopsided cannot answer; the ordinary legal moves still can, and
-    // they are the ones that were always available.
-  }
-
-  return Array.from(targets);
-}
-
 function rematchClock(snapshot: RoomSnapshot): {
   timeControlMinutes: number;
   incrementSeconds: number;
@@ -2354,15 +2283,6 @@ export function ChessRoom() {
     }).catch(() => undefined);
   }, [hydratedSnapshot, session]);
 
-  /**
-   * Adds a move to the queue, dropping the oldest once it is full.
-   *
-   * Shared by the two places a pre-move can be queued — a plain click and the answer
-   * to a promotion — so the cap cannot be enforced in one of them and forgotten in the
-   * other. Returns what the queue looks like afterwards, which is what the caller
-   * writes: the promotion path is an update to an entry that may have been made before
-   * the queue was full, so it has to see the same trimming.
-   */
   const handleSquareClick = async (square: Square) => {
     console.info("[ChessRoom] handleSquareClick", {
       square,
