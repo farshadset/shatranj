@@ -288,11 +288,16 @@ export async function joinRoom(input: {
   return parseApiResponse<SessionResponse>(response)
 }
 
-export async function fetchRoom(roomId: string, token = ''): Promise<SnapshotResponse> {
+export async function fetchRoom(
+  roomId: string,
+  token = '',
+  signal?: AbortSignal
+): Promise<SnapshotResponse> {
   const response = await fetch(apiUrl(`/api/chess/rooms/${roomId}`), {
     method: 'GET',
     cache: 'no-store',
     headers: token ? tokenHeader(token) : undefined,
+    signal,
   })
   return parseApiResponse<SnapshotResponse>(response)
 }
@@ -359,12 +364,15 @@ export async function fetchGameAnalysis(input: {
   token: string
   /** The depth the review should run at, as the reader chose in the settings. */
   depth?: number
+  /** Aborts the wait when the reader cancels the review. */
+  signal?: AbortSignal
 }): Promise<GameAnalysisResponse> {
   const depth = input.depth ? `?depth=${encodeURIComponent(String(input.depth))}` : ''
   const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/analysis${depth}`), {
     method: 'GET',
     cache: 'no-store',
     headers: input.token ? tokenHeader(input.token) : undefined,
+    signal: input.signal,
   })
   return parseApiResponse<GameAnalysisResponse>(response)
 }
@@ -383,6 +391,8 @@ export async function fetchGameHistoryAnalysis(input: {
   owner: { username: string; kind: 'account' | 'guest' }
   /** The depth the review should run at, as the reader chose in the settings. */
   depth?: number
+  /** Aborts the wait when the reader cancels the review. */
+  signal?: AbortSignal
 }): Promise<GameAnalysisResponse> {
   const query = new URLSearchParams({
     owner: input.owner.username,
@@ -396,6 +406,7 @@ export async function fetchGameHistoryAnalysis(input: {
   const response = await fetch(apiUrl(`/api/history/analysis?${query.toString()}`), {
     method: 'GET',
     cache: 'no-store',
+    signal: input.signal,
   })
   return parseApiResponse<GameAnalysisResponse>(response)
 }
@@ -411,6 +422,8 @@ export async function fetchHistoryGame(input: {
   gameId: string
   playedAt?: string | null
   owner: { username: string; kind: 'account' | 'guest' }
+  /** Aborts the read when the reader leaves the review. */
+  signal?: AbortSignal
 }): Promise<{ game: PlayableGame }> {
   const query = new URLSearchParams({
     owner: input.owner.username,
@@ -423,6 +436,7 @@ export async function fetchHistoryGame(input: {
   const response = await fetch(apiUrl(`/api/history/game?${query.toString()}`), {
     method: 'GET',
     cache: 'no-store',
+    signal: input.signal,
   })
   return parseApiResponse<{ game: PlayableGame }>(response)
 }

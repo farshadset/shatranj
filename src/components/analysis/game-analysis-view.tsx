@@ -270,6 +270,17 @@ const ENGINE_CONTINUATION_DEPTH = ENGINE_ASK_DEPTH;
 const VARIATION_CACHED_STEP_MS = 120;
 
 /**
+ * How long the filled timeline is held before the review replaces it.
+ *
+ * The review answers in one response, and the loading screen used to be unmounted on the
+ * same tick the answer arrived — so the timeline never showed the one thing it was there
+ * to show. The bar is filled to the end first (its own transition is half a second) and
+ * held just past that, so "the analysis is done" is something the reader sees rather
+ * than something they infer from the page changing under them.
+ */
+const TIMELINE_FINISH_HOLD_MS = 700;
+
+/**
  * What a review is reviewed *from*.
  *
  * Two callers reach the same page. A room's review is keyed on the room id and tokened,
@@ -308,6 +319,24 @@ export function GameAnalysisView({
   const [replayPly, setReplayPly] = useState(0);
 
   /**
+   * The fetch waiting on the engine, so cancelling can stop the wait.
+   *
+   * Aborting cannot stop the server's engine pass, and is not meant to: the review is
+   * cached, so the work a reader cancelled is work the next visit skips. What it stops
+   * is the page sitting on a loading screen for an answer nobody asked for any more.
+   */
+  const abortRef = useRef<AbortController | null>(null);
+
+  /**
+   * Whether the reader cancelled the review themselves.
+   *
+   * An abort rejects the fetch exactly like a failure does, and the failure path puts an
+   * error on screen. Without this the cancel link would flash an error page on its way
+   * to the game it is returning to.
+   */
+  const canceledByReader = useRef(false);
+
+  /**
    * Which half of the sidebar is open.
    *
    * The column holds two different things that want the whole box each: the reading of
@@ -324,11 +353,12 @@ export function GameAnalysisView({
   /**
    * Walks the game from the first move while the review is being computed.
    *
-   * Runs only for as long as `analysis` is null, and it runs the same loop again if the
-   * game ends before the engine does. It used to stop on the last position, which was
-   * right for a progress report and wrong for this one: the depth-12 pass over a long
-   * game runs for longer than the game itself takes to play, so a slow engine turned the
-   * wait into a still board with a message underneath it claiming the opposite.
+   * Runs only for as long as `analysis` is null, and stops on the last position rather
+   * than starting the game again. It used to loop, to keep the board moving when the
+   * engine took longer than the game itself — but the loop threw the timeline back to
+   * zero on every pass, so the reader never saw the one thing it measures. The final
+   * position plus a status line is the honest picture of a replay that has finished,
+   * and the review is held back just long enough to show the bar complete.
    *
    * The first interval waits longer than the rest, because the very first reveal of a
    * board that has nothing on it but twelve pieces is the moment the reader decides
@@ -431,7 +461,7 @@ export function GameAnalysisView({
     if (analysis || moves.length === 0 || dwellMs.length === 0) return;
 
     setReplayPly(0);
-    let startedAt = Date.now();
+    const startedAt = Date.now();
     let index = 0;
     let factor = 1;
     let timer = 0;
@@ -454,21 +484,17 @@ export function GameAnalysisView({
       index += 1;
 
       if (index > dwellMs.length) {
-        /* The game has been played out and the engine has still not answered, so it
-           starts again rather than stopping. It used to stop on the last position and
-           leave a still board under a page that says it is still working, which is the
-           one thing that message cannot survive: a reader who cannot tell a finished
-           replay from a stalled one reads the whole wait as broken. Running the same loop
-           again keeps the page moving until the review replaces it, and the review is the
-           only thing that stops it. */
-        index = 0;
-        startedAt = Date.now();
-        factor = 1;
-        setReplayPly(0);
-      } else {
-        setReplayPly(index);
+        /* The replay ends here and stays ended. It used to start again from the first
+           position, which kept the board busy but threw the timeline back to zero — so
+           the one thing the bar exists to show, a game walked from beginning to end,
+           happened again and again and was never once seen. The final position is the
+           honest picture of a finished replay, and the page says the engine is still
+           working underneath it. */
+        setReplayPly(dwellMs.length);
+        return;
       }
 
+      setReplayPly(index);
       timer = window.setTimeout(step, wait);
     };
 
@@ -520,6 +546,16 @@ export function GameAnalysisView({
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    canceledByReader.current = false;
+    // A different game is a different review. The previous one is cleared before the
+    // first request goes out, because the completion hold below keys on the analysis
+    // being present and would otherwise find the old game's answer already there.
+    setAnalysis(null);
+    setMoves([]);
+    setReplayPly(0);
+    setStep(null);
     setLoading(true);
     setError(null);
 
@@ -535,6 +571,7 @@ export function GameAnalysisView({
           "برای دیدن تحلیل این بازی، آن را از تاریخچهٔ خودت باز کن.",
         );
         setLoading(false);
+        abortRef.current = null;
         return;
       }
 
@@ -548,6 +585,7 @@ export function GameAnalysisView({
         gameId: gameSource.gameId,
         playedAt: gameSource.playedAt,
         owner,
+        signal: controller.signal,
       })
         .then((response) => {
           if (cancelled) return;
@@ -567,26 +605,26 @@ export function GameAnalysisView({
         playedAt: gameSource.playedAt,
         owner,
         depth: readPreferredReviewDepth(),
+        signal: controller.signal,
       })
         .then((response) => {
-          if (cancelled) return;
+          if (cancelled || canceledByReader.current) return;
           setAnalysis(response.analysis);
           // Opened on the first move, not the last, for the same reason the room's
           // review is: arriving on the final position starts the walk backwards.
           setStep((current) => current ?? 0);
         })
         .catch((cause: unknown) => {
-          if (cancelled) return;
+          if (cancelled || canceledByReader.current) return;
           setError(
             cause instanceof Error ? cause.message : "تحلیل بازی در دسترس نیست.",
           );
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
         });
 
       return () => {
         cancelled = true;
+        controller.abort();
+        if (abortRef.current === controller) abortRef.current = null;
       };
     }
 
@@ -599,12 +637,13 @@ export function GameAnalysisView({
         "این بازی در این مرورگر بازی نشده است، پس تحلیل آن در دسترس نیست.",
       );
       setLoading(false);
+      abortRef.current = null;
       return;
     }
 
     // The cheap read first, and not awaited: it decides when the replay starts, and the
     // replay starts while the engine is still going whatever order the two resolve in.
-    fetchRoom(roomId, stored)
+    fetchRoom(roomId, stored, controller.signal)
       .then((response) => {
         if (cancelled) return;
         setMoves(response.snapshot.moves ?? []);
@@ -632,9 +671,10 @@ export function GameAnalysisView({
       roomId,
       token: stored,
       depth: readPreferredReviewDepth(),
+      signal: controller.signal,
     })
       .then((response) => {
-        if (cancelled) return;
+        if (cancelled || canceledByReader.current) return;
         setAnalysis(response.analysis);
         // Opened on the first move, not the last: the page is a review, and a review is
         // walked from the beginning. Arriving on the final position with the graph's
@@ -649,19 +689,47 @@ export function GameAnalysisView({
         setStep((current) => current ?? 0);
       })
       .catch((cause: unknown) => {
-        if (cancelled) return;
+        if (cancelled || canceledByReader.current) return;
         setError(
           cause instanceof Error ? cause.message : "تحلیل بازی در دسترس نیست.",
         );
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
 
     return () => {
       cancelled = true;
+      controller.abort();
+      if (abortRef.current === controller) abortRef.current = null;
     };
   }, [roomId, gameSource]);
+
+  /**
+   * The timeline's last instalment, paid before the review takes the screen.
+   *
+   * The reveal waits for the bar rather than the other way around: the answer arrives in
+   * one response, so without this the loading screen is replaced on the same tick the
+   * engine finishes and the bar is never once seen complete. Filling it first also means
+   * the move counter lands on the last move, which is what "the analysis is done" looks
+   * like on a timeline.
+   */
+  useEffect(() => {
+    if (!loading) return;
+    if (error) {
+      setLoading(false);
+      return;
+    }
+    if (!analysis) return;
+    if (moves.length === 0) {
+      // No replay to fill: the fallback message is replaced as soon as it is answered.
+      setLoading(false);
+      return;
+    }
+    setReplayPly(moves.length);
+    const timer = window.setTimeout(
+      () => setLoading(false),
+      TIMELINE_FINISH_HOLD_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [analysis, error, loading, moves.length]);
 
   /** Every move in the game, interleaved and in the order played. */
   const allMoves = useMemo<AnalysisMove[]>(() => {
@@ -1632,14 +1700,45 @@ export function GameAnalysisView({
     }
   }, [moves, replayPly]);
 
+  /**
+   * Where cancelling the review returns the reader.
+   *
+   * The same address the error screen offers: the game the review was opened from. A
+   * reader who changes their mind wants their game back, not a dead end.
+   */
+  const backHref = gameSource
+    ? `/game/${gameSource.source}/${gameSource.gameId}${
+        gameSource.playedAt
+          ? `?playedAt=${encodeURIComponent(gameSource.playedAt)}`
+          : ""
+      }`
+    : roomId
+      ? `/online?room=${roomId}`
+      : "/";
+
+  const cancelAnalysis = useCallback(() => {
+    canceledByReader.current = true;
+    abortRef.current?.abort();
+  }, []);
+
+  const cancelLink = (
+    <a
+      href={backHref}
+      onClick={cancelAnalysis}
+      className="shrink-0 rounded-[4px] border border-[#3f3b38] px-2.5 py-1 text-xs font-medium text-[#b9b5ae] transition-colors hover:border-[#5c5852] hover:bg-[#403d39] hover:text-[#f0f0f0]"
+    >
+      لغو تحلیل
+    </a>
+  );
+
   if (loading) {
     // With no moves to show, there is nothing to replay and a board with no pieces on it
     // would be worse than a sentence saying what is happening.
     if (!replayFen) {
       return (
-        <main className="flex min-h-screen flex-col items-center justify-center bg-[#302e2c] text-[#f0f0f0] lg:flex-row">
+        <main className="flex min-h-screen flex-col items-center justify-center bg-[#302e2c] px-4 text-[#f0f0f0] lg:flex-row">
           <PageRail activeDestinationId="game" />
-          <div className="flex flex-1 flex-col items-center justify-center">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3">
             <p
               className="text-sm text-[#b9b5ae]"
               data-testid="analysis-loading"
@@ -1647,12 +1746,20 @@ export function GameAnalysisView({
               در حال تحلیل بازی با موتور… اولین بار برای هر بازی ممکن است چند
               دقیقه طول بکشد.
             </p>
+            {cancelLink}
           </div>
         </main>
       );
     }
 
+    const playedMovesInGame = Math.ceil(replayPly / 2);
+    const totalMovesInGame = Math.ceil(moves.length / 2);
     const atEnd = replayPly >= moves.length;
+    const finished = analysis !== null;
+    const timelinePercent =
+      totalMovesInGame > 0
+        ? Math.round((playedMovesInGame / totalMovesInGame) * 100)
+        : 0;
 
     return (
       <main
@@ -1660,40 +1767,51 @@ export function GameAnalysisView({
         data-testid="analysis-replay"
       >
         <PageRail activeDestinationId="game" />
-        <div className="mx-auto flex w-full max-w-[1180px] flex-1 flex-col gap-4 lg:min-w-0">
-          <header className="flex flex-col gap-2">
-            <h1 className="text-base font-bold text-[#f0f0f0]">
-              در حال تحلیل بازی
-            </h1>
-            <p
-              className="text-sm text-[#b9b5ae]"
-              data-testid="analysis-loading"
-            >
-              موتور هنوز دارد بازی را بررسی می‌کند. بازی از اول در حال پخش است.
-            </p>
-            {/* The move counter, so the bar across the page moves as well as the board
-                and the wait reads as progress through the game rather than as a spinner
-                that has stalled. */}
+        <div className="mx-auto flex w-full max-w-[1180px] flex-1 flex-col gap-3 lg:min-w-0">
+          <header className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-3">
+              <h1
+                className="flex min-w-0 items-baseline gap-2 text-sm font-medium text-[#b9b5ae]"
+                data-testid="analysis-loading"
+              >
+                <span
+                  className={[
+                    "inline-block h-1.5 w-1.5 shrink-0 self-center rounded-full",
+                    finished
+                      ? "bg-[#b9ca43]"
+                      : "animate-pulse bg-[#b9ca43]",
+                  ].join(" ")}
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  {finished
+                    ? "تحلیل آماده شد"
+                    : atEnd
+                      ? "در حال بررسی نهایی"
+                      : "در حال تحلیل بازی"}
+                </span>
+                <span className="shrink-0 text-xs text-[#7e766f]">
+                  {playedMovesInGame} از {totalMovesInGame}
+                </span>
+              </h1>
+              {cancelLink}
+            </div>
+            {/* One thin rule under the row, which is the whole header: the bar is the
+                timeline and the line above it is the status. The paragraph that used to
+                sit here explained what the board was already showing. */}
             <div
-              className="h-1.5 w-full overflow-hidden rounded-full bg-[#3f3b38]"
+              className="h-1 w-full overflow-hidden rounded-full bg-[#3f3b38]"
               role="progressbar"
               aria-valuemin={0}
-              aria-valuemax={moves.length}
-              aria-valuenow={replayPly}
-              aria-label="پیشرفت پخش تاریخچه بازی"
+              aria-valuemax={totalMovesInGame}
+              aria-valuenow={playedMovesInGame}
+              aria-label="پیشرفت تحلیل بازی"
             >
               <div
                 className="h-full rounded-full bg-[#b9ca43] transition-[width] duration-500"
-                style={{
-                  width: `${Math.round((replayPly / moves.length) * 100)}%`,
-                }}
+                style={{ width: `${timelinePercent}%` }}
               />
             </div>
-            <p className="text-xs text-[#7e766f]">
-              {atEnd
-                ? "بازی کامل پخش شد؛ تحلیل موتور تمام می‌شود."
-                : `حرکت ${Math.ceil(replayPly / 2)} از ${Math.ceil(moves.length / 2)}`}
-            </p>
           </header>
 
           <section className="mx-auto w-full max-w-[min(100%,560px)]">
