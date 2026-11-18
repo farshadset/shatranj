@@ -157,10 +157,15 @@ export default async function AdminPage({
           />
         </section>
         <div className="mt-6">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+          <Link
+            href="/admin/settings"
+            className="block rounded-2xl border border-slate-800 bg-slate-900/60 p-4 transition hover:border-slate-600"
+          >
             <h2 className="text-sm font-bold">احراز هویت بیومتریک</h2>
-            <p className="mt-1 text-xs text-slate-400">ثبت یا استفاده از Face ID / اثر انگشت برای ورود سریع</p>
-          </div>
+            <p className="mt-1 text-xs text-slate-400">
+              ثبت یا حذف Face ID / اثر انگشت، و تغییر رمز ادمین — از تنظیمات
+            </p>
+          </Link>
         </div>
 
         <section className="grid grid-cols-2 gap-3 md:grid-cols-3">

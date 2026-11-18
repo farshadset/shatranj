@@ -5,9 +5,9 @@ import {
   adminCookieOptions,
   createAdminToken,
   isAdminConfigured,
-  passwordMatches,
   verifyAdminToken,
 } from '@/lib/admin/session'
+import { verifyAdminPassword } from '@/lib/admin/password'
 
 /**
  * Signing in as the administrator, and out again.
@@ -49,7 +49,7 @@ export async function POST(request: Request): Promise<Response> {
     password = ''
   }
 
-  if (!password || !(await passwordMatches(password))) {
+  if (!password || !(await verifyAdminPassword(password))) {
     // One message and one code for every kind of wrong answer, including no answer: a
     // response that said "that password is nearly right" would be a way of guessing.
     return jsonResponse(

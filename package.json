@@ -43,6 +43,7 @@
     "news:migrate": "npx tsx scripts/migrate-news-to-supabase.mts"
   },
   "dependencies": {
+    "@simplewebauthn/server": "^14.1.0",
     "@supabase/supabase-js": "^2.117.2",
     "@tensorflow/tfjs": "4.22.0",
     "chess.js": "^1.4.0",

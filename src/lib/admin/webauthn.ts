@@ -1,8 +1,48 @@
-import { createHmac } from 'crypto'
+import { createHmac } from 'node:crypto'
 
 export const RP_NAME = 'ChilliChess Admin'
-export const RP_ID = process.env.WEBAUTHN_RP_ID || (process.env.NEXT_PUBLIC_SITE_URL ? new URL(process.env.NEXT_PUBLIC_SITE_URL).hostname : 'localhost')
-export const ORIGIN = process.env.WEBAUTHN_ORIGIN || process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3001'
+
+/**
+ * The RP ID and origin a passkey is bound to.
+ *
+ * Configured values win because they are the stable answer — a passkey registered for
+ * `chillichess.ir` must keep verifying there even if the request arrives through a
+ * different host. Without configuration the request's own host is the honest default:
+ * `Host` is what nginx forwards ($host), and browser POSTs always carry `Origin`, which
+ * the browser itself sets and page JavaScript cannot forge. Allowing a forged Origin to
+ * name the audience would not let an attacker in on its own — the challenge is signed
+ * and the assertion still has to verify against the stored public key — but it is still
+ * only a fallback, not the preferred setup.
+ */
+export function webauthnRpId(request: Request): string {
+  const configured = process.env.WEBAUTHN_RP_ID?.trim()
+  if (configured) return configured
+
+  const host = request.headers.get('host')
+  if (host) return host.split(':')[0]
+
+  const origin = webauthnOrigin(request)
+  try {
+    return new URL(origin).hostname
+  } catch {
+    return 'localhost'
+  }
+}
+
+export function webauthnOrigin(request: Request): string {
+  const configured = process.env.WEBAUTHN_ORIGIN?.trim()
+  if (configured) return configured.replace(/\/$/, '')
+
+  const origin = request.headers.get('origin')
+  if (origin) return origin.replace(/\/$/, '')
+
+  return new URL(request.url).origin
+}
+
+/** The environment password, which signs the short-lived challenge tokens. */
+export function challengeSecret(): string {
+  return process.env.ADMIN_PASSWORD?.trim() || ''
+}
 
 export function base64urlEncode(buf: Buffer | Uint8Array): string {
   const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf)

@@ -37,6 +37,11 @@ const ADMIN_ONLY = [
   { prefix: '/api/admin/anti-cheat', api: true },
   { prefix: '/api/admin/chat', api: true },
   { prefix: '/api/admin/news', api: true },
+  { prefix: '/api/admin/password', api: true },
+  // Registration is signed-in-only; signing in with a passkey is not, and stays out of
+  // this list on purpose.
+  { prefix: '/api/admin/webauthn/register', api: true },
+  { prefix: '/api/admin/webauthn/passkeys', api: true },
   { prefix: '/admin/games', api: false },
   { prefix: '/admin/sessions', api: false },
   { prefix: '/admin/errors', api: false },
@@ -44,6 +49,7 @@ const ADMIN_ONLY = [
   { prefix: '/admin/anti-cheat', api: false },
   { prefix: '/admin/chat', api: false },
   { prefix: '/admin/news', api: false },
+  { prefix: '/admin/settings', api: false },
 ]
 
 export async function middleware(request: NextRequest) {
@@ -103,6 +109,8 @@ export const config = {
     '/admin/anti-cheat/:path*',
     '/admin/chat',
     '/admin/chat/:path*',
+    '/admin/settings',
+    '/admin/settings/:path*',
     '/api/admin/overview/:path*',
     '/api/admin/games/:path*',
     '/api/admin/players/:path*',
@@ -110,5 +118,8 @@ export const config = {
     '/api/admin/anti-cheat/:path*',
     '/api/admin/chat/:path*',
     '/api/admin/news/:path*',
+    '/api/admin/password/:path*',
+    '/api/admin/webauthn/register/:path*',
+    '/api/admin/webauthn/passkeys/:path*',
   ],
 }

@@ -1,41 +1,56 @@
 import { jsonResponse } from '@/lib/chess/http'
-import { isAdminConfigured, verifyAdminToken } from '@/lib/admin/session'
-import { RP_ID, generateChallenge, createChallenge } from '@/lib/admin/webauthn'
+import { isAdminConfigured } from '@/lib/admin/session'
+import {
+  challengeSecret,
+  createChallenge,
+  generateChallenge,
+  webauthnRpId,
+} from '@/lib/admin/webauthn'
 import { requireClient } from '@/lib/supabase/admin'
-import { cookies } from 'next/headers'
-import { ADMIN_COOKIE } from '@/lib/admin/session'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET() {
-  const jar = cookies()
-  const signedIn = await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value)
-  if (!signedIn) return jsonResponse({ error: { message: 'Unauthorized' } }, 401)
-  if (!isAdminConfigured()) return jsonResponse({ error: { message: 'Not configured' } }, 503)
+/**
+ * Options for signing in with a passkey.
+ *
+ * Public by necessity: this runs before there is a cookie. The credential IDs it returns
+ * are the same list the browser already knows how to ask the authenticator about, and
+ * the actual gate is the signed challenge plus the signature checked in the verify route.
+ */
+export async function GET(request: Request) {
+  if (!isAdminConfigured()) {
+    return jsonResponse({ error: { message: 'Not configured' } }, 503)
+  }
 
   const challenge = generateChallenge()
-  const secret = process.env.ADMIN_PASSWORD || ''
-  const challengeToken = createChallenge(secret, challenge)
+  const challengeToken = createChallenge(challengeSecret(), challenge)
 
-  const allowCredentials: any[] = []
+  const allowCredentials: Array<{ id: string; type: 'public-key'; transports: string[] }> = []
   try {
     const admin = requireClient()
-    // The generated client's table union does not list admin_passkeys yet, so the
-    // read is typed through the same escape site-games.ts uses for its ladder table.
     const { data } = await admin
       .from('admin_passkeys' as never)
-      .select('credential_id')
-    for (const row of ((data ?? []) as unknown) as Array<{ credential_id: string }>) {
-      allowCredentials.push({ id: row.credential_id, type: 'public-key', transports: [] })
+      .select('credential_id, transports')
+    for (const row of ((data ?? []) as unknown) as Array<{
+      credential_id: string
+      transports: string[] | null
+    }>) {
+      allowCredentials.push({
+        id: row.credential_id,
+        type: 'public-key',
+        transports: Array.isArray(row.transports) ? row.transports : [],
+      })
     }
-  } catch {}
+  } catch (error) {
+    console.warn('[admin/webauthn/auth/options]', error)
+  }
 
   const options = {
     challenge,
     timeout: 60000,
-    rpId: RP_ID,
+    rpId: webauthnRpId(request),
     allowCredentials,
-    userVerification: 'required'
+    userVerification: 'required',
   }
 
   return jsonResponse({ options, challengeToken }, 200)
