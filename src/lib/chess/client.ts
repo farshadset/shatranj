@@ -1,4 +1,6 @@
 import { ChessApiError } from './api-error'
+import { getClientId } from '@/lib/client-identity'
+import { reportClientEvent } from '@/lib/telemetry/client'
 import type { EngineOpinion } from '@/lib/chess/analysis/engine-opinion'
 import type { FreeMove } from '@/lib/chess/free-moves'
 import { isCorrespondenceTimeControlMs } from './time-control'
@@ -6,6 +8,8 @@ import { LobbyGame, RoomSession, RoomSnapshot } from './types'
 import type { GameAnalysis } from './analysis/types'
 import type { PlayableGame } from '@/lib/history/game-loader'
 import type { HistorySource } from '@/lib/history/types'
+
+export { getClientId } from '@/lib/client-identity'
 
 interface ApiErrorPayload {
   error?: {
@@ -24,26 +28,7 @@ interface SnapshotResponse {
 }
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_CHESS_API_BASE_URL ?? '').trim().replace(/\/$/, '')
-const CLIENT_ID_STORAGE_KEY = 'realtime-chess-client-id'
 const GUEST_NAME_STORAGE_KEY = 'realtime-chess-guest-name'
-
-/**
- * Reads the client id, creating it on first use. This is the stable identity the
- * server uses to tell "this browser" apart from "this player", so a guest that
- * retries matchmaking can never be seated in a room it already owns.
- */
-export function getClientId(): string {
-  if (typeof window === 'undefined') {
-    return ''
-  }
-  const existing = window.localStorage.getItem(CLIENT_ID_STORAGE_KEY)?.trim() ?? ''
-  if (existing) {
-    return existing
-  }
-  const generated = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-  window.localStorage.setItem(CLIENT_ID_STORAGE_KEY, generated)
-  return generated
-}
 
 /**
  * A short, human-readable code shown to opponents ("Guest-K7F2Q9"). Unlike a
@@ -1246,6 +1231,7 @@ export function subscribeToRoom(input: {
   let signalsAbort: AbortController | null = null
   const listenForChanges = async (): Promise<void> => {
     let failures = 0
+    let reconnectReported = false
     while (!signalsClosed) {
       const controller = new AbortController()
       signalsAbort = controller
@@ -1282,6 +1268,7 @@ export function subscribeToRoom(input: {
           answered = true
           changed = payload.changed === true
           failures = 0
+          reconnectReported = false
           // Any answer is the channel answering again — a quiet
           // `{changed:false}` as much as a knock. This is what lets a demoted
           // channel recover during a quiet stretch, when the only thing the
@@ -1298,6 +1285,15 @@ export function subscribeToRoom(input: {
         pollNow()
       } else if (!answered) {
         failures += 1
+        if (failures === 3 && !reconnectReported) {
+          reconnectReported = true
+          reportClientEvent({
+            kind: 'frustration',
+            name: 'reconnect-loop',
+            roomId: input.roomId,
+            detail: { failures },
+          })
+        }
         const wait = Math.min(10_000, 500 * 2 ** Math.min(failures, 4))
         await new Promise<void>((resolve) => window.setTimeout(resolve, wait))
       } else {

@@ -56,6 +56,10 @@ const nextConfig = {
   // One less line of fingerprint for every response.
   poweredByHeader: false,
   experimental: {
+    // `src/instrumentation.ts` is how the server's process-level error reporter
+    // gets installed. Next 14 still requires the flag; without it the file is
+    // ignored and a crash is only a line in the container log.
+    instrumentationHook: true,
     // The avatar filter runs TensorFlow.js (pure JavaScript, CPU backend) and NSFWJS.
     // Both are loaded from node_modules as written: NSFWJS has to stay beside its model
     // files, and the two must resolve the same TensorFlow instance.

@@ -1,6 +1,7 @@
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { isAdminConfigured } from '@/lib/admin/session'
 import { formatLobbyTimeControl } from '@/lib/chess/time-control'
+import type { Json } from '@/lib/profile/database.types'
 
 /**
  * Everything the admin panel reads and writes, in one place.
@@ -900,4 +901,150 @@ export async function listUnmatchedQuickMatches(): Promise<AdminUnmatchedRow[]> 
     closedAt: typeof row.closed_at === 'string' ? row.closed_at : null,
     stillWaiting: Boolean(row.still_waiting),
   }))
+}
+
+// ---------------------------------------------------------------------------
+// Client errors
+// ---------------------------------------------------------------------------
+
+export type AdminClientEventRow = {
+  id: number
+  createdAt: string
+  source: string
+  kind: string
+  name: string
+  fingerprint: string
+  message: string | null
+  stack: string | null
+  route: string | null
+  roomId: string | null
+  clientId: string | null
+  userAgent: string | null
+  detail: Json
+}
+
+export type AdminClientEventGroup = {
+  fingerprint: string
+  kind: string
+  name: string
+  /** Events in the window, capped by the read below. */
+  count: number
+  /** Distinct browsers (`client_id`) behind the group. */
+  clients: number
+  firstSeen: string
+  lastSeen: string
+  route: string | null
+  message: string | null
+  stack: string | null
+  detail: Json
+}
+
+export type ClientEventSummary = {
+  days: number
+  total: number
+  distinctClients: number
+  groups: AdminClientEventGroup[]
+  recent: AdminClientEventRow[]
+  /** True when the grouping read hit its row cap and counts are lower bounds. */
+  truncated: boolean
+}
+
+/**
+ * The browser's errors, grouped the way a person fixes them.
+ *
+ * The read is capped rather than paged: this panel is for "what is broken now",
+ * and the newest two thousand events cover that window even on a bad day. The
+ * exact total comes from the same query's count, so the page can say when the
+ * grouping is a lower bound instead of quietly under-reporting.
+ */
+export async function getClientEvents(days: number): Promise<ClientEventSummary> {
+  const admin = requireClient()
+  const safeDays = [1, 7, 30].includes(days) ? days : 7
+  const since = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000).toISOString()
+
+  const { data, error, count } = await admin
+    .from('client_events')
+    .select(
+      'id,created_at,source,kind,name,fingerprint,message,stack,route,room_id,client_id,user_agent,detail',
+      { count: 'exact' }
+    )
+    .gte('created_at', since)
+    .order('created_at', { ascending: false })
+    .limit(2000)
+  if (error) throw new AdminDataUnavailableError(error.message)
+
+  const rows: AdminClientEventRow[] = ((data ?? []) as Array<{
+    id: number
+    created_at: string
+    source: string
+    kind: string
+    name: string
+    fingerprint: string
+    message: string | null
+    stack: string | null
+    route: string | null
+    room_id: string | null
+    client_id: string | null
+    user_agent: string | null
+    detail: Json
+  }>).map((row) => ({
+    id: row.id,
+    createdAt: row.created_at,
+    source: row.source,
+    kind: row.kind,
+    name: row.name,
+    fingerprint: row.fingerprint,
+    message: row.message,
+    stack: row.stack,
+    route: row.route,
+    roomId: row.room_id,
+    clientId: row.client_id,
+    userAgent: row.user_agent,
+    detail: row.detail,
+  }))
+
+  const groups = new Map<
+    string,
+    AdminClientEventGroup & { clients: number; clientIds: Set<string> }
+  >()
+  const allClients = new Set<string>()
+
+  for (const row of rows) {
+    if (row.clientId) allClients.add(row.clientId)
+    const existing = groups.get(row.fingerprint)
+    if (existing) {
+      existing.count += 1
+      existing.lastSeen = row.createdAt
+      if (row.clientId) existing.clientIds.add(row.clientId)
+      existing.clients = existing.clientIds.size
+      continue
+    }
+    const clientIds = new Set<string>()
+    if (row.clientId) clientIds.add(row.clientId)
+    groups.set(row.fingerprint, {
+      fingerprint: row.fingerprint,
+      kind: row.kind,
+      name: row.name,
+      count: 1,
+      clients: clientIds.size,
+      clientIds,
+      firstSeen: row.createdAt,
+      lastSeen: row.createdAt,
+      route: row.route,
+      message: row.message,
+      stack: row.stack,
+      detail: row.detail,
+    })
+  }
+
+  return {
+    days: safeDays,
+    total: count ?? rows.length,
+    distinctClients: allClients.size,
+    groups: [...groups.values()]
+      .map(({ clientIds: _clientIds, ...group }) => group)
+      .sort((a, b) => b.count - a.count || b.lastSeen.localeCompare(a.lastSeen)),
+    recent: rows.slice(0, 50),
+    truncated: (count ?? rows.length) > rows.length,
+  }
 }

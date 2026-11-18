@@ -169,6 +169,13 @@ lsof -ti:3001 | xargs kill -9; rm -rf .next && npm run dev
 failure for a while, which was indistinguishable from never being called. If something
 must not stop the request, log it.
 
+**Browser errors are collected now, not just logged.** `src/lib/telemetry/client.ts`
+posts errors, failed API calls and rage/dead clicks to `/api/telemetry`, which stores
+them in `client_events`; `/admin/errors` groups them by fingerprint. The beacon is
+bounded, deduplicated and fire-and-forget, and `prune_client_events` keeps 30 days via
+the prune cron. A new event name must also be added to the route's `NAMES` whitelist,
+or it is accepted and dropped.
+
 **Run suites one at a time.** `playwright.config.ts` sets `workers: 1` because they
 share one database. A suite that walks away from a held request leaves a transaction
 open; `tests/e2e/room-cleanup.ts` is what stops those accumulating.

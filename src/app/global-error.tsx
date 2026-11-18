@@ -2,6 +2,7 @@
 
 import { useEffect } from "react"
 import "./globals.css"
+import { reportClientError } from "@/lib/telemetry/client"
 
 /**
  * The last resort: when even the root layout throws, Next has no document to
@@ -25,6 +26,11 @@ export default function GlobalError({
 }) {
   useEffect(() => {
     console.error("[app] global error:", error)
+    try {
+      reportClientError(error, { name: "global-error", detail: { digest: error.digest } })
+    } catch {
+      // This page is the last resort; the reporter is not allowed to take it down.
+    }
   }, [error])
 
   return (

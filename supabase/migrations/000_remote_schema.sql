@@ -14,21 +14,23 @@ create extension if not exists pgcrypto schema extensions;
 create extension if not exists supabase_vault schema vault;
 create extension if not exists "uuid-ossp" schema extensions;
 
--- ===== sequences (3) =====
+-- ===== sequences (4) =====
 create sequence if not exists public.cheat_reports_id_seq;
+create sequence if not exists public.client_events_id_seq;
 create sequence if not exists public.game_moves_id_seq;
 create sequence if not exists public.puzzle_attempts_id_seq;
 
 -- ===== enums (1) =====
 create type review_label as enum ('no_assistance', 'assistance_found', 'insufficient', 'not_reviewed');
 
--- ===== tables (35) =====
+-- ===== tables (36) =====
 create table if not exists public.account_links (id uuid not null default gen_random_uuid(), provider text not null, owner_username text not null, owner_kind text not null default 'account'::text, external_id text, external_username text not null, display_name text, avatar_url text, country text, title text, joined_at timestamp with time zone, verified boolean not null default false, verification_method text not null default 'username_only'::text, ratings jsonb not null default '{}'::jsonb, stats jsonb not null default '{}'::jsonb, token_ciphertext text, token_created_at timestamp with time zone, last_synced_at timestamp with time zone, last_imported_at timestamp with time zone, last_sync_error text, imported_game_count integer not null default 0, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now());
 create table if not exists public.admin_passkeys (id uuid not null default gen_random_uuid(), credential_id text not null, public_key bytea not null, counter bigint not null default 0, device_name text, transports text[], attestation_type text, aaguid text, created_at timestamp with time zone not null default now(), last_used_at timestamp with time zone);
 create table if not exists public.anti_cheat_settings (id boolean not null default true, armed boolean not null default false, min_agreeing_signals integer not null default 3, min_games_flagged integer not null default 5, min_baseline_samples integer not null default 5, warning_cooldown_days integer not null default 30, min_plies integer not null default 16, skip_opening_plies integer not null default 8, engine_depth integer not null default 8, updated_at timestamp with time zone not null default now());
 create table if not exists public.bot_stars (client_id text not null, bot_tier_id text not null, stars smallint not null, accuracy numeric(5,2), room_id text not null, updated_at timestamp with time zone not null default now());
 create table if not exists public.cheat_reports (id bigint generated always as identity not null, room_id text not null, reporter_key text not null, reported_key text not null, reason text, created_at timestamp with time zone not null default now());
 create table if not exists public.cheating_warnings (id text not null, player_key text not null, room_id text not null, acknowledged boolean not null default false, created_at timestamp with time zone not null default now());
+create table if not exists public.client_events (id bigint generated always as identity not null, created_at timestamp with time zone not null default now(), source text not null default 'client'::text, kind text not null, name text not null, fingerprint text not null, message text, stack text, route text, room_id text, client_id text, user_agent text, detail jsonb not null default '{}'::jsonb);
 create table if not exists public.engine_answers (position_key text not null, fen text not null, san text not null, uci text not null, cp integer not null, top_moves jsonb not null default '[]'::jsonb, engine_depth integer not null, engine_variant text not null, answer_version text not null default 'answer-v3'::text, computed_at timestamp with time zone not null default now());
 create table if not exists public.engine_budget (day date not null default ((now() AT TIME ZONE 'utc'::text))::date, seconds numeric(10,2) not null default 0, updated_at timestamp with time zone not null default now());
 create table if not exists public.feature_usage (feature text not null, uses bigint not null default 1, last_used_at timestamp with time zone not null default now());
@@ -69,13 +71,14 @@ create or replace view public.confirmed_clean_games as
    FROM game_strength_analyses
   WHERE review_label = 'no_assistance'::review_label;;
 
--- ===== constraints (90) =====
+-- ===== constraints (93) =====
 alter table public.account_links add constraint account_links_pkey PRIMARY KEY (id);
 alter table public.admin_passkeys add constraint admin_passkeys_pkey PRIMARY KEY (id);
 alter table public.anti_cheat_settings add constraint anti_cheat_settings_pkey PRIMARY KEY (id);
 alter table public.bot_stars add constraint bot_stars_pkey PRIMARY KEY (client_id, bot_tier_id);
 alter table public.cheat_reports add constraint cheat_reports_pkey PRIMARY KEY (id);
 alter table public.cheating_warnings add constraint cheating_warnings_pkey PRIMARY KEY (id);
+alter table public.client_events add constraint client_events_pkey PRIMARY KEY (id);
 alter table public.engine_budget add constraint engine_budget_pkey PRIMARY KEY (day);
 alter table public.feature_usage add constraint feature_usage_pkey PRIMARY KEY (feature);
 alter table public.friendships add constraint friendships_pkey PRIMARY KEY (requester_id, addressee_id);
@@ -118,6 +121,8 @@ alter table public.account_links add constraint account_links_verification_metho
 alter table public.anti_cheat_settings add constraint anti_cheat_settings_id_check CHECK (id);
 alter table public.bot_stars add constraint bot_stars_accuracy_check CHECK (((accuracy >= (0)::numeric) AND (accuracy <= (100)::numeric)));
 alter table public.bot_stars add constraint bot_stars_stars_check CHECK (((stars >= 1) AND (stars <= 3)));
+alter table public.client_events add constraint client_events_kind_check CHECK ((kind = ANY (ARRAY['error'::text, 'frustration'::text, 'network'::text])));
+alter table public.client_events add constraint client_events_source_check CHECK ((source = ANY (ARRAY['client'::text, 'server'::text])));
 alter table public.feature_usage add constraint feature_usage_uses_check CHECK ((uses >= 1));
 alter table public.friendships add constraint friendships_check CHECK ((requester_id <> addressee_id));
 alter table public.friendships add constraint friendships_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'accepted'::text])));
@@ -161,11 +166,14 @@ alter table public.puzzle_player_stats add constraint puzzle_player_stats_profil
 alter table public.puzzle_progress add constraint puzzle_progress_profile_id_fkey FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE;
 alter table public.puzzle_progress add constraint puzzle_progress_puzzle_id_fkey FOREIGN KEY (puzzle_id) REFERENCES puzzles(id) ON DELETE CASCADE;
 
--- ===== indexes (44) =====
+-- ===== indexes (47) =====
 CREATE INDEX cheat_reports_reported_idx ON public.cheat_reports USING btree (reported_key, created_at DESC);
 CREATE INDEX cheating_warnings_player_room_idx ON public.cheating_warnings USING btree (player_key, room_id);
 CREATE UNIQUE INDEX cheating_warnings_player_room_unique ON public.cheating_warnings USING btree (player_key, room_id);
 CREATE INDEX cheating_warnings_unacknowledged_idx ON public.cheating_warnings USING btree (player_key, room_id) WHERE (acknowledged = false);
+CREATE INDEX client_events_created_at_idx ON public.client_events USING btree (created_at DESC);
+CREATE INDEX client_events_fingerprint_created_at_idx ON public.client_events USING btree (fingerprint, created_at DESC);
+CREATE INDEX client_events_kind_created_at_idx ON public.client_events USING btree (kind, created_at DESC);
 CREATE INDEX friendships_addressee_idx ON public.friendships USING btree (addressee_id, status);
 CREATE INDEX game_analysis_queue_pending_idx ON public.game_analysis_queue USING btree (enqueued_at) WHERE (attempts < 5);
 CREATE INDEX game_chat_room_idx ON public.game_chat USING btree (room_id, created_at);
@@ -207,7 +215,7 @@ CREATE INDEX puzzles_difficulty_rating_idx ON public.puzzles USING btree (diffic
 CREATE INDEX puzzles_opening_tags_idx ON public.puzzles USING gin (opening_tags);
 CREATE INDEX puzzles_themes_idx ON public.puzzles USING gin (themes);
 
--- ===== functions (63) =====
+-- ===== functions (64) =====
 CREATE OR REPLACE FUNCTION public.abort_expired_first_moves()
  RETURNS TABLE(room_id text)
  LANGUAGE plpgsql
@@ -1734,6 +1742,22 @@ begin
 end;
 $function$
 ;
+CREATE OR REPLACE FUNCTION public.prune_client_events(p_retain_days integer DEFAULT 30)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  removed integer;
+begin
+  delete from public.client_events
+   where created_at < now() - make_interval(days => greatest(1, p_retain_days));
+  get diagnostics removed = row_count;
+  return removed;
+end;
+$function$
+;
 CREATE OR REPLACE FUNCTION public.prune_engine_budget()
  RETURNS void
  LANGUAGE sql
@@ -2580,13 +2604,14 @@ $function$
 CREATE TRIGGER game_moves_count AFTER INSERT ON public.game_moves FOR EACH ROW EXECUTE FUNCTION games_count_moves();
 CREATE TRIGGER games_mark_ended BEFORE INSERT OR UPDATE OF status ON public.games FOR EACH ROW EXECUTE FUNCTION mark_game_ended();
 
--- ===== rls (35) =====
+-- ===== rls (36) =====
 alter table account_links enable row level security;
 alter table admin_passkeys enable row level security;
 alter table anti_cheat_settings enable row level security;
 alter table bot_stars enable row level security;
 alter table cheat_reports enable row level security;
 alter table cheating_warnings enable row level security;
+alter table client_events enable row level security;
 alter table engine_answers enable row level security;
 alter table engine_budget enable row level security;
 alter table feature_usage enable row level security;
@@ -2624,7 +2649,7 @@ alter table puzzles enable row level security;
 grant usage on schema public to postgres, anon, authenticated, service_role;
 create schema if not exists graphql_public;
 
--- ===== table_grants (205) =====
+-- ===== table_grants (211) =====
 grant DELETE on table public.account_links to service_role;
 grant INSERT on table public.account_links to service_role;
 grant REFERENCES on table public.account_links to anon, authenticated, service_role;
@@ -2663,6 +2688,12 @@ grant SELECT on table public.cheating_warnings to service_role;
 grant TRIGGER on table public.cheating_warnings to service_role;
 grant TRUNCATE on table public.cheating_warnings to service_role;
 grant UPDATE on table public.cheating_warnings to service_role;
+grant DELETE on table public.client_events to service_role;
+grant INSERT on table public.client_events to service_role;
+grant REFERENCES on table public.client_events to service_role;
+grant SELECT on table public.client_events to service_role;
+grant TRIGGER on table public.client_events to service_role;
+grant TRUNCATE on table public.client_events to service_role;
 grant REFERENCES on table public.confirmed_clean_games to anon, authenticated, service_role;
 grant TRIGGER on table public.confirmed_clean_games to anon, authenticated, service_role;
 grant TRUNCATE on table public.confirmed_clean_games to anon, authenticated, service_role;
@@ -2831,7 +2862,7 @@ grant REFERENCES on table public.puzzles to anon, authenticated, service_role;
 grant TRIGGER on table public.puzzles to anon, authenticated, service_role;
 grant TRUNCATE on table public.puzzles to anon, authenticated, service_role;
 
--- ===== routine_grants (63) =====
+-- ===== routine_grants (64) =====
 revoke all on function public.abort_expired_first_moves() from public;
 grant execute on function public.abort_expired_first_moves() to service_role;
 grant execute on function public.abort_expired_first_moves() to anon;
@@ -2960,6 +2991,8 @@ revoke all on function public.profile_id_from_lookup(p_lookup jsonb, p_key text)
 grant execute on function public.profile_id_from_lookup(p_lookup jsonb, p_key text) to service_role;
 revoke all on function public.prune_abandoned_rooms(p_interval interval) from public;
 grant execute on function public.prune_abandoned_rooms(p_interval interval) to service_role;
+revoke all on function public.prune_client_events(p_retain_days integer) from public;
+grant execute on function public.prune_client_events(p_retain_days integer) to service_role;
 revoke all on function public.prune_engine_budget() from public;
 grant execute on function public.prune_engine_budget() to service_role;
 grant execute on function public.prune_engine_budget() to anon;

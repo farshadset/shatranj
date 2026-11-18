@@ -38,6 +38,54 @@ export type Database = {
           }
         ]
       }
+      client_events: {
+        Row: {
+          client_id: string | null
+          created_at: string
+          detail: Json
+          fingerprint: string
+          id: number
+          kind: string
+          message: string | null
+          name: string
+          room_id: string | null
+          route: string | null
+          source: string
+          stack: string | null
+          user_agent: string | null
+        }
+        Insert: {
+          client_id?: string | null
+          created_at?: string
+          detail?: Json
+          fingerprint: string
+          id?: number
+          kind: string
+          message?: string | null
+          name: string
+          room_id?: string | null
+          route?: string | null
+          source?: string
+          stack?: string | null
+          user_agent?: string | null
+        }
+        Update: {
+          client_id?: string | null
+          created_at?: string
+          detail?: Json
+          fingerprint?: string
+          id?: number
+          kind?: string
+          message?: string | null
+          name?: string
+          room_id?: string | null
+          route?: string | null
+          source?: string
+          stack?: string | null
+          user_agent?: string | null
+        }
+        Relationships: []
+      }
       friendships: {
         Row: {
           addressee_id: string
@@ -1141,6 +1189,10 @@ export type Database = {
       }
       prune_abandoned_rooms: {
         Args: { p_interval?: string }
+        Returns: number
+      }
+      prune_client_events: {
+        Args: { p_retain_days?: number }
         Returns: number
       }
       close_stale_games: {

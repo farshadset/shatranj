@@ -13,6 +13,7 @@ const SECTIONS = [
   { href: '/admin/games', id: 'games', label: 'بازی‌ها' },
   { href: '/admin/unmatched', id: 'unmatched', label: 'درخواست‌های بی‌پاسخ' },
   { href: '/admin/sessions', id: 'sessions', label: 'آنلاین‌ها' },
+  { href: '/admin/errors', id: 'errors', label: 'خطاها' },
   { href: '/admin/players', id: 'players', label: 'بازیکنان' },
   { href: '/admin/anti-cheat', id: 'anti-cheat', label: 'ضدتقلب' },
   { href: '/admin/chat', id: 'chat', label: 'گفتگوها' },

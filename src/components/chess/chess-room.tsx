@@ -27,6 +27,7 @@ import { usePremovePreference } from "@/lib/chess/premove-preference";
 import { useVoicePreference } from "@/lib/chess/voice-preference";
 import { useAnnouncePreference } from "@/lib/chess/announce-preference";
 import { showAppToast } from "@/components/ui/app-toast";
+import { reportClientEvent } from "@/lib/telemetry/client";
 import { describeMove, describeOutcome } from "@/lib/chess/move-announcer";
 import { speechTag, useSpeechLanguages } from "@/lib/chess/speech-language";
 import {
@@ -2849,6 +2850,18 @@ export function ChessRoom() {
         void recoverSeat();
         return;
       }
+      const api = cause as { code?: unknown; status?: unknown };
+      reportClientEvent({
+        kind: "frustration",
+        name: "room-action-failed",
+        message: fallback,
+        roomId: snapshotRef.current?.roomId,
+        detail: {
+          action: fallback,
+          code: typeof api?.code === "string" ? api.code : undefined,
+          status: typeof api?.status === "number" ? api.status : undefined,
+        },
+      });
       setError(describeError(cause, fallback));
     },
     [recoverSeat],

@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
+import { reportClientError } from "@/lib/telemetry/client"
 
 /**
  * The app's own error page, shown when a render or effect throws and nothing
@@ -34,6 +35,17 @@ export default function AppError({
 }) {
   useEffect(() => {
     console.error("[app] client error:", error)
+    // Reported before the reload below: an error boundary can navigate away
+    // faster than the telemetry queue's timer, and this is the one error the
+    // browser is certain to have seen.
+    try {
+      reportClientError(error, {
+        name: "route-error",
+        detail: { digest: error.digest, chunk: CHUNK_ERROR.test(error.message) },
+      })
+    } catch {
+      // The error page must not fail because the reporter did.
+    }
     if (!CHUNK_ERROR.test(error.message)) {
       return
     }

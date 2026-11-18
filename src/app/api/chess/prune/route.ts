@@ -68,6 +68,18 @@ export async function GET(request: Request): Promise<Response> {
     | { closed_waiting?: number; closed_flag_fall?: number; closed_abandoned?: number }
     | null
 
+  // The telemetry table is deliberately larger than the game tables and has no
+  // reason to be kept forever. Its retention rides this sweep rather than its own
+  // schedule: a failure to prune is not worth failing the room cleanup for, so the
+  // warning is logged and the count is reported as zero.
+  const { data: prunedEvents, error: pruneEventsError } = await admin.rpc(
+    'prune_client_events',
+    { p_retain_days: 30 }
+  )
+  if (pruneEventsError) {
+    console.warn('[prune] client_events retention failed:', pruneEventsError.message)
+  }
+
   return jsonResponse(
     {
       ok: true,
@@ -76,6 +88,8 @@ export async function GET(request: Request): Promise<Response> {
         flagFell: row?.closed_flag_fall ?? 0,
         abandoned: row?.closed_abandoned ?? 0,
       },
+      prunedClientEvents: typeof prunedEvents === 'number' ? prunedEvents : 0,
+      clientEventRetentionDays: 30,
       abandonedAfterHours: hours,
     },
     200

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import localFont from 'next/font/local'
 import { AppToast } from '@/components/ui/app-toast'
 import { PwaClient } from '@/components/pwa/pwa-client'
+import { TelemetryClient } from '@/components/telemetry/telemetry-client'
 import './globals.css'
 
 /**
@@ -93,6 +94,9 @@ export default function RootLayout({
         {/* Registers the service worker and, on Android, offers to install the
             site as an app. Mounted once at the root, like the toast above. */}
         <PwaClient />
+        {/* The browser's error feed. Mounted once, like the toast and the worker,
+            so a page's failure is reported without the page having to know how. */}
+        <TelemetryClient />
       </body>
     </html>
   )
