@@ -4,7 +4,7 @@ import { SettingsView } from '@/components/settings/settings-view'
 
 export const metadata: Metadata = {
   title: 'تنظیمات | ChilliChess',
-  description: 'تنظیمات بازی، پازل و حساب کاربری در یک جا.',
+  description: 'تنظیمات بازی و پازل در یک جا.',
 }
 
 export default function SettingsRoute() {

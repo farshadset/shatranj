@@ -1,18 +1,17 @@
 import { test, expect } from '@playwright/test'
 
 /**
- * The settings page is the one place all three preference groups meet. The game
+ * The settings page is the one place the game and puzzle preferences meet. The game
  * panel is the room's own component and is covered where it is used; what is new
  * here is that the page exists, that it is reachable from the rail's footer, and
  * that the puzzle level it writes is the one the puzzle tab reads.
  */
 test.describe('settings page', () => {
-  test('shows the three groups and keeps the chosen puzzle level', async ({ page }) => {
+  test('shows the game and puzzle groups and keeps the chosen level', async ({ page }) => {
     await page.goto('/settings')
 
     await expect(page.getByTestId('settings-game-section')).toBeVisible()
     await expect(page.getByTestId('settings-puzzle-section')).toBeVisible()
-    await expect(page.getByTestId('settings-profile-section')).toBeVisible()
     await expect(page.getByTestId('sidebar-action-settings')).toHaveAttribute(
       'aria-current',
       'page',
