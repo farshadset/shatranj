@@ -4,7 +4,6 @@ import { useState } from 'react'
 import { BoardSkinPicker } from '@/components/chess/board-skin-picker'
 import { PieceSkinPicker } from '@/components/chess/piece-skin-picker'
 import { SoundToggle } from '@/components/sound/sound-toggle'
-import { FoldPanel } from '@/components/ui/fold-panel'
 import {
   VOICE_COMMAND_EXAMPLES,
   VOICE_COMMAND_EXAMPLES_EN,
@@ -82,10 +81,8 @@ export function GameSettingsPanel({
 }) {
   // One section at a time: opening another folds the previous one shut, so the panel
   // never grows past the height of the section the reader is actually looking at.
-  // `depth` is collapsed unless asked for, the way it always was — it is not a control
-  // anyone reaches for during a game.
-  const [openSection, setOpenSection] = useState<'depth' | 'board' | 'piece' | null>(null)
-  const toggleSection = (section: 'depth' | 'board' | 'piece') =>
+  const [openSection, setOpenSection] = useState<'board' | 'piece' | null>(null)
+  const toggleSection = (section: 'board' | 'piece') =>
     setOpenSection((current) => (current === section ? null : section))
   return (
     <div
@@ -262,65 +259,47 @@ export function GameSettingsPanel({
       {/* The review's own depth, in the four steps the engine's cost actually moves in.
           A free number field would invite a depth whose cost nobody can predict, and a
           review that outlives the function serving it only answers with an error, so
-          the steps are the whole surface. Collapsed like the pickers below it: the
-          panel grows, and a reader who does not touch the review should not have to
-          walk past its whole control to find the board's settings. The choice is
-          stored by the reader's browser and read again by the analysis page, wherever
-          it is opened from. */}
+          the steps are the whole surface. Flat like the puzzle level row, because the
+          settings page shows the two side by side and a folded row would be the one
+          preference there that hides while its neighbours show. The choice is stored
+          by the reader's browser and read again by the analysis page, wherever it is
+          opened from. */}
       <div className="rounded-[4px] p-1.5" data-testid="review-depth-group">
-        <button
-          type="button"
-          onClick={() => toggleSection('depth')}
-          aria-expanded={openSection === 'depth'}
-          data-testid="review-depth-toggle"
-          className="flex w-full items-center justify-between gap-2 rounded-[4px] p-1.5 text-right transition hover:bg-[#403d39]"
+        <span className="block p-1.5 text-sm font-semibold text-[#ffffff]">
+          دقت تحلیل بازی
+        </span>
+        <div
+          className="mt-1 grid grid-cols-1 gap-1 sm:grid-cols-4"
+          role="radiogroup"
+          aria-label="دقت تحلیل بازی"
         >
-          <span className="min-w-0">
-            <span className="block text-sm font-semibold text-[#ffffff]">دقت تحلیل بازی</span>
-          </span>
-          <span
-            aria-hidden="true"
-            className={`shrink-0 text-[#ffffff] transition-transform duration-200 ${
-              openSection === 'depth' ? 'rotate-180' : ''
-            }`}
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="h-4 w-4"
-            >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </span>
-        </button>
-        <FoldPanel open={openSection === 'depth'}>
-          <div className="mt-1 flex gap-1.5" role="radiogroup" aria-label="دقت تحلیل بازی">
-            {REVIEW_DEPTHS.map((step) => (
-              <button
+          {REVIEW_DEPTHS.map((step) => {
+            const selected = reviewDepth === step.depth
+            return (
+              <label
                 key={step.depth}
-                type="button"
-                role="radio"
-                aria-checked={reviewDepth === step.depth}
-                onClick={() => onReviewDepthChange(step.depth)}
-                data-testid={`review-depth-${step.depth}`}
                 className={[
-                  'flex-1 rounded-[4px] px-1 py-1.5 text-center transition-colors',
-                  reviewDepth === step.depth
-                    ? 'bg-[#81b64c] text-[#1f1d1a]'
+                  'block cursor-pointer rounded-[4px] px-1 py-1.5 text-center transition-colors',
+                  selected
+                    ? 'bg-[#57544f] text-[#f0f0f0]'
                     : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
                 ].join(' ')}
               >
+                <input
+                  type="radio"
+                  name="review-depth"
+                  value={step.depth}
+                  checked={selected}
+                  onChange={() => onReviewDepthChange(step.depth)}
+                  data-testid={`review-depth-${step.depth}`}
+                  className="sr-only"
+                />
                 <span className="block text-xs font-semibold">{step.label}</span>
                 <span className="block text-[10px] leading-4 opacity-70">عمق {step.depth}</span>
-              </button>
-            ))}
-          </div>
-        </FoldPanel>
+              </label>
+            )
+          })}
+        </div>
       </div>
 
       <hr className="my-3 border-[#3f3b38]" />
