@@ -16,22 +16,10 @@ import { useReviewDepth } from "@/hooks/use-review-depth";
 import { isSpeechRecognitionSupported } from "@/lib/chess/speech-recognition";
 import { isSpeechSynthesisSupported } from "@/lib/chess/speech-synthesis";
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from "@/lib/chess/board-skins";
-import {
-  ALL_DIFFICULTIES_LABEL,
-  PUZZLE_DIFFICULTIES,
-  type PuzzleDifficultyId,
-} from "@/lib/chess/puzzle-selection";
+import { PuzzleLevelSelect } from "@/components/puzzle/puzzle-level-select";
 import { usePuzzleStartLevel } from "@/lib/chess/puzzle-level-preference";
 import { PROFILE_USERNAME_STORAGE_KEY } from "@/lib/profile/constants";
 import { fetchRatingKey } from "@/lib/profile/rating-key";
-
-const LEVEL_CHOICES: { id: PuzzleDifficultyId; label: string }[] = [
-  { id: "all", label: ALL_DIFFICULTIES_LABEL },
-  ...PUZZLE_DIFFICULTIES.map((difficulty) => ({
-    id: difficulty.id,
-    label: difficulty.label,
-  })),
-];
 
 /**
  * The game and puzzle preferences in one place.
@@ -161,27 +149,12 @@ export function SettingsView() {
           </p>
           {puzzleLevelReady ? (
             <>
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {LEVEL_CHOICES.map((choice) => {
-                  const selected = level === choice.id;
-                  return (
-                    <button
-                      key={choice.id}
-                      type="button"
-                      onClick={() => setLevel(choice.id)}
-                      aria-pressed={selected}
-                      data-testid={`settings-puzzle-level-${choice.id}`}
-                      className={[
-                        "rounded-xl border px-3 py-2 text-sm font-semibold transition",
-                        selected
-                          ? "border-cyan-300/50 bg-cyan-300/15 text-cyan-100"
-                          : "border-[#3A3A3A] bg-[#232323] text-slate-300 hover:border-slate-500 hover:text-slate-100",
-                      ].join(" ")}
-                    >
-                      {choice.label}
-                    </button>
-                  );
-                })}
+              <div className="mt-2.5">
+                <PuzzleLevelSelect
+                  difficultyId={level}
+                  onChange={setLevel}
+                  testId="settings-puzzle-level"
+                />
               </div>
               <p className="mt-3 text-xs text-slate-500">
                 {hasChosen

@@ -24,6 +24,7 @@ import {
   useDismissOnOutside,
 } from '../chess/board-skin-picker'
 import { PieceSkinPicker } from '../chess/piece-skin-picker'
+import { PuzzleLevelSelect } from './puzzle-level-select'
 import { FoldPanel } from '../ui/fold-panel'
 import { PlayerColor } from '@/lib/chess/types'
 import { DEFAULT_PUZZLE_RATING } from '@/lib/chess/puzzle-glicko'
@@ -2652,69 +2653,6 @@ function PuzzleStartLevelIntro({
           </button>
         </div>
       </section>
-    </div>
-  )
-}
-
-/**
- * The level the solver is playing at.
- *
- * One control, drawn in whichever row has room for it: the header above the board from
- * lg up, and the row under the board on a phone, which is all the room a phone has.
- * Both copies are in the DOM at once and CSS decides which one is on screen, so `testId`
- * is passed in rather than fixed here — a test id written twice makes every lookup of it
- * ambiguous about which of the two it found, and the tests read the one that is visible.
- */
-function PuzzleLevelSelect({
-  difficultyId,
-  onChange,
-  testId,
-}: {
-  difficultyId: PuzzleDifficultyId
-  onChange: (value: PuzzleDifficultyId) => void
-  testId?: string
-}) {
-  /* A row of radios rather than a dropdown: the five levels are few enough to
-     show at once, and a select that has to be opened puts a second click between
-     the reader and the choice. Native radios keep the keyboard behaviour a form
-     control is expected to have (arrows move the choice), which is also what keeps
-     the board's arrow-key walk out of them. */
-  const options: Difficulty[] = [
-    { id: 'all', label: ALL_DIFFICULTIES_LABEL, min: 0, max: 0 },
-    ...DIFFICULTIES,
-  ]
-  return (
-    <div
-      role="radiogroup"
-      aria-label="سطح پازل"
-      data-testid={testId}
-      className="grid grid-cols-1 gap-1 sm:grid-cols-5"
-    >
-      {options.map((option) => {
-        const selected = difficultyId === option.id
-        return (
-          <label
-            key={option.id}
-            className={[
-              'flex cursor-pointer items-center justify-center rounded-[4px] px-1 py-1.5 text-center text-[12px] font-semibold transition-colors',
-              selected
-                ? 'bg-[#57544f] text-[#f0f0f0]'
-                : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
-            ].join(' ')}
-          >
-            <input
-              type="radio"
-              name="puzzle-difficulty"
-              value={option.id}
-              checked={selected}
-              onChange={() => onChange(option.id)}
-              data-testid={testId ? `${testId}-${option.id}` : undefined}
-              className="sr-only"
-            />
-            {option.label}
-          </label>
-        )
-      })}
     </div>
   )
 }

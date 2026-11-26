@@ -17,18 +17,16 @@ test.describe('settings page', () => {
       'page',
     )
 
-    await page.getByTestId('settings-puzzle-level-medium').click()
-    await expect(page.getByTestId('settings-puzzle-level-medium')).toHaveAttribute(
-      'aria-pressed',
-      'true',
+    const medium = page.locator(
+      'label:has([data-testid="settings-puzzle-level-medium"])',
     )
+    await medium.click()
+    await expect(page.getByTestId('settings-puzzle-level-medium')).toBeChecked()
 
     await page.reload()
-    await expect(page.getByTestId('settings-puzzle-level-medium')).toHaveAttribute(
-      'aria-pressed',
-      'true',
-      { timeout: 15_000 },
-    )
+    await expect(page.getByTestId('settings-puzzle-level-medium')).toBeChecked({
+      timeout: 15_000,
+    })
   })
 
   test('the footer walks between support and settings', async ({ page }) => {
