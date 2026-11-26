@@ -180,7 +180,7 @@ export function HomeSidebar({
                'flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-right text-sm font-bold transition',
 
                isActive
-                 ? 'border-[#67e8f9]/40 bg-[linear-gradient(145deg,#22d3ee,#0e7490)] text-slate-950 shadow-[inset_0_1px_rgba(255,255,255,0.22),0_5px_18px_rgba(8,145,178,0.35)] hover:-translate-y-0.5 hover:brightness-[1.12]'
+                 ? 'border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_5px_15px_rgba(0,0,0,0.2)] hover:-translate-y-0.5 hover:brightness-[1.12]'
                  : 'border-transparent text-slate-200 hover:bg-[#232323]',
 
             ].join(' ')}

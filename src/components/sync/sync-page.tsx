@@ -1006,13 +1006,13 @@ const links = overview?.links ?? []
               <HelpPopover label="راهنمای بازی‌های دریافتی" testId="sync-import-help">
                 <p className="font-semibold text-slate-200">lichess</p>
                 <ul className="mt-1 list-disc space-y-1 pe-5">
-                  <li>تا ۳۰۰ بازی آخرِ تمام‌شده.</li>
+                  <li>تا سقف طرح شما؛ نقره‌ای و طلایی کل تاریخچه را دریافت می‌کنند.</li>
                   <li>فقط شطرنج استاندارد؛ واریانت‌هایی مثل Crazyhouse، Chess960 و Atomic و بازی‌های ناتمام دریافت نمی‌شوند.</li>
                 </ul>
                 <p className="mt-3 font-semibold text-slate-200">chess.com</p>
                 <ul className="mt-1 list-disc space-y-1 pe-5">
-                  <li>تا ۳۰۰ بازی آخر از آرشیو دو ماه اخیر chess.com.</li>
-                  <li>اگر در این بازه کمتر از ۳۰۰ بازی داشته باشید، همان تعداد دریافت می‌شود.</li>
+                  <li>تا سقف طرح شما از آرشیوهای chess.com.</li>
+                  <li>نقره‌ای و طلایی همهٔ آرشیوها را دریافت می‌کنند.</li>
                   <li>واریانت‌ها و بازی‌های بدون PGN یا بدون نتیجه دریافت نمی‌شوند.</li>
                 </ul>
               </HelpPopover>
