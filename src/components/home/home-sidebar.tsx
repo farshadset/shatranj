@@ -89,7 +89,6 @@ export const SIDEBAR_FOOTER_ACTIONS: SidebarDestination[] = [
 import Link from 'next/link'
 import { Bell, Headphones, Settings as SettingsIcon } from 'lucide-react'
 import { ProfileAvatar } from "@/components/profile/profile-avatar"
-import { SoundToggle } from "@/components/sound/sound-toggle"
 
 export type AuthFormMode = 'login' | 'register'
 
@@ -283,7 +282,6 @@ export function HomeSidebar({
             )
           })}
         </div>
-        <SoundToggle variant="rail" />
         {isAuthenticated ? (
           <>
             <Link
