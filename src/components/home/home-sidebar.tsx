@@ -59,6 +59,26 @@ export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
 ]
 
 /**
+ * The three controls under the rail's bottom divider.
+ *
+ * Not in the list above because they are about the site rather than about where a
+ * player is going, and because the list is drawn with a portrait icon and a full-width
+ * row each — three more of those would read as three more sections. They sit beside
+ * the sound toggle as chrome, and the notifications one opens the profile's own panel
+ * rather than a page of its own.
+ */
+export const SIDEBAR_FOOTER_ACTIONS: SidebarDestination[] = [
+  {
+    id: 'notifications',
+    label: 'نوتیف‌ها',
+    tab: 'profile',
+    panel: 'notifications',
+  },
+  { id: 'settings', label: 'تنظیمات', tab: 'home', href: '/settings' },
+  { id: 'support', label: 'پشتیبانی', tab: 'home', href: '/support' },
+]
+
+/**
  * Which form the profile opens on.
  *
  * Declared here rather than imported because the sidebar names the two choices and the
@@ -67,6 +87,7 @@ export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
  * view for the sake of two words.
  */
 import Link from 'next/link'
+import { Bell, Headphones, Settings as SettingsIcon } from 'lucide-react'
 import { ProfileAvatar } from "@/components/profile/profile-avatar"
 import { SoundToggle } from "@/components/sound/sound-toggle"
 
@@ -123,11 +144,25 @@ function DrawnIcon({ tab }: { tab: string }): JSX.Element {
   )
 }
 
+const FOOTER_ICONS = {
+  notifications: Bell,
+  settings: SettingsIcon,
+  support: Headphones,
+} as const
+
+function FooterIcon({ id }: { id: string }): JSX.Element | null {
+  const Icon = FOOTER_ICONS[id as keyof typeof FOOTER_ICONS]
+  if (!Icon) return null
+  return <Icon aria-hidden="true" className="h-[18px] w-[18px]" strokeWidth={1.7} />
+}
+
 export interface HomeSidebarProps {
   /** The destination currently open, matched by id. */
   activeDestinationId: string
   /** Badges shown at the end of an item's row, such as pending friend requests. */
   friendsBadge?: number
+  /** Unread notifications, for the bell under the divider. Zero when not known. */
+  notificationUnreadCount?: number
   /** Whether someone is signed in, which decides the block at the bottom of the rail. */
   isAuthenticated?: boolean
   /** The signed-in name, shown in place of the sign-in options. */
@@ -148,6 +183,7 @@ export interface HomeSidebarProps {
 export function HomeSidebar({
   activeDestinationId,
   friendsBadge = 0,
+  notificationUnreadCount = 0,
   isAuthenticated = false,
   username = '',
   onOpenAuthForm,
@@ -210,6 +246,43 @@ export function HomeSidebar({
         className="relative mt-auto pt-3 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-[#3A3A3A] before:to-transparent"
         data-testid="sidebar-auth-block"
       >
+        <div
+          className="mb-1 flex items-center gap-1"
+          data-testid="sidebar-footer-actions"
+        >
+          {SIDEBAR_FOOTER_ACTIONS.map((action) => {
+            const isActive = action.id === activeDestinationId
+            const badge =
+              action.id === 'notifications' ? notificationUnreadCount : 0
+            return (
+              <button
+                key={action.id}
+                type="button"
+                onClick={() => onSelect(action)}
+                aria-label={action.label}
+                aria-current={isActive ? 'page' : undefined}
+                title={action.label}
+                data-testid={`sidebar-action-${action.id}`}
+                className={[
+                  'relative flex h-9 flex-1 items-center justify-center rounded-lg border transition',
+                  isActive
+                    ? 'border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_3px_10px_rgba(0,0,0,0.2)]'
+                    : 'border-transparent text-slate-400 hover:bg-[#232323] hover:text-slate-100',
+                ].join(' ')}
+              >
+                <FooterIcon id={action.id} />
+                {badge > 0 ? (
+                  <span
+                    data-testid="sidebar-notifications-badge"
+                    className="absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-cyan-400 px-1 text-center text-[10px] font-bold leading-4 text-slate-950"
+                  >
+                    {badge > 99 ? '99+' : badge}
+                  </span>
+                ) : null}
+              </button>
+            )
+          })}
+        </div>
         <SoundToggle variant="rail" />
         {isAuthenticated ? (
           <>

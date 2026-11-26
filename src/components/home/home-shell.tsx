@@ -28,6 +28,7 @@ import { playSound } from "@/lib/sound/sound-effects";
 import {
   HomeSidebar,
   SIDEBAR_DESTINATIONS,
+  SIDEBAR_FOOTER_ACTIONS,
   type SidebarDestination,
 } from "@/components/home/home-sidebar";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
@@ -78,6 +79,15 @@ interface NotificationItem {
 type HomePanel = "menu" | "friend-play";
 type ProfileMode = "login" | "register";
 type ProfilePanel = "overview" | "friends" | "games" | "notifications" | "password" | "account";
+// The password form is a section inside the account panel, not a panel of its own,
+// so an address naming it has nothing to open.
+const PROFILE_PANELS: ProfilePanel[] = [
+  "overview",
+  "friends",
+  "games",
+  "notifications",
+  "account",
+];
 type UsernameCheckStatus = "idle" | "checking" | "available" | "taken";
 
 interface GameInviteItem {
@@ -3757,14 +3767,33 @@ export function HomeShell() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const tab = params.get("tab");
+    const panel = params.get("panel");
     const auth = params.get("auth");
 
-    const destination = SIDEBAR_DESTINATIONS.find((item) => item.id === tab);
+    // The footer's own destinations are not in the rail's list, but they arrive
+    // through the same address (`?tab=notifications`) when the rail on another page
+    // sends the reader here, so both lists answer the lookup.
+    const allDestinations = [...SIDEBAR_DESTINATIONS, ...SIDEBAR_FOOTER_ACTIONS];
+    const destination = allDestinations.find((item) => item.id === tab);
     if (destination) {
       setActiveSidebarDestinationId(destination.id);
       setActiveTab(destination.tab);
       if (destination.tab === "profile") {
-        setActivePanel(destination.panel ?? "overview");
+        // A panel in the address is how a link opens one particular view of the
+        // profile — the settings page's «مدیریت حساب» is one. Only the profile tab
+        // takes it: the bell carries its own panel, and a stale `panel` left in the
+        // address must not reopen the account form over it. It is checked against
+        // the real panels rather than trusted: the address is editable.
+        const requested =
+          destination.id === "profile" &&
+          panel &&
+          PROFILE_PANELS.includes(panel as ProfilePanel)
+            ? (panel as ProfilePanel)
+            : destination.panel ?? "overview";
+        setActivePanel(requested);
+        try {
+          localStorage.setItem("chill-home-panel", requested);
+        } catch {}
       }
       try {
         localStorage.setItem("chill-home-destination", destination.id);
@@ -3775,7 +3804,7 @@ export function HomeShell() {
       try {
         const storedDestination = localStorage.getItem("chill-home-destination");
         const storedPanel = localStorage.getItem("chill-home-panel");
-        const fallback = SIDEBAR_DESTINATIONS.find(
+        const fallback = allDestinations.find(
           (item) => item.id === storedDestination,
         );
         if (fallback) {
@@ -5280,6 +5309,14 @@ export function HomeShell() {
       // sign-in form that parameter opens belongs to the section being left.
       const address = new URL(window.location.href);
       address.searchParams.set("tab", destination.id);
+      // The panel is part of the address for the same reason: a reload of the friends
+      // view has to come back to friends. A destination without one clears a stale
+      // value left by the view before it.
+      if (destination.panel) {
+        address.searchParams.set("panel", destination.panel);
+      } else {
+        address.searchParams.delete("panel");
+      }
       if (destination.tab !== "profile") {
         address.searchParams.delete("auth");
       }
@@ -5336,9 +5373,10 @@ export function HomeShell() {
 
   const handleProfilePanelChange = useCallback((panel: ProfilePanel) => {
     setActivePanel(panel);
-    const destination = SIDEBAR_DESTINATIONS.find(
-      (item) => item.panel === panel,
-    );
+    const destination = [
+      ...SIDEBAR_DESTINATIONS,
+      ...SIDEBAR_FOOTER_ACTIONS,
+    ].find((item) => item.panel === panel);
     if (destination) {
       setActiveSidebarDestinationId(destination.id);
     }
@@ -5400,6 +5438,7 @@ export function HomeShell() {
         <HomeSidebar
           activeDestinationId={activeSidebarDestinationId}
           friendsBadge={incomingRequestCount}
+          notificationUnreadCount={notificationUnreadCount}
           isAuthenticated={isAuthenticated}
           username={profileName}
           onOpenAuthForm={(mode) => {

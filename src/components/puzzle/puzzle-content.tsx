@@ -38,6 +38,10 @@ import {
   fetchPuzzleState,
   submitPuzzleAttempt,
 } from '@/lib/chess/client'
+import {
+  readPuzzleStartLevel,
+  writePuzzleStartLevel,
+} from '@/lib/chess/puzzle-level-preference'
 
 interface Puzzle {
   id: string
@@ -280,35 +284,6 @@ function readStoredPuzzleSession(raw: string | null): StoredPuzzleSession | null
   } catch {
     return null
   }
-}
-
-/**
- * The level the tab asked a new solver for, before serving anything.
- *
- * Presence of the key is itself the answer: it covers "همه سطوح", which is a
- * legitimate choice and must not be asked about a second time. A browser that
- * cannot store it is asked again on every visit — a nuisance, but a smaller one
- * than serving a fresh 1500 solver a 2400 board.
- *
- * The key carries the player's identity, like the session key below it. A single
- * browser-wide key was read by the next account signed in on that browser, so a
- * brand-new registration inherited the guest's answer and was never asked — the
- * exact person the question exists for.
- */
-const START_LEVEL_STORAGE_KEY = 'chilli-puzzle-start-level'
-
-function startLevelStorageKey(ratingKey: string | null): string {
-  return `${START_LEVEL_STORAGE_KEY}:${buildPlayerIdentity(ratingKey)}`
-}
-
-function readStoredStartLevel(ratingKey: string | null): PuzzleDifficultyId | null {
-  if (typeof window === 'undefined') return null
-  const stored = window.localStorage.getItem(startLevelStorageKey(ratingKey))?.trim()
-  if (!stored) return null
-  if (stored === 'all') return 'all'
-  return DIFFICULTIES.some((difficulty) => difficulty.id === stored)
-    ? (stored as PuzzleDifficultyId)
-    : null // a value this file no longer knows is a value never given
 }
 
 /**
@@ -606,7 +581,7 @@ export function PuzzleContent({
    * they chose on the first render that could show it.
    */
   const [difficultyId, setDifficultyId] = useState<PuzzleDifficultyId>(
-    () => readStoredStartLevel(ratingKey) ?? 'all'
+    () => readPuzzleStartLevel(ratingKey) ?? 'all'
   )
   /**
    * Whether the start question has been answered. `difficultyId` alone cannot say
@@ -614,7 +589,7 @@ export function PuzzleContent({
    * two are different facts — one is a choice, the other a silence.
    */
   const [startLevelAnswered, setStartLevelAnswered] = useState(
-    () => readStoredStartLevel(ratingKey) !== null
+    () => readPuzzleStartLevel(ratingKey) !== null
   )
   /** Stops a late identity change from undoing a choice made in this mount. */
   const startLevelAnsweredHere = useRef(false)
@@ -629,7 +604,7 @@ export function PuzzleContent({
    */
   useEffect(() => {
     if (startLevelAnsweredHere.current) return
-    const stored = readStoredStartLevel(ratingKey)
+    const stored = readPuzzleStartLevel(ratingKey)
     setStartLevelAnswered(stored !== null)
     if (stored) setDifficultyId(stored)
   }, [ratingKey])
@@ -1787,11 +1762,7 @@ export function PuzzleContent({
     startLevelAnsweredHere.current = true
     setStartLevelAnswered(true)
     setDifficultyId(id)
-    try {
-      window.localStorage.setItem(startLevelStorageKey(ratingKey), id)
-    } catch {
-      // Unwritable storage loses the answer, not the session.
-    }
+    writePuzzleStartLevel(ratingKey, id)
   }
 
   if (loadError) {

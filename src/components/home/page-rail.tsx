@@ -111,9 +111,13 @@ export function PageRail({
    */
   /* The destinations already carry the footer tab they belong under, so the bar does not
    * need a second, disagreeing map. A page with no destination of its own — a game in
-   * progress — lights nothing, which is truer than lighting "home" on it. */
+   * progress — lights nothing, which is truer than lighting "home" on it. The bell is
+   * the one footer action with a mobile equivalent (the profile tab); settings and
+   * support are pages of their own, and lighting «خانه» on them would be a lie. */
   const activeTabForDestination =
-    SIDEBAR_DESTINATIONS.find((item) => item.id === activeDestinationId)?.tab ?? "";
+    activeDestinationId === "notifications"
+      ? "profile"
+      : SIDEBAR_DESTINATIONS.find((item) => item.id === activeDestinationId)?.tab ?? "";
 
   const signOut = useCallback(() => {
     localStorage.removeItem(PROFILE_USERNAME_STORAGE_KEY);
