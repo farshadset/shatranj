@@ -154,6 +154,7 @@ export function SettingsView() {
                   difficultyId={level}
                   onChange={setLevel}
                   testId="settings-puzzle-level"
+                  appearance="cta"
                 />
               </div>
               <p className="mt-3 text-xs text-slate-500">
