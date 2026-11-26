@@ -5,6 +5,7 @@ import { ChessApiError } from '@/lib/chess/http'
 import { toPersianDigits } from '@/lib/news/format'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { resolveClientId } from '@/lib/sync/owner'
+import type { ImportLimit } from '@/lib/sync/types'
 
 /**
  * What a plan may do today.
@@ -27,7 +28,7 @@ export interface PlanEntitlements {
   maxReviewDepth: 8 | 12 | 16 | 19
   maxKeyDepth: number
   syncAccounts: number
-  importGames: number
+  importGames: ImportLimit
   /** Null means the whole history; a number is how many months back it may read. */
   historyMonths: number | null
   autoSync: boolean
@@ -82,7 +83,7 @@ const PAID_ENTITLEMENTS: Record<Exclude<PlanId, 'free'>, PlanEntitlements> = {
     maxReviewDepth: 16,
     maxKeyDepth: 16,
     syncAccounts: 1,
-    importGames: 2000,
+    importGames: 'all',
     historyMonths: null,
     autoSync: true,
   },
@@ -96,7 +97,7 @@ const PAID_ENTITLEMENTS: Record<Exclude<PlanId, 'free'>, PlanEntitlements> = {
     // here would promise an answer the engine cannot finish inside its timeout.
     maxKeyDepth: 18,
     syncAccounts: 2,
-    importGames: 2000,
+    importGames: 'all',
     historyMonths: null,
     autoSync: true,
   },

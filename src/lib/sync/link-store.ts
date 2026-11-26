@@ -12,6 +12,7 @@ import type {
   RatingSeries,
   SyncProvider,
   TimeClass,
+  ImportLimit,
 } from './types'
 
 /**
@@ -70,44 +71,51 @@ function unwrap<T>(result: { data: T | null; error: { message: string } | null }
 }
 
 /**
- * The games one import may bring in, and nothing more.
+ * The games a finite import may bring in.
  *
- * 2000 is a product limit, not an estimate: no request can ask for a longer history.
- * Besides making the archive predictable, it keeps a run bounded — reading another
- * platform's history costs its rate limit and this box's single core, and the reader
- * cannot spend either indefinitely. A connect asks for `DEFAULT_IMPORT_GAMES`; only the
- * explicit backlog behind the daily sync asks for the full ceiling.
- *
- * `'all'` survives as a legacy input for old queued jobs and old callers; it is clamped
- * to the same ceiling rather than honoured.
+ * 2000 remains the default ceiling for callers that do not know the plan. Bronze and
+ * Google stay under it; silver and gold pass `'all'` as their ceiling, because their
+ * product promise is the whole history. A finite request on an unlimited plan is still
+ * honoured, which is what keeps the daily catch-up at a hundred games.
  */
 export const MAX_IMPORT_GAMES = 2000
 export const DEFAULT_IMPORT_GAMES = 300
 
 /**
- * Reads a requested count and holds every value, including `'all'`, to the ceiling.
+ * The integer column behind `max_games` cannot store `'all'`; this sentinel does.
+ * It is the largest int4, so it survives the schema's `max_games > 0` check unchanged.
+ */
+export const ALL_GAMES = 2_147_483_647
+
+/**
+ * Reads a requested count and holds it to the plan's ceiling.
  *
- * The ceiling and fallback are plan-dependent now: a bronze connect may bring in a
- * thousand games, a free Google account three hundred, and a paid plan the full two
- * thousand. The caller that knows the plan passes both; the defaults keep older
- * callers bounded by the old ceiling.
+ * `'all'` is honoured only when the ceiling itself is `'all'`; otherwise it falls back to
+ * the finite ceiling, which is the old legacy-job behaviour. The fallback is always a
+ * finite number so a malformed request on an unlimited plan cannot silently start a
+ * whole-history read.
  */
 export function clampImportCount(
   requested: unknown,
-  options?: { ceiling?: number; fallback?: number }
-): number {
-  const ceiling = Math.min(
-    MAX_IMPORT_GAMES,
-    Math.max(1, Math.floor(options?.ceiling ?? MAX_IMPORT_GAMES))
-  )
+  options?: { ceiling?: ImportLimit; fallback?: number }
+): ImportLimit {
+  const ceiling: ImportLimit =
+    options?.ceiling === 'all'
+      ? 'all'
+      : Math.min(
+          MAX_IMPORT_GAMES,
+          Math.max(1, Math.floor(options?.ceiling ?? MAX_IMPORT_GAMES))
+        )
+  const finiteCeiling = ceiling === 'all' ? MAX_IMPORT_GAMES : ceiling
   const fallback = Math.min(
-    ceiling,
+    finiteCeiling,
     Math.max(1, Math.floor(options?.fallback ?? DEFAULT_IMPORT_GAMES))
   )
   if (requested === 'all') return ceiling
   const value = Number(requested)
   if (!Number.isFinite(value)) return fallback
-  return Math.min(ceiling, Math.max(1, Math.floor(value)))
+  const finite = Math.max(1, Math.floor(value))
+  return ceiling === 'all' ? finite : Math.min(ceiling, finite)
 }
 
 /* -------------------------------------------------------------------------- */

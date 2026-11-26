@@ -1,8 +1,8 @@
 import { ChessApiError } from '@/lib/chess/http'
 import type { Database } from '@/lib/profile/database.types'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
-import { DEFAULT_IMPORT_GAMES } from './link-store'
-import type { ImportJob, ImportProgress, SyncProvider } from './types'
+import { ALL_GAMES, DEFAULT_IMPORT_GAMES } from './link-store'
+import type { ImportJob, ImportLimit, ImportProgress, SyncProvider } from './types'
 
 type JobRow = Database['public']['Tables']['sync_import_jobs']['Row']
 type JobInsert = Database['public']['Tables']['sync_import_jobs']['Insert']
@@ -47,7 +47,7 @@ function toJob(row: JobRow): ImportJob {
     linkId: row.link_id,
     ownerUsername: row.owner_username,
     provider: row.provider as SyncProvider,
-    maxGames: row.max_games,
+    maxGames: row.max_games === ALL_GAMES ? 'all' : row.max_games,
     status: row.status as ImportJob['status'],
     scanned: row.scanned,
     stored: row.stored,
@@ -78,16 +78,16 @@ async function findActiveJob(linkId: string): Promise<ImportJob | null> {
  *
  * Reusing the active job is the intended answer to a second request, not an error: the
  * same history is already being read, and a second reader of it would only compete with
- * the first. The caller decides how many games the run may read; the connect-time run
- * stays at 300 and the daily catch-up at 100, under the 2000-game ceiling.
+ * the first. The caller decides how many games the run may read; the daily catch-up stays
+ * at 100, while a paid plan's first import may ask for the whole history.
  */
 export async function enqueueImportJob(params: {
   linkId: string
   ownerUsername: string
   ownerKind: 'account' | 'guest'
   provider: SyncProvider
-  /** How many games the run may read. */
-  maxGames?: number
+  /** How many games the run may read, or `'all'` for the whole history. */
+  maxGames?: ImportLimit
 }): Promise<ImportJob> {
   const existing = await findActiveJob(params.linkId)
   if (existing) return existing
@@ -98,9 +98,11 @@ export async function enqueueImportJob(params: {
     owner_kind: params.ownerKind,
     provider: params.provider,
     max_games:
-      params.maxGames === undefined
-        ? DEFAULT_IMPORT_GAMES
-        : Math.max(1, Math.floor(params.maxGames)),
+      params.maxGames === 'all'
+        ? ALL_GAMES
+        : params.maxGames === undefined
+          ? DEFAULT_IMPORT_GAMES
+          : Math.min(ALL_GAMES, Math.max(1, Math.floor(params.maxGames))),
   }
   const { data, error } = await admin()
     .from('sync_import_jobs')

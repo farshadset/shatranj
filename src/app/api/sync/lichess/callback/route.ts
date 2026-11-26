@@ -88,7 +88,7 @@ export async function GET(request: Request): Promise<Response> {
     // second button after the consent screen. The job is queued rather than awaited so
     // the redirect lands on the sync screen immediately, where its progress is shown.
     try {
-      if (viewer.entitlements.importGames > 0) {
+      if (viewer.entitlements.importGames !== 0) {
         await enqueueImportJob({
           linkId: link.id,
           ownerUsername: owner.username,

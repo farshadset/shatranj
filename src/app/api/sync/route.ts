@@ -7,6 +7,7 @@ import { enqueueImportJob } from '@/lib/sync/job-store'
 import {
   assertLinkChangeAllowed,
   clampImportCount,
+  DEFAULT_IMPORT_GAMES,
   getLinkWithToken,
   listLinkedAccounts,
   listLinkedAccountsWithRatingHistory,
@@ -31,7 +32,7 @@ import {
   fetchChesscomStats,
 } from '@/lib/sync/providers/chesscom'
 import { buildLichessAuthorizeUrl, lichessClientId } from '@/lib/sync/providers/lichess'
-import type { SyncProvider } from '@/lib/sync/types'
+import type { ImportLimit, SyncProvider } from '@/lib/sync/types'
 
 /**
  * The account sync endpoint: what is linked, and the four things a reader can do about it.
@@ -245,12 +246,16 @@ export async function POST(request: Request): Promise<Response> {
         const provider = assertProvider(body.provider)
         // Reading a long history is minutes of provider traffic, longer than the request
         // that asked for it should be held open. It goes through the queue and the screen
-        // polls `/api/sync/jobs` for its counters; no caller can ask for more than the
-        // plan's ceiling.
-        const maxGames = clampImportCount(body.maxGames, {
-          ceiling: viewer.entitlements.importGames,
-          fallback: viewer.entitlements.importGames,
-        })
+        // polls `/api/sync/jobs` for its counters. An unlimited plan's manual import is
+        // the whole history by definition; finite plans are held to their ceiling.
+        const planCeiling = viewer.entitlements.importGames
+        const maxGames: ImportLimit =
+          planCeiling === 'all'
+            ? 'all'
+            : clampImportCount(body.maxGames, {
+                ceiling: planCeiling,
+                fallback: planCeiling || DEFAULT_IMPORT_GAMES,
+              })
         return jsonResponse(await enqueueImport(owner, provider, maxGames), 202)
       }
       case 'unlink': {
@@ -301,9 +306,10 @@ export async function POST(request: Request): Promise<Response> {
           ownerUsername: owner.username,
           provider,
           // Deliberately modest. A catch-up is asking for what has changed since the
-          // last read, not another archive; the plan's ceiling still applies.
+          // last read, not another archive, so even an all-history plan stays at this
+          // ceiling here.
           maxGames: clampImportCount(body.maxGames ?? CATCH_UP_GAMES, {
-            ceiling: viewer.entitlements.importGames,
+            ceiling: CATCH_UP_GAMES,
             fallback: CATCH_UP_GAMES,
           }),
         })
@@ -331,7 +337,7 @@ export async function POST(request: Request): Promise<Response> {
 async function enqueueImport(
   owner: SyncOwner,
   provider: SyncProvider,
-  maxGames: number
+  maxGames: ImportLimit
 ): Promise<{ ok: true; job: Awaited<ReturnType<typeof enqueueImportJob>> }> {
   const found = await getLinkWithToken(owner.username, provider)
   if (!found) {
@@ -554,7 +560,7 @@ async function verifyChesscom(
   // short; the screen polls the job and the cron worker drains it.
   let job: Awaited<ReturnType<typeof enqueueImportJob>> | null = null
   try {
-    if (viewer.entitlements.importGames > 0) {
+    if (viewer.entitlements.importGames !== 0) {
       job = await enqueueImportJob({
         linkId: link.id,
         ownerUsername,

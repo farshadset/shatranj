@@ -3294,7 +3294,7 @@ function ProfileContent(props: ProfileContentProps) {
         data-testid={
           isRegisterMode ? "profile-register-btn" : "profile-login-btn"
         }
-        className="w-full rounded-xl bg-sky-300 px-4 py-3 text-sm font-bold text-[#0b1a22] transition hover:bg-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex min-h-[48px] w-full items-center justify-center rounded-[13px] border border-[#67e8f9]/40 bg-[linear-gradient(145deg,#22d3ee,#0e7490)] px-4 text-[14px] font-semibold text-slate-950 shadow-[inset_0_1px_rgba(255,255,255,0.22),0_5px_18px_rgba(8,145,178,0.35)] transition hover:-translate-y-0.5 hover:brightness-[1.12] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:brightness-100"
       >
         {isSubmitting
           ? "در حال پردازش..."

@@ -9,6 +9,7 @@ import { isLichessReconnectError } from '@/lib/sync/messages'
 import { paginationItems } from '@/lib/sync/pagination'
 import type {
   ImportJob,
+  ImportLimit,
   ImportedGame,
   LinkedAccountOverview,
   SyncProvider,
@@ -17,6 +18,7 @@ import type {
 import { PageRail } from "@/components/home/page-rail"
 import { RATING_CATEGORY_META, RatingCard } from '@/components/profile/rating-cards'
 import { SyncGameRow } from '@/components/sync/sync-game-row'
+import { SyncUpgradeDialog, type SyncUpgradeReason } from '@/components/sync/sync-upgrade-dialog'
 import { showAppToast } from '@/components/ui/app-toast'
 
 /**
@@ -90,7 +92,7 @@ async function readApi<T>(pathAndQuery: string, owner: Owner): Promise<T> {
 async function postApi(
   owner: Owner,
   body: Record<string, unknown>
-): Promise<{ error?: { message?: string } } & Record<string, unknown>> {
+): Promise<{ error?: { code?: string; message?: string } } & Record<string, unknown>> {
   const response = await fetch('/api/sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -98,12 +100,20 @@ async function postApi(
     body: JSON.stringify({ ...body, owner: owner.username, ownerKind: owner.kind }),
   })
   const payload = (await response.json().catch(() => ({}))) as {
-    error?: { message?: string }
+    error?: { code?: string; message?: string }
   } & Record<string, unknown>
   if (!response.ok) {
-    throw new Error(payload.error?.message ?? 'درخواست ناموفق بود.')
+    const failure = new Error(payload.error?.message ?? 'درخواست ناموفق بود.')
+    ;(failure as Error & { code?: string }).code = payload.error?.code
+    throw failure
   }
   return payload
+}
+
+/** A refused action that has an upgrade screen rather than an error line. */
+function planErrorCode(cause: unknown): 'PLAN_REQUIRED' | 'PLAN_LIMIT' | null {
+  const code = (cause as { code?: unknown } | null)?.code
+  return code === 'PLAN_REQUIRED' || code === 'PLAN_LIMIT' ? code : null
 }
 
 interface Overview {
@@ -113,7 +123,7 @@ interface Overview {
     lichess: { available: boolean; clientId: string }
     chesscom: { available: boolean }
   }
-  defaults: { importGames: number }
+  defaults: { importGames: ImportLimit }
   plan?: { id: string; label: string; syncAccounts: number; autoSync: boolean }
 }
 
@@ -171,7 +181,7 @@ function useReturnToast(): void {
     if (!linked) return
 
     if (linked === 'lichess') {
-      showAppToast('حساب lichess متصل شد؛ ۳۰۰ بازی اخیر در حال دریافت است.', 'success')
+      showAppToast('حساب lichess متصل شد؛ بازی‌ها در حال دریافت است.', 'success')
     } else if (linked === 'denied') {
       showAppToast('اتصال به lichess لغو شد.', 'error')
     } else if (params.get('reason') === 'LINK_CHANGE_COOLDOWN') {
@@ -600,6 +610,7 @@ export function SyncPage() {
   // finished or failed, and its final row is what the toast or the error is built from.
   const seenJobIdsRef = useRef<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [upgradeReason, setUpgradeReason] = useState<SyncUpgradeReason | null>(null)
   useReturnToast()
   const [selectedProvider, setSelectedProvider] = useState<SyncProvider>('lichess')
   const [games, setGames] = useState<ImportedGame[]>([])
@@ -791,6 +802,11 @@ const links = overview?.links ?? []
         }
         setPage(0)
       } catch (cause: unknown) {
+        const code = planErrorCode(cause)
+        if (code) {
+          setUpgradeReason(code === 'PLAN_LIMIT' ? 'accounts' : 'sync')
+          return
+        }
         setError(cause instanceof Error ? cause.message : 'انجام عملیات ممکن نشد.')
       } finally {
         setBusyProvider(null)
@@ -821,6 +837,11 @@ const links = overview?.links ?? []
       if (!challenge?.code) throw new Error('کد تأیید ساخته نشد.')
       setChesscomChallenge(challenge)
     } catch (cause: unknown) {
+      const code = planErrorCode(cause)
+      if (code) {
+        setUpgradeReason(code === 'PLAN_LIMIT' ? 'accounts' : 'sync')
+        return
+      }
       setError(cause instanceof Error ? cause.message : 'ساخت کد تأیید ممکن نشد.')
     } finally {
       setBusyProvider(null)
@@ -843,11 +864,16 @@ const links = overview?.links ?? []
       setPage(0)
       showAppToast(
         job
-          ? 'مالکیت حساب chess.com تأیید شد؛ ۳۰۰ بازی اخیر در حال دریافت است.'
+          ? 'مالکیت حساب chess.com تأیید شد؛ بازی‌ها در حال دریافت است.'
           : 'مالکیت حساب chess.com تأیید شد.',
         'success'
       )
     } catch (cause: unknown) {
+      const code = planErrorCode(cause)
+      if (code) {
+        setUpgradeReason(code === 'PLAN_LIMIT' ? 'accounts' : 'sync')
+        return
+      }
       setError(cause instanceof Error ? cause.message : 'تأیید مالکیت ممکن نشد.')
     } finally {
       setBusyProvider(null)
@@ -872,6 +898,11 @@ const links = overview?.links ?? []
       window.location.href = url
     } catch (cause: unknown) {
       setBusyProvider(null)
+      const code = planErrorCode(cause)
+      if (code) {
+        setUpgradeReason(code === 'PLAN_LIMIT' ? 'accounts' : 'sync')
+        return
+      }
       setError(cause instanceof Error ? cause.message : 'اتصال به lichess ممکن نشد.')
     }
   }
@@ -886,7 +917,7 @@ const links = overview?.links ?? []
    * Stores whether the server should bring new games in once a day.
    *
    * Turning it on is also the reader asking for the history behind it: the daily run only
-   * picks up what is new, so a 2000-game backlog is queued once, now. The overview is
+   * picks up what is new, so the plan's backlog is queued once, now. The overview is
    * re-read after both requests so the checkbox shows what the server actually stored.
    */
   const handleAutoSyncChange = async (provider: SyncProvider, enabled: boolean) => {
@@ -906,7 +937,9 @@ const links = overview?.links ?? []
       await loadOverview(owner)
       showAppToast(
         enabled
-          ? `همگام‌سازی خودکار فعال شد؛ ${toPersianDigits(String(backlog))} بازی اخیر در پس‌زمینه وارد می‌شود.`
+          ? backlog === 'all'
+            ? 'همگام‌سازی خودکار فعال شد؛ همهٔ بازی‌ها در پس‌زمینه وارد می‌شود.'
+            : `همگام‌سازی خودکار فعال شد؛ ${toPersianDigits(String(backlog))} بازی اخیر در پس‌زمینه وارد می‌شود.`
           : 'همگام‌سازی خودکار خاموش شد.',
         'success'
       )
@@ -914,6 +947,11 @@ const links = overview?.links ?? []
       // The schedule may already be stored even when queueing the backlog failed, so the
       // checkbox has to show the server's answer rather than the click that came before it.
       await loadOverview(owner).catch(() => undefined)
+      const code = planErrorCode(cause)
+      if (code) {
+        setUpgradeReason(code === 'PLAN_LIMIT' ? 'accounts' : 'auto-sync')
+        return
+      }
       setError(cause instanceof Error ? cause.message : 'ذخیرهٔ تنظیم همگام‌سازی خودکار ممکن نشد.')
     } finally {
       setBusyProvider(null)
@@ -1046,7 +1084,7 @@ const links = overview?.links ?? []
                 onClick={() => void handleLinkLichess()}
                 disabled={busyProvider !== null || !lichessAvailable}
                 data-testid="sync-link-lichess-btn"
-                className="w-full rounded-xl bg-cyan-400 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex min-h-[48px] w-full items-center justify-center rounded-[13px] border border-[#67e8f9]/40 bg-[linear-gradient(145deg,#22d3ee,#0e7490)] px-4 text-[14px] font-semibold text-slate-950 shadow-[inset_0_1px_rgba(255,255,255,0.22),0_5px_18px_rgba(8,145,178,0.35)] transition hover:-translate-y-0.5 hover:brightness-[1.12] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:brightness-100"
               >
                 {lichessAvailable ? 'اتصال با lichess' : 'اتصال lichess روی این سرور فعال نیست'}
               </button>
@@ -1141,7 +1179,7 @@ const links = overview?.links ?? []
                       onClick={() => void handleStartChesscomVerification()}
                       disabled={busyProvider !== null || chesscomName.trim().length === 0}
                       data-testid="sync-link-chesscom-btn"
-                      className="rounded-xl bg-cyan-400 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="flex min-h-[48px] shrink-0 items-center justify-center rounded-[13px] border border-[#67e8f9]/40 bg-[linear-gradient(145deg,#22d3ee,#0e7490)] px-4 text-[14px] font-semibold text-slate-950 shadow-[inset_0_1px_rgba(255,255,255,0.22),0_5px_18px_rgba(8,145,178,0.35)] transition hover:-translate-y-0.5 hover:brightness-[1.12] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:brightness-100"
                     >
                       {busyProvider === 'chesscom' ? 'در حال بررسی...' : 'دریافت کد تأیید'}
                     </button>
@@ -1279,8 +1317,8 @@ const links = overview?.links ?? []
                   </p>
                 ) : games.length === 0 ? (
                   <p className="px-3 py-6 text-center text-sm text-slate-400">
-                    هنوز بازی‌ای وارد نشده است. پس از اتصال حساب، ۳۰۰ بازی اخیر به‌صورت خودکار
-                    دریافت می‌شود.
+                    هنوز بازی‌ای وارد نشده است. پس از اتصال حساب، بازی‌ها بر اساس طرح شما
+                    به‌صورت خودکار دریافت می‌شود.
                   </p>
                 ) : (
                   <ul
@@ -1354,6 +1392,12 @@ const links = overview?.links ?? []
           </div>
         </div>
       </div>
+      {upgradeReason ? (
+        <SyncUpgradeDialog
+          reason={upgradeReason}
+          onClose={() => setUpgradeReason(null)}
+        />
+      ) : null}
     </main>
   )
 }

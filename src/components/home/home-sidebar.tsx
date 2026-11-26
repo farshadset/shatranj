@@ -177,11 +177,11 @@ export function HomeSidebar({
             aria-current={isActive ? 'page' : undefined}
             data-testid={`sidebar-item-${destination.id}`}
             className={[
-               'flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-3 text-right text-sm font-bold transition',
+               'flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-right text-sm font-bold transition',
 
                isActive
-                 ? 'border border-sky-300/25 bg-gradient-to-b from-[#364B55] to-sky-400/25 text-sky-50 shadow-[0_2px_12px_-6px_rgba(56,189,248,0.35)]'
-                 : 'text-slate-200 hover:bg-[#232323]',
+                 ? 'border-[#67e8f9]/40 bg-[linear-gradient(145deg,#22d3ee,#0e7490)] text-slate-950 shadow-[inset_0_1px_rgba(255,255,255,0.22),0_5px_18px_rgba(8,145,178,0.35)] hover:-translate-y-0.5 hover:brightness-[1.12]'
+                 : 'border-transparent text-slate-200 hover:bg-[#232323]',
 
             ].join(' ')}
           >
@@ -254,7 +254,7 @@ export function HomeSidebar({
               type="button"
               onClick={() => onOpenAuthForm('register')}
               data-testid="sidebar-signup-btn"
-              className="flex w-full items-center gap-3 rounded-xl bg-sky-300 px-3 py-3 text-right text-sm font-bold text-[#0b1a22] transition hover:bg-sky-200"
+              className="flex min-h-[48px] w-full items-center gap-3 rounded-[13px] border border-[#67e8f9]/40 bg-[linear-gradient(145deg,#22d3ee,#0e7490)] px-4 text-right text-[14px] font-semibold text-slate-950 shadow-[inset_0_1px_rgba(255,255,255,0.22),0_5px_18px_rgba(8,145,178,0.35)] transition hover:-translate-y-0.5 hover:brightness-[1.12]"
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"

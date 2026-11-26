@@ -1,6 +1,7 @@
 import { asApiError, ChessApiError } from '@/lib/chess/http'
 import { newestGames } from './games'
 import {
+  ALL_GAMES,
   clampImportCount,
   getLinkWithToken,
   listImportedGames,
@@ -18,6 +19,7 @@ import {
   MAX_IMPORT_MONTHS,
 } from './providers/chesscom'
 import type {
+  ImportLimit,
   ImportProgress,
   ImportSummary,
   ImportedGame,
@@ -284,11 +286,11 @@ export async function refreshProfile(
  * Refreshes the profile and brings the latest games in.
  *
  * Called directly by the history screen's catch-up, and by the queue worker for the
- * connect-time and daily imports. Every run is capped by `clampImportCount`, so no caller
- * can read more than the latest 2000 games. The row it writes at the end is how the
- * interface knows whether it worked. A failure is recorded against the link rather than
- * only returned, so a profile whose last import broke says so when it is next opened
- * rather than showing a quiet, stale history.
+ * connect-time and daily imports. Finite runs are capped by `clampImportCount`; the
+ * `'all'` sentinel means a silver or gold plan asked for the whole history. The row it
+ * writes at the end is how the interface knows whether it worked. A failure is recorded
+ * against the link rather than only returned, so a profile whose last import broke says
+ * so when it is next opened rather than showing a quiet, stale history.
  */
 export async function runImport(params: {
   ownerUsername: string
@@ -299,7 +301,10 @@ export async function runImport(params: {
 }): Promise<ImportSummary> {
   const startedAt = new Date().toISOString()
   const { ownerUsername, provider } = params
-  const maxGames = clampImportCount(params.maxGames)
+  const maxGames: ImportLimit =
+    params.maxGames === 'all' || Number(params.maxGames) >= ALL_GAMES
+      ? 'all'
+      : clampImportCount(params.maxGames)
 
   const found = await getLinkWithToken(ownerUsername, provider)
   if (!found) {
@@ -325,7 +330,7 @@ export async function runImport(params: {
       // profile and the public export carry the run.
       fetched = await fetchLichessGames({
         username: account.username,
-        max: maxGames,
+        max: maxGames === 'all' ? 'all' : maxGames,
         accessToken,
         onProgress: (read, skipped) =>
           params.onProgress?.({ scanned: read, stored: 0, skipped }),
@@ -348,13 +353,16 @@ export async function runImport(params: {
         fetchChesscomStats(username),
       ])
 
-      // chess.com's monthly archives are a whole month at a time, so the requested game
-      // count becomes a month count and the ceiling applies to months. At 200 games a
-      // month, the 2000-game backlog asks for ten of them. The month's games are then cut
+      // chess.com's monthly archives are a whole month at a time, so a finite game count
+      // becomes a month count. At 200 games a month, the 2000-game ceiling asks for ten
+      // of them. `all` reads every archive, one at a time. A finite month's games are cut
       // to the requested count below: reading a month is unavoidable, but storing all of
       // it makes a "100 games" request write 436 rows and report a number the reader
       // never chose.
-      const months = Math.min(MAX_IMPORT_MONTHS, Math.max(1, Math.ceil(maxGames / 200)))
+      const months =
+        maxGames === 'all'
+          ? 'all'
+          : Math.min(MAX_IMPORT_MONTHS, Math.max(1, Math.ceil(maxGames / 200)))
       fetched = await fetchChesscomGames({
         username,
         months,
@@ -374,9 +382,12 @@ export async function runImport(params: {
 
     const known = await countExisting(linkId)
     // lichess already respects `max`; chess.com returns whole months, so the newest
-    // games in those months are the ones the request actually asked for.
+    // games in those months are the ones a finite request actually asked for. An
+    // all-history run keeps every month whole.
     const gamesToWrite =
-      provider === 'chesscom' ? newestGames(fetched.games, maxGames) : fetched.games
+      provider === 'chesscom' && maxGames !== 'all'
+        ? newestGames(fetched.games, maxGames)
+        : fetched.games
     const summary = await writeGames(
       linkId,
       provider,

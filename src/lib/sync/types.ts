@@ -151,6 +151,9 @@ export interface ImportProgress {
 
 export type ImportJobStatus = 'queued' | 'running' | 'done' | 'error'
 
+/** A finite number of games, or the whole history the provider will serve. */
+export type ImportLimit = number | 'all'
+
 /**
  * One background import of a link's latest games.
  *
@@ -164,9 +167,10 @@ export interface ImportJob extends ImportProgress {
   provider: SyncProvider
   /**
    * What the job was asked to read. `null` is a row written before the ceiling existed;
-   * the worker reads it at the same 300-game cap as every other run.
+   * the worker reads it at the same 300-game cap as every other run. `all` means the
+   * whole history and is stored as a sentinel because the column is an integer.
    */
-  maxGames: number | null
+  maxGames: ImportLimit | null
   status: ImportJobStatus
   error: string | null
   createdAt: string

@@ -29,7 +29,8 @@ const PROGRESS_INTERVAL_MS = 1500
  * caller finds nothing and returns immediately.
  *
  * A job written before `max_games` was enforced has NULL there; those rows are read at
- * the same 300-game ceiling as everything else rather than reopening whole history.
+ * the same 300-game ceiling as everything else rather than reopening whole history. A
+ * job with the all-games sentinel is mapped back to `'all'` by the store.
  */
 export async function runNextImportJob(): Promise<{ ran: boolean; job: ImportJob | null }> {
   const job = await claimNextImportJob()
