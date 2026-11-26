@@ -173,6 +173,45 @@ const startBotGame = async (page: Page, levelId: string): Promise<string> => {
 };
 
 /**
+ * Finishes a bot game as a win and opens the analysis page it links to.
+ *
+ * The room keeps the game in memory until its poll notices the finished row, so the
+ * result card is the signal that the analysis page will open on the same finished
+ * game rather than on a stale active one. The star award is stubbed: it runs a
+ * server review, and the tests that use this are about the browser's review.
+ */
+const openFinishedBotGameAnalysis = async (page: Page): Promise<string> => {
+  const roomId = await startBotGame(page, "1100");
+
+  await page.getByTestId("chess-square-e2").click();
+  await page.getByTestId("chess-square-e4").click();
+  await expect
+    .poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 })
+    .toBeGreaterThanOrEqual(2);
+
+  await page.route("**/api/chess/bot-stars", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ stars: 2, accuracy: 70, awarded: 2 }),
+    }),
+  );
+  await finishBotGameAsWin(roomId);
+  await expect(page.getByTestId("bot-win-modal")).toBeVisible({
+    timeout: 60_000,
+  });
+  await page.getByRole("link", { name: "تحلیل بازی" }).click();
+  await expect(page).toHaveURL(new RegExp(`/analysis\\?room=${roomId}`));
+  await expect(page.getByTestId("analysis-replay")).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(page.getByTestId("accuracy-overview")).toBeVisible({
+    timeout: 60_000,
+  });
+  return roomId;
+};
+
+/**
  * Puts the player in a waiting room they own, without going through the queue.
  *
  * The waiting panel this test needs is reachable from any room that is still
@@ -473,7 +512,10 @@ test.describe("maia bot opponent", () => {
 
     // The bar is fed one move at a time as the game is played; the ply in the request
     // is what keeps the player's own move from being skipped when the bot replies
-    // before the engine has answered.
+    // before the engine has answered. The browser is asked first now, so the server
+    // route is only reached when the device cannot run the engine: taking the engine
+    // away is what keeps this test on the fallback path it was written for.
+    await page.route("**/engine/**", (route) => route.abort());
     const reviewedPlies: number[] = [];
     await page.route("**/api/chess/bot-live-review", async (route) => {
       try {
@@ -513,6 +555,35 @@ test.describe("maia bot opponent", () => {
     expect(barBox!.height).toBeCloseTo(boardBox!.height, 0);
   });
 
+  test("a bot game's live evaluation is answered by the browser, not the server", async ({
+    page,
+  }) => {
+    const roomId = await startBotGame(page, "1100");
+
+    // The browser is the first choice for a bot game: the engine is on the device
+    // already, and the answer costs no round trip. Counting the server route is what
+    // separates "the bar worked" from "the bar worked in the browser".
+    let serverReviews = 0;
+    await page.route("**/api/chess/bot-live-review", async (route) => {
+      serverReviews += 1;
+      await route.continue();
+    });
+
+    await page.getByTestId("chess-square-e2").click();
+    await page.getByTestId("chess-square-e4").click();
+
+    const bar = page.getByTestId("evaluation-bar");
+    await expect(bar).toBeVisible({ timeout: 60_000 });
+    await expect
+      .poll(async () => (await bar.textContent())?.trim() ?? "", { timeout: 60_000 })
+      .not.toBe("");
+    expect(serverReviews, "the browser engine should answer the bar").toBe(0);
+
+    await expect
+      .poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 })
+      .toBeGreaterThanOrEqual(2);
+  });
+
   test("winning a bot game opens the result card with the stars it earned", async ({
     page,
   }) => {
@@ -543,6 +614,47 @@ test.describe("maia bot opponent", () => {
     );
     await expect(modal).toContainText("دقت حرکات: ۷۲٪");
     expect(starRequests).toBe(1);
+  });
+
+  test("a finished bot game is reviewed in the browser, not on the server", async ({
+    page,
+  }) => {
+    let serverReviews = 0;
+    await page.route("**/api/chess/rooms/*/analysis", async (route) => {
+      serverReviews += 1;
+      await route.continue();
+    });
+
+    // Two plies are enough for a review, and they are also the positions the live
+    // bar already answered: the browser review should be construction, not a second
+    // engine pass.
+    await openFinishedBotGameAnalysis(page);
+
+    expect(serverReviews, "the browser review should not ask the server").toBe(0);
+  });
+
+  test("a bot game's engine line is answered by the browser, not the server", async ({
+    page,
+  }) => {
+    let serverBestMoves = 0;
+    await page.route("**/api/chess/best-move", async (route) => {
+      serverBestMoves += 1;
+      await route.continue();
+    });
+
+    await openFinishedBotGameAnalysis(page);
+
+    // The key belongs to the reader's own strip. Pressing it asks the engine what
+    // should have been played in the position the walk is standing in, which is the
+    // Self-Analysis half of the split: the search belongs on this device.
+    await page.getByTestId("own-variation-toggle").click();
+    await expect(page.getByTestId("own-variation-line")).toBeVisible({
+      timeout: 90_000,
+    });
+    await expect(page.getByTestId("own-variation-line")).toContainText(
+      /[a-h][1-8]/,
+    );
+    expect(serverBestMoves, "the browser engine should answer the line").toBe(0);
   });
 
   test("a player stuck in matchmaking can switch to the bot from the waiting room", async ({

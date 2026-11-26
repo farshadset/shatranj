@@ -1,6 +1,7 @@
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { jsonResponse } from '@/lib/chess/http'
 import { fingerprintOf } from '@/lib/telemetry/fingerprint'
+import { redactDetailValue, redactRoute, redactText } from '@/lib/telemetry/redact'
 import type { Json } from '@/lib/profile/database.types'
 
 /**
@@ -32,6 +33,7 @@ const MAX_EVENTS = 20
 const WINDOW_MS = 60_000
 const PER_CLIENT_REQUESTS = 40
 const PER_IP_REQUESTS = 80
+const MAX_RATE_KEYS = 5_000
 
 const KINDS = new Set(['error', 'frustration', 'network'])
 
@@ -70,9 +72,17 @@ const rateStore: RateStore =
 
 function rateLimited(key: string, limit: number): boolean {
   const now = Date.now()
-  const entry = rateStore.hits.get(key)
+  let bucket = key
+  let entry = rateStore.hits.get(bucket)
+  if (!entry && rateStore.hits.size >= MAX_RATE_KEYS) {
+    // A rotating X-Forwarded-For used to mint an unbounded number of buckets in
+    // one process. New keys share one overflow bucket once the map is full, so
+    // memory is bounded even while the attack is still arriving.
+    bucket = `__overflow__:${key.split(':')[0]}`
+    entry = rateStore.hits.get(bucket)
+  }
   if (!entry || entry.resetAt <= now) {
-    rateStore.hits.set(key, { count: 1, resetAt: now + WINDOW_MS })
+    rateStore.hits.set(bucket, { count: 1, resetAt: now + WINDOW_MS })
     if (rateStore.hits.size > 500) {
       for (const [storedKey, stored] of rateStore.hits) {
         if (stored.resetAt <= now) rateStore.hits.delete(storedKey)
@@ -99,7 +109,8 @@ function sanitiseDetail(value: unknown): Record<string, unknown> | null {
   for (const [key, entry] of Object.entries(source)) {
     if (keys >= 10 || key.length > 40) break
     if (typeof entry === 'string') {
-      detail[key] = entry.slice(0, 200)
+      const redacted = redactDetailValue(key, entry)
+      if (redacted) detail[key] = redacted.slice(0, 200)
     } else if (typeof entry === 'number' && Number.isFinite(entry)) {
       detail[key] = entry
     } else if (typeof entry === 'boolean' || entry === null) {
@@ -113,8 +124,13 @@ function sanitiseDetail(value: unknown): Record<string, unknown> | null {
 }
 
 function clientIp(request: Request): string {
+  // nginx overwrites X-Real-IP with the socket address. X-Forwarded-For is
+  // appended by the proxy, so its first token is whatever the client sent and
+  // must only be a fallback for a direct/local request.
+  const real = request.headers.get('x-real-ip')?.split(',')[0]?.trim()
+  if (real) return real
   const forwarded = request.headers.get('x-forwarded-for') ?? ''
-  return forwarded.split(',')[0]?.trim() || request.headers.get('x-real-ip')?.trim() || 'unknown'
+  return forwarded.split(',')[0]?.trim() || 'unknown'
 }
 
 function sameOrigin(request: Request): boolean {
@@ -197,10 +213,10 @@ export async function POST(request: Request): Promise<Response> {
     const name = typeof event.name === 'string' ? event.name : ''
     if (!KINDS.has(kind) || !NAMES.has(name)) continue
 
-    const message = clip(event.message, 500)
-    const stack = clip(event.stack, 4_000)
+    const message = clip(redactText(clip(event.message, 500)), 500)
+    const stack = clip(redactText(clip(event.stack, 4_000)), 4_000)
     const rawRoute = clip(event.route, 300)
-    const route = rawRoute?.startsWith('/') ? rawRoute.split('?')[0].slice(0, 200) : null
+    const route = rawRoute?.startsWith('/') ? redactRoute(rawRoute) : null
     const rawRoom = clip(event.roomId, 64)
     const roomId = rawRoom && /^[A-Za-z0-9_-]{1,64}$/.test(rawRoom) ? rawRoom : null
     const detail = sanitiseDetail(event.detail)
@@ -209,7 +225,7 @@ export async function POST(request: Request): Promise<Response> {
       source: 'client',
       kind,
       name,
-      fingerprint: fingerprintOf(kind, name, route, message),
+      fingerprint: fingerprintOf(kind, name, route, message, detail),
       message,
       stack,
       route,

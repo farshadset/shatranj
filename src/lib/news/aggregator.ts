@@ -75,6 +75,8 @@ export interface NewsArticle {
    * cannot see is a row nobody can decide about.
    */
   isTranslated: boolean;
+  /** When DeepSeek last rewrote this card, or null for scraped/translated text. */
+  rewrittenAt: string | null;
 }
 
 export interface NewsFeedResult {
@@ -267,6 +269,7 @@ async function buildFeed(): Promise<NewsFeedResult> {
         // deliberately not the place that decides anybody should read it.
         approvedAt: null,
         isTranslated: false,
+        rewrittenAt: null,
         titleOriginal: item.title,
         // Cut at a word boundary: a teaser sliced mid-word ends in half a word in a
         // language where that is much more visible than in English.
@@ -509,6 +512,7 @@ function toArticle(article: {
     sourceAccent: string;
     publishedAt: string | null;
     approvedAt?: string | null;
+    rewrittenAt?: string | null;
     imageUrl: string | null;
   },
   fallbackImageUrl: string | null = null,
@@ -528,6 +532,7 @@ function toArticle(article: {
     approvedAt: article.approvedAt ?? null,
     isTranslated:
       isPersian(article.title) || article.title !== article.titleOriginal,
+    rewrittenAt: article.rewrittenAt ?? null,
   };
 }
 

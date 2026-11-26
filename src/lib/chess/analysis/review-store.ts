@@ -1,6 +1,9 @@
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import type { Json } from '@/lib/profile/database.types'
 import type { GameAnalysis } from './types'
+import { REVIEW_VERSION } from './review-version'
+
+export { REVIEW_VERSION } from './review-version'
 
 /**
  * Where a computed review is kept between requests.
@@ -15,17 +18,6 @@ import type { GameAnalysis } from './types'
  * page then works slowly instead of not at all, so a missing configuration, a missing
  * table and a read error are all reported as a miss and the caller recomputes.
  */
-
-/**
- * Bumped when the review's own shape or the way it is built changes.
- *
- * The stored version is compared on read, so a review produced by older code stops
- * being served the moment this changes rather than lingering beside a row the current
- * code would not produce.
- * Depth is stored separately for the same reason: it is a number that gets tuned, and a
- * change to it should not leave old rows describing what the engine used to say.
- */
-export const REVIEW_VERSION = 'review-v7'
 
 /**
  * The depth the review's own engine pass runs at, and the second half of what a stored

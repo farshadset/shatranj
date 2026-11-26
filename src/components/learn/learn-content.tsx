@@ -12,7 +12,7 @@
 
 'use client'
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Chess, type Square } from 'chess.js'
 
 import { ChessBoard } from '@/components/chess/chess-board'
@@ -20,6 +20,7 @@ import { LessonHistory } from '@/components/learn/lesson-history'
 import { PageRail } from '@/components/home/page-rail'
 import { LESSONS, type Lesson } from '@/data/lessons'
 import { markNote } from '@/lib/chess/lesson-marking'
+import { playMoveSound } from '@/lib/sound/sound-effects'
 import type { LastMove, PlayerColor } from '@/lib/chess/types'
 
 const START_FEN = new Chess().fen()
@@ -233,6 +234,25 @@ export function LearnContent() {
     [lessonId]
   )
   const { plies, brokenAt } = useMemo(() => replayLesson(lesson), [lesson])
+  /** The ply the last sound answered, so a re-render does not repeat it. */
+  const soundedPlyRef = useRef(0)
+
+  /**
+   * Every step of the walk makes the sound of the move it lands on.
+   *
+   * Both the reader's own moves and the line's automatic replies arrive as a higher
+   * ply, so this is the one place that hears them; walking back to a position is a
+   * reading step but still lands on a move, and the board should not move in silence.
+   * The start position has no move and stays quiet, which is also what a lesson change
+   * resets to.
+   */
+  useEffect(() => {
+    if (ply === soundedPlyRef.current) return
+    soundedPlyRef.current = ply
+    if (ply <= 0) return
+    const entry = plies[ply - 1]
+    if (entry) playMoveSound(entry.san)
+  }, [ply, plies])
 
   const current = ply > 0 ? plies[ply - 1] : null
   const nextStep = ply < plies.length ? lesson.steps[ply] : null

@@ -18,6 +18,7 @@ import { findBoardSkin } from '@/lib/chess/board-skins'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
 import { profileHrefForName } from '@/lib/profile/constants'
+import { playHistoryMoveSound } from '@/lib/sound/sound-effects'
 import { BoardSkinPicker } from '@/components/chess/board-skin-picker'
 import { PieceSkinPicker } from '@/components/chess/piece-skin-picker'
 import type { PlayerColor } from '@/lib/chess/types'
@@ -113,6 +114,21 @@ function GameViewerLoading() {
       </div>
     </div>
   )
+}
+
+/**
+ * The clock both seats started on, read from a provider's own time control.
+ *
+ * The PGN's first clock comment belongs to the first move, not to the empty board, so
+ * before either seat has moved there is no reading to carry forward. A provider writes
+ * its base time in seconds (`60`, `180+2`), unlike our own games, whose header spells the
+ * same thing in minutes; this is only asked for provider games.
+ */
+function startingClockMs(timeControl: string | null): number | null {
+  const match = /^(\d+)(?:\+\d+)?$/.exec((timeControl ?? '').trim())
+  if (!match) return null
+  const baseMs = Number(match[1]) * 1000
+  return Number.isFinite(baseMs) && baseMs > 0 ? baseMs : null
 }
 
 /**
@@ -331,11 +347,13 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
   const goTo = useCallback(
     (next: number) => {
       const total = timeline?.fens.length ?? 1
+      const target = Math.max(0, Math.min(total - 1, next))
       // Any hand on the walk cancels the recording: the reader has asked to be somewhere.
       setIsAutoPlaying(false)
-      setPly(Math.max(0, Math.min(total - 1, next)))
+      if (target !== index) playHistoryMoveSound(moves, target)
+      setPly(target)
     },
-    [timeline]
+    [timeline, index, moves]
   )
 
   const atEnd = index >= endIndex
@@ -348,18 +366,14 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
       setIsAutoPlaying(false)
       return
     }
-    const timer = window.setInterval(() => {
-      setPly((current) => {
-        const now = (current == null ? endIndex : current) + 1
-        if (now >= endIndex) {
-          setIsAutoPlaying(false)
-          return endIndex
-        }
-        return now
-      })
+    const timer = window.setTimeout(() => {
+      const target = Math.min(endIndex, index + 1)
+      playHistoryMoveSound(moves, target)
+      setPly(target)
+      if (target >= endIndex) setIsAutoPlaying(false)
     }, AUTOPLAY_STEP_MS)
-    return () => window.clearInterval(timer)
-  }, [isAutoPlaying, atEnd, endIndex])
+    return () => window.clearTimeout(timer)
+  }, [isAutoPlaying, atEnd, endIndex, index, moves])
 
   /** Arrow keys walk the game, the way every board player expects them to. */
   useEffect(() => {
@@ -395,22 +409,37 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
   /** The pieces played so far, one per ply — for the captures and the list. */
   const playedSoFar = useMemo(() => moves.slice(0, index), [moves, index])
 
-  // The clocks at the position shown: the readings the players' own moves left on
-  // record, held still. A game whose source wrote no times gets no clock at all,
-  // rather than a row of zeroes that reads as a flag fallen.
-  const clockPair = useMemo(() => {
-    let whiteTimeMs: number | null = null
-    let blackTimeMs: number | null = null
-    playedSoFar.forEach((move, i) => {
-      if (i % 2 === 0) whiteTimeMs = move.whiteTimeMs || whiteTimeMs
-      else blackTimeMs = move.blackTimeMs || blackTimeMs
-    })
-    return { whiteTimeMs, blackTimeMs }
-  }, [playedSoFar])
   const hasClock = useMemo(
     () => moves.some((move) => (move.whiteTimeMs ?? 0) > 0 || (move.blackTimeMs ?? 0) > 0),
     [moves]
   )
+
+  // The clocks at the position shown, held still. A move of ours records both seats on
+  // every row; a provider PGN comments only the mover's clock, and the replay has already
+  // written zero for the seat that was not moving, so there the mover's colour advances
+  // a clock. Assigning directly rather than with `||` keeps a clock that actually reached
+  // zero on the flag instead of holding the previous second. A game whose source wrote no
+  // times gets no clock at all, rather than a row of zeroes that reads as a flag fallen.
+  const clockPair = useMemo(() => {
+    if (source === 'site') {
+      let whiteTimeMs: number | null = null
+      let blackTimeMs: number | null = null
+      playedSoFar.forEach((move) => {
+        whiteTimeMs = move.whiteTimeMs
+        blackTimeMs = move.blackTimeMs
+      })
+      return { whiteTimeMs, blackTimeMs }
+    }
+
+    const startClockMs = startingClockMs(game?.header.timeControl ?? null)
+    let whiteTimeMs: number | null = startClockMs
+    let blackTimeMs: number | null = startClockMs
+    playedSoFar.forEach((move) => {
+      if (move.piece.startsWith('w')) whiteTimeMs = move.whiteTimeMs
+      else blackTimeMs = move.blackTimeMs
+    })
+    return { whiteTimeMs, blackTimeMs }
+  }, [game, playedSoFar, source])
 
   // The room's own two appearance hooks, feeding the same pickers the settings tab
   // holds: the board here answers to whatever this browser plays with.
@@ -497,7 +526,11 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
                 result={seatResultOf(game.header.result, opponentColor)}
                 testIdPrefix="opponent"
                 profileHref={profileHrefOf(opponentColor)}
-                showClock={hasClock}
+                showClock={
+                  hasClock &&
+                  (opponentColor === 'white' ? clockPair.whiteTimeMs : clockPair.blackTimeMs) !==
+                    null
+                }
               />
             </div>
             <ChessBoard
@@ -536,7 +569,10 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
                 result={seatResultOf(game.header.result, ownColor)}
                 testIdPrefix="own"
                 profileHref={profileHrefOf(ownColor)}
-                showClock={hasClock}
+                showClock={
+                  hasClock &&
+                  (ownColor === 'white' ? clockPair.whiteTimeMs : clockPair.blackTimeMs) !== null
+                }
               />
             </div>
           </div>

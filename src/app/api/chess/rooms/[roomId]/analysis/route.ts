@@ -5,7 +5,12 @@ import {
   AnalysisError,
   getGameAnalysisCached,
 } from '@/lib/chess/analysis/review-service'
-import { effectiveReviewDepth, normalizeReviewDepth } from '@/lib/chess/review-depth'
+import {
+  clampReviewDepth,
+  effectiveReviewDepth,
+  normalizeReviewDepth,
+} from '@/lib/chess/review-depth'
+import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
 
 // A review costs a full engine pass over the game, which is seconds of work. Next
 // would otherwise cache the response on its own terms and serve it from disk after
@@ -106,13 +111,19 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
     // within this deployment's function budget is reviewed a step shallower instead of
     // being killed mid-search. The depth actually used travels with the answer, so a
     // reader comparing visits can see which search produced which verdict.
+    const viewer = await resolveViewer(request, {
+      clientId: request.nextUrl.searchParams.get('clientId'),
+    })
     const requestedDepth = normalizeReviewDepth(request.nextUrl.searchParams.get('depth'))
-    const reviewDepth = effectiveReviewDepth(requestedDepth, snapshot.moves?.length ?? 0)
+    const planDepth = clampReviewDepth(requestedDepth, viewer.entitlements.maxReviewDepth)
+    const reviewDepth = effectiveReviewDepth(planDepth, snapshot.moves?.length ?? 0)
     // One read, not two: the service says whether the review was already stored, so
-    // this route no longer asks the same question before asking it again.
+    // this route no longer asks the same question before asking it again. The quota is
+    // spent inside the miss path, so reopening a stored review costs nothing.
     const { analysis, cached } = await getGameAnalysisCached(roomId, {
       snapshot,
       engineDepth: reviewDepth,
+      beforeCompute: () => consumeQuota(viewer, 'analysis'),
     })
 
     return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
@@ -128,7 +139,13 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
     // visible from the outside without this line.
     console.warn(`[analysis] review failed for room ${roomId}:`, error)
     return jsonResponse(
-      { error: { code: apiError.code, message: apiError.message } },
+      {
+        error: {
+          code: apiError.code,
+          message: apiError.message,
+          ...(apiError.details ? { details: apiError.details } : {}),
+        },
+      },
       apiError.status
     )
   }

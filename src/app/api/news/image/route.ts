@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { isAllowedImageUrl } from '@/lib/news/image-allowlist'
 
 /**
@@ -24,6 +25,11 @@ const FETCH_TIMEOUT_MS = 10000
 /** Largest image passed through. */
 const MAX_BYTES = 8 * 1024 * 1024
 
+/** News pictures are much wider than they are shown. 960 covers a 2x card. */
+const DEFAULT_RENDER_WIDTH = 960
+const MIN_RENDER_WIDTH = 64
+const MAX_RENDER_WIDTH = 1600
+
 /** A 1x1 grey GIF, for when the real image cannot be fetched. */
 const PLACEHOLDER = Uint8Array.from(
   atob('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'),
@@ -31,7 +37,9 @@ const PLACEHOLDER = Uint8Array.from(
 )
 
 export async function GET(request: Request): Promise<Response> {
-  const requested = new URL(request.url).searchParams.get('url') ?? ''
+  const searchParams = new URL(request.url).searchParams
+  const requested = searchParams.get('url') ?? ''
+  const renderWidth = readRenderWidth(searchParams.get('w'))
 
   if (!isAllowedImageUrl(requested)) {
     return new Response('Not allowed', { status: 400 })
@@ -96,10 +104,12 @@ export async function GET(request: Request): Promise<Response> {
       return placeholder()
     }
 
-    return new Response(bytes, {
+    const rendered = await renderImage(bytes, contentType, renderWidth)
+
+    return new Response(rendered.bytes, {
       headers: {
-        'Content-Type': contentType,
-        'Content-Length': String(bytes.byteLength),
+        'Content-Type': rendered.contentType,
+        'Content-Length': String(rendered.bytes.byteLength),
         'Cache-Control': `public, max-age=${BROWSER_CACHE_SECONDS}, immutable`,
       },
     })
@@ -108,6 +118,53 @@ export async function GET(request: Request): Promise<Response> {
     // a blank pixel and the text is still readable.
     return placeholder()
   }
+}
+
+/**
+ * Shrinks publisher pictures before they cross the slow link to the reader.
+ *
+ * A feed image is often a 2.9MB PNG used as a 300px thumbnail. Passing it through
+ * unchanged made the admin desk wait seconds per card; resizing it to the width the
+ * page actually draws keeps the picture and removes the transfer. Small images are
+ * returned untouched, and any resize failure falls back to the original rather than
+ * breaking the card.
+ */
+async function renderImage(
+  bytes: Uint8Array<ArrayBuffer>,
+  contentType: string,
+  width: number
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; contentType: string }> {
+  if (!/^image\/(?:png|jpe?g|webp|avif)$/i.test(contentType)) {
+    return { bytes, contentType }
+  }
+
+  try {
+    const image = sharp(Buffer.from(bytes), { failOn: 'none' })
+    const metadata = await image.metadata()
+    if (!metadata.width || metadata.width <= width) {
+      return { bytes, contentType }
+    }
+
+    const output = await image.resize({ width, withoutEnlargement: true }).webp({ quality: 72 }).toBuffer()
+    if (output.byteLength >= bytes.byteLength) {
+      return { bytes, contentType }
+    }
+
+    return { bytes: new Uint8Array(output), contentType: 'image/webp' }
+  } catch {
+    return { bytes, contentType }
+  }
+}
+
+function readRenderWidth(raw: string | null): number {
+  if (raw === null || raw.trim() === '') {
+    return DEFAULT_RENDER_WIDTH
+  }
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed)) {
+    return DEFAULT_RENDER_WIDTH
+  }
+  return Math.round(Math.min(MAX_RENDER_WIDTH, Math.max(MIN_RENDER_WIDTH, parsed)))
 }
 
 /** A blank 1x1 image, so the page shows nothing rather than a broken-image icon. */

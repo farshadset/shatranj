@@ -5,6 +5,22 @@ import {
   describePersistence,
   withProfileStoreLock,
 } from '@/lib/profile/persistence'
+import { guardCredentialAuth } from '@/lib/auth/login-guard'
+import { remapOAuthAccountsOnRename } from '@/lib/auth/google-account'
+import { attachPlayerSession } from '@/lib/auth/session'
+import {
+  guardPlayerSession,
+  noSessionResponse,
+  playerSessionUsername,
+  sessionMismatchResponse,
+} from '@/lib/auth/player-session-guard'
+import {
+  checkCredentialRateLimit,
+  consumeRegistrationBudget,
+  recordCredentialFailure,
+  recordCredentialSuccess,
+  tooManyRequests,
+} from '@/lib/security/rate-limit'
 
 type JsonRecord = Record<string, unknown>
 const PROFILE_STORE_URL = process.env.PROFILE_STORE_URL?.trim() ?? ''
@@ -23,6 +39,7 @@ type ProfileAction =
   | 'update-username'
   | 'update-presence'
   | 'change-password'
+  | 'set-password'
   | 'friend-request'
   | 'friend-respond'
   | 'friend-cancel-request'
@@ -55,6 +72,7 @@ function normalizeAction(action: string): ProfileAction | null {
     return 'update-presence'
   }
   if (normalized === 'change-password' || normalized === 'changePassword') return 'change-password'
+  if (normalized === 'set-password' || normalized === 'setPassword') return 'set-password'
   if (normalized === 'friend-request' || normalized === 'friendRequest' || normalized === 'sendFriendRequest') {
     return 'friend-request'
   }
@@ -92,6 +110,26 @@ function normalizeAction(action: string): ProfileAction | null {
   return null
 }
 
+function guardedActorField(
+  action: ProfileAction,
+): 'username' | 'currentUsername' | 'fromUsername' | null {
+  if (action === 'update-username') return 'currentUsername'
+  if (action === 'friend-request' || action === 'game-invite-send') return 'fromUsername'
+  if (
+    action === 'update-presence' ||
+    action === 'change-password' ||
+    action === 'set-password' ||
+    action === 'friend-respond' ||
+    action === 'friend-cancel-request' ||
+    action === 'friend-remove' ||
+    action === 'game-invite-respond' ||
+    action === 'mark-notifications-read'
+  ) {
+    return 'username'
+  }
+  return null
+}
+
 async function readJsonBody(request: Request): Promise<JsonRecord | Response> {
   try {
     return (await request.json()) as JsonRecord
@@ -116,10 +154,14 @@ export async function GET(request: Request): Promise<Response> {
     return Response.json({ status: 'ok', ...describePersistence() }, { status: 200 })
   }
 
-  return withProfileStoreLock(() => handleGet(action, searchParams))
+  return withProfileStoreLock(() => handleGet(action, searchParams, request))
 }
 
-async function handleGet(action: ProfileAction, searchParams: URLSearchParams): Promise<Response> {
+async function handleGet(
+  action: ProfileAction,
+  searchParams: URLSearchParams,
+  request: Request,
+): Promise<Response> {
   try {
     const hydrationError = await hydrateProfileStore()
     if (hydrationError) {
@@ -156,8 +198,15 @@ async function handleGet(action: ProfileAction, searchParams: URLSearchParams): 
     }
 
     if (action === 'notifications') {
-      const username = searchParams.get('username') ?? ''
-      const result = getUserStore().getNotifications({ username })
+      const sessionUsername = await playerSessionUsername(request)
+      if (!sessionUsername) {
+        return noSessionResponse()
+      }
+      const requested = (searchParams.get('username') ?? '').trim()
+      if (requested && requested.toLowerCase() !== sessionUsername.toLowerCase()) {
+        return sessionMismatchResponse()
+      }
+      const result = getUserStore().getNotifications({ username: sessionUsername })
       return Response.json(result, { status: 200 })
     }
 
@@ -187,10 +236,47 @@ export async function POST(request: Request): Promise<Response> {
     return badRequest('پارامتر action الزامی است.')
   }
 
-  return withProfileStoreLock(() => handlePost(action, body))
+  if (action === 'login' || action === 'change-password') {
+    const rate = checkCredentialRateLimit({
+      scope: action,
+      request,
+      username: body.username,
+    })
+    if (!rate.allowed) {
+      return tooManyRequests(rate)
+    }
+  }
+
+  if (action === 'register') {
+    const budget = consumeRegistrationBudget({ scope: 'register', request })
+    if (!budget.allowed) {
+      return tooManyRequests(budget)
+    }
+  }
+
+  if (action === 'login' || action === 'register') {
+    const guard = await guardCredentialAuth(request, body, action)
+    if (guard) {
+      return guard
+    }
+  }
+
+  const actorField = guardedActorField(action)
+  if (actorField) {
+    const guard = await guardPlayerSession(request, body[actorField], { mutation: true })
+    if (guard) {
+      return guard
+    }
+  }
+
+  return withProfileStoreLock(() => handlePost(action, body, request))
 }
 
-async function handlePost(action: ProfileAction, body: JsonRecord): Promise<Response> {
+async function handlePost(
+  action: ProfileAction,
+  body: JsonRecord,
+  request: Request,
+): Promise<Response> {
   try {
     const hydrationError = await hydrateProfileStore()
     if (hydrationError) {
@@ -207,27 +293,53 @@ async function handlePost(action: ProfileAction, body: JsonRecord): Promise<Resp
       if (saveError) {
         return saveError
       }
-      return Response.json({ user: result }, { status: 201 })
+      return attachPlayerSession(Response.json({ user: result }, { status: 201 }), result.username)
     }
 
     if (action === 'login') {
-      const result = getUserStore().login({
-        username: (body.username as string | undefined) ?? '',
-        password: (body.password as string | undefined) ?? '',
-      })
-      return Response.json({ user: result }, { status: 200 })
+      let result: { username: string }
+      try {
+        result = getUserStore().login({
+          username: (body.username as string | undefined) ?? '',
+          password: (body.password as string | undefined) ?? '',
+        })
+      } catch (error: unknown) {
+        const apiError = asProfileApiError(error)
+        if (apiError.code === 'INVALID_CREDENTIALS' || apiError.code === 'USER_NOT_FOUND') {
+          recordCredentialFailure({
+            scope: 'login',
+            request,
+            username: body.username,
+          })
+        }
+        return Response.json(
+          { error: { code: apiError.code, message: apiError.message } },
+          { status: apiError.status },
+        )
+      }
+      recordCredentialSuccess({ scope: 'login', request, username: body.username })
+      return attachPlayerSession(Response.json({ user: result }, { status: 200 }), result.username)
     }
 
     if (action === 'update-username') {
+      const currentUsername = (body.currentUsername as string | undefined) ?? ''
       const result = getUserStore().updateUsername({
-        currentUsername: (body.currentUsername as string | undefined) ?? '',
+        currentUsername,
         newUsername: (body.newUsername as string | undefined) ?? '',
       })
       const saveError = await saveProfileStore()
       if (saveError) {
         return saveError
       }
-      return Response.json({ user: result }, { status: 200 })
+      await remapOAuthAccountsOnRename({
+        fromUsername: currentUsername,
+        toUsername: result.username,
+      })
+      const response = Response.json({ user: result }, { status: 200 })
+      if (currentUsername.trim().toLowerCase() !== result.username.trim().toLowerCase()) {
+        return attachPlayerSession(response, result.username)
+      }
+      return response
     }
 
     if (action === 'update-presence') {
@@ -243,9 +355,39 @@ async function handlePost(action: ProfileAction, body: JsonRecord): Promise<Resp
     }
 
     if (action === 'change-password') {
-      const result = getUserStore().changePassword({
+      let result: { username: string }
+      try {
+        result = getUserStore().changePassword({
+          username: (body.username as string | undefined) ?? '',
+          currentPassword: (body.currentPassword as string | undefined) ?? '',
+          nextPassword: (body.newPassword as string | undefined) ?? '',
+          confirmNextPassword: (body.confirmNewPassword as string | undefined) ?? '',
+        })
+      } catch (error: unknown) {
+        const apiError = asProfileApiError(error)
+        if (apiError.code === 'INVALID_CREDENTIALS' || apiError.code === 'USER_NOT_FOUND') {
+          recordCredentialFailure({
+            scope: 'change-password',
+            request,
+            username: body.username,
+          })
+        }
+        return Response.json(
+          { error: { code: apiError.code, message: apiError.message } },
+          { status: apiError.status },
+        )
+      }
+      const saveError = await saveProfileStore()
+      if (saveError) {
+        return saveError
+      }
+      recordCredentialSuccess({ scope: 'change-password', request, username: body.username })
+      return Response.json({ user: result }, { status: 200 })
+    }
+
+    if (action === 'set-password') {
+      const result = getUserStore().setPassword({
         username: (body.username as string | undefined) ?? '',
-        currentPassword: (body.currentPassword as string | undefined) ?? '',
         nextPassword: (body.newPassword as string | undefined) ?? '',
         confirmNextPassword: (body.confirmNewPassword as string | undefined) ?? '',
       })
@@ -253,7 +395,7 @@ async function handlePost(action: ProfileAction, body: JsonRecord): Promise<Resp
       if (saveError) {
         return saveError
       }
-      return Response.json({ user: result }, { status: 200 })
+      return Response.json({ user: result, hasPassword: true }, { status: 200 })
     }
 
     if (action === 'friend-request') {

@@ -37,7 +37,14 @@ async function loadBody(key: string, sourceId: string, cardImageUrl: string | nu
     byline: scraped.byline,
     publishedAt: scraped.publishedAt,
   }
-  await writeArticleBody(key, body)
+  // The scrape succeeded; a cache that cannot be written is not a reason to tell the
+  // reader the article is unavailable. On a read-only filesystem this used to discard
+  // the body that had just been fetched and render the "could not read" state.
+  try {
+    await writeArticleBody(key, body)
+  } catch (error) {
+    console.warn('[news] could not cache article body', key, error)
+  }
   await rememberCardImage(key, cardImageUrl, body.heroImage)
   return { body, wasCached: false }
 }
@@ -211,6 +218,107 @@ export async function GET(request: Request): Promise<Response> {
     return jsonResponse({ error: { code: 'ARTICLE_NOT_FOUND', message: 'This article is not in the feed.' } }, 404)
   }
 
+  // The original text is a separate request so a rewritten article opens immediately.
+  // Fetching the publisher page here would put a twelve-second scrape in front of every
+  // rewritten article, which is the one thing the rewrite was supposed to make cheap.
+  const wantsOriginal = new URL(request.url).searchParams.get('original') === '1'
+  if (wantsOriginal) {
+    try {
+      const { body } = await loadBody(article.key, article.sourceId, article.imageUrl)
+      return jsonResponse(
+        {
+          title: body.title || article.titleOriginal,
+          blocks: body.blocks,
+          byline: body.byline,
+          publishedAt: body.publishedAt ?? article.publishedAt,
+          heroImage: body.heroImage,
+          unavailable: body.blocks.length === 0,
+        },
+        200,
+      )
+    } catch (error) {
+      console.warn('[news] original article body failed', article.key, error)
+      return jsonResponse(
+        {
+          title: article.titleOriginal,
+          blocks: [],
+          byline: null,
+          publishedAt: article.publishedAt,
+          heroImage: null,
+          unavailable: true,
+        },
+        200,
+      )
+    }
+  }
+
+  // A DeepSeek rewrite lives in the database because the rewrite itself runs on the
+  // administrator's laptop. It wins over the scraped body: the whole point of the job is
+  // that this is the text the reader should see, and the original may not even be on this
+  // machine's disk. A missing table (an older deployment) is not a reason to fail the
+  // article; it just means there is no rewrite yet.
+  try {
+    const rewrite = await store.readRewrite(article.key)
+    if (rewrite && rewrite.blocks.length > 0) {
+      // The original body is only read from the cache here. If it has never been
+      // scraped, the reader still gets the count and the two rewritten versions, and
+      // clicking the original asks for it with `?original=1`.
+      const cachedOriginal = await readArticleBody(article.key)
+      const originalTitle = cachedOriginal?.title || article.titleOriginal
+      const originalBlocks = cachedOriginal?.blocks ?? []
+      const previousBlocks = rewrite.previousBlocks ?? []
+      const versions = [
+        {
+          id: 'original',
+          title: originalTitle,
+          blocks: originalBlocks,
+          original: true,
+          needsLoad: originalBlocks.length === 0,
+        },
+        ...(previousBlocks.length > 0
+          ? [
+              {
+                id: 'previous',
+                title: rewrite.previousTitle ?? originalTitle,
+                blocks: previousBlocks,
+                original: false,
+              },
+            ]
+          : []),
+        {
+          id: 'current',
+          title: rewrite.title,
+          blocks: rewrite.blocks,
+          original: false,
+        },
+      ]
+
+      return jsonResponse(
+        {
+          slug,
+          title: rewrite.title,
+          titleOriginal: originalTitle,
+          heroImage: rewrite.heroImage ?? article.imageUrl,
+          blocks: rewrite.blocks,
+          byline: rewrite.byline,
+          publishedAt: rewrite.publishedAt ?? article.publishedAt,
+          sourceId: article.sourceId,
+          sourceName: article.sourceName,
+          sourceLabel: article.sourceLabel,
+          sourceAccent: article.sourceAccent,
+          link: article.link,
+          versions,
+          wasCached: true,
+          wasTranslatedEarlier: true,
+          wasRewritten: true,
+        },
+        200,
+      )
+    }
+  } catch (error) {
+    console.warn('[news] could not read the rewritten body', article.key, error)
+  }
+
 try {
     const { body, wasCached } = await loadBody(article.key, article.sourceId, article.imageUrl)
 
@@ -237,6 +345,14 @@ try {
           sourceLabel: article.sourceLabel,
           sourceAccent: article.sourceAccent,
           link: article.link,
+          versions: [
+            {
+              id: 'translated',
+              title: body.titleFa,
+              blocks: body.blocksFa,
+              original: false,
+            },
+          ],
           wasCached,
           /** Whether the Persian shown was read from the store rather than made now. */
           wasTranslatedEarlier: true,
@@ -268,6 +384,15 @@ try {
         sourceLabel: article.sourceLabel,
         sourceAccent: article.sourceAccent,
         link: article.link,
+        versions: [
+          {
+            id: 'original',
+            title: body.title,
+            blocks: body.blocks,
+            original: true,
+            unavailable: body.blocks.length === 0,
+          },
+        ],
         wasCached,
         wasTranslatedEarlier: false,
       },
@@ -292,6 +417,15 @@ try {
         sourceLabel: article.sourceLabel,
         sourceAccent: article.sourceAccent,
         link: article.link,
+        versions: [
+          {
+            id: 'original',
+            title: article.titleOriginal,
+            blocks: [],
+            original: true,
+            unavailable: true,
+          },
+        ],
         wasCached: false,
         bodyUnavailable: true,
       },

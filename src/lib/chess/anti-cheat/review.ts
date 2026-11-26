@@ -1,7 +1,22 @@
 import type { SideMeasurement, PlyMeasurement } from './types'
 import type { PieceCode } from '@/lib/chess/types'
-import { Chess, Square } from 'chess.js'
+import { Chess, type Square } from 'chess.js'
 import { isBookMove } from './opening-book'
+
+import {
+  classifyByExpectedPoints,
+  expectedWinChance,
+  type MoveClass,
+} from './classes'
+
+export {
+  CLASS_LABELS,
+  CLASS_ORDER,
+  EXPECTED_POINT_BANDS,
+  classifyByExpectedPoints,
+  expectedWinChance,
+} from './classes'
+export type { MoveClass } from './classes'
 
 /**
  * Classifying each move the way a game review does.
@@ -31,31 +46,6 @@ import { isBookMove } from './opening-book'
  * Great and Brilliant, and the accuracy arithmetic itself, which they call CAPS2 and
  * have not published.
  */
-
-/** The classifications a move can carry, worst last. */
-export type MoveClass =
-  | 'brilliant'
-  | 'great'
-  | 'best'
-  | 'excellent'
-  | 'good'
-  | 'book'
-  | 'inaccuracy'
-  | 'mistake'
-  | 'blunder'
-  | 'miss'
-
-/**
- * How much a move worsened the player's chance of winning, and the bands it falls
- * into. Taken from Chess.com's Game Review documentation.
- */
-export const EXPECTED_POINT_BANDS: Record<string, [number, number]> = {
-  excellent: [0, 0.02],
-  good: [0.02, 0.05],
-  inaccuracy: [0.05, 0.1],
-  mistake: [0.1, 0.2],
-  blunder: [0.2, 1],
-}
 
 export interface ClassifiedMove {
   ply: number
@@ -125,36 +115,6 @@ export interface ArcPoint {
   ply: number
   /** Centipawns from White's side, negative meaning Black is better. */
   cp: number
-}
-
-/**
- * Winning chance from an engine evaluation, as a number between 0 and 1.
- *
- * Chess.com's model also weighs the player's rating, which makes the same move read
- * differently for a beginner and a master. That part is not implemented: it needs a
- * calibrated mapping from rating to evaluation scale, and guessing one would make
- * the classifications wrong in a way that looks right. The rating is used instead to
- * report the player's level beside the tally, which is the part that is measurable
- * from their own moves.
- */
-export function expectedWinChance(cp: number): number {
-  // A mate is a certainty, so it is mapped past the logistic's range rather than
-  // clamped at a large number that would overflow the arithmetic below.
-  const mateLike = Math.abs(cp) >= 5000
-  if (mateLike) return cp > 0 ? 1 : 0
-  // How many centipawns are worth one full win.
-  //
-  // The logistic's rate has to be calibrated so that a blunder actually lands in the
-  // blunder band. Too steep and the function saturates near 0.5: a fifty centipawn
-  // swing then reads as a fraction of a point lost, every move lands in "excellent",
-  // and a game full of thrown queens scores 100 accuracy. Too flat and ordinary
-  // inaccuracy reads as a blunder.
-  //
-  // 800 centipawns per win puts a 200 centipawn blunder at about 0.22 lost, just
-  // over the 0.20 boundary, and a 50 centipawn slip at about 0.06, which is a
-  // plausible inaccuracy.
-  const CENTIPAWNS_PER_WIN = 800
-  return 1 / (1 + Math.exp(-cp / CENTIPAWNS_PER_WIN))
 }
 
 /**
@@ -257,24 +217,6 @@ export function moveAccuracy(pointsLost: number): number {
  * rather than climbing.
  */
 const ACCURACY_CALIBRATION = 2.0
-
-/**
- * Classifies one move by how much it cost in winning chance.
- *
- * A move that matches the engine is Best outright, with no band lookup, because it
- * lost nothing at all.
- */
-export function classifyByExpectedPoints(
-  pointsLost: number,
-  isBestMove: boolean
-): MoveClass {
-  if (isBestMove) return 'best'
-  if (pointsLost <= 0.02) return 'excellent'
-  if (pointsLost <= 0.05) return 'good'
-  if (pointsLost <= 0.1) return 'inaccuracy'
-  if (pointsLost <= 0.2) return 'mistake'
-  return 'blunder'
-}
 
 /**
  * Whether a move gave up material on purpose and got away with it.
@@ -1129,37 +1071,4 @@ const LOWEST_ESTIMATED_ELO = 600
 export function estimateElo(meanPointsLost: number, engineElo: number): number | null {
   const deduction = meanPointsLost * ELO_PER_POINT_OF_WIN_CHANCE
   return Math.max(LOWEST_ESTIMATED_ELO, Math.round(engineElo - deduction))
-}
-
-/**
- * Order shown in the summary, worst last, matching how a review reads.
- *
- * `book` is last rather than among the others because it is not a judgement: those
- * moves were played from theory, so they sit outside the scale the tally measures
- * and a reader who saw them interleaved would assume they were being graded.
- */
-export const CLASS_ORDER: MoveClass[] = [
-  'brilliant',
-  'great',
-  'best',
-  'excellent',
-  'good',
-  'inaccuracy',
-  'mistake',
-  'miss',
-  'blunder',
-  'book',
-]
-
-export const CLASS_LABELS: Record<MoveClass, string> = {
-  brilliant: 'درخشان',
-  great: 'عالی',
-  best: 'بهترین',
-  excellent: 'خیلی خوب',
-  good: 'خوب',
-  book: 'کتاب',
-  inaccuracy: 'نادقیق',
-  mistake: 'اشتباه',
-  blunder: 'فاحش',
-  miss: 'از دست رفته',
 }

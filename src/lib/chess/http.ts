@@ -33,9 +33,13 @@ export function asApiError(error: unknown): ChessApiError {
         e.status ?? 500,
         e.code ?? 'INTERNAL_ERROR',
         e.message ?? 'Unexpected server error.',
-        // Preserve an attached snapshot so a rejected request can still hand back
-        // the game state it produced.
-        e.snapshot ? { snapshot: e.snapshot } : undefined
+        {
+          // Preserve an attached snapshot so a rejected request can still hand back
+          // the game state it produced, and the quota facts so the page can name the
+          // plan and the limit rather than guessing them.
+          ...(e.snapshot ? { snapshot: e.snapshot } : {}),
+          ...(e.details && typeof e.details === 'object' ? { details: e.details } : {}),
+        }
       )
     }
   }

@@ -97,7 +97,7 @@ test('the API accepts a batch and stores a normalised fingerprint', async ({ req
   expect(row).toMatchObject({
     source: 'client',
     kind: 'network',
-    route: '/game/abc123',
+    route: '/game/[id]',
     room_id: 'abc123',
   })
   expect(String(row?.fingerprint)).toHaveLength(16)
@@ -142,6 +142,97 @@ test('a malformed body is rejected; an unknown event name is accepted and droppe
   })
   expect(unknown.status()).toBe(202)
   expect(await unknown.json()).toMatchObject({ ok: true, accepted: 0 })
+})
+
+test('the API redacts secrets and masks a dynamic route before storage', async ({ request }) => {
+  const clientId = uniqueClientId()
+  const response = await request.post('/api/telemetry', {
+    data: {
+      clientId,
+      events: [
+        {
+          kind: 'error',
+          name: 'client-error',
+          message: 'mail ali@example.com token=supersecret',
+          route: '/profile/ali',
+          detail: { target: 'ali@example.com' },
+        },
+      ],
+    },
+  })
+  expect(response.status()).toBe(202)
+
+  const row = await findEvent(clientId, (event) => event.name === 'client-error')
+  expect(row).not.toBeNull()
+  expect(row?.route).toBe('/profile/[user]')
+  expect(String(row?.message)).toContain('<email>')
+  expect(String(row?.message)).not.toContain('ali@example.com')
+  expect(String(row?.message)).not.toContain('supersecret')
+  expect(JSON.stringify(row?.detail)).not.toContain('ali@example.com')
+})
+
+test('X-Real-IP owns the IP bucket; rotated X-Forwarded-For cannot bypass it', async ({
+  request,
+}) => {
+  const ip = `198.51.100.${1 + Math.floor(Math.random() * 250)}`
+  const statuses: number[] = []
+  for (let index = 0; index < 81; index += 1) {
+    const response = await request.post('/api/telemetry', {
+      headers: {
+        'x-real-ip': ip,
+        'x-forwarded-for': `203.0.113.${index % 250}`,
+      },
+      data: { events: [] },
+    })
+    statuses.push(response.status())
+  }
+  expect(statuses.filter((status) => status === 429)).toHaveLength(1)
+  expect(statuses.filter((status) => status === 400)).toHaveLength(80)
+})
+
+test('the batched prune removes an old row in a bounded page', async () => {
+  const { url, key } = rest()
+  const clientId = uniqueClientId()
+  const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString()
+
+  const inserted = await fetch(`${url}/rest/v1/client_events`, {
+    method: 'POST',
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal',
+    },
+    body: JSON.stringify([
+      {
+        created_at: old,
+        kind: 'network',
+        name: 'prune-e2e',
+        fingerprint: 'e2e-prune',
+        client_id: clientId,
+        detail: {},
+      },
+    ]),
+  })
+  expect(inserted.ok, 'the old event should be inserted').toBe(true)
+
+  const pruned = await fetch(`${url}/rest/v1/rpc/prune_client_events_batch`, {
+    method: 'POST',
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ p_retain_days: 30, p_batch_size: 100 }),
+  })
+  expect(pruned.ok, 'the batched prune should run').toBe(true)
+  expect(await pruned.json()).toBeGreaterThanOrEqual(1)
+
+  const remaining = await fetch(
+    `${url}/rest/v1/client_events?client_id=eq.${encodeURIComponent(clientId)}&select=id`,
+    { headers: { apikey: key, Authorization: `Bearer ${key}` } }
+  )
+  expect(await remaining.json()).toEqual([])
 })
 
 test('the admin page shows a reported event to a signed-in administrator', async ({

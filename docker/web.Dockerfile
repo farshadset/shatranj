@@ -1,6 +1,6 @@
 # The web app, built once and run anywhere there is Docker: the laptop today, a Hetzner
 # server tomorrow. The image carries no secrets; runtime settings come from the env file
-# the compose file points at, and only the three NEXT_PUBLIC_* values below are baked in,
+# the compose file points at, and only the four NEXT_PUBLIC_* values below are baked in,
 # because Next inlines those into the browser bundle at build time.
 
 FROM node:22-bookworm-slim AS deps
@@ -14,9 +14,11 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ARG NEXT_PUBLIC_SUPABASE_URL
 ARG NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 ARG NEXT_PUBLIC_CHESS_API_BASE_URL=
+ARG NEXT_PUBLIC_RECAPTCHA_SITE_KEY=
 ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY \
-    NEXT_PUBLIC_CHESS_API_BASE_URL=$NEXT_PUBLIC_CHESS_API_BASE_URL
+    NEXT_PUBLIC_CHESS_API_BASE_URL=$NEXT_PUBLIC_CHESS_API_BASE_URL \
+    NEXT_PUBLIC_RECAPTCHA_SITE_KEY=$NEXT_PUBLIC_RECAPTCHA_SITE_KEY
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 # The bot's weights and the ONNX runtime are third-party binaries kept out of git, so
@@ -38,6 +40,11 @@ RUN groupadd --system --gid 1001 nodejs && useradd --system --uid 1001 --gid nod
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+
+# Scraped bodies and their translations are cached here. `/app` is owned by root, so
+# without this the `nextjs` process cannot create the directory, every article page
+# falls back to "body unavailable", and the scrape is repeated on every visit.
+RUN mkdir -p .news-data/bodies && chown -R nextjs:nodejs .news-data
 
 USER nextjs
 EXPOSE 3000

@@ -1,5 +1,8 @@
 import { asProfileApiError, getUserStore } from '@/lib/profile/user-store'
 import { hydrateProfileStore, saveProfileStore } from '@/lib/profile/persistence'
+import { remapOAuthAccountsOnRename } from '@/lib/auth/google-account'
+import { attachPlayerSession } from '@/lib/auth/session'
+import { guardPlayerSession } from '@/lib/auth/player-session-guard'
 
 interface UpdateUsernameBody {
   currentUsername: string
@@ -8,11 +11,6 @@ interface UpdateUsernameBody {
 
 export async function POST(request: Request): Promise<Response> {
   try {
-    const hydrationError = await hydrateProfileStore()
-    if (hydrationError) {
-      return hydrationError
-    }
-
     let body: UpdateUsernameBody
     try {
       body = (await request.json()) as UpdateUsernameBody
@@ -23,8 +21,19 @@ export async function POST(request: Request): Promise<Response> {
       )
     }
 
+    const guard = await guardPlayerSession(request, body.currentUsername, { mutation: true })
+    if (guard) {
+      return guard
+    }
+
+    const hydrationError = await hydrateProfileStore()
+    if (hydrationError) {
+      return hydrationError
+    }
+
+    const currentUsername = body.currentUsername ?? ''
     const result = getUserStore().updateUsername({
-      currentUsername: body.currentUsername ?? '',
+      currentUsername,
       newUsername: body.newUsername ?? '',
     })
 
@@ -33,7 +42,16 @@ export async function POST(request: Request): Promise<Response> {
       return saveError
     }
 
-    return Response.json({ user: result }, { status: 200 })
+    await remapOAuthAccountsOnRename({
+      fromUsername: currentUsername,
+      toUsername: result.username,
+    })
+
+    const response = Response.json({ user: result }, { status: 200 })
+    if (currentUsername.trim().toLowerCase() !== result.username.trim().toLowerCase()) {
+      return attachPlayerSession(response, result.username)
+    }
+    return response
   } catch (error: unknown) {
     const apiError = asProfileApiError(error)
     return Response.json(

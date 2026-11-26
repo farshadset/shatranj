@@ -1,6 +1,6 @@
 'use client'
 
-import { CLASS_LABELS, type MoveClass } from '@/lib/chess/anti-cheat/review'
+import { CLASS_LABELS, type MoveClass } from '@/lib/chess/anti-cheat/classes'
 
 /**
  * The badge a move carries in a review.

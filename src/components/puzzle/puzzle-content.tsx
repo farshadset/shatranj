@@ -17,6 +17,8 @@ import { Chess, Square } from 'chess.js'
 
 import { ChessBoard, type PieceCode } from '../chess/chess-board'
 import { PlayerIdentityBar } from '../chess/player-strip'
+import { SoundToggle } from '../sound/sound-toggle'
+import { playMoveSound, playSound } from '@/lib/sound/sound-effects'
 import {
   BoardSkinPicker,
   useDismissOnOutside,
@@ -1141,6 +1143,29 @@ export function PuzzleContent({
     })
   }, [chess])
 
+  /**
+   * The sound of the move the puzzle arrived on — the opponent's opening move,
+   * which the solver never made and can only see in the slide.
+   *
+   * Played only once the board is actually on screen. Selection settles a puzzle
+   * before the player's rating arrives, and that first pick is replaced while the
+   * loading state is still up; sounding it would put two moves at the start, one
+   * of them for a position nobody saw. The gate is the same one the board is
+   * behind, so this is the first frame the player could have seen the slide.
+   */
+  const openingSoundedRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (status === 'loading' || !playerStateSettled || !chess || !puzzle) return
+    if (selection.puzzle?.id !== puzzle.id) return
+    if (appliedCount > 1) return
+    if (openingSoundedRef.current === puzzle.id) return
+    const verbose = chess.history({ verbose: true })
+    const last = verbose[verbose.length - 1]
+    if (!last) return
+    openingSoundedRef.current = puzzle.id
+    playMoveSound(last.san)
+  }, [appliedCount, chess, playerStateSettled, puzzle, selection, status])
+
   const resetBoardState = useCallback(() => {
     setSelectedSquare(null)
     setMoveTargets([])
@@ -1289,10 +1314,11 @@ export function PuzzleContent({
     puzzle && isSolverTurn && puzzlePly < puzzle.moves.length ? puzzle.moves[puzzlePly] : null
 
   const playOpponentReply = useCallback(
-    (countAfterSolverMove: number) => {
+    (countAfterSolverMove: number, replySan: string) => {
       clearReplyTimer()
       replyTimer.current = setTimeout(() => {
         replyTimer.current = null
+        playMoveSound(replySan)
         setAppliedCount(countAfterSolverMove + 1)
       }, 520)
     },
@@ -1404,12 +1430,32 @@ export function PuzzleContent({
 
     if (nextCount - puzzleOffset >= puzzle.moves.length) {
       setAppliedCount(nextCount)
+      // The puzzle's last move is the solver's, so this is the one that ends the
+      // attempt. A mating finish keeps its own sound; every other finish is a win.
+      playSound(played.san.includes('#') ? 'checkmate' : 'win-draw')
       completePuzzle()
       return
     }
 
+    playMoveSound(played.san)
     setAppliedCount(nextCount)
-    playOpponentReply(nextCount)
+    const replyUci = puzzle.moves[nextCount - puzzleOffset]
+    let replySan = ''
+    if (replyUci) {
+      try {
+        const replyBoard = new Chess(probe.fen())
+        const reply = replyBoard.move({
+          from: replyUci.slice(0, 2),
+          to: replyUci.slice(2, 4),
+          promotion: (replyUci.slice(4, 5) || undefined) as PromotionPiece | undefined,
+        })
+        replySan = reply?.san ?? ''
+      } catch {
+        // A line this board cannot replay says nothing worth sounding; the puzzle
+        // itself is the route that reports a broken line.
+      }
+    }
+    playOpponentReply(nextCount, replySan)
   }
 
   const handlePromotionChoice = (promotion: PromotionPiece) => {
@@ -1422,6 +1468,7 @@ export function PuzzleContent({
     setHintSquares([expectedUci.slice(0, 2) as Square])
     setHintUsed(true)
     setFeedback('مهره‌ای که باید حرکت کند مشخص شد.')
+    playSound('puzzle-hint')
   }
 
   const handleShowSolution = () => {
@@ -1429,6 +1476,7 @@ export function PuzzleContent({
     clearReplyTimer()
     clearFlashTimer()
     setIncorrectMove(null)
+    playSound('puzzle-solution')
     registerResult(false)
     recordOutcome(false)
     setStatus('revealed')
@@ -1497,14 +1545,18 @@ export function PuzzleContent({
    * Where the puzzle's last move put its piece, once the puzzle is solved: the square
    * the tick belongs on.
    *
-   * Read off the solution rather than off the board, because the board may be sitting
-   * anywhere in the line — a reader who has stepped back through the moves must still
-   * see that the puzzle was solved, and the piece it was solved with has not moved.
+   * Only while the board is standing on that move. The tick belongs to the move that
+   * solved the puzzle, so walking the list back takes it off with the move it marks,
+   * and walking forward to the end puts it back; an earlier position is not a solved
+   * one, and a tick hanging over it says the wrong thing about the board in front of
+   * the reader. The square itself is read off the solution rather than the FEN,
+   * because the same final position can be reached without solving anything.
    */
   const solvedSquare = useMemo<Square | null>(() => {
     if (status !== 'won' || !puzzle?.moves.length) return null
+    if (appliedCount < puzzleOffset + puzzle.moves.length) return null
     return puzzle.moves[puzzle.moves.length - 1].slice(-2) as Square
-  }, [puzzle, status])
+  }, [appliedCount, puzzle, puzzleOffset, status])
 
   /**
    * The list, in order: every move that has been played.
@@ -1554,9 +1606,15 @@ export function PuzzleContent({
       // The opponent's reply is still on its way to a position this jump has
       // already left, so it must not land after the board has moved on.
       clearReplyTimer()
-      setAppliedCount(Math.min(Math.max(ply, 0), Math.max(maxPly, 0)))
+      const target = Math.min(Math.max(ply, 0), Math.max(maxPly, 0))
+      if (target !== appliedCount) {
+        const entries = movesUpTo(target)
+        const landed = entries[entries.length - 1]
+        if (landed) playMoveSound(landed.san)
+      }
+      setAppliedCount(target)
     },
-    [stopAutoplay, clearReplyTimer, maxPly]
+    [appliedCount, clearReplyTimer, maxPly, movesUpTo, stopAutoplay]
   )
 
   /**
@@ -1575,6 +1633,9 @@ export function PuzzleContent({
     setIsAutoplaying(true)
     autoplayTimer.current = setInterval(() => {
       ply += 1
+      const entries = movesUpTo(Math.min(ply, maxPly))
+      const landed = entries[entries.length - 1]
+      if (landed) playMoveSound(landed.san)
       if (ply >= maxPly) {
         stopAutoplay()
         setAppliedCount(maxPly)
@@ -2305,6 +2366,7 @@ export function PuzzleContent({
             data-testid="puzzle-settings-panel"
             className="mt-3 rounded-[4px] border border-[#3f3b38] p-3"
           >
+            <SoundToggle />
             {/* The level lives here now rather than in the player strip: it pins
                 the rating range the next puzzles are drawn from, which is a
                 setting of the tab, not a fact about the solver the strip names.

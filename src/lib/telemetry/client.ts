@@ -21,6 +21,7 @@
  */
 
 import { getClientId } from '@/lib/client-identity'
+import { redactDetailValue, redactRoute, redactText } from './redact'
 
 export type ClientEventKind = 'error' | 'frustration' | 'network'
 
@@ -95,8 +96,10 @@ function sanitiseDetail(detail: Record<string, unknown> | undefined): Record<str
   let keys = 0
   for (const [key, value] of Object.entries(detail)) {
     if (keys >= 12) break
-    if (typeof value === 'string') out[key] = clip(value, 200)
-    else if (typeof value === 'number' && Number.isFinite(value)) out[key] = value
+    if (typeof value === 'string') {
+      const redacted = redactDetailValue(key, value)
+      if (redacted) out[key] = clip(redacted, 200)
+    } else if (typeof value === 'number' && Number.isFinite(value)) out[key] = value
     else if (typeof value === 'boolean' || value === null) out[key] = value
     else continue
     keys += 1
@@ -163,9 +166,9 @@ export function reportClientEvent(event: ClientEventInput): void {
     const normalised: QueuedEvent = {
       kind: event.kind,
       name: clip(event.name, 80),
-      message: event.message ? clip(event.message, 500) : undefined,
-      stack: event.stack ? clip(event.stack, 4_000) : undefined,
-      route: window.location.pathname.slice(0, 200),
+      message: event.message ? clip(redactText(event.message), 500) : undefined,
+      stack: event.stack ? clip(redactText(event.stack), 4_000) : undefined,
+      route: redactRoute(window.location.pathname) ?? undefined,
       roomId: event.roomId ? clip(event.roomId, 64) : undefined,
       detail: sanitiseDetail(event.detail),
     }
@@ -229,8 +232,13 @@ function interactiveTarget(target: EventTarget | null): Element | null {
 function describeTarget(element: Element): string {
   const id = element.id ? `#${element.id}` : ''
   const testId = element.getAttribute('data-testid')
-  const label = (element.getAttribute('aria-label') ?? element.textContent ?? '').trim().slice(0, 40)
-  return `${element.tagName.toLowerCase()}${id}${testId ? `[${testId}]` : ''}:${label}`
+  const label = (element.getAttribute('aria-label') ?? element.getAttribute('title') ?? '')
+    .trim()
+    .slice(0, 40)
+  // Visible text can be a username, a chat line or an email. The id, test id and
+  // accessible label identify the control without copying what the player read.
+  const safeLabel = label ? redactText(label) ?? '' : ''
+  return `${element.tagName.toLowerCase()}${id}${testId ? `[${testId}]` : ''}${safeLabel ? `:${safeLabel}` : ''}`
 }
 
 function installInteractions(): void {

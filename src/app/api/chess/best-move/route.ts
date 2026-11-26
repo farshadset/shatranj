@@ -54,19 +54,22 @@ async function judgeFreeMove(
      position from before the move and the side it will score the position after the
      move from the other way round. Turning the second one over is the whole of the
      comparison; without it a move that gave nothing away reads as the worst move in the
-     position. */
+     position. The turn is the opponent's whatever colour moved, so the flip is the same
+     one on both sides. */
   const bestWin = expectedWinChance(bestCp)
-  const playedWin = expectedWinChance(
-    applied.color === 'white' ? after.cp : -after.cp
-  )
+  const playedWin = expectedWinChance(-after.cp)
   const pointsLost = Math.max(0, bestWin - playedWin)
+  // The engine's UCI carries the promotion piece (`e7e8q`), so the played move has to
+  // carry it too or a promotion played as the best move is classified as a different
+  // move that happened to land on the same squares.
+  const playedUci = `${played.from}${played.to}${played.promotion ?? ''}`
   return {
     san: applied.san,
     from: played.from as Square,
     to: played.to as Square,
     color: applied.color,
-    evaluationCp: evaluationInWhiteFrame(after.cp, sideToMove),
-    moveClass: classifyByExpectedPoints(pointsLost, `${played.from}${played.to}` === bestUci),
+    evaluationCp: evaluationInWhiteFrame(-after.cp, sideToMove),
+    moveClass: classifyByExpectedPoints(pointsLost, playedUci === bestUci),
     expectedPointsLost: pointsLost,
   }
 }

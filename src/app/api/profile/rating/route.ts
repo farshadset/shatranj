@@ -82,12 +82,15 @@ export async function GET(request: Request): Promise<Response> {
   const row = data as { rating: number; games_played: number; rating_key: string | null } | null
 
   // Per-category Elo series (bullet/blitz/rapid/daily) for the profile cards.
+  // The rows already contain the merge when it is on: recomputeMergedRatings writes
+  // them, and imported chart points live in the history table beside our own.
   let categories: Array<{
     category: string
     rating: number
     gamesPlayed: number
     change: number
     history: number[]
+    historyDates: string[]
   }> = []
   const ratingKey = row?.rating_key ?? null
   if (ratingKey) {
@@ -95,12 +98,13 @@ export async function GET(request: Request): Promise<Response> {
       'get_category_ratings',
       { p_player_key: `u:${ratingKey}` }
     )
-    // Last month's rating points per category, oldest first — the sparkline input.
+    // Every recorded rating point per category, oldest first — the sparkline input.
+    // The RPC filters by age; a century is its "all" (the history starts with the site).
     const history = new Map<string, number[]>()
     const historyDates = new Map<string, string[]>()
     const { data: historyRows, error: historyError } = await admin.rpc(
       'get_category_rating_history',
-      { p_player_key: `u:${ratingKey}`, p_days: 30 }
+      { p_player_key: `u:${ratingKey}`, p_days: 36500 }
     )
     if (!historyError && Array.isArray(historyRows)) {
       for (const historyRow of historyRows) {

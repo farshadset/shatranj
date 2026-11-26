@@ -554,12 +554,13 @@ async function drainPending(live: LiveRoom): Promise<void> {
       if (live.pending.length === 0) clearCheckpointTimer(live);
     } catch (error) {
       attempts += 1;
-      // The database's version moved while our writes sat in the buffer: the
-      // row has been closed by something outside this process — the hourly
-      // clock closer, most plausibly. Memory has no business arguing with a
-      // finished row, so the buffer is dropped and the row adopted.
+      // The database's version moved while our writes sat in the buffer:
+      // something outside this process wrote the row — the hourly clock
+      // closer can finish it, and another writer can advance an active game.
+      // Memory has no business replaying a buffer prepared against a version
+      // it no longer holds, so the buffer is dropped and the row adopted.
       if (error instanceof StaleGameVersionError) {
-        const outside = await adoptExternallyFinishedRow(live);
+        const outside = await adoptExternallyChangedRow(live);
         if (outside === "adopted") return;
         if (outside === "missing") {
           // The row itself is gone: a test's cleanup deletes rooms out from
@@ -632,16 +633,15 @@ function clearCheckpointTimer(live: LiveRoom): void {
 }
 
 /**
- * Reads the row and adopts it when something outside this process finished it.
+ * Reads the row and adopts it when something outside this process changed it.
  *
- * Returns what the read found: `adopted` when the row was finished outside and
- * memory has accepted it, `active` when the row still exists and is running —
- * including when the read itself failed this moment — and `missing` when there
- * is no row at all any more.
+ * Returns what the read found: `adopted` when the row was changed outside and
+ * memory has accepted it, `active` when the row still exists but the read
+ * itself failed this moment, and `missing` when there is no row any more.
  */
 type OutsideRow = "adopted" | "active" | "missing";
 
-async function adoptExternallyFinishedRow(
+async function adoptExternallyChangedRow(
   live: LiveRoom,
 ): Promise<OutsideRow> {
   let row: GameRow | null = null;
@@ -652,19 +652,19 @@ async function adoptExternallyFinishedRow(
     return "active";
   }
   if (!row) return "missing";
-  if (row.status === "active") return "active";
   return adoptRow(live, row) ? "adopted" : "missing";
 }
 
 /**
- * Replaces the live row with a row the database has finished on its own.
+ * Replaces the live row with the database's current row.
  *
- * The buffered writes are dropped: the game is over, and the moves that never
- * reached the database stay lost rather than being replayed over the verdict.
+ * The buffered writes are dropped. A stale version means another writer moved
+ * the row while this buffer was waiting, so the buffered moves were prepared
+ * against a position the database no longer holds and must not be replayed.
  */
 function adoptRow(live: LiveRoom, row: GameRow): boolean {
   console.warn(
-    "[live-room] row finished outside the mirror, adopting it:",
+    "[live-room] row changed outside the mirror, adopting it:",
     live.row.room_id,
     row.status,
     row.winner,

@@ -246,6 +246,85 @@ export async function fetchLichessAccount(accessToken: string): Promise<{
 }
 
 /**
+ * A public opponent profile, read without the owner's token.
+ *
+ * The account endpoint above is for the profile a reader has proved they own. This one is
+ * for the name across the board from them, so it must work with no authorization at all;
+ * lichess serves it for exactly that reason, and it is also the endpoint its own site
+ * reads when it opens one of these cards.
+ */
+export async function fetchLichessPublicProfile(rawUsername: string): Promise<{
+  id: string
+  profile: LinkedAccountProfile
+  ratings: Partial<Record<TimeClass, LinkedRating>>
+  totalGames: number | null
+  profileUrl: string
+}> {
+  const username = assertLichessUsername(rawUsername)
+  const response = await fetch(`${LICHESS_HOST}/api/user/${encodeURIComponent(username)}`, {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': lichessUserAgent(),
+    },
+    cache: 'no-store',
+  })
+
+  if (response.status === 404) {
+    throw new ChessApiError(404, 'LICHESS_USER_NOT_FOUND', 'کاربر lichess پیدا نشد.')
+  }
+  if (response.status === 429) {
+    throw new ChessApiError(
+      429,
+      'LICHESS_RATE_LIMITED',
+      'lichess درخواست‌ها را محدود کرده است. کمی بعد دوباره تلاش کنید.'
+    )
+  }
+  if (!response.ok) {
+    throw new ChessApiError(502, 'LICHESS_UNAVAILABLE', 'دسترسی به lichess ممکن نشد.')
+  }
+
+  const payload = (await response.json()) as {
+    id?: string
+    username?: string
+    title?: string | null
+    perfs?: Record<string, { games?: number; rating?: number; rd?: number; prov?: string }>
+    profile?: {
+      country?: string
+      bio?: string
+      realName?: string
+      firstName?: string
+      lastName?: string
+    }
+    createdAt?: number
+    seenAt?: number
+    url?: string
+    count?: { all?: number }
+  }
+
+  const displayName =
+    payload.profile?.realName?.trim() ||
+    [payload.profile?.firstName, payload.profile?.lastName].filter(Boolean).join(' ').trim()
+  const resolved = payload.username?.trim() || payload.id || username
+
+  return {
+    id: payload.id ?? resolved,
+    profile: {
+      username: resolved,
+      displayName: displayName || null,
+      avatarUrl: null,
+      country: payload.profile?.country ?? null,
+      title: payload.title ?? null,
+      joinedAt: payload.createdAt ? new Date(payload.createdAt).toISOString() : null,
+      lastOnlineAt: payload.seenAt ? new Date(payload.seenAt).toISOString() : null,
+      followCount: null,
+    },
+    ratings: readLichessPerfs(payload.perfs),
+    totalGames: typeof payload.count?.all === 'number' ? payload.count.all : null,
+    profileUrl: payload.url ?? `${LICHESS_HOST}/@/${encodeURIComponent(resolved)}`,
+  }
+}
+
+/**
  * Lichess's six speeds, folded onto the classes the rest of this module uses.
  *
  * `ultraBullet` is bullet played on a clock too short for the bullet pools to notice, and
@@ -343,8 +422,8 @@ interface LichessGameLine {
     }
   }
   opening?: { name?: string; eco?: string }
-  /** Only present when the request asked for `pgnInJson`. */
-  pgn?: string
+  /** The clock the game was played on; absent for correspondence games. */
+  clock?: { initial?: number; increment?: number; totalTime?: number }
 }
 
 /** Reads lichess's own speed name for a game, falling back to the pool it is filed under. */
@@ -353,33 +432,7 @@ function readGameTimeClass(line: LichessGameLine): TimeClass | null {
   return LICHESS_PERF_TO_CLASS[source] ?? null
 }
 
-/**
- * The number of half-moves either side played, counted from the movetext.
- *
- * Counted rather than parsed, and the result marker is taken off first: a PGN's movetext
- * ends in `1-0` or `1/2-1/2`, which is one more token than there are moves, and a length
- * that is one too long is the kind of number nobody notices until it is compared against
- * the move list of the same game.
- */
-function countPlies(pgn: string): number | null {
-  const movetext = pgn
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/\{[^}]*\}/g, ' ')
-    .replace(/\b(1-0|0-1|1\/2-1\/2|\*)\s*$/, '')
-  const tokens = movetext
-    .split(/\s+/)
-    .map((token) => token.replace(/^\d+\.(\.\.)?/, ''))
-    .filter((token) => token.length > 0)
-  return tokens.length > 0 ? tokens.length : null
-}
-
-/** One PGN header, by name. lichess writes the clock as e.g. `[TimeControl "60+0"]`. */
-function readTag(pgn: string, tag: string): string | null {
-  const value = new RegExp(`\\[${tag}\\s+"([^"]*)"\\]`).exec(pgn)?.[1]?.trim()
-  return value ? value : null
-}
-
-/** The result as the owner of the link sees it, which is not how the PGN writes it. */
+/** The result as the owner of the link sees it, which is not how lichess writes it. */
 function toOwnerResult(result: string | null, ownerIsWhite: boolean): GameResult {
   if (result === '1-0') return ownerIsWhite ? 'win' : 'loss'
   if (result === '0-1') return ownerIsWhite ? 'loss' : 'win'
@@ -405,11 +458,19 @@ function ownerColor(line: LichessGameLine, username: string): 'white' | 'black' 
  * dropping them silently.
  */
 function toImportedGame(line: LichessGameLine, username: string): ImportedGame | null {
-  if (!line.id || !line.pgn) return null
+  if (!line.id) return null
   if (line.variant && line.variant !== 'standard') return null
-  // A game in progress carries no winner. `finished=true` should already have excluded
-  // them, but an export that changed shape should not become a row with no result.
-  if (!line.winner) return null
+  // A draw has no winner: lichess leaves the field out instead of naming one. `status`
+  // separates a completed draw from an aborted game, which has no result and is left out.
+  const result =
+    line.winner === 'white'
+      ? '1-0'
+      : line.winner === 'black'
+        ? '0-1'
+        : line.status === 'draw' || line.status === 'stalemate'
+          ? '1/2-1/2'
+          : null
+  if (!result) return null
 
   const color = ownerColor(line, username)
   if (!color) return null
@@ -423,18 +484,22 @@ function toImportedGame(line: LichessGameLine, username: string): ImportedGame |
     playedAt: line.createdAt ? new Date(line.createdAt).toISOString() : null,
     rated: Boolean(line.rated),
     timeClass: readGameTimeClass(line),
-    timeControl: readTag(line.pgn, 'TimeControl'),
-    result: toOwnerResult(readTag(line.pgn, 'Result'), color === 'white'),
+    timeControl: line.clock
+      ? `${Number(line.clock.initial) || 0}+${Number(line.clock.increment) || 0}`
+      : null,
+    result: toOwnerResult(result, color === 'white'),
     ownerColor: color,
     opponentUsername: opponent?.user?.name ?? null,
     opponentRating: typeof opponent?.rating === 'number' ? opponent.rating : null,
     ownerRating: typeof owner?.rating === 'number' ? owner.rating : null,
-    opening: line.opening?.name ?? readTag(line.pgn, 'Opening'),
-    eco: line.opening?.eco ?? readTag(line.pgn, 'ECO'),
+    opening: line.opening?.name ?? null,
+    eco: line.opening?.eco ?? null,
     accuracy: typeof owner?.analysis?.accuracy === 'number' ? owner.analysis.accuracy : null,
-    moveCount: countPlies(line.pgn),
+    // The metadata export carries no moves, and the count is not worth another request:
+    // the viewer fetches the game itself when someone opens it.
+    moveCount: null,
     url: `https://lichess.org/${line.id}`,
-    pgn: line.pgn,
+    pgn: null,
   }
 }
 
@@ -445,29 +510,33 @@ export interface FetchedGames {
 }
 
 /**
- * Reads a player's recent games from lichess.
+ * Reads a player's games from lichess, as metadata.
  *
  * NDJSON rather than PGN: the export is one JSON object per line, so a long history can be
- * walked without first being held as one string, and each line already carries the opening
- * name and each player's accuracy, neither of which is in the PGN.
+ * walked without first being held as one string, and each line carries the opening name
+ * and each player's accuracy, neither of which is in the PGN. `max: 'all'` omits the
+ * limit, which is lichess's own documented way to ask for the whole history.
  *
- * `pgnInJson` is what puts the game's PGN inside each line, and it is asked for explicitly
- * because the default response has only the moves. `moves` is left on because a PGN with
- * `moves=false` arrives holding headers alone. Engine analyses are turned off deliberately:
- * they are by far the largest part of a response and nothing here reads them.
+ * The moves are deliberately not asked for (`moves=false`, no `pgnInJson`). Nothing stores
+ * them — the game viewer fetches the one game it opens — so carrying every game's movetext
+ * only made the whole history several times larger and slower to stream. Engine analyses
+ * are turned off for the same reason.
  */
 export async function fetchLichessGames(params: {
   username: string
-  max: number
+  max: number | 'all'
   accessToken?: string | null
+  /** Called as the stream is read, so a background import can show progress. */
+  onProgress?: (read: number, skipped: number) => void
 }): Promise<FetchedGames> {
   const url = new URL(`${LICHESS_HOST}/api/games/user/${encodeURIComponent(params.username)}`)
-  url.searchParams.set('max', String(params.max))
-  url.searchParams.set('pgnInJson', 'true')
-  // `moves` has to be on for the PGN to carry the moves. Turning it off leaves the
-  // `pgn` field holding headers alone, which is a game that cannot be replayed and a move
-  // count of one.
-  url.searchParams.set('moves', 'true')
+  // Lichess documents an empty `max` as "download all games", so `all` is the absence of
+  // the parameter rather than a very large number.
+  if (params.max !== 'all') {
+    url.searchParams.set('max', String(params.max))
+  }
+  // The movetext is the bulk of the response and the import keeps none of it.
+  url.searchParams.set('moves', 'false')
   url.searchParams.set('opening', 'true')
   url.searchParams.set('accuracy', 'true')
   url.searchParams.set('evals', 'false')
@@ -499,19 +568,20 @@ export async function fetchLichessGames(params: {
     throw new ChessApiError(502, 'LICHESS_UNAVAILABLE', 'دریافت بازی‌ها از lichess ممکن نشد.')
   }
 
-  const body = await response.text()
   const games: ImportedGame[] = []
   let skipped = 0
+  let read = 0
+  let reported = 0
 
-  for (const line of body.split('\n')) {
+  const consume = (line: string) => {
     const trimmed = line.trim()
-    if (!trimmed) continue
+    if (!trimmed) return
 
     let parsed: LichessGameLine
     try {
       parsed = JSON.parse(trimmed) as LichessGameLine
     } catch {
-      continue
+      return
     }
 
     const game = toImportedGame(parsed, params.username)
@@ -522,7 +592,39 @@ export async function fetchLichessGames(params: {
       // way to tell "you have no such games" from "none of them could be used".
       skipped += 1
     }
+    read += 1
+
+    // The background card polls these counters, and a long history is tens of thousands
+    // of lines: reporting each one would be thousands of database round trips.
+    if (params.onProgress && read - reported >= 200) {
+      reported = read
+      params.onProgress(read, skipped)
+    }
   }
 
+  // Streamed rather than held as one string: an all-history export of a busy account is
+  // tens of megabytes, and the first game is usable long before the last one arrives.
+  if (!response.body) {
+    for (const line of (await response.text()).split('\n')) consume(line)
+  } else {
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let newline = buffer.indexOf('\n')
+      while (newline !== -1) {
+        consume(buffer.slice(0, newline))
+        buffer = buffer.slice(newline + 1)
+        newline = buffer.indexOf('\n')
+      }
+    }
+    buffer += decoder.decode()
+    if (buffer) consume(buffer)
+  }
+
+  params.onProgress?.(read, skipped)
   return { games, skipped }
 }

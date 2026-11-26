@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { ChessApiError } from '@/lib/chess/http'
 import { syncContactEmail } from './lichess'
 import type {
@@ -11,15 +12,15 @@ import type {
 /**
  * chess.com, over its Published Data API.
  *
- * The platform publishes no way for a site to confirm that the person in front of it owns
- * a username, and its OAuth is closed to applications that have not been through an
- * approval process. So the link here rests on the user's word: they type a username, we
- * read that profile, and the row records that ownership was asserted rather than proved.
- * Every word this page uses says so.
+ * The platform's OAuth is closed to applications that have not been through an approval
+ * process, so there is no sign-in to inherit. What it does publish is enough to run a
+ * proof: a one-time code placed in the profile's public location field, read back through
+ * the same PubAPI call that reads the profile. The code is generated here, checked here,
+ * and never stands as a password; the link records that the profile was verified rather
+ * than merely named.
  *
- * What follows from that is unchanged, and is the part that was actually wanted: the games
- * are all public, and reading them is what the API exists for. Nothing here scrapes the
- * website, and every request is a documented PubAPI endpoint.
+ * The games are all public, and reading them is what the API exists for. Nothing here
+ * scrapes the website, and every request is a documented PubAPI endpoint.
  */
 
 const CHESSCOM_HOST = 'https://api.chess.com/pub'
@@ -42,8 +43,53 @@ export function chesscomUserAgent(): string {
  */
 const CHESSCOM_USERNAME_PATTERN = /^[a-z0-9_]{3,25}$/
 
+/**
+ * The alphabet a verification code is drawn from.
+ *
+ * Thirty-two characters, so a random byte maps onto it without a modulo bias. The
+ * letters that look like digits are left out because the code is read off one screen
+ * and typed or pasted into another.
+ */
+const VERIFICATION_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+const VERIFICATION_LENGTH = 6
+
 export function normalizeChesscomUsername(raw: string): string {
   return raw.trim().toLowerCase().replace(/^@/, '')
+}
+
+/**
+ * A one-time code the reader puts in a public chess.com profile field.
+ *
+ * The prefix makes it recognisable as ours in a profile, and the six random characters
+ * make guessing another reader's challenge impractical while it lasts. The code is not
+ * a secret from the reader: it is the thing they copy into their own profile.
+ */
+export function createChesscomVerificationCode(): string {
+  const bytes = randomBytes(VERIFICATION_LENGTH)
+  let body = ''
+  for (const byte of bytes) {
+    body += VERIFICATION_ALPHABET[byte % VERIFICATION_ALPHABET.length]
+  }
+  return `CC-${body}`
+}
+
+/**
+ * Whether a public profile field contains the code.
+ *
+ * Presence rather than equality: chess.com's location field is also a real location,
+ * and a reader should be able to append the code to the city already there instead of
+ * replacing it. Case is ignored because the profile field is free text.
+ */
+export function chesscomFieldHasCode(value: string | null | undefined, code: string): boolean {
+  if (!value || !code) return false
+  return value.toUpperCase().includes(code.toUpperCase())
+}
+
+/** Removes the verification code from a field that is stored on the link (the name). */
+export function stripChesscomCode(value: string, code: string): string {
+  const index = value.toUpperCase().indexOf(code.toUpperCase())
+  if (index === -1) return value
+  return `${value.slice(0, index)} ${value.slice(index + code.length)}`.replace(/\s+/g, ' ').trim()
 }
 
 /** Rejects a name chess.com could never accept, before a request is made. */
@@ -108,6 +154,7 @@ function archivePeriod(url: string): { year: string; month: string } {
 export async function fetchChesscomProfile(username: string): Promise<{
   playerId: string
   profile: LinkedAccountProfile
+  location: string | null
 }> {
   const payload = await chesscomGet<{
     player_id?: number
@@ -116,6 +163,7 @@ export async function fetchChesscomProfile(username: string): Promise<{
     avatar?: string
     url?: string
     country?: string
+    location?: string
     title?: string
     joined?: number
     last_online?: number
@@ -141,6 +189,7 @@ export async function fetchChesscomProfile(username: string): Promise<{
       lastOnlineAt: payload.last_online ? new Date(payload.last_online * 1000).toISOString() : null,
       followCount: typeof payload.followers === 'number' ? payload.followers : null,
     },
+    location: typeof payload.location === 'string' ? payload.location : null,
   }
 }
 
@@ -329,13 +378,15 @@ function toImportedGame(game: ChesscomGame, username: string): ImportedGame | nu
 }
 
 /**
- * How many months of chess.com history one import may reach back.
+ * How many months of chess.com history a finite import may reach back.
  *
  * A month's archive is a few megabytes of PGN, and chess.com's terms ask for serial
  * access with no parallel requests. The cap is what keeps one click from turning into a
- * long read of somebody else's server.
+ * long read of somebody else's server. The 2000-game backlog asks for ten months, so the
+ * cap has to be at least that; an explicit all-history import still reads every archive,
+ * one at a time, which is why the UI warns that it can take minutes.
  */
-export const MAX_IMPORT_MONTHS = 6
+export const MAX_IMPORT_MONTHS = 12
 
 export interface FetchedGames {
   games: ImportedGame[]
@@ -347,9 +398,14 @@ export interface FetchedGames {
 
 export async function fetchChesscomGames(params: {
   username: string
-  months: number
+  months: number | 'all'
+  /** Called after each archive, so a background import can show progress. */
+  onProgress?: (read: number, skipped: number) => void
 }): Promise<FetchedGames> {
-  const months = Math.min(MAX_IMPORT_MONTHS, Math.max(1, Math.floor(params.months)))
+  const months =
+    params.months === 'all'
+      ? 'all'
+      : Math.min(MAX_IMPORT_MONTHS, Math.max(1, Math.floor(params.months)))
 
   const { archives } = await chesscomGet<{ archives?: string[] }>(
     `/player/${encodeURIComponent(params.username)}/games/archives`
@@ -359,8 +415,10 @@ export async function fetchChesscomGames(params: {
   }
 
   // Newest first, and only the requested number of them. The API lists the archives in
-  // ascending order, so the tail is the recent history and the head is childhood.
-  const selected = archives.slice(-months).reverse()
+  // ascending order, so the tail is the recent history and the head is childhood. `all`
+  // reverses the whole list; those requests are still serial, one month at a time.
+  const selected =
+    months === 'all' ? [...archives].reverse() : archives.slice(-months).reverse()
 
   const games: ImportedGame[] = []
   const periods: string[] = []
@@ -386,6 +444,8 @@ export async function fetchChesscomGames(params: {
         skipped += 1
       }
     }
+
+    params.onProgress?.(games.length + skipped, skipped)
   }
 
   return { games, skipped, periods }

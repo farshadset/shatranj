@@ -37,10 +37,14 @@
     "anti-cheat:eval:engine": "tsx src/lib/chess/anti-cheat/evalLichessEngine.ts /tmp/lichess/picked14.json",
     "anti-cheat:e2e": "tsx src/lib/chess/anti-cheat/e2eMarker.ts",
     "sync:probe:lichess": "npx tsx scripts/probe/lichess-sync.probe.ts",
+    "sync:recompute-merge": "npx tsx scripts/recompute-merged-ratings.mts",
     "anti-cheat:floor": "tsx src/lib/chess/anti-cheat/chooseHistoryFloor.ts /tmp/lichess/merged.jsonl",
     "engine:copy": "node scripts/copy-engine.mjs",
     "news:backfill": "npx tsx scripts/backfill-news.mts",
-    "news:migrate": "npx tsx scripts/migrate-news-to-supabase.mts"
+    "news:migrate": "npx tsx scripts/migrate-news-to-supabase.mts",
+    "news:rewrite:probe": "npx tsx src/lib/news/deepseek/rewrite.probe.ts",
+    "news:rewrite:store-probe": "npx tsx src/lib/news/deepseek/rewrite-store.probe.ts",
+    "deepseek:bridge": "npx tsx scripts/deepseek-bridge.ts"
   },
   "dependencies": {
     "@simplewebauthn/server": "^14.1.0",
@@ -49,6 +53,7 @@
     "chess.js": "^1.4.0",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.0.0",
+    "jose": "^5.10.0",
     "lucide-react": "^0.294.0",
     "next": "14.2.35",
     "nsfwjs": "^4.3.0",

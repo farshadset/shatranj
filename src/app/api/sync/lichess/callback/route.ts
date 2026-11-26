@@ -2,8 +2,13 @@ import { ChessApiError } from '@/lib/chess/api-error'
 import { asApiError } from '@/lib/chess/http'
 import { consumePkceAttempt } from '@/lib/sync/oauth-state'
 import { resolveOwner } from '@/lib/sync/owner'
+import { resolveSyncOrigin } from '@/lib/sync/origin'
 import { exchangeLichessCode, fetchLichessAccount } from '@/lib/sync/providers/lichess'
+import { invalidateMergedRatingGames } from '@/lib/sync/merged-ratings'
+import { recomputeMergedRatings } from '@/lib/sync/rating-merge'
+import { enqueueImportJob } from '@/lib/sync/job-store'
 import { upsertLinkedAccount } from '@/lib/sync/link-store'
+import { resolveViewer } from '@/lib/plans/entitlements'
 
 /**
  * Where lichess sends the browser back to after the reader approves the link.
@@ -29,6 +34,7 @@ function backToSync(origin: string, params: Record<string, string>): Response {
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url)
+  const origin = resolveSyncOrigin(request)
   const code = url.searchParams.get('code')
   const state = url.searchParams.get('state') ?? ''
   const providerError = url.searchParams.get('error')
@@ -36,10 +42,10 @@ export async function GET(request: Request): Promise<Response> {
   // A denial arrives with no code at all, and the reader did nothing wrong by clicking
   // "cancel", so it goes back with a sentence rather than a failure.
   if (providerError) {
-    return backToSync(url.origin, { linked: 'denied', provider: 'lichess' })
+    return backToSync(origin, { linked: 'denied', provider: 'lichess' })
   }
   if (!code) {
-    return backToSync(url.origin, { linked: 'failed', reason: 'NO_CODE', provider: 'lichess' })
+    return backToSync(origin, { linked: 'failed', reason: 'NO_CODE', provider: 'lichess' })
   }
 
   try {
@@ -47,18 +53,21 @@ export async function GET(request: Request): Promise<Response> {
     // local account the link belongs to without either value appearing in the URL.
     const attempt = consumePkceAttempt(state)
     const owner = resolveOwner(attempt.ownerUsername, attempt.ownerKind)
+    const viewer = await resolveViewer(request, {
+      username: owner.kind === 'account' ? owner.username : null,
+    })
 
     const { accessToken } = await exchangeLichessCode({
       code,
       codeVerifier: attempt.verifier,
-      origin: url.origin,
+      origin,
     })
 
     // The token identifies the account, and reading `/api/account` with it is the whole
     // of the proof: nothing below this line trusts a username that arrived on the URL.
     const account = await fetchLichessAccount(accessToken)
 
-    await upsertLinkedAccount({
+    const link = await upsertLinkedAccount({
       provider: 'lichess',
       ownerUsername: owner.username,
       ownerKind: owner.kind,
@@ -70,13 +79,36 @@ export async function GET(request: Request): Promise<Response> {
       verified: true,
       verificationMethod: 'oauth',
       accessToken,
+      maxLinks: viewer.entitlements.syncAccounts,
     })
+    invalidateMergedRatingGames(owner.username)
+    await recomputeMergedRatings(owner.username)
 
-    return backToSync(url.origin, { linked: 'lichess', account: account.username })
+    // The connect brings the latest games in by itself; the reader is not sent to a
+    // second button after the consent screen. The job is queued rather than awaited so
+    // the redirect lands on the sync screen immediately, where its progress is shown.
+    try {
+      if (viewer.entitlements.importGames > 0) {
+        await enqueueImportJob({
+          linkId: link.id,
+          ownerUsername: owner.username,
+          ownerKind: owner.kind,
+          provider: 'lichess',
+          maxGames: viewer.entitlements.importGames,
+        })
+      }
+    } catch (error) {
+      console.warn(
+        '[sync/lichess] link saved but its first import could not be queued',
+        error instanceof Error ? error.message : error
+      )
+    }
+
+    return backToSync(origin, { linked: 'lichess', account: account.username })
   } catch (error) {
     const apiError = asApiError(error)
     console.warn('[sync/lichess] callback failed', apiError.code, apiError.message)
-    return backToSync(url.origin, { linked: 'failed', reason: apiError.code, provider: 'lichess' })
+    return backToSync(origin, { linked: 'failed', reason: apiError.code, provider: 'lichess' })
   }
 }
 

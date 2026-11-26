@@ -1,17 +1,23 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import Link from 'next/link'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { PROFILE_USERNAME_STORAGE_KEY } from '@/lib/profile/constants'
-import { formatRelativeTime, toPersianDigits } from '@/lib/news/format'
+import { toPersianDigits } from '@/lib/news/format'
+import { isLichessReconnectError } from '@/lib/sync/messages'
+import { paginationItems } from '@/lib/sync/pagination'
 import type {
-  ImportSummary,
+  ImportJob,
   ImportedGame,
-  LinkedAccount,
+  LinkedAccountOverview,
   SyncProvider,
   TimeClass,
 } from '@/lib/sync/types'
-import { MobileTabBar } from "@/components/home/mobile-tab-bar"
+import { PageRail } from "@/components/home/page-rail"
+import { RATING_CATEGORY_META, RatingCard } from '@/components/profile/rating-cards'
+import { SyncGameRow } from '@/components/sync/sync-game-row'
+import { showAppToast } from '@/components/ui/app-toast'
 
 /**
  * The sync screen: attach a chess.com or lichess profile, and bring its games in.
@@ -101,22 +107,30 @@ async function postApi(
 }
 
 interface Overview {
-  links: LinkedAccount[]
+  links: LinkedAccountOverview[]
+  chesscomChallenge: { username: string; code: string; expiresAt: string } | null
   capabilities: {
     lichess: { available: boolean; clientId: string }
     chesscom: { available: boolean }
   }
   defaults: { importGames: number }
+  plan?: { id: string; label: string; syncAccounts: number; autoSync: boolean }
 }
 
-/** The name of each speed in Persian, and the same colours the time-control tiles use. */
-const TIME_CLASS_LABELS: Record<TimeClass, string> = {
-  bullet: 'بولت',
-  blitz: 'بلیتز',
-  rapid: 'رپید',
-  classical: 'کلاسیک',
-  correspondence: 'مکاتبه‌ای',
-  daily: 'روزانه',
+/** The clock that stands for a classical game, which has no webp pool icon. */
+const CLASSICAL_ICON_PATH =
+  'M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z'
+
+const TIME_CLASS_CARD_META: Record<
+  TimeClass,
+  { label: string; iconSrc?: string; iconPath?: string }
+> = {
+  bullet: RATING_CATEGORY_META.bullet,
+  blitz: RATING_CATEGORY_META.blitz,
+  rapid: RATING_CATEGORY_META.rapid,
+  classical: { label: 'Classical', iconPath: CLASSICAL_ICON_PATH },
+  correspondence: { ...RATING_CATEGORY_META.daily, label: 'Correspondence' },
+  daily: RATING_CATEGORY_META.daily,
 }
 
 const PROVIDER_LABELS: Record<SyncProvider, string> = {
@@ -131,87 +145,266 @@ const RESULT_LABELS: Record<ImportedGame['result'], string> = {
   unknown: '—',
 }
 
-/** The colour each outcome is written in, matching the dots used elsewhere in the app. */
-const RESULT_CLASSES: Record<ImportedGame['result'], string> = {
-  win: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40',
-  loss: 'bg-rose-500/15 text-rose-200 border-rose-400/40',
-  draw: 'bg-slate-500/15 text-slate-300 border-slate-400/30',
-  unknown: 'bg-slate-800 text-slate-400 border-slate-700',
-}
-
-/** How many games one import may be asked for, and what each choice costs the reader. */
-const IMPORT_SIZES = [
-  { value: 100, label: '۱۰۰ بازی' },
-  { value: 200, label: '۲۰۰ بازی' },
-  { value: 500, label: '۵۰۰ بازی' },
-]
-
 const PAGE_SIZE = 25
 
-/**
- * What the address says when the reader comes back from lichess.
- *
- * Read once on mount and then cleared, so a refresh does not replay an old success
- * message next to a link that has since been removed.
- */
-function useReturnMessage(): string | null {
-  const [message, setMessage] = useState<string | null>(null)
+/** What the card says when a background import that stored only new games finishes. */
+function describeFinishedImportJob(job: ImportJob): string {
+  const skipped =
+    job.skipped > 0
+      ? `، ${toPersianDigits(String(job.skipped))} بازی خارج از چرخهٔ استاندارد کنار گذاشته شد`
+      : ''
+  return `${toPersianDigits(String(job.stored))} بازی جدید وارد شد${skipped}.`
+}
 
+/**
+ * Turns the address the reader comes back from lichess with into the site's toast.
+ *
+ * Delivered as a toast rather than a banner so the result reads the same way every other
+ * result on the site does, and times out on its own. Read once on mount and then cleared,
+ * so a refresh does not replay an old success message next to a link that has since been
+ * removed.
+ */
+function useReturnToast(): void {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const linked = params.get('linked')
     if (!linked) return
 
     if (linked === 'lichess') {
-      setMessage('حساب lichess با موفقیت متصل شد.')
+      showAppToast('حساب lichess متصل شد؛ ۳۰۰ بازی اخیر در حال دریافت است.', 'success')
     } else if (linked === 'denied') {
-      setMessage('اتصال به lichess لغو شد.')
+      showAppToast('اتصال به lichess لغو شد.', 'error')
+    } else if (params.get('reason') === 'LINK_CHANGE_COOLDOWN') {
+      // The account is known only after lichess sends the browser back, so this is the
+      // first moment the cooldown could be checked. Telling the reader to retry would be
+      // wrong: the same attempt is refused until the month is over.
+      showAppToast('هر ماه فقط یک بار می‌توانید حساب همگام‌سازی را متصل یا تغییر دهید.', 'error')
     } else {
-      setMessage('اتصال به lichess ناموفق بود. دوباره تلاش کنید.')
+      showAppToast('اتصال به lichess ناموفق بود. دوباره تلاش کنید.', 'error')
     }
 
     // Cleared rather than left in the address, so the message belongs to this visit and
     // not to every one after it.
     window.history.replaceState({}, '', window.location.pathname)
   }, [])
+}
 
-  return message
+/**
+ * The circle-and-question-mark help popover.
+ *
+ * Click, not hover: the text is a few paragraphs and a reader on a touch screen has no
+ * pointer to hover with. Anything outside it, Escape, or its close button dismisses it.
+ */
+function HelpPopover({
+  label,
+  testId,
+  children,
+}: {
+  label: string
+  testId: string
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+
+    document.addEventListener('keydown', closeOnEscape)
+    return () => document.removeEventListener('keydown', closeOnEscape)
+  }, [open])
+
+  return (
+    <span className="relative inline-flex">
+      <button
+        type="button"
+        onClick={() => setOpen((visible) => !visible)}
+        aria-expanded={open}
+        aria-controls={testId}
+        aria-label={label}
+        data-testid={`${testId}-btn`}
+        className={[
+          'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold leading-none transition',
+          open
+            ? 'border-sky-300 text-sky-200'
+            : 'border-[#4A4A4A] text-slate-400 hover:border-sky-300 hover:text-sky-200',
+        ].join(' ')}
+      >
+        ؟
+      </button>
+      {open
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+              data-testid={`${testId}-overlay`}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) setOpen(false)
+              }}
+            >
+              <div
+                id={testId}
+                role="dialog"
+                aria-modal="true"
+                aria-label={label}
+                data-testid={testId}
+                className="relative max-h-[min(75vh,32rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-[#3A3A3A] bg-[#1F1F1F] p-5 pe-10 text-xs leading-6 text-slate-300 shadow-2xl shadow-black/60"
+              >
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  aria-label="بستن راهنما"
+                  data-testid={`${testId}-close`}
+                  className="absolute end-3 top-2.5 flex h-6 w-6 items-center justify-center rounded-full text-sm text-slate-400 transition hover:bg-white/5 hover:text-slate-200"
+                >
+                  ×
+                </button>
+                {children}
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
+    </span>
+  )
+}
+
+/**
+ * The steps of the chess.com ownership proof, with the code they need.
+ *
+ * Written as instructions rather than a one-line hint because the proof happens on
+ * another site, in a field most readers have never opened. The code is shown separately
+ * so it can be copied without selecting the example sentence around it.
+ */
+function ChesscomVerificationGuide({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false)
+
+  return (
+    <div className="space-y-3" data-testid="sync-chesscom-guide">
+      <div className="rounded-xl border border-cyan-400/40 bg-cyan-500/10 p-3">
+        <p className="text-xs font-semibold text-cyan-100">کد تأیید یکبارمصرف</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <code
+            dir="ltr"
+            data-testid="sync-chesscom-code"
+            className="rounded-lg border border-cyan-400/40 bg-[#111111] px-3 py-2 font-mono text-base font-bold tracking-widest text-cyan-100"
+          >
+            {code}
+          </code>
+          <button
+            type="button"
+            onClick={() => {
+              if (!navigator.clipboard) return
+              void navigator.clipboard
+                .writeText(code)
+                .then(() => setCopied(true))
+                .catch(() => setCopied(false))
+            }}
+            data-testid="sync-chesscom-copy-code"
+            className="rounded-lg border border-cyan-400/50 px-3 py-2 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/10"
+          >
+            {copied ? 'کپی شد' : 'کپی کد'}
+          </button>
+        </div>
+      </div>
+
+      <ol className="list-decimal space-y-2 pe-5 text-xs leading-6 text-slate-300">
+        <li>
+          در chess.com وارد حساب خود شوید و{' '}
+          <a
+            href="https://www.chess.com/settings/profile"
+            target="_blank"
+            rel="noreferrer"
+            className="font-semibold text-cyan-300 underline underline-offset-2 hover:text-cyan-200"
+          >
+            تنظیمات پروفایل
+          </a>{' '}
+          را باز کنید.
+        </li>
+        <li>
+          در بخش <span dir="ltr" className="font-mono text-slate-200">Profile → Details</span> فیلد{' '}
+          <span dir="ltr" className="font-mono text-slate-200">Location</span> را پیدا کنید.
+        </li>
+        <li>
+          کد بالا را به انتهای متن Location اضافه کنید؛ مثلاً{' '}
+          <span dir="ltr" className="font-mono text-slate-200">Tehran {code}</span>. اگر Location
+          خالی است، فقط همین کد را بگذارید. اگر chess.com اجازهٔ ذخیره نداد، همین کد را موقتاً در
+          فیلد <span dir="ltr" className="font-mono text-slate-200">First and Last Name</span>{' '}
+          بگذارید.
+        </li>
+        <li>تغییر را ذخیره کنید، به این صفحه برگردید و دکمهٔ «کد را ذخیره کردم» را بزنید.</li>
+        <li>بعد از تأیید، کد را از Location یا Name پاک کنید تا پروفایل‌تان تمیز بماند.</li>
+      </ol>
+
+      <p className="rounded-lg border border-amber-400/25 bg-amber-500/5 px-3 py-2 text-xs leading-5 text-amber-100/90">
+        کد حداکثر ۱۵ دقیقه معتبر است. اگر chess.com تغییر Location را با تأخیر نشان داد، چند دقیقه
+        صبر کنید و دوباره تلاش کنید.
+      </p>
+    </div>
+  )
 }
 
 /** One attached profile, with everything the reader can do to it. */
 function LinkedAccountCard({
   link,
   isBusy,
-  importSize,
-  onImportSizeChange,
-  onRefresh,
-  onImport,
+  job,
+  onAutoSyncChange,
+  onMergeHistoryChange,
   onUnlink,
+  onReconnect,
+  reconnectDisabled = false,
+  autoSyncAllowed = true,
 }: {
-  link: LinkedAccount
+  link: LinkedAccountOverview
   isBusy: boolean
-  importSize: number
-  onImportSizeChange: (value: number) => void
-  onRefresh: () => void
-  onImport: () => void
+  job: ImportJob | null
+  onAutoSyncChange: (enabled: boolean) => void
+  onMergeHistoryChange: (enabled: boolean) => void
   onUnlink: () => void
+  onReconnect?: () => void
+  reconnectDisabled?: boolean
+  autoSyncAllowed?: boolean
 }) {
   const ratings = useMemo(
     () =>
-      (Object.entries(link.ratings) as Array<[TimeClass, LinkedAccount['ratings'][TimeClass]]>).filter(
-        (entry): entry is [TimeClass, NonNullable<LinkedAccount['ratings'][TimeClass]>] =>
+      (Object.entries(link.ratings) as Array<[TimeClass, LinkedAccountOverview['ratings'][TimeClass]]>).filter(
+        (entry): entry is [TimeClass, NonNullable<LinkedAccountOverview['ratings'][TimeClass]>] =>
           Boolean(entry[1])
       ),
     [link.ratings]
   )
 
+  const correspondenceRatings = ratings.filter(([timeClass]) => timeClass === 'correspondence')
+  const standardRatings = ratings.filter(([timeClass]) => timeClass !== 'correspondence')
+
+  const renderRatingCard = ([timeClass, rating]: (typeof ratings)[number]) => {
+    const meta = TIME_CLASS_CARD_META[timeClass]
+    const series = link.ratingHistory[timeClass]
+    return (
+      <RatingCard
+        key={timeClass}
+        label={meta.label}
+        iconSrc={meta.iconSrc}
+        iconPath={meta.iconPath}
+        rating={rating.rating}
+        gamesPlayed={rating.games}
+        history={series?.history}
+        historyDates={series?.historyDates}
+        testId={`sync-rating-${link.provider}-${timeClass}`}
+      />
+    )
+  }
+
   return (
     <section
-      className="space-y-4 rounded-2xl border border-slate-700 bg-slate-900/70 p-5"
+      className="space-y-4"
       data-testid={`sync-linked-${link.provider}`}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="flex items-start justify-between gap-3" dir="ltr">
+        <div className="flex items-center gap-3" dir="ltr">
           {link.profile.avatarUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -219,10 +412,10 @@ function LinkedAccountCard({
               alt=""
               width={48}
               height={48}
-              className="h-12 w-12 rounded-full border border-slate-700 object-cover"
+              className="h-12 w-12 rounded-xl border border-[#3A3A3A] object-cover"
             />
           ) : (
-            <span className="flex h-12 w-12 items-center justify-center rounded-full border border-slate-700 bg-slate-800 text-lg font-bold text-slate-400">
+            <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#3A3A3A] bg-[#333333] text-lg font-bold text-slate-400">
               {link.externalUsername.slice(0, 1).toUpperCase()}
             </span>
           )}
@@ -235,179 +428,160 @@ function LinkedAccountCard({
                 </span>
               ) : null}
             </p>
-            <p className="text-xs text-slate-400">{PROVIDER_LABELS[link.provider]}</p>
           </div>
         </div>
-        <span
-          className={[
-            'shrink-0 rounded-full px-2.5 py-1 text-xs font-bold',
-            link.verified
-              ? 'bg-emerald-500/15 text-emerald-200'
-              : 'bg-amber-500/15 text-amber-200',
-          ].join(' ')}
-          data-testid={`sync-verification-${link.provider}`}
+        <button
+          type="button"
+          onClick={onUnlink}
+          disabled={isBusy}
+          data-testid={`sync-unlink-btn-${link.provider}`}
+          aria-label="قطع اتصال"
+          className="flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-[4px] bg-[#8f3b3b] text-[#e8d3d3] shadow-[inset_0_1px_0_rgba(232,211,211,0.14),inset_0_-2px_3px_-2px_rgba(0,0,0,0.4),0_1px_1px_rgba(46,16,16,0.7),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#a04747] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,211,211,0.1),inset_0_-1px_2px_-1px_rgba(0,0,0,0.35),0_1px_2px_rgba(46,16,16,0.45)] disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {link.verified ? 'تأیید‌شده با ورود به lichess' : 'تأییدنشده'}
-        </span>
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5">
+            <path
+              d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10v-2H5.5V6H10V4Zm6.2 3.2-1.4 1.4 2 2H9v2h7.8l-2 2 1.4 1.4L21 12l-4.8-4.8Z"
+              fill="currentColor"
+            />
+          </svg>
+        </button>
       </div>
 
       {ratings.length > 0 ? (
-        <div
-          className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-          data-testid={`sync-ratings-${link.provider}`}
-        >
-          {ratings.map(([timeClass, rating]) => (
-            <div
-              key={timeClass}
-              className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2"
-            >
-              <p className="text-xs text-slate-400">{TIME_CLASS_LABELS[timeClass]}</p>
-              <p className="text-lg font-bold text-slate-100" dir="ltr">
-                {toPersianDigits(String(rating.rating))}
-              </p>
-              <p className="text-xs text-slate-500" dir="ltr">
-                {rating.record.win}W / {rating.record.loss}L / {rating.record.draw}D
-              </p>
+        <div className="space-y-2" data-testid={`sync-ratings-${link.provider}`}>
+          {standardRatings.length > 0 ? (
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+              {standardRatings.map(renderRatingCard)}
             </div>
-          ))}
+          ) : null}
+          {correspondenceRatings.map(renderRatingCard)}
         </div>
       ) : null}
 
-      <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-400">
-        <p>
-          بازی‌های وارد‌شده:{' '}
-          <span className="font-bold text-slate-200" data-testid={`sync-imported-count-${link.provider}`}>
-            {toPersianDigits(String(link.importedGameCount))}
-          </span>
-        </p>
-        {link.totalGames !== null ? (
-          <p>
-            کل بازی‌های ثبت‌شده در {PROVIDER_LABELS[link.provider]}:{' '}
-            <span className="font-bold text-slate-200">{toPersianDigits(String(link.totalGames))}</span>
-          </p>
-        ) : null}
-        <p>آخرین همگام‌سازی: {formatRelativeTime(link.lastImportedAt ?? link.lastSyncedAt)}</p>
-        {link.lastSyncError ? (
-          <p className="text-rose-300" data-testid={`sync-error-${link.provider}`}>
+      {link.lastSyncError ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2"
+          data-testid={`sync-error-box-${link.provider}`}
+        >
+          <p className="text-xs text-rose-300" data-testid={`sync-error-${link.provider}`}>
             آخرین خطا: {link.lastSyncError}
           </p>
-        ) : null}
-      </div>
+          {onReconnect && isLichessReconnectError(link.lastSyncError) ? (
+            <button
+              type="button"
+              onClick={onReconnect}
+              disabled={isBusy || reconnectDisabled}
+              data-testid={`sync-reconnect-${link.provider}-btn`}
+              className="shrink-0 rounded-lg border border-cyan-400/50 px-3 py-1.5 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              اتصال دوباره به lichess
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="space-y-2">
-        <label className="block space-y-1">
-          <span className="text-xs text-slate-400">چند بازی وارد شود؟</span>
-          <select
-            value={importSize}
-            onChange={(event) => onImportSizeChange(Number(event.target.value))}
-            data-testid={`sync-import-size-${link.provider}`}
-            className="w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none ring-cyan-400 transition focus:ring-2"
+        {job ? (
+          <div
+            className="space-y-1 rounded-lg border border-cyan-400/30 bg-cyan-500/5 px-3 py-2"
+            data-testid={`sync-import-job-${link.provider}`}
           >
-            {IMPORT_SIZES.map((size) => (
-              <option key={size.value} value={size.value}>
-                {size.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p className="text-xs leading-5 text-slate-500">
-          تاریخچه به‌صورت عمومی از API خود {PROVIDER_LABELS[link.provider]} خوانده می‌شود. اجرای دوباره
-          بازی‌های موجود را به‌روز می‌کند و تکراری نمی‌سازد.
-        </p>
-        <p className="text-xs leading-5 text-slate-500">
-          از هر بازی نتیجه، اپنینگ، دقت و ریتینگ‌ها نگه داشته می‌شود، نه متن حرکت‌ها. هر دو سایت بدون
-          ورود هم بازی‌ها را منتشر می‌کنند، پس اگر روزی لازم شد متن دوباره از خودشان خوانده می‌شود و
-          نگه‌داشتن آن برای هر بازی سه برابر بیشتر از کل بقیهٔ اطلاعات جا می‌گیرد.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={onImport}
-            disabled={isBusy}
-            data-testid={`sync-import-btn-${link.provider}`}
-            className="flex-1 rounded-lg bg-cyan-400 px-3 py-2 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {isBusy ? 'در حال دریافت...' : 'همگام‌سازی بازی‌ها'}
-          </button>
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isBusy}
-            data-testid={`sync-refresh-btn-${link.provider}`}
-            className="rounded-lg border border-slate-600 px-3 py-2 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            به‌روزرسانی
-          </button>
-          <button
-            type="button"
-            onClick={onUnlink}
-            disabled={isBusy}
-            data-testid={`sync-unlink-btn-${link.provider}`}
-            className="rounded-lg border border-rose-400/60 px-3 py-2 text-sm font-semibold text-rose-200 transition hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            قطع اتصال
-          </button>
+            <p className="flex items-center gap-2 text-xs font-bold text-cyan-100">
+              <span
+                aria-hidden="true"
+                className="h-3 w-3 animate-spin rounded-full border-2 border-cyan-200/30 border-t-cyan-200"
+              />
+              {job.status === 'queued'
+                ? 'در صف اجرا؛ چند لحظه صبر کنید…'
+                : job.stored > 0
+                  ? `در حال ذخیره… ${toPersianDigits(String(job.stored))} بازی ذخیره شد`
+                  : job.scanned > 0
+                    ? `در حال خواندن تاریخچه… ${toPersianDigits(String(job.scanned))} بازی خوانده شد`
+                    : 'شروع به خواندن تاریخچه…'}
+            </p>
+            <p className="text-[11px] leading-5 text-slate-400">
+              واردسازی در پس‌زمینه ادامه دارد؛ بستن این صفحه آن را متوقف نمی‌کند.
+            </p>
+          </div>
+        ) : null}
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <label
+              className="flex cursor-pointer items-center gap-2 text-xs text-slate-300"
+              data-testid={`sync-auto-sync-${link.provider}`}
+            >
+              <input
+                type="checkbox"
+                checked={link.autoSync === true}
+                onChange={(event) => onAutoSyncChange(event.target.checked)}
+                disabled={isBusy || (!autoSyncAllowed && link.autoSync !== true)}
+                title={
+                  autoSyncAllowed
+                    ? undefined
+                    : 'همگام‌سازی خودکار در طرح نقره‌ای و طلایی فعال است.'
+                }
+                className="h-4 w-4 shrink-0 cursor-pointer accent-cyan-400 disabled:cursor-not-allowed"
+              />
+              <span>
+                همگام‌سازی خودکار بازی‌های جدید هر ۲۴ ساعت
+                {autoSyncAllowed ? null : ' (نقره‌ای یا طلایی)'}
+              </span>
+            </label>
+            <HelpPopover label="راهنمای همگام‌سازی خودکار" testId="sync-auto-sync-help">
+              <p>
+                با فعال‌کردن این گزینه، سقف بازی‌های طرح شما همان لحظه از سایت مقصد گرفته می‌شود
+                و از آن به بعد هر ۲۴ ساعت بازی‌های جدید به‌صورت خودکار اضافه می‌شوند.
+              </p>
+              <p className="mt-2">
+                دریافت اولیه بسته به تعداد بازی‌ها ممکن است چند دقیقه طول بکشد؛ بستن این صفحه آن
+                را متوقف نمی‌کند.
+              </p>
+            </HelpPopover>
+          </div>
+          <div className="flex items-center gap-2">
+            <label
+              className="flex cursor-pointer items-center gap-2 text-xs text-slate-300"
+              data-testid={`sync-merge-history-${link.provider}`}
+            >
+              <input
+                type="checkbox"
+                checked={link.mergeHistory === true}
+                onChange={(event) => onMergeHistoryChange(event.target.checked)}
+                disabled={isBusy}
+                className="h-4 w-4 shrink-0 cursor-pointer accent-cyan-400 disabled:cursor-not-allowed"
+              />
+              <span>ادغام این بازی‌ها با تاریخچه و ریتینگ پروفایل</span>
+            </label>
+            <HelpPopover label="راهنمای ادغام تاریخچه" testId="sync-merge-help">
+              <p>
+                با روشن‌بودن این گزینه، ریتینگ و تعداد بازی این حساب وارد پروفایل می‌شود.
+                ریتینگ ذخیره‌شدهٔ پروفایل همان ریتینگ فعلی سایت مقصد است و بازی‌های واردشده با
+                همان امتیازی که آن سایت داده حساب می‌شوند، نه با فرمول ما.
+              </p>
+              <p className="mt-2">
+                بازی‌هایی که در چیلی‌چس انجام می‌دهید همچنان با Elo خودمان حساب می‌شوند و از
+                همین ریتینگ جلو می‌روند: اگر بازی سایت داشته باشید، امتیاز شما بالای ۱۲۰۰
+                به‌عنوان اختلاف روی ریتینگ سایت مقصد نگه داشته می‌شود. ریتینگ کلی پروفایل هم
+                از دسته‌ای گرفته می‌شود که بیشترین بازی را در آن دارید.
+              </p>
+              <p className="mt-2">
+                {link.provider === 'lichess'
+                  ? 'لیچس Classical و Correspondence هم دارد؛ پروفایل چهار کارت Bullet، Blitz، Rapid و Daily دارد. Correspondence زیر Daily می‌رود، اما Classical کارت متناظری ندارد و فقط در تاریخچه می‌ماند؛ ریتینگ Rapid را با آن جابه‌جا نمی‌کنیم.'
+                  : 'دسته‌های chess.com همان کارت‌های پروفایل‌اند: Bullet، Blitz، Rapid و Daily.'}
+              </p>
+              <p className="mt-2">
+                تعداد هر کارت همان تعداد بازی ریت‌شدهٔ همهٔ سایت‌های متصل به‌علاوهٔ
+                بازی‌های سایت خودمان است؛ پس با کارت‌های همین صفحه یکی است.
+              </p>
+              <p className="mt-2">
+                با خاموش‌کردن گزینه، ریتینگ و تعداد بازی پروفایل به حالت فقط-سایت برمی‌گردد و
+                بازی‌های واردشده فقط در تاریخچه همین صفحه می‌مانند.
+              </p>
+            </HelpPopover>
+          </div>
         </div>
       </div>
     </section>
-  )
-}
-
-/** One imported game, as a row in the history. */
-function GameRow({ game }: { game: ImportedGame }) {
-  return (
-    <li
-      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2.5"
-      data-testid={`sync-game-${game.externalGameId}`}
-    >
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-100">
-          <span
-            className={[
-              'rounded-md border px-2 py-0.5 text-xs font-bold',
-              RESULT_CLASSES[game.result],
-            ].join(' ')}
-          >
-            {RESULT_LABELS[game.result]}
-          </span>
-          <span className="truncate" dir="ltr">
-            {game.ownerColor === 'black' ? '♟ ' : '♙ '}
-            {game.opponentUsername ?? 'نامشخص'}
-          </span>
-          {game.opponentRating ? (
-            <span className="text-xs font-normal text-slate-400" dir="ltr">
-              {game.ownerRating ?? '—'} / {game.opponentRating}
-            </span>
-          ) : null}
-        </p>
-        <p className="truncate text-xs text-slate-500" dir="ltr">
-          {game.eco ? `${game.eco} · ` : ''}
-          {game.opening ?? game.timeControl ?? '—'}
-        </p>
-      </div>
-      <div className="flex items-center gap-3 text-xs text-slate-400">
-        {game.accuracy ? (
-          <span className="font-bold text-cyan-300" title="دقت">
-            {toPersianDigits(game.accuracy.toFixed(1))}%
-          </span>
-        ) : null}
-        {game.timeClass ? (
-          <span className="rounded bg-slate-800 px-2 py-0.5">{TIME_CLASS_LABELS[game.timeClass]}</span>
-        ) : null}
-        {game.rated === false ? <span className="text-slate-600">غیررتبه‌ای</span> : null}
-        <span>{formatRelativeTime(game.playedAt)}</span>
-        {game.url ? (
-          <a
-            href={game.url}
-            target="_blank"
-            rel="noreferrer noopener"
-            className="rounded border border-slate-700 px-2 py-0.5 text-slate-300 transition hover:border-cyan-400/50 hover:text-cyan-200"
-          >
-            مشاهده
-          </a>
-        ) : null}
-      </div>
-    </li>
   )
 }
 
@@ -415,19 +589,33 @@ export function SyncPage() {
   const [owner, setOwner] = useState<Owner | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
   const [chesscomName, setChesscomName] = useState('')
+  const [chesscomChallenge, setChesscomChallenge] = useState<{
+    username: string
+    code: string
+    expiresAt: string
+  } | null>(null)
   const [busyProvider, setBusyProvider] = useState<SyncProvider | null>(null)
-  const [importSize, setImportSize] = useState(200)
+  const [activeJobs, setActiveJobs] = useState<ImportJob[]>([])
+  // Job ids seen on the previous poll. A job that was here and is not any more has
+  // finished or failed, and its final row is what the toast or the error is built from.
+  const seenJobIdsRef = useRef<string[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [summary, setSummary] = useState<ImportSummary | null>(null)
-  const returnMessage = useReturnMessage()
-
+  useReturnToast()
   const [selectedProvider, setSelectedProvider] = useState<SyncProvider>('lichess')
   const [games, setGames] = useState<ImportedGame[]>([])
   const [totalGames, setTotalGames] = useState(0)
-  const [openings, setOpenings] = useState<Array<{ eco: string | null; opening: string | null; count: number }>>([])
   const [page, setPage] = useState(0)
+  const gamesSectionRef = useRef<HTMLElement | null>(null)
+
+  const goToPage = useCallback((next: number) => {
+    setPage(next)
+    gamesSectionRef.current?.scrollIntoView({ block: 'start' })
+  }, [])
   const [resultFilter, setResultFilter] = useState<string>('')
-  const [ecoFilter, setEcoFilter] = useState<string>('')
+  const [resultMenuOpen, setResultMenuOpen] = useState(false)
+  const resultFilterLabel = resultFilter
+    ? RESULT_LABELS[resultFilter as 'win' | 'loss' | 'draw']
+    : 'همه'
   const [isLoadingGames, setIsLoadingGames] = useState(false)
 
   // Read after mount rather than during the server render: the owner lives in this
@@ -440,7 +628,8 @@ export function SyncPage() {
   const loadOverview = useCallback(async (who: Owner) => {
     const data = await readApi<Overview>('/api/sync', who)
     setOverview(data)
-    setImportSize((current) => current || data.defaults.importGames)
+    setChesscomChallenge(data.chesscomChallenge ?? null)
+    return data
   }, [])
 
   useEffect(() => {
@@ -462,17 +651,14 @@ export function SyncPage() {
           offset: String(nextPage * PAGE_SIZE),
         })
         if (resultFilter) query.set('result', resultFilter)
-        if (ecoFilter) query.set('eco', ecoFilter)
 
         const data = await readApi<{
           games: ImportedGame[]
           total: number
-          openings: Array<{ eco: string | null; opening: string | null; count: number }>
         }>(`/api/sync/games?${query.toString()}`, who)
 
         setGames(data.games)
         setTotalGames(data.total)
-        setOpenings(data.openings)
       } catch (cause: unknown) {
         setGames([])
         setTotalGames(0)
@@ -481,8 +667,71 @@ export function SyncPage() {
         setIsLoadingGames(false)
       }
     },
-    [resultFilter, ecoFilter]
+    [resultFilter]
   )
+
+  /**
+   * Reads the background import queue, and closes out a job that finished since the last
+   * poll.
+   *
+   * Failures are deliberately quiet: this is a progress strip, and a database that cannot
+   * answer it must not put an error banner over a screen whose data loaded fine. It also
+   * keeps an older deployment working — until the jobs table exists the route answers an
+   * error, and this is simply no jobs to show.
+   */
+  const readJobs = useCallback(
+    async (who: Owner, announce: boolean): Promise<void> => {
+      let data: { activeJobs: ImportJob[]; latestJobs: ImportJob[] }
+      try {
+        data = await readApi<{ activeJobs: ImportJob[]; latestJobs: ImportJob[] }>(
+          '/api/sync/jobs',
+          who
+        )
+      } catch {
+        return
+      }
+
+      setActiveJobs(data.activeJobs)
+      const finished = seenJobIdsRef.current.filter(
+        (id) => !data.activeJobs.some((job) => job.id === id)
+      )
+      seenJobIdsRef.current = data.activeJobs.map((job) => job.id)
+      if (!announce) return
+
+      for (const id of finished) {
+        const job = data.latestJobs.find((entry) => entry.id === id)
+        if (!job) continue
+        if (job.status === 'done') {
+          showAppToast(describeFinishedImportJob(job), 'success')
+          await loadOverview(who).catch(() => undefined)
+          // The list on screen belongs to one provider; a job for the other one only
+          // changes the counts until that provider is opened.
+          if (job.provider === selectedProvider) {
+            await loadGames(who, job.provider, 0)
+            setPage(0)
+          }
+        } else if (job.status === 'error') {
+          setError(job.error ?? 'وارد کردن بازی‌ها در پس‌زمینه ناموفق ماند.')
+        }
+      }
+    },
+    [loadOverview, loadGames, selectedProvider]
+  )
+
+  // A job can be waiting from a previous visit, in which case the card should show it
+  // without the reader having to press anything again.
+  useEffect(() => {
+    if (!owner) return
+    void readJobs(owner, false)
+  }, [owner, readJobs])
+
+  useEffect(() => {
+    if (!owner || activeJobs.length === 0) return
+    const timer = window.setInterval(() => {
+      void readJobs(owner, true)
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [owner, activeJobs.length, readJobs])
 
   /** Switches which provider's history is on screen, from the first page. */
   const handleSelectProvider = useCallback(
@@ -498,6 +747,7 @@ const links = overview?.links ?? []
   const chesscomLink = links.find((link) => link.provider === 'chesscom') ?? null
   const selectedLink = selectedProvider === 'lichess' ? lichessLink : chesscomLink
   const lichessAvailable = overview?.capabilities.lichess.available ?? true
+  const chesscomVerified = chesscomLink?.verified === true
 
   /**
    * Whether the selected platform is connected.
@@ -508,7 +758,8 @@ const links = overview?.links ?? []
    * what the reader was told while sitting on a page whose whole job was to offer to
    * connect one. Not being connected yet is the normal state of this screen, not a fault.
    */
-  const isProviderLinked = selectedLink !== null
+  const isProviderLinked =
+    selectedLink !== null && (selectedLink.provider !== 'chesscom' || selectedLink.verified)
 
   // Re-read whenever the filters or the page change, so the list is always the answer to
   // the question currently on screen rather than to the one that was on it last.
@@ -517,7 +768,6 @@ const links = overview?.links ?? []
     if (!isProviderLinked) {
       setGames([])
       setTotalGames(0)
-      setOpenings([])
       setIsLoadingGames(false)
       return
     }
@@ -529,11 +779,16 @@ const links = overview?.links ?? []
       if (!owner) return
       setBusyProvider(provider)
       setError(null)
-      setSummary(null)
       try {
         await action(owner)
-        await loadOverview(owner)
-        await loadGames(owner, provider, 0)
+        const nextOverview = await loadOverview(owner)
+        const nextLink = nextOverview.links.find((link) => link.provider === provider)
+        if (nextLink && (provider !== 'chesscom' || nextLink.verified)) {
+          await loadGames(owner, provider, 0)
+        } else {
+          setGames([])
+          setTotalGames(0)
+        }
         setPage(0)
       } catch (cause: unknown) {
         setError(cause instanceof Error ? cause.message : 'انجام عملیات ممکن نشد.')
@@ -544,8 +799,59 @@ const links = overview?.links ?? []
     [owner, loadOverview, loadGames]
   )
 
-  const handleLinkChesscom = () => {
-    void runAction('chesscom', (who) => postApi(who, { action: 'link-chesscom', username: chesscomName }))
+  const handleStartChesscomVerification = async () => {
+    if (!owner) return
+    const username = (
+      chesscomLink?.externalUsername ??
+      chesscomChallenge?.username ??
+      chesscomName
+    ).trim()
+    if (!username) return
+
+    setBusyProvider('chesscom')
+    setError(null)
+    try {
+      const payload = await postApi(owner, {
+        action: 'start-chesscom-verification',
+        username,
+      })
+      const challenge = payload.challenge as
+        | { username: string; code: string; expiresAt: string }
+        | undefined
+      if (!challenge?.code) throw new Error('کد تأیید ساخته نشد.')
+      setChesscomChallenge(challenge)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : 'ساخت کد تأیید ممکن نشد.')
+    } finally {
+      setBusyProvider(null)
+    }
+  }
+
+  const handleVerifyChesscom = async () => {
+    if (!owner || !chesscomChallenge) return
+
+    setBusyProvider('chesscom')
+    setError(null)
+    try {
+      const payload = await postApi(owner, { action: 'verify-chesscom' })
+      const job = payload.job as ImportJob | undefined
+      if (job) trackImportJob(job)
+      setChesscomChallenge(null)
+      setChesscomName('')
+      await loadOverview(owner)
+      await loadGames(owner, 'chesscom', 0)
+      setPage(0)
+      showAppToast(
+        job
+          ? 'مالکیت حساب chess.com تأیید شد؛ ۳۰۰ بازی اخیر در حال دریافت است.'
+          : 'مالکیت حساب chess.com تأیید شد.',
+        'success'
+      )
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : 'تأیید مالکیت ممکن نشد.')
+    } finally {
+      setBusyProvider(null)
+    }
   }
 
   /**
@@ -570,299 +876,484 @@ const links = overview?.links ?? []
     }
   }
 
-  const handleImport = (provider: SyncProvider) => {
-    void runAction(provider, async (who) => {
-      const payload = await postApi(who, {
-        action: 'import',
-        provider,
-        maxGames: importSize,
-      })
-      setSummary((payload.summary as ImportSummary | undefined) ?? null)
-    })
+  /** Puts a queued import on the card and on the seen list, so its finish is reported. */
+  const trackImportJob = (job: ImportJob) => {
+    seenJobIdsRef.current = [...new Set([...seenJobIdsRef.current, job.id])]
+    setActiveJobs((current) => [...current.filter((entry) => entry.id !== job.id), job])
+  }
+
+  /**
+   * Stores whether the server should bring new games in once a day.
+   *
+   * Turning it on is also the reader asking for the history behind it: the daily run only
+   * picks up what is new, so a 2000-game backlog is queued once, now. The overview is
+   * re-read after both requests so the checkbox shows what the server actually stored.
+   */
+  const handleAutoSyncChange = async (provider: SyncProvider, enabled: boolean) => {
+    if (!owner) return
+    setBusyProvider(provider)
+    setError(null)
+    try {
+      await postApi(owner, { action: 'set-auto-sync', provider, autoSync: enabled })
+
+      const backlog = overview?.defaults.importGames ?? 2000
+      if (enabled) {
+        const payload = await postApi(owner, { action: 'import', provider, maxGames: backlog })
+        const job = payload.job as ImportJob | undefined
+        if (job) trackImportJob(job)
+      }
+
+      await loadOverview(owner)
+      showAppToast(
+        enabled
+          ? `همگام‌سازی خودکار فعال شد؛ ${toPersianDigits(String(backlog))} بازی اخیر در پس‌زمینه وارد می‌شود.`
+          : 'همگام‌سازی خودکار خاموش شد.',
+        'success'
+      )
+    } catch (cause: unknown) {
+      // The schedule may already be stored even when queueing the backlog failed, so the
+      // checkbox has to show the server's answer rather than the click that came before it.
+      await loadOverview(owner).catch(() => undefined)
+      setError(cause instanceof Error ? cause.message : 'ذخیرهٔ تنظیم همگام‌سازی خودکار ممکن نشد.')
+    } finally {
+      setBusyProvider(null)
+    }
+  }
+
+  /**
+   * Makes the link's imported games part of the player's own record, or stops them
+   * counting. The profile read is the one that changes, so only the overview is refreshed
+   * here; the profile itself is re-read when it is next opened.
+   */
+  const handleMergeHistoryChange = async (provider: SyncProvider, enabled: boolean) => {
+    if (!owner) return
+    setBusyProvider(provider)
+    setError(null)
+    try {
+      await postApi(owner, { action: 'set-merge-history', provider, mergeHistory: enabled })
+      await loadOverview(owner)
+      showAppToast(
+        enabled
+          ? 'این بازی‌ها با تاریخچه و ریتینگ پروفایل ادغام شدند.'
+          : 'ادغام با تاریخچه و ریتینگ پروفایل خاموش شد.',
+        'success'
+      )
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : 'ذخیرهٔ تنظیم ادغام با پروفایل ممکن نشد.')
+    } finally {
+      setBusyProvider(null)
+    }
   }
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#080D1E] text-slate-100" data-testid="sync-page">
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-6 sm:py-8">
-        <header className="flex items-center justify-between gap-3">
-          <Link
-            href="/"
-            data-testid="sync-back-btn"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-700 px-3 py-2 text-xs font-bold text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
+    <main
+      className="flex min-h-screen flex-col bg-[#161616] text-slate-100 lg:flex-row"
+      data-testid="sync-page"
+    >
+      <PageRail activeDestinationId="sync" />
+      <div className="flex min-w-0 flex-1 flex-col bg-gradient-to-b from-[#242424] to-[#1B1B1B]">
+        <div className="flex w-full flex-1 flex-col gap-5 px-5 py-6 pb-28 sm:py-8">
+          {error ? (
+            <p className="rounded-lg bg-rose-500/10 px-4 py-3 text-center text-sm text-rose-200">
+              {error}
+            </p>
+          ) : null}
+
+          <div
+            className="flex flex-wrap items-end justify-between gap-3 border-b border-[#3A3A3A]"
+            data-testid="sync-provider-tabs"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              className="h-4 w-4"
-            >
-              <path d="M9 6l6 6-6 6" />
-            </svg>
-            خانه
-          </Link>
-          <h1 className="text-lg font-bold text-slate-100">همگام سازی</h1>
-        </header>
-
-        <p className="text-sm leading-7 text-slate-400">
-          حساب خود را در chess.com یا lichess وصل کنید تا ریتینگ‌ها و تاریخچه بازی‌هایتان از API عمومی
-          همان سرویس خوانده و اینجا ذخیره شود. هیچ چیز از سایت آن‌ها خراشیده نمی‌شود؛ همه‌چیز از
-          اندپوینت‌های رسمی و عمومی خوانده می‌شود.
-        </p>
-
-        {returnMessage ? (
-          <p className="rounded-lg bg-cyan-500/10 px-4 py-3 text-center text-sm text-cyan-100">
-            {returnMessage}
-          </p>
-        ) : null}
-        {error ? (
-          <p className="rounded-lg bg-rose-500/10 px-4 py-3 text-center text-sm text-rose-200">
-            {error}
-          </p>
-        ) : null}
-        {summary ? (
-          <p
-            className="rounded-lg bg-emerald-500/10 px-4 py-3 text-center text-sm text-emerald-200"
-            data-testid="sync-summary"
-          >
-            {toPersianDigits(String(summary.stored))} بازی خوانده شد — {toPersianDigits(String(summary.inserted))} جدید و{' '}
-            {toPersianDigits(String(summary.updated))} به‌روزشده
-            {summary.skipped > 0
-              ? `، ${toPersianDigits(String(summary.skipped))} بازی خارج از چرخهٔ استاندارد کنار گذاشته شد`
-              : ''}
-            .
-          </p>
-        ) : null}
-
-        {/* --- lichess ---------------------------------------------------------------- */}
-        <section className="space-y-3 rounded-2xl border border-slate-700 bg-slate-900/70 p-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-base font-bold text-slate-100" dir="ltr">
-              lichess.org
-            </h2>
-            <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-200">
-              ورود رسمی (OAuth)
-            </span>
-          </div>
-          <p className="text-xs leading-6 text-slate-400">
-            با دکمهٔ زیر به صفحهٔ تأیید lichess منتقل می‌شوید و آنجا وارد حسابتان می‌شوید. رمز عبور شما
-            هرگز به این سایت نمی‌رسد؛ فقط یک توکن دسترسی نگه داشته می‌شود و آن هم رمزنگاری‌شده.
-          </p>
-          {lichessLink ? (
-            <LinkedAccountCard
-              link={lichessLink}
-              isBusy={busyProvider === 'lichess'}
-              importSize={importSize}
-              onImportSizeChange={setImportSize}
-              onRefresh={() =>
-                void runAction('lichess', (who) => postApi(who, { action: 'refresh', provider: 'lichess' }))
-              }
-              onImport={() => handleImport('lichess')}
-              onUnlink={() =>
-                void runAction('lichess', (who) => postApi(who, { action: 'unlink', provider: 'lichess' }))
-              }
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => void handleLinkLichess()}
-              disabled={busyProvider !== null || !lichessAvailable}
-              data-testid="sync-link-lichess-btn"
-              className="w-full rounded-xl bg-cyan-400 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {lichessAvailable ? 'اتصال با lichess' : 'اتصال lichess روی این سرور فعال نیست'}
-            </button>
-          )}
-        </section>
-
-        {/* --- chess.com --------------------------------------------------------------- */}
-        <section className="space-y-3 rounded-2xl border border-slate-700 bg-slate-900/70 p-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-base font-bold text-slate-100" dir="ltr">
-              chess.com
-            </h2>
-            <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-200">
-              فقط نام کاربری
-            </span>
-          </div>
-          <p className="text-xs leading-6 text-slate-400">
-            chess.com برای برنامه‌های ثالث‌party ورود رسمی باز نمی‌کند، بنابراین مالکیت با ورود به سایت
-            قابل اثبات نیست. نام کاربری‌تان را بنویسید تا همان پروفایل عمومی خوانده شود.
-          </p>
-          {chesscomLink ? (
-            <LinkedAccountCard
-              link={chesscomLink}
-              isBusy={busyProvider === 'chesscom'}
-              importSize={importSize}
-              onImportSizeChange={setImportSize}
-              onRefresh={() =>
-                void runAction('chesscom', (who) => postApi(who, { action: 'refresh', provider: 'chesscom' }))
-              }
-              onImport={() => handleImport('chesscom')}
-              onUnlink={() =>
-                void runAction('chesscom', (who) => postApi(who, { action: 'unlink', provider: 'chesscom' }))
-              }
-            />
-          ) : (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                value={chesscomName}
-                onChange={(event) => setChesscomName(event.target.value)}
-                placeholder="نام کاربری chess.com"
-                dir="ltr"
-                data-testid="sync-chesscom-username-input"
-                className="flex-1 rounded-xl border border-slate-600 bg-slate-950 px-3 py-3 text-sm text-slate-100 outline-none ring-cyan-400 transition focus:ring-2"
-              />
-              <button
-                type="button"
-                onClick={handleLinkChesscom}
-                disabled={busyProvider !== null || chesscomName.trim().length === 0}
-                data-testid="sync-link-chesscom-btn"
-                className="rounded-xl bg-cyan-400 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {busyProvider === 'chesscom' ? 'در حال بررسی...' : 'اتصال'}
-              </button>
+            <div className="flex items-center gap-2 pb-2">
+              <h2 className="text-sm font-bold text-slate-300">اتصال حساب</h2>
+              <HelpPopover label="راهنمای بازی‌های دریافتی" testId="sync-import-help">
+                <p className="font-semibold text-slate-200">lichess</p>
+                <ul className="mt-1 list-disc space-y-1 pe-5">
+                  <li>تا ۳۰۰ بازی آخرِ تمام‌شده.</li>
+                  <li>فقط شطرنج استاندارد؛ واریانت‌هایی مثل Crazyhouse، Chess960 و Atomic و بازی‌های ناتمام دریافت نمی‌شوند.</li>
+                </ul>
+                <p className="mt-3 font-semibold text-slate-200">chess.com</p>
+                <ul className="mt-1 list-disc space-y-1 pe-5">
+                  <li>تا ۳۰۰ بازی آخر از آرشیو دو ماه اخیر chess.com.</li>
+                  <li>اگر در این بازه کمتر از ۳۰۰ بازی داشته باشید، همان تعداد دریافت می‌شود.</li>
+                  <li>واریانت‌ها و بازی‌های بدون PGN یا بدون نتیجه دریافت نمی‌شوند.</li>
+                </ul>
+              </HelpPopover>
             </div>
-          )}
-        </section>
-
-        {/* --- imported history -------------------------------------------------------- */}
-        {selectedLink ? (
-          <section className="space-y-3 rounded-2xl border border-slate-700 bg-slate-900/70 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-slate-100">تاریخچهٔ وارد‌شده</h2>
-              <div className="flex rounded-lg bg-slate-900/80 p-1">
-                {(['lichess', 'chesscom'] as SyncProvider[]).map((provider) => (
+            <div role="tablist" aria-label="انتخاب سرویس همگام‌سازی" className="flex gap-8">
+              {(['lichess', 'chesscom'] as SyncProvider[]).map((provider) => {
+                const active = selectedProvider === provider
+                return (
                   <button
                     key={provider}
                     type="button"
+                    role="tab"
+                    id={`sync-provider-tab-${provider}`}
+                    aria-selected={active}
+                    aria-controls={`sync-provider-panel-${provider}`}
                     onClick={() => handleSelectProvider(provider)}
-                    data-testid={`sync-tab-${provider}`}
+                    data-testid={`sync-provider-tab-${provider}`}
                     className={[
-                      'rounded-lg px-3 py-1.5 text-xs font-semibold transition',
-                      selectedProvider === provider ? 'bg-cyan-400 text-slate-950' : 'text-slate-300 hover:bg-slate-800',
+                      '-mb-px border-b-2 px-2 py-2 text-sm font-semibold transition',
+                      active
+                        ? 'border-sky-300 text-white'
+                        : 'border-transparent text-slate-400 hover:text-slate-200',
                     ].join(' ')}
                   >
                     {PROVIDER_LABELS[provider]}
                   </button>
-                ))}
-              </div>
+                )
+              })}
             </div>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {(['all', 'win', 'loss', 'draw'] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => {
-                    setResultFilter(value === 'all' ? '' : value)
-                    setPage(0)
-                  }}
-                  data-testid={`sync-result-filter-${value}`}
-                  className={[
-                    'rounded-full border px-3 py-1 text-xs font-semibold transition',
-                    resultFilter === (value === 'all' ? '' : value)
-                      ? 'border-cyan-400 bg-cyan-500/10 text-cyan-200'
-                      : 'border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-200',
-                  ].join(' ')}
-                >
-                  {value === 'all' ? 'همه' : RESULT_LABELS[value]}
-                </button>
-              ))}
-              {ecoFilter ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEcoFilter('')
-                    setPage(0)
-                  }}
-                  data-testid="sync-eco-filter-clear"
-                  className="rounded-full border border-cyan-400 bg-cyan-500/10 px-3 py-1 text-xs font-semibold text-cyan-200"
-                >
-                  {ecoFilter} ×
-                </button>
-              ) : null}
-            </div>
-
-            {openings.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5" data-testid="sync-openings">
-                {openings.map((entry) => {
-                  const key = entry.eco ?? entry.opening ?? ''
-                  if (!key) return null
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => {
-                        setEcoFilter(entry.eco ?? '')
-                        setPage(0)
-                      }}
-                      title={entry.opening ?? entry.eco ?? ''}
-                      data-testid={`sync-opening-${key}`}
-                      className={[
-                        'rounded bg-slate-800/70 px-2 py-1 text-xs font-semibold text-slate-300 transition hover:bg-slate-800',
-                        ecoFilter === (entry.eco ?? '') ? 'bg-cyan-500/20 text-cyan-200' : '',
-                      ].join(' ')}
-                      dir="ltr"
-                    >
-                      {entry.eco ?? entry.opening} · {toPersianDigits(String(entry.count))}
-                    </button>
-                  )
-                })}
-              </div>
-            ) : null}
-
-            {isLoadingGames ? (
-              <p className="rounded-xl border border-slate-700 bg-slate-950/55 px-3 py-6 text-center text-sm text-slate-400">
-                در حال بارگذاری بازی‌ها...
+          {/* The connection and the games it brought in are one surface: the reader
+              attaches an account and immediately sees the history it filled, so they
+              sit in one column and are divided by a rule rather than by a gap between
+              cards. */}
+          <div className="flex flex-1 flex-col gap-5 py-5">
+          {/* --- lichess ---------------------------------------------------------------- */}
+          <section
+            id="sync-provider-panel-lichess"
+            role="tabpanel"
+            aria-labelledby="sync-provider-tab-lichess"
+            hidden={selectedProvider !== 'lichess'}
+            data-testid="sync-provider-panel-lichess"
+            className="space-y-3"
+          >
+            {lichessLink || owner?.kind === 'account' ? null : (
+              <p className="text-xs leading-6 text-slate-400">
+                با دکمهٔ زیر به صفحهٔ تأیید lichess منتقل می‌شوید و آنجا وارد حسابتان می‌شوید. رمز عبور شما
+                هرگز به این سایت نمی‌رسد؛ فقط یک توکن دسترسی نگه داشته می‌شود و آن هم رمزنگاری‌شده.
               </p>
-            ) : games.length === 0 ? (
-              <p className="rounded-xl border border-slate-700 bg-slate-950/55 px-3 py-6 text-center text-sm text-slate-400">
-                هنوز بازی‌ای وارد نشده است. دکمهٔ «همگام‌سازی بازی‌ها» را بزنید.
-              </p>
-            ) : (
-              <ul className="space-y-2" data-testid="sync-games-list">
-                {games.map((game) => (
-                  <GameRow key={game.externalGameId} game={game} />
-                ))}
-              </ul>
             )}
-
-            {totalGames > PAGE_SIZE ? (
-              <div className="flex items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => setPage((current) => Math.max(0, current - 1))}
-                  disabled={page === 0}
-                  data-testid="sync-page-prev"
-                  className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  قبلی
-                </button>
-                <span className="text-xs text-slate-400">
-                  {toPersianDigits(String(page * PAGE_SIZE + 1))} تا{' '}
-                  {toPersianDigits(String(Math.min(totalGames, (page + 1) * PAGE_SIZE)))} از{' '}
-                  {toPersianDigits(String(totalGames))}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setPage((current) => current + 1)}
-                  disabled={(page + 1) * PAGE_SIZE >= totalGames}
-                  data-testid="sync-page-next"
-                  className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  بعدی
-                </button>
-              </div>
-            ) : null}
+            {lichessLink ? (
+              <LinkedAccountCard
+                link={lichessLink}
+                isBusy={busyProvider === 'lichess'}
+                job={activeJobs.find((entry) => entry.provider === 'lichess') ?? null}
+                onAutoSyncChange={(enabled) => void handleAutoSyncChange('lichess', enabled)}
+                onMergeHistoryChange={(enabled) => void handleMergeHistoryChange('lichess', enabled)}
+                autoSyncAllowed={overview?.plan?.autoSync ?? true}
+                onUnlink={() =>
+                  void runAction('lichess', (who) => postApi(who, { action: 'unlink', provider: 'lichess' }))
+                }
+                onReconnect={() => void handleLinkLichess()}
+                reconnectDisabled={!lichessAvailable}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleLinkLichess()}
+                disabled={busyProvider !== null || !lichessAvailable}
+                data-testid="sync-link-lichess-btn"
+                className="w-full rounded-xl bg-cyan-400 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {lichessAvailable ? 'اتصال با lichess' : 'اتصال lichess روی این سرور فعال نیست'}
+              </button>
+            )}
           </section>
-        ) : null}
+
+          {/* --- chess.com --------------------------------------------------------------- */}
+          <section
+            id="sync-provider-panel-chesscom"
+            role="tabpanel"
+            aria-labelledby="sync-provider-tab-chesscom"
+            hidden={selectedProvider !== 'chesscom'}
+            data-testid="sync-provider-panel-chesscom"
+            className="space-y-3"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-slate-100" dir="ltr">
+                chess.com
+              </h2>
+              <span
+                className={[
+                  'rounded-full px-2.5 py-1 text-xs font-bold',
+                  chesscomVerified
+                    ? 'bg-emerald-500/15 text-emerald-200'
+                    : 'bg-amber-500/15 text-amber-200',
+                ].join(' ')}
+                data-testid="sync-chesscom-status"
+              >
+                {chesscomVerified
+                  ? 'مالکیت تأییدشده'
+                  : chesscomLink
+                    ? 'در انتظار تأیید'
+                    : 'تأیید مالکیت با کد'}
+              </span>
+            </div>
+            <p className="text-xs leading-6 text-slate-400">
+              chess.com ورود رسمی برای برنامه‌های شخص ثالث باز نمی‌کند. برای اینکه مطمئن شویم این
+              پروفایل مال شماست، یک کد یکبارمصرف در فیلد عمومی Location (یا در صورت نیاز Name)
+              پروفایل chess.com می‌گذارید و ما آن را دوباره می‌خوانیم. بازی‌ها عمومی‌اند و این کد
+              فقط مالکیت را تأیید می‌کند.
+            </p>
+
+            {chesscomLink && chesscomVerified ? (
+              <LinkedAccountCard
+                link={chesscomLink}
+                isBusy={busyProvider === 'chesscom'}
+                job={activeJobs.find((entry) => entry.provider === 'chesscom') ?? null}
+                onAutoSyncChange={(enabled) => void handleAutoSyncChange('chesscom', enabled)}
+                onMergeHistoryChange={(enabled) => void handleMergeHistoryChange('chesscom', enabled)}
+                autoSyncAllowed={overview?.plan?.autoSync ?? true}
+                onUnlink={() =>
+                  void runAction('chesscom', (who) => postApi(who, { action: 'unlink', provider: 'chesscom' }))
+                }
+              />
+            ) : (
+              <div className="space-y-3">
+                {chesscomLink ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-500/5 px-3 py-2.5">
+                    <p className="text-xs leading-5 text-amber-100/90">
+                      حساب{' '}
+                      <span dir="ltr" className="font-bold">
+                        {chesscomLink.externalUsername}
+                      </span>{' '}
+                      متصل است اما مالکیت آن تأیید نشده؛ تا تأیید نشود بازی‌ها وارد نمی‌شوند.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runAction('chesscom', (who) =>
+                          postApi(who, { action: 'unlink', provider: 'chesscom' })
+                        )
+                      }
+                      disabled={busyProvider !== null}
+                      data-testid="sync-unlink-btn-chesscom-inline"
+                      className="rounded-lg border border-rose-400/60 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      قطع اتصال
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      value={chesscomName}
+                      onChange={(event) => setChesscomName(event.target.value)}
+                      placeholder="نام کاربری chess.com"
+                      dir="ltr"
+                      data-testid="sync-chesscom-username-input"
+                      className="flex-1 rounded-xl border border-[#3A3A3A] bg-[#1A1A1A] px-3 py-3 text-sm text-slate-100 outline-none ring-cyan-400 transition focus:ring-2"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleStartChesscomVerification()}
+                      disabled={busyProvider !== null || chesscomName.trim().length === 0}
+                      data-testid="sync-link-chesscom-btn"
+                      className="rounded-xl bg-cyan-400 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {busyProvider === 'chesscom' ? 'در حال بررسی...' : 'دریافت کد تأیید'}
+                    </button>
+                  </div>
+                )}
+
+                {chesscomChallenge ? (
+                  <>
+                    <ChesscomVerificationGuide code={chesscomChallenge.code} />
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <button
+                        type="button"
+                        onClick={() => void handleVerifyChesscom()}
+                        disabled={busyProvider !== null}
+                        data-testid="sync-verify-chesscom-btn"
+                        className="flex-1 rounded-xl bg-cyan-400 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {busyProvider === 'chesscom' ? 'در حال تأیید...' : 'کد را ذخیره کردم، تأیید کن'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleStartChesscomVerification()}
+                        disabled={busyProvider !== null}
+                        data-testid="sync-restart-chesscom-btn"
+                        className="rounded-xl border border-[#3A3A3A] px-4 py-3 text-sm font-semibold text-slate-200 transition hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        کد تازه
+                      </button>
+                    </div>
+                  </>
+                ) : chesscomLink ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleStartChesscomVerification()}
+                    disabled={busyProvider !== null}
+                    data-testid="sync-verify-chesscom-start-btn"
+                    className="w-full rounded-xl bg-cyan-400 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {busyProvider === 'chesscom' ? 'در حال بررسی...' : 'دریافت کد تأیید مالکیت'}
+                  </button>
+                ) : null}
+              </div>
+            )}
+          </section>
+
+          {/* --- imported history -------------------------------------------------------- */}
+          {isProviderLinked ? (
+            <section
+              ref={gamesSectionRef}
+              className="space-y-3 border-t border-[#3A3A3A] pt-5"
+            >
+              <div className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E]">
+                <div className="flex items-stretch justify-between border-b border-[#3A3A3A]">
+                  <span className="-mb-px border-b-2 border-sky-300 px-4 py-2 text-sm font-semibold text-white">
+                    {totalGames > 0 ? `بازی‌ها (${String(totalGames)})` : 'بازی‌ها'}
+                  </span>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setResultMenuOpen((open) => !open)}
+                      data-testid="sync-result-filter"
+                      className="flex h-full items-center gap-1.5 rounded-se-lg bg-[#1E1E1E] px-4 py-2 text-xs font-semibold text-[#f0f0f0] transition hover:bg-[#2b2b2b] focus:outline-none"
+                    >
+                      {resultFilterLabel}
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className={`h-3 w-3 text-[#8A8A8A] transition-transform ${
+                          resultMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      >
+                        <path fill="currentColor" d="M12 15.4 6.6 10h10.8L12 15.4z" />
+                      </svg>
+                    </button>
+                    {resultMenuOpen ? (
+                      <>
+                        <button
+                          type="button"
+                          aria-hidden="true"
+                          tabIndex={-1}
+                          className="fixed inset-0 z-50 cursor-default"
+                          onClick={() => setResultMenuOpen(false)}
+                        />
+                        <div
+                          className="absolute end-0 top-full z-50 mt-1.5 w-max max-w-[calc(100vw-1.5rem)] min-w-[180px] rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] p-1 shadow-lg shadow-black/50"
+                          data-testid="sync-result-filter-sheet"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResultFilter('')
+                              setPage(0)
+                              setResultMenuOpen(false)
+                            }}
+                            data-testid="sync-result-filter-all"
+                            className={`block w-full rounded-md px-3 py-1.5 text-right text-xs font-semibold transition ${
+                              resultFilter === ''
+                                ? 'bg-[#333333] text-white'
+                                : 'text-[#b3b3b3] hover:bg-[#333333]/60'
+                            }`}
+                          >
+                            همه
+                          </button>
+                          <span className="block px-3 pt-1.5 text-[10px] font-bold text-[#8A8A8A]">
+                            نتیجه
+                          </span>
+                          {(['win', 'loss', 'draw'] as const).map((value) => (
+                            <button
+                              key={value}
+                              type="button"
+                              onClick={() => {
+                                setResultFilter(value)
+                                setPage(0)
+                                setResultMenuOpen(false)
+                              }}
+                              data-testid={`sync-result-filter-${value}`}
+                              className={`block w-full rounded-md px-3 py-1.5 text-right text-xs font-semibold transition ${
+                                resultFilter === value
+                                  ? 'bg-[#333333] text-white'
+                                  : 'text-[#b3b3b3] hover:bg-[#333333]/60'
+                              }`}
+                            >
+                              {RESULT_LABELS[value]}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+
+                {isLoadingGames ? (
+                  <p className="px-3 py-6 text-center text-sm text-slate-400">
+                    در حال بارگذاری بازی‌ها...
+                  </p>
+                ) : games.length === 0 ? (
+                  <p className="px-3 py-6 text-center text-sm text-slate-400">
+                    هنوز بازی‌ای وارد نشده است. پس از اتصال حساب، ۳۰۰ بازی اخیر به‌صورت خودکار
+                    دریافت می‌شود.
+                  </p>
+                ) : (
+                  <ul
+                    className="overflow-hidden rounded-b-lg"
+                    data-testid="sync-games-list"
+                  >
+                    {owner
+                      ? games.map((game) => (
+                          <SyncGameRow
+                            key={game.externalGameId}
+                            game={game}
+                            owner={owner}
+                          />
+                        ))
+                      : null}
+                  </ul>
+                )}
+              </div>
+
+              {totalGames > PAGE_SIZE ? (
+                <nav
+                  className="flex flex-wrap items-center justify-center gap-1.5"
+                  aria-label="صفحه‌بندی تاریخچه"
+                  data-testid="sync-pagination"
+                >
+                  <button
+                    type="button"
+                    onClick={() => goToPage(Math.max(0, page - 1))}
+                    disabled={page === 0}
+                    data-testid="sync-page-prev"
+                    className="rounded-lg border border-[#3A3A3A] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    قبلی
+                  </button>
+                  {paginationItems(page + 1, Math.ceil(totalGames / PAGE_SIZE)).map((item, index) =>
+                    item === 'gap' ? (
+                      <span key={`gap-${index}`} className="px-1 text-xs text-slate-500">
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => goToPage(item - 1)}
+                        aria-current={item === page + 1 ? 'page' : undefined}
+                        data-testid={`sync-page-number-${item}`}
+                        className={[
+                          'min-w-[2rem] rounded-lg border px-2 py-1.5 text-xs font-semibold transition',
+                          item === page + 1
+                            ? 'border-cyan-400 bg-cyan-500/15 text-cyan-200'
+                            : 'border-[#3A3A3A] text-slate-300 hover:bg-[#333333]',
+                        ].join(' ')}
+                      >
+                        {toPersianDigits(String(item))}
+                      </button>
+                    ),
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => goToPage(page + 1)}
+                    disabled={(page + 1) * PAGE_SIZE >= totalGames}
+                    data-testid="sync-page-next"
+                    className="rounded-lg border border-[#3A3A3A] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    بعدی
+                  </button>
+                </nav>
+              ) : null}
+            </section>
+          ) : null}
+          </div>
+        </div>
       </div>
-      <MobileTabBar activeTab="home" />
     </main>
   )
 }

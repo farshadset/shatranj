@@ -20,6 +20,41 @@ docker info >/dev/null 2>&1 || fail "the docker daemon is not running (start Orb
 
 value() { grep -E "^$1=" .env.production | head -1 | cut -d= -f2- || true; }
 
+# The image this deploy replaces is the only rollback that is guaranteed to match what
+# was just running. Tag it before compose moves the live tag to the new image.
+remember_running_web_image() {
+  local current_id previous_id tag
+  current_id="$(docker image inspect "$web_image" --format '{{.Id}}' 2>/dev/null || true)"
+  previous_id="$(docker inspect -f '{{.Image}}' chillichess-web 2>/dev/null || true)"
+  [ -n "$current_id" ] && [ -n "$previous_id" ] || return 0
+  [ "$current_id" = "$previous_id" ] && return 0
+
+  tag="chillichess-web:rollback-$(date +%Y%m%d-%H%M%S)"
+  docker tag "$previous_id" "$tag"
+  echo "saved rollback image: $tag"
+}
+
+# Every deploy adds a ~1.1 GB image. Keep the live one and the newest rollback tags, and
+# drop the rest; the old tags, not the running site, are what fill the 28 GB disk.
+# Cleanup failures are reported but never turn a healthy deploy into a failed one.
+prune_web_images() {
+  local keep="${WEB_ROLLBACK_KEEP:-2}" tags rollbacks keep_tags tag
+  tags="$(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '^chillichess-web:' || true)"
+  rollbacks="$(printf '%s\n' "$tags" | grep ':rollback-' || true)"
+  keep_tags="$(printf '%s\n' "$rollbacks" | head -n "$keep")"
+
+  printf '%s\n' "$tags" | while IFS= read -r tag; do
+    [ -n "$tag" ] || continue
+    [ "$tag" = "$web_image" ] && continue
+    printf '%s\n' "$keep_tags" | grep -Fxq "$tag" && continue
+    docker image rm "$tag" >/dev/null 2>&1 || true
+  done
+
+  docker image prune -f >/dev/null 2>&1 || true
+  docker builder prune -f >/dev/null 2>&1 || true
+  echo "kept $web_image and the newest $keep rollback image(s)"
+}
+
 for key in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY NEXT_PUBLIC_SUPABASE_URL \
            NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY CRON_SECRET ADMIN_PASSWORD; do
   [ -n "$(value "$key")" ] || fail "$key is empty in .env.production"
@@ -66,6 +101,7 @@ if [ -n "$web_image" ] && [ "$stack" = "arvan" ]; then
   if ! docker image inspect "$web_image" >/dev/null 2>&1; then
     docker compose --env-file .env.production "${compose[@]}" pull web
   fi
+  remember_running_web_image || echo "warning: could not tag a rollback image" >&2
   docker compose --env-file .env.production "${compose[@]}" up -d "${services[@]}"
 else
   # Interpolation needs TUNNEL_TOKEN to exist even when cloudflared is not started.
@@ -79,6 +115,10 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 [ "$state" = "healthy" ] || { docker compose --env-file .env.production "${compose[@]}" logs --tail 60 web; fail "web did not become healthy"; }
+
+if [ "$stack" = "arvan" ] && [ -n "$web_image" ]; then
+  prune_web_images || echo "warning: old image cleanup failed; disk still has the old tags" >&2
+fi
 
 docker compose --env-file .env.production "${compose[@]}" ps
 if [ "$stack" = "arvan" ]; then

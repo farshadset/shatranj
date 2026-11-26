@@ -853,16 +853,16 @@ function FragmentRow({
         const isTimeoutLoser = timeoutKings?.loserKing === square
         const isTimeoutWinner = timeoutKings?.winnerKing === square
         /* Which corner of this square the badge hangs off: its top right in the
-           middle of the board, and whichever of the other three is furthest from
-           the board's own edge when the king is on one. A king on the top rank or
-           on the rightmost file is already against the rim, and a badge centred on
-           the corner beyond him is half outside the board — the board clips at its
-           edges, so half a badge there is half a badge missing. So the mark turns
-           to face inward instead of outward.
+           middle of the board, flipping only the axis that is against a rim. On the
+           top rank it flips down to bottom-right, on the rightmost file it flips
+           across to top-left, and on the corner where both rims meet it flips to
+           bottom-left. A badge centred on the corner beyond the rim would be half
+           outside the board — the board clips at its edges, so half a badge there
+           is half a badge missing.
 
-           The rightmost file by position rather than by name: with the board shown
-           from black's seat the files run the other way, and "against the rim" is
-           the thing that matters, not the letter. */
+           The rim is the rendered edge, not a letter: with the board shown from
+           black's seat the files and ranks run the other way, and "against the rim"
+           is the thing that matters, not h or 8. */
         const againstTop = rowIndex === 0
         const againstRight = colIndex === fileOrder.length - 1
         const badgeCorner = badgeCornerFor(againstTop, againstRight)
@@ -1046,7 +1046,7 @@ function FragmentRow({
                 className={[
                   'pointer-events-none absolute font-mono text-[min(3.4vw,16px)] font-bold leading-none',
                   coordinateTone,
-                  rowIndex === 0 ? 'bottom-[3%] left-[6%]' : 'left-[6%] top-[3%]',
+                  'left-[6%] top-[3%]',
                 ].join(' ')}
               >
                 {rank}
@@ -1144,10 +1144,10 @@ function FragmentRow({
 
                 The corner is not fixed, and is worked out by the same `badgeCornerFor` a
                 king's badge uses: a badge centred on the top-right corner is half outside
-                the board when the piece stands on the h-file or on the eighth rank, and
-                the board clips at its edges, so half a badge there is half a badge
-                missing. It turns to face inward at those edges instead, which is why the
-                mark on a5 and the mark on e4 sit in different corners.
+                the board when the piece stands against the top or right rim, and the
+                board clips at its edges, so half a badge there is half a badge missing.
+                It flips only the axis against that rim instead, which is why the mark on
+                a5 and the mark on e4 sit in different corners.
 
                 No animation, unlike the crowns: the crowns announce a result that has
                 just happened, and this one describes a move the reader has already

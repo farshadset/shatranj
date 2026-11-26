@@ -28,6 +28,12 @@ import { premoveTargets } from "@/lib/chess/premove-targets";
 import { useVoicePreference } from "@/lib/chess/voice-preference";
 import { useAnnouncePreference } from "@/lib/chess/announce-preference";
 import { showAppToast } from "@/components/ui/app-toast";
+import {
+  playHistoryMoveSound,
+  playMoveSound,
+  playResultSound,
+  playSound,
+} from "@/lib/sound/sound-effects";
 import { reportClientEvent } from "@/lib/telemetry/client";
 import { describeMove, describeOutcome } from "@/lib/chess/move-announcer";
 import { speechTag, useSpeechLanguages } from "@/lib/chess/speech-language";
@@ -45,7 +51,7 @@ import { ChessBoard } from "./chess-board";
 import { BotWinModal, type BotWinStarStatus } from "./bot-win-modal";
 import { GameOverModal } from "./game-over-modal";
 import { EvaluationBar } from "@/components/analysis/evaluation-bar";
-import type { LiveBotEval } from "@/lib/chess/analysis/live-eval";
+import type { LiveBotEval } from "@/lib/chess/analysis/live-eval-core";
 import { MoveList } from "./move-list";
 import { RoomLikeShare } from "./room-like-share";
 import { PlayerStrip, PlayerStripResult } from "./player-strip";
@@ -775,6 +781,23 @@ export function ChessRoom() {
   const announcedMoveCountRef = useRef(0);
   /** The status already read out, so the ending is said once and not once a poll. */
   const announcedEndRef = useRef<RoomStatus | null>(null);
+  /**
+   * The sound effect's own bookkeeping, kept apart from the announcer's because the two
+   * settings are independent: a player can want the board quiet and the moves read, or
+   * the other way round.
+   */
+  const soundedRoomRef = useRef<string | null>(null);
+  const soundedMoveCountRef = useRef(0);
+  const soundedStatusRef = useRef<{
+    roomId: string;
+    status: RoomStatus;
+  } | null>(null);
+  const soundedChatRef = useRef<{ roomId: string; count: number } | null>(null);
+  /** The incoming offer already sounded, so a re-render does not play it again. */
+  const soundedDrawOfferRef = useRef<string | null>(null);
+  const soundedRematchRef = useRef<number | null>(null);
+  /** The one low-time warning a game gets, per room. */
+  const lowTimeAlertedRoomRef = useRef<string | null>(null);
   // Read once rather than on every render: this asks the browser what it has, and a
   // component that asked on every render would be asking forty times a second about
   // something that cannot change while the page is open.
@@ -1060,6 +1083,17 @@ export function ChessRoom() {
    */
 
   const hydratedSnapshot = snapshot;
+
+  /**
+   * The move list read from navigation callbacks.
+   *
+   * The callbacks are memoised on the index and the count rather than on the array, so
+   * a poll that carries no new move does not rebuild them and re-register the keyboard
+   * listener. The sound still needs the newest list the moment a step is taken, which
+   * is what the ref is for.
+   */
+  const reviewMovesRef = useRef<readonly { san: string }[]>([]);
+  reviewMovesRef.current = hydratedSnapshot?.moves ?? [];
 
   /**
    * The pre-move being sent right now, held until the server's position has it.
@@ -1460,25 +1494,27 @@ export function ChessRoom() {
 
   const goToPreviousMove = useCallback(() => {
     stopAutoPlay();
-    setReviewMoveIndex((current) => {
-      const start = current === null ? moveReviewCount : current;
-      return Math.max(0, start - 1);
-    });
-  }, [moveReviewCount, stopAutoPlay]);
+    const start = reviewMoveIndex === null ? moveReviewCount : reviewMoveIndex;
+    const target = Math.max(0, start - 1);
+    if (target !== start) playHistoryMoveSound(reviewMovesRef.current, target);
+    setReviewMoveIndex(target);
+  }, [moveReviewCount, reviewMoveIndex, stopAutoPlay]);
 
   const goToNextMove = useCallback(() => {
     stopAutoPlay();
-    setReviewMoveIndex((current) => {
-      if (current === null) return null;
-      const next = current + 1;
-      return next >= moveReviewCount ? null : next;
-    });
-  }, [moveReviewCount, stopAutoPlay]);
+    if (reviewMoveIndex === null) return;
+    const next = reviewMoveIndex + 1;
+    const target = next >= moveReviewCount ? null : next;
+    playHistoryMoveSound(reviewMovesRef.current, target);
+    setReviewMoveIndex(target);
+  }, [moveReviewCount, reviewMoveIndex, stopAutoPlay]);
 
   const goToLastMove = useCallback(() => {
     stopAutoPlay();
+    if (reviewMoveIndex === null) return;
+    playHistoryMoveSound(reviewMovesRef.current, null);
     setReviewMoveIndex(null);
-  }, [stopAutoPlay]);
+  }, [reviewMoveIndex, stopAutoPlay]);
 
   /**
    * Stepping back is a reading gesture, not a change of plan.
@@ -1542,15 +1578,11 @@ export function ChessRoom() {
   useEffect(() => {
     if (!isAutoPlaying || reviewMoveIndex === null) return;
     const timer = window.setTimeout(() => {
-      setReviewMoveIndex((current) => {
-        if (current === null) return null;
-        const next = current + 1;
-        if (next >= moveReviewCount) {
-          setIsAutoPlaying(false);
-          return null;
-        }
-        return next;
-      });
+      const next = reviewMoveIndex + 1;
+      const target = next >= moveReviewCount ? null : next;
+      playHistoryMoveSound(reviewMovesRef.current, target);
+      if (target === null) setIsAutoPlaying(false);
+      setReviewMoveIndex(target);
     }, 2000);
 
     return () => window.clearTimeout(timer);
@@ -3799,11 +3831,233 @@ export function ChessRoom() {
   }, [announceEnabled, session, hydratedSnapshot, announceLanguage]);
 
   /**
+   * The board's own sounds: the moves, and how the game ended.
+   *
+   * Counted from the snapshot's move list rather than keyed on `lastMove`, for the same
+   * reason the announcer is: the room re-renders about once a second whether or not
+   * anything moved. A room entered with a game already on it is marked as heard rather
+   * than replayed, so a reload does not fire the whole game's sounds at once.
+   *
+   * The latest move is the one that sounds. A single poll can carry two plies — the
+   * player's move on the server and a bot's answer — and the player's own move has
+   * already sounded optimistically; playing the fresh pair would say it twice.
+   */
+  useEffect(() => {
+    if (!hydratedSnapshot || !session?.color) return;
+    const moves = hydratedSnapshot.moves;
+    const { status } = hydratedSnapshot;
+
+    if (soundedRoomRef.current !== hydratedSnapshot.roomId) {
+      soundedRoomRef.current = hydratedSnapshot.roomId;
+      soundedMoveCountRef.current = moves.length;
+      // A fresh room whose game is already active — the bot games are created that
+      // way — starts here rather than on a waiting-to-active transition.
+      if (status === "active" && moves.length === 0) {
+        playSound("game-start");
+      }
+      return;
+    }
+
+    if (moves.length < soundedMoveCountRef.current) {
+      // A rewind or a reset is not forward motion.
+      soundedMoveCountRef.current = moves.length;
+      return;
+    }
+    if (moves.length === soundedMoveCountRef.current) return;
+
+    const latest = moves[moves.length - 1];
+    soundedMoveCountRef.current = moves.length;
+    if (latest) playMoveSound(latest.san);
+  }, [hydratedSnapshot, session?.color]);
+
+  /**
+   * The start and the result, each once.
+   *
+   * A mate is left out on purpose: its sound belongs to the mating move and has already
+   * played with it, and the result card arriving a moment later is the same event. A
+   * resignation is the exception — it lands on the same `checkmate` status without a
+   * move, so it is the only ending that needs its own sound.
+   */
+  useEffect(() => {
+    if (!hydratedSnapshot || !session?.color) return;
+    const { roomId, status } = hydratedSnapshot;
+    const previous = soundedStatusRef.current;
+    soundedStatusRef.current = { roomId, status };
+    if (!previous || previous.roomId !== roomId || previous.status === status) {
+      return;
+    }
+
+    if (status === "active") {
+      if (previous.status === "waiting" || hydratedSnapshot.moves.length === 0) {
+        playSound("game-start");
+      }
+      return;
+    }
+    if (previous.status !== "active") return;
+
+    if (status === "draw") {
+      // An aborted game is a game nobody played; a draw chime would call it a result.
+      if (hydratedSnapshot.drawReason?.startsWith("aborted:")) return;
+      playResultSound("drawn");
+      return;
+    }
+    if (status === "timeout") {
+      if (!hydratedSnapshot.winner) return;
+      playResultSound(
+        hydratedSnapshot.winner === session.color ? "won" : "lost",
+      );
+      return;
+    }
+    if (
+      status === "checkmate" &&
+      hydratedSnapshot.drawReason?.includes("resigned") &&
+      hydratedSnapshot.winner
+    ) {
+      playResultSound(
+        hydratedSnapshot.winner === session.color ? "won" : "lost",
+      );
+    }
+  }, [hydratedSnapshot, session?.color]);
+
+  /** An opponent's chat has its own voice; the player's own message does not ring. */
+  useEffect(() => {
+    if (!hydratedSnapshot || !session?.color) return;
+    const messages = hydratedSnapshot.chatMessages;
+    const seen = soundedChatRef.current;
+    if (!seen || seen.roomId !== hydratedSnapshot.roomId) {
+      soundedChatRef.current = {
+        roomId: hydratedSnapshot.roomId,
+        count: messages.length,
+      };
+      return;
+    }
+    if (messages.length <= seen.count) {
+      soundedChatRef.current = {
+        roomId: hydratedSnapshot.roomId,
+        count: messages.length,
+      };
+      return;
+    }
+    const fresh = messages.slice(seen.count);
+    soundedChatRef.current = {
+      roomId: hydratedSnapshot.roomId,
+      count: messages.length,
+    };
+    if (fresh.some((message) => message.senderColor !== session.color)) {
+      playSound("chat");
+    }
+  }, [hydratedSnapshot, session?.color]);
+
+  /**
+   * A draw or rematch offer is a request, so it announces itself with the notification
+   * rather than a board sound. Keyed on the room and the sender so a poll that repeats
+   * the same standing offer stays quiet; the key clears when the offer goes away, which
+   * is what lets a second offer from the same person ring again.
+   */
+  const incomingDrawOfferKey =
+    hydratedSnapshot?.status === "active" &&
+    hydratedSnapshot.drawOffer &&
+    session?.color &&
+    hydratedSnapshot.drawOffer.fromPlayerId !== session.playerId
+      ? `${hydratedSnapshot.roomId}:${hydratedSnapshot.drawOffer.fromPlayerId}`
+      : null;
+  useEffect(() => {
+    if (!incomingDrawOfferKey) {
+      soundedDrawOfferRef.current = null;
+      return;
+    }
+    if (soundedDrawOfferRef.current === incomingDrawOfferKey) return;
+    soundedDrawOfferRef.current = incomingDrawOfferKey;
+    playSound("notification");
+  }, [incomingDrawOfferKey]);
+
+  const incomingRematchKey = rematchReceived?.expiresAtMs ?? null;
+  useEffect(() => {
+    if (incomingRematchKey === null) {
+      soundedRematchRef.current = null;
+      return;
+    }
+    if (soundedRematchRef.current === incomingRematchKey) return;
+    soundedRematchRef.current = incomingRematchKey;
+    playSound("notification");
+  }, [incomingRematchKey]);
+
+  /**
+   * One warning as the player's own clock enters its last half minute.
+   *
+   * A timer rather than an interval: the snapshot does not tick, so there is no render
+   * to catch the crossing. The snapshot's own anchor and the browser's clock are the
+   * same pair `LiveClock` counts with, and correspondence games are left out because a
+   * half-minute warning on a clock measured in days is noise. Bot games have no clock at
+   * all, so they are left out too.
+   */
+  useEffect(() => {
+    if (!hydratedSnapshot || !session?.color) return;
+    if (isBotGame || hydratedSnapshot.status !== "active") return;
+    if (hydratedSnapshot.turn !== session.color) return;
+    if (hydratedSnapshot.timeControlMs > 3_600_000) return;
+    if (lowTimeAlertedRoomRef.current === hydratedSnapshot.roomId) return;
+
+    const takenAt = hydratedSnapshot.clocksTakenAt;
+    if (!takenAt) return;
+    const remaining =
+      session.color === "white"
+        ? hydratedSnapshot.whiteTimeMs
+        : hydratedSnapshot.blackTimeMs;
+    const msLeft = remaining - Math.max(0, Date.now() - takenAt);
+    const warnAtMs = 30_000;
+
+    if (msLeft <= warnAtMs) {
+      lowTimeAlertedRoomRef.current = hydratedSnapshot.roomId;
+      playSound("low-time");
+      return;
+    }
+
+    const delay = msLeft - warnAtMs;
+    if (delay > 2_147_000_000) return;
+    const timer = window.setTimeout(() => {
+      lowTimeAlertedRoomRef.current = hydratedSnapshot.roomId;
+      playSound("low-time");
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [hydratedSnapshot, session?.color, isBotGame]);
+
+  /** A rematch starts a new game in the same room; the warning may be earned again. */
+  useEffect(() => {
+    if (
+      hydratedSnapshot?.status === "waiting" ||
+      (hydratedSnapshot?.status === "active" && hydratedSnapshot.moves.length === 0)
+    ) {
+      lowTimeAlertedRoomRef.current = null;
+    }
+  }, [hydratedSnapshot?.status, hydratedSnapshot?.moves.length]);
+
+  /**
+   * Loads the browser's engine before the first move needs it.
+   *
+   * The live bar asks the browser's worker about every bot move, and the first
+   * question would otherwise pay for the 1.8MB download and compile while the
+   * reader is looking at a bar with nothing in it. The engine is also what a
+   * Stockfish-tier bot moves with, so this is work that game was going to need
+   * anyway; a Maia game is the one that gains, because its moves never touch it.
+   */
+  useEffect(() => {
+    if (!isBotGame) return;
+    void import("@/lib/chess/browser-engine")
+      .then(({ preloadBrowserEngine }) => preloadBrowserEngine())
+      .catch(() => {
+        // A device that cannot run the engine falls back to the server on the first
+        // move. Nothing here is worth telling the reader about.
+      });
+  }, [isBotGame]);
+
+  /**
    * The live evaluation of a bot game, one move at a time.
    *
-   * The same request also writes the engine's answer for the position the board
-   * reached, which is what lets the star award skip the whole-game pass when the
-   * game ends. It asks about the ply the room just showed, not whichever ply is
+   * The answer is built in this browser, from the engine it already runs for the
+   * bot, and the positions it searches are kept for the review that opens after the
+   * game. The server route remains the fallback for a device that cannot run the
+   * engine. It asks about the ply the room just showed, not whichever ply is
    * newest by the time the server reads: a reload can miss older ones, but a bot
    * reply must not turn the player's own move into an ungraded one.
    */
@@ -3827,22 +4081,39 @@ export function ChessRoom() {
 
     void (async () => {
       try {
-        const response = await fetch("/api/chess/bot-live-review", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ roomId, token, ply: requestedPly }),
-        });
-        if (!response.ok) {
-          console.warn("[ChessRoom] bot live review refused", {
-            roomId,
-            status: response.status,
+        // The browser is asked first, because the game is against a bot and the engine
+        // is already on this device: the answer arrives without a round trip, and the
+        // positions it searches are kept for the review that opens after the game. A
+        // device that cannot run the engine falls back to the server, which is the
+        // only path for a human game and the safety net for a bot one.
+        let body: LiveBotEval;
+        try {
+          const { getLiveBotEvalBrowser } = await import(
+            "@/lib/chess/analysis/browser-live-eval"
+          );
+          body = await getLiveBotEvalBrowser(room, requestedPly);
+        } catch (browserError) {
+          console.info(
+            "[ChessRoom] browser live review unavailable, asking the server",
+            browserError,
+          );
+          const response = await fetch("/api/chess/bot-live-review", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ roomId, token, ply: requestedPly }),
           });
-          if (liveEvalRequestRef.current === key) {
-            liveEvalRequestRef.current = null;
+          if (!response.ok) {
+            console.warn("[ChessRoom] bot live review refused", {
+              roomId,
+              status: response.status,
+            });
+            if (liveEvalRequestRef.current === key) {
+              liveEvalRequestRef.current = null;
+            }
+            return;
           }
-          return;
+          body = (await response.json()) as LiveBotEval;
         }
-        const body = (await response.json()) as LiveBotEval;
         // Both ends of the move are positions the board can be showing, so both are
         // kept: the move after this one reaches the same square the next request
         // asks about, and walking back one ply finds its eval from here.
@@ -3879,8 +4150,9 @@ export function ChessRoom() {
    */
   useEffect(() => {
     if (!isBotGame || reviewMoveIndex === null || !reviewRoomId) return;
+    const room = hydratedSnapshot;
     const token = session?.token;
-    if (!token || reviewMoveCount === 0) return;
+    if (!room || !token || reviewMoveCount === 0) return;
     if (evalByPly[reviewMoveIndex] !== undefined) return;
     const ply = Math.max(1, reviewMoveIndex);
     if (ply > reviewMoveCount) return;
@@ -3889,20 +4161,32 @@ export function ChessRoom() {
     reviewEvalRequestRef.current = key;
     void (async () => {
       try {
-        const response = await fetch("/api/chess/bot-live-review", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ roomId: reviewRoomId, token, ply }),
-        });
-        if (!response.ok) {
-          console.warn("[ChessRoom] bot review refused for reviewed ply", {
-            roomId: reviewRoomId,
-            ply,
-            status: response.status,
+        let body: LiveBotEval;
+        try {
+          const { getLiveBotEvalBrowser } = await import(
+            "@/lib/chess/analysis/browser-live-eval"
+          );
+          body = await getLiveBotEvalBrowser(room, ply);
+        } catch (browserError) {
+          console.info(
+            "[ChessRoom] browser review unavailable for reviewed ply, asking the server",
+            browserError,
+          );
+          const response = await fetch("/api/chess/bot-live-review", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ roomId: reviewRoomId, token, ply }),
           });
-          return;
+          if (!response.ok) {
+            console.warn("[ChessRoom] bot review refused for reviewed ply", {
+              roomId: reviewRoomId,
+              ply,
+              status: response.status,
+            });
+            return;
+          }
+          body = (await response.json()) as LiveBotEval;
         }
-        const body = (await response.json()) as LiveBotEval;
         setEvalByPly((previous) => ({
           ...previous,
           [body.ply]: body.evaluationCp,
@@ -3923,6 +4207,7 @@ export function ChessRoom() {
     reviewMoveCount,
     session?.token,
     evalByPly,
+    hydratedSnapshot,
   ]);
 
   /**
@@ -5434,6 +5719,7 @@ export function ChessRoom() {
                 activeIndex={boardMoveIndex}
                 onSelectMove={(index) => {
                   stopAutoPlay();
+                  playHistoryMoveSound(hydratedSnapshot.moves, index + 1);
                   setReviewMoveIndex(index + 1);
                 }}
               />

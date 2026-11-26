@@ -1,4 +1,5 @@
 import { fingerprintOf } from './fingerprint'
+import { redactText } from './redact'
 
 /**
  * Process-level failures the browser never sees.
@@ -31,8 +32,8 @@ export function recordServerError(value: unknown, origin: string): void {
   try {
     const url = process.env.SUPABASE_URL?.trim()
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
-    const message = clip(value, 500) || origin
-    const stack = value instanceof Error ? clip(value.stack ?? '', 4_000) : null
+    const message = clip(redactText(clip(value, 500)), 500) || origin
+    const stack = value instanceof Error ? clip(redactText(clip(value.stack ?? '', 4_000)), 4_000) : null
     const name =
       origin === 'unhandledRejection' ? 'server-unhandled-rejection' : 'server-uncaught-exception'
 

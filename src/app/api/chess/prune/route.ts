@@ -23,6 +23,14 @@ export const dynamic = 'force-dynamic'
 /** How long an open room may sit untouched before it counts as abandoned. */
 const DEFAULT_WINDOW_HOURS = 24
 
+/**
+ * One page is committed per RPC. The page size is small enough that a delete
+ * finishes inside the authenticator's 30s statement timeout even when the table
+ * is large; the loop is capped so a single sweep cannot hold the route forever.
+ */
+const PRUNE_BATCH_SIZE = 2_000
+const PRUNE_MAX_BATCHES = 10
+
 function isAuthorised(request: Request): boolean {
   const secret = process.env.CRON_SECRET?.trim()
   if (!secret) return false
@@ -53,31 +61,65 @@ export async function GET(request: Request): Promise<Response> {
   const requested = Number(new URL(request.url).searchParams.get('hours'))
   const hours = Number.isFinite(requested) && requested > 0 ? requested : DEFAULT_WINDOW_HOURS
 
-  const { data, error } = await admin.rpc('close_stale_games', {
+  const closeResult = await admin.rpc('close_stale_games', {
     p_abandoned_after: `${hours} hours`,
   })
-  if (error) {
-    const apiError = asApiError(error)
-    return jsonResponse(
-      { error: { code: apiError.code, message: apiError.message } },
-      apiError.status
+  if (closeResult.error) {
+    console.warn(
+      '[prune] close_stale_games failed; client_events retention still runs:',
+      closeResult.error.message
     )
   }
 
-  const row = (Array.isArray(data) ? data[0] : data) as
+  const row = (Array.isArray(closeResult.data) ? closeResult.data[0] : closeResult.data) as
     | { closed_waiting?: number; closed_flag_fall?: number; closed_abandoned?: number }
     | null
 
   // The telemetry table is deliberately larger than the game tables and has no
   // reason to be kept forever. Its retention rides this sweep rather than its own
-  // schedule: a failure to prune is not worth failing the room cleanup for, so the
-  // warning is logged and the count is reported as zero.
-  const { data: prunedEvents, error: pruneEventsError } = await admin.rpc(
-    'prune_client_events',
-    { p_retain_days: 30 }
-  )
-  if (pruneEventsError) {
-    console.warn('[prune] client_events retention failed:', pruneEventsError.message)
+  // schedule: a failure to prune is not worth failing the room cleanup for, and a
+  // failure to close rooms must not leave the telemetry backlog in place.
+  let prunedEvents = 0
+  let pruneBatches = 0
+  let lastBatch = 0
+  for (let batch = 0; batch < PRUNE_MAX_BATCHES; batch += 1) {
+    const { data, error } = await admin.rpc('prune_client_events_batch', {
+      p_retain_days: 30,
+      p_batch_size: PRUNE_BATCH_SIZE,
+    })
+    if (error) {
+      console.warn('[prune] client_events retention failed:', error.message)
+      break
+    }
+    const removed = typeof data === 'number' ? data : 0
+    prunedEvents += removed
+    pruneBatches += 1
+    lastBatch = removed
+    if (removed < PRUNE_BATCH_SIZE) break
+  }
+  if (pruneBatches === PRUNE_MAX_BATCHES && lastBatch === PRUNE_BATCH_SIZE) {
+    console.warn('[prune] client_events backlog remains; the next sweep continues it')
+  }
+
+  const dailyPrune = await (
+    admin.rpc as unknown as (
+      name: 'prune_daily_usage'
+    ) => Promise<{ error: { message: string } | null }>
+  )('prune_daily_usage')
+  if (dailyPrune.error) {
+    console.warn('[prune] daily_usage retention failed:', dailyPrune.error.message)
+  }
+
+  if (closeResult.error) {
+    const apiError = asApiError(closeResult.error)
+    return jsonResponse(
+      {
+        error: { code: apiError.code, message: apiError.message },
+        prunedClientEvents: prunedEvents,
+        clientEventPruneBatches: pruneBatches,
+      },
+      apiError.status
+    )
   }
 
   return jsonResponse(
@@ -88,7 +130,8 @@ export async function GET(request: Request): Promise<Response> {
         flagFell: row?.closed_flag_fall ?? 0,
         abandoned: row?.closed_abandoned ?? 0,
       },
-      prunedClientEvents: typeof prunedEvents === 'number' ? prunedEvents : 0,
+      prunedClientEvents: prunedEvents,
+      clientEventPruneBatches: pruneBatches,
       clientEventRetentionDays: 30,
       abandonedAfterHours: hours,
     },

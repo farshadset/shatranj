@@ -77,9 +77,11 @@ Arvan ekon has 2GB RAM and one core; a Next.js build on it starves the live site
    ```bash
    SUPA_URL=$(grep '^NEXT_PUBLIC_SUPABASE_URL=' .env.production | cut -d= -f2-)
    SUPA_KEY=$(grep '^NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=' .env.production | cut -d= -f2-)
+   RECAPTCHA_KEY=$(grep '^NEXT_PUBLIC_RECAPTCHA_SITE_KEY=' .env.production | cut -d= -f2-)
    docker buildx build --platform linux/amd64 -f docker/web.Dockerfile \
      --build-arg NEXT_PUBLIC_SUPABASE_URL="$SUPA_URL" \
      --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$SUPA_KEY" \
+     --build-arg NEXT_PUBLIC_RECAPTCHA_SITE_KEY="$RECAPTCHA_KEY" \
      --build-arg NEXT_PUBLIC_CHESS_API_BASE_URL= \
      -t chillichess-web:amd64 --load .
    ```
@@ -147,6 +149,16 @@ ran out of time is a result, and results are history. Use the second one.
 is a column value and never a deadline. Any logic that infers "this game is over
 because its clock ran out" is wrong for `opponent_is_bot = true`, and has been wrong
 before in exactly that way.
+
+**Merge-enabled imported games move the stored rating.** `recomputeMergedRatings`
+(`src/lib/sync/rating-merge.ts`) runs after a merge toggle, an import, a catch-up, a
+refresh or an unlink. It takes the provider's current rating as-is — imported results
+are never replayed through our Elo — keeps the site-only movement above 1200 as an
+offset, and writes `profiles`, `player_category_ratings` and the `imported:` history
+points through `apply_rating_merge`. The site-only baseline lives in
+`player_rating_merge_adjustments`; never infer it from `profiles.rating` while the
+merge is on. `scripts/recompute-merged-ratings.mts` backfills accounts that had the
+toggle on before persistence existed.
 
 **`playerId` is minted per room.** `createRoom` calls `randomUUID()` every time, so
 there is no player identity to find a player's games by. `game_sessions.client_id` is

@@ -13,13 +13,13 @@ export type SyncProvider = 'lichess' | 'chesscom'
 /**
  * How ownership was established.
  *
- * `oauth` means the person proved it by signing in at the provider. `username_only`
- * means we asked for their word and the platform publishes no way to check it — which is
- * the case for chess.com, whose OAuth is not open to applications. Recorded on the link
- * rather than left implicit, because a reader of the interface is owed the difference
- * between "verified" and "believed".
+ * `oauth` means the person proved it by signing in at the provider. `profile_token`
+ * means they put a one-time code in a public profile field and we read it back through
+ * the provider's API. `username_only` means we asked for their word and the platform
+ * publishes no way to check it. Recorded on the link rather than left implicit, because a
+ * reader of the interface is owed the difference between "verified" and "believed".
  */
-export type VerificationMethod = 'oauth' | 'username_only'
+export type VerificationMethod = 'oauth' | 'username_only' | 'profile_token'
 
 /**
  * The speed a rating belongs to, after each platform's own categories are collapsed.
@@ -74,6 +74,21 @@ export interface LinkedAccount {
   lastSyncedAt: string | null
   lastImportedAt: string | null
   lastSyncError: string | null
+  /** Whether the server should bring new games in by itself, once a day. */
+  autoSync: boolean
+  /** Whether these games count as this player's own history and rating here. */
+  mergeHistory: boolean
+}
+
+/** One rating's movement through the imported games, oldest first. */
+export interface RatingSeries {
+  history: number[]
+  historyDates: string[]
+}
+
+/** The sync overview's link: the attached account plus the series its cards draw. */
+export interface LinkedAccountOverview extends LinkedAccount {
+  ratingHistory: Partial<Record<TimeClass, RatingSeries>>
 }
 
 /** One imported game, in the shape the list and the aggregation both read. */
@@ -97,10 +112,9 @@ export interface ImportedGame {
   /**
    * The game as the provider published it, on the object that came off the wire.
    *
-   * It is on this type because the parsers read the clock, the result, the ECO and the
-   * opening out of its headers, and because anything that needs the moves — generating
-   * puzzles out of a player's own games — must read them here, while the import is still
-   * running. It is never stored: `imported_games` has no `pgn` column, because both
+   * chess.com's monthly archive always carries it, and its parser reads the clock, the
+   * result, the ECO and the opening out of its headers; lichess's metadata export does not
+   * include it. It is never stored: `imported_games` has no `pgn` column, because both
    * platforms publish the text again without a token and a stored copy costs three times
    * as much as everything else about the row.
    */
@@ -112,7 +126,7 @@ export interface ImportSummary {
   provider: SyncProvider
   /** Games the provider returned that this could use. */
   scanned: number
-  /** Rows written. An already-known game counts as written, because it was updated. */
+  /** New rows written. A game already stored is left untouched. */
   stored: number
   inserted: number
   updated: number
@@ -120,4 +134,42 @@ export interface ImportSummary {
   skipped: number
   startedAt: string
   finishedAt: string
+}
+
+/**
+ * How far an import has got, as the reader watching the card sees it.
+ *
+ * `scanned` grows while the provider is being read and `stored` while rows are written;
+ * neither is a total, because the provider's history has no known size until it has been
+ * read.
+ */
+export interface ImportProgress {
+  scanned: number
+  stored: number
+  skipped: number
+}
+
+export type ImportJobStatus = 'queued' | 'running' | 'done' | 'error'
+
+/**
+ * One background import of a link's latest games.
+ *
+ * The row is the run, not the games: `imported_games` is the history, and a job that
+ * fails leaves the rows brought in before the failure where they are.
+ */
+export interface ImportJob extends ImportProgress {
+  id: string
+  linkId: string
+  ownerUsername: string
+  provider: SyncProvider
+  /**
+   * What the job was asked to read. `null` is a row written before the ceiling existed;
+   * the worker reads it at the same 300-game cap as every other run.
+   */
+  maxGames: number | null
+  status: ImportJobStatus
+  error: string | null
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
 }

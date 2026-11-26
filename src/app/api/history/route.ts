@@ -1,6 +1,7 @@
 import { asApiError, jsonResponse } from '@/lib/chess/http'
 import { resolveClientId, resolveOwnerFromQuery } from '@/lib/sync/owner'
 import { readHistory } from '@/lib/history/merge'
+import { resolveViewer } from '@/lib/plans/entitlements'
 
 /**
  * Everything the reader has played, on every board, newest first.
@@ -31,6 +32,11 @@ export async function GET(request: Request): Promise<Response> {
     const limit = clamp(params.get('limit'), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
     const offset = clamp(params.get('offset'), 0, 0, 100_000)
     const clientId = resolveClientId(params.get('clientId'))
+    const viewer = await resolveViewer(request, {
+      username: owner.kind === 'account' ? owner.username : null,
+      clientId,
+    })
+    const since = historySince(viewer.entitlements.historyMonths)
 
     const history = await readHistory({
       owner,
@@ -39,9 +45,22 @@ export async function GET(request: Request): Promise<Response> {
       clientId,
       source,
       result: rawResult,
+      since,
     })
 
-    return jsonResponse({ owner, ...history, limit, offset, source, result: rawResult }, 200)
+    return jsonResponse(
+      {
+        owner,
+        ...history,
+        limit,
+        offset,
+        source,
+        result: rawResult,
+        since,
+        plan: viewer.plan,
+      },
+      200
+    )
   } catch (error) {
     const apiError = asApiError(error)
     return jsonResponse(
@@ -55,4 +74,12 @@ function clamp(raw: string | null, fallback: number, min: number, max: number): 
   const value = Number(raw)
   if (!Number.isFinite(value)) return fallback
   return Math.min(max, Math.max(min, Math.floor(value)))
+}
+
+/** The first date a plan may show, or null when it may show everything. */
+function historySince(months: number | null): string | null {
+  if (months === null) return null
+  const date = new Date()
+  date.setUTCMonth(date.getUTCMonth() - months)
+  return date.toISOString()
 }

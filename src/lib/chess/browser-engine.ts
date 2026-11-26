@@ -78,6 +78,17 @@ class EngineSession {
    * time.
    */
   private activeListener: ((line: string) => void) | null = null
+  /**
+   * The tail of the search queue.
+   *
+   * One worker has one output channel, and a listener attached for a search reads
+   * every line that arrives. Two callers asking at once — the analysis page's
+   * engine line and its review, or the room's live evaluation and the preload —
+   * would otherwise interleave `ucinewgame`/`go` on that channel, and the engine
+   * has been seen to trap in its wasm when the protocol is driven that way. The
+   * queue keeps one search owning the channel until it settles.
+   */
+  private queue: Promise<void> = Promise.resolve()
 
   status(): BrowserEngineStatus {
     if (this.failed) return 'error'
@@ -178,6 +189,19 @@ class EngineSession {
    * wants the network instead.
    */
   withEngine<T>(task: (transport: EngineTransport) => Promise<T>): Promise<T> {
+    const result = this.queue.then(() => this.runTask(task))
+    // The queue continues after a failed search: a search that failed terminates
+    // the worker and clears the session, and the next task is the one that decides
+    // whether a fresh worker can answer. Swallowing the failure on the queue tail
+    // is what keeps one rejection from poisoning every later call.
+    this.queue = result.then(
+      () => undefined,
+      () => undefined
+    )
+    return result
+  }
+
+  private runTask<T>(task: (transport: EngineTransport) => Promise<T>): Promise<T> {
     return this.ensureWorker().then(
       (worker) =>
         new Promise<T>((resolve, reject) => {

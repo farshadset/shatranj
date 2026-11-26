@@ -218,6 +218,7 @@ export type Database = {
           games_played: number
           normalized_username: string
           password_hash: string | null
+          plan: string
           presence_visibility: string | null
           rating: number
           rating_key: string | null
@@ -230,6 +231,7 @@ export type Database = {
           last_active_at?: string | null
           normalized_username: string
           password_hash?: string | null
+          plan?: string
           presence_visibility?: string | null
           rating?: number
           rating_key?: string | null
@@ -243,12 +245,66 @@ export type Database = {
           last_active_at?: string | null
           normalized_username?: string
           password_hash?: string | null
+          plan?: string
           presence_visibility?: string | null
           rating?: number
           rating_key?: string | null
           username?: string
         }
         Relationships: []
+      }
+      oauth_accounts: {
+        Row: {
+          avatar_url: string | null
+          created_at: string
+          display_name: string | null
+          email: string | null
+          email_verified: boolean
+          id: string
+          last_login_at: string | null
+          normalized_username: string
+          profile_id: string
+          provider: string
+          subject: string
+          updated_at: string
+        }
+        Insert: {
+          avatar_url?: string | null
+          created_at?: string
+          display_name?: string | null
+          email?: string | null
+          email_verified?: boolean
+          id?: string
+          last_login_at?: string | null
+          normalized_username: string
+          profile_id: string
+          provider: string
+          subject: string
+          updated_at?: string
+        }
+        Update: {
+          avatar_url?: string | null
+          created_at?: string
+          display_name?: string | null
+          email?: string | null
+          email_verified?: boolean
+          id?: string
+          last_login_at?: string | null
+          normalized_username?: string
+          profile_id?: string
+          provider?: string
+          subject?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'oauth_accounts_profile_id_fkey'
+            columns: ['profile_id']
+            isOneToOne: false
+            referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          },
+        ]
       }
       game_sessions: {
         Row: {
@@ -928,6 +984,7 @@ export type Database = {
       }
       account_links: {
         Row: {
+          auto_sync: boolean
           avatar_url: string | null
           country: string | null
           created_at: string
@@ -938,6 +995,7 @@ export type Database = {
           imported_game_count: number
           joined_at: string | null
           last_imported_at: string | null
+          merge_history: boolean
           last_sync_error: string | null
           last_synced_at: string | null
           owner_kind: string
@@ -953,6 +1011,7 @@ export type Database = {
           verified: boolean
         }
         Insert: {
+          auto_sync?: boolean
           avatar_url?: string | null
           country?: string | null
           created_at?: string
@@ -963,6 +1022,7 @@ export type Database = {
           imported_game_count?: number
           joined_at?: string | null
           last_imported_at?: string | null
+          merge_history?: boolean
           last_sync_error?: string | null
           last_synced_at?: string | null
           owner_kind?: string
@@ -978,6 +1038,7 @@ export type Database = {
           verified?: boolean
         }
         Update: {
+          auto_sync?: boolean
           avatar_url?: string | null
           country?: string | null
           created_at?: string
@@ -988,6 +1049,7 @@ export type Database = {
           imported_game_count?: number
           joined_at?: string | null
           last_imported_at?: string | null
+          merge_history?: boolean
           last_sync_error?: string | null
           last_synced_at?: string | null
           owner_kind?: string
@@ -1080,6 +1142,98 @@ export type Database = {
             referencedColumns: ['id']
           }
         ]
+      }
+      sync_import_jobs: {
+        Row: {
+          created_at: string
+          error: string | null
+          finished_at: string | null
+          id: string
+          link_id: string
+          max_games: number | null
+          owner_kind: string
+          owner_username: string
+          provider: string
+          scanned: number
+          skipped: number
+          started_at: string | null
+          status: string
+          stored: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          error?: string | null
+          finished_at?: string | null
+          id?: string
+          link_id: string
+          max_games?: number | null
+          owner_kind?: string
+          owner_username: string
+          provider: string
+          scanned?: number
+          skipped?: number
+          started_at?: string | null
+          status?: string
+          stored?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          error?: string | null
+          finished_at?: string | null
+          id?: string
+          link_id?: string
+          max_games?: number | null
+          owner_kind?: string
+          owner_username?: string
+          provider?: string
+          scanned?: number
+          skipped?: number
+          started_at?: string | null
+          status?: string
+          stored?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'sync_import_jobs_link_id_fkey'
+            columns: ['link_id']
+            isOneToOne: false
+            referencedRelation: 'account_links'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      sync_link_history: {
+        Row: {
+          external_id: string | null
+          external_username: string
+          id: string
+          linked_at: string
+          owner_kind: string
+          owner_username: string
+          provider: string
+        }
+        Insert: {
+          external_id?: string | null
+          external_username: string
+          id?: string
+          linked_at?: string
+          owner_kind?: string
+          owner_username: string
+          provider: string
+        }
+        Update: {
+          external_id?: string | null
+          external_username?: string
+          id?: string
+          linked_at?: string
+          owner_kind?: string
+          owner_username?: string
+          provider?: string
+        }
+        Relationships: []
       }
     }
     Views: Record<never, never>
@@ -1193,6 +1347,10 @@ export type Database = {
       }
       prune_client_events: {
         Args: { p_retain_days?: number }
+        Returns: number
+      }
+      prune_client_events_batch: {
+        Args: { p_retain_days?: number; p_batch_size?: number }
         Returns: number
       }
       close_stale_games: {

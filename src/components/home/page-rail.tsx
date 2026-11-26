@@ -50,12 +50,15 @@ export function PageRail({
   friendsBadge = 0,
   /** Asked before the rail navigates away; `false` keeps the reader on this page. */
   onNavigateAttempt,
+  /** Set false on a page that carries its own top navigation instead. */
+  showDesktopSidebar = true,
 }: {
   activeDestinationId: string;
   friendsBadge?: number;
   onNavigateAttempt?: (
     target: NavigationGuardTarget,
   ) => Promise<boolean> | boolean;
+  showDesktopSidebar?: boolean;
 }) {
   const router = useRouter();
   const [username, setUsername] = useState<string | null>(null);
@@ -123,17 +126,19 @@ export function PageRail({
       {/* `lg:contents` so the rail stays a direct flex child of `main` and its `w-60`
        * is still the width it claims to be, while being out of the way entirely on a
        * phone — where the bar below is the navigation instead. */}
-      <div className="hidden lg:contents">
-        <HomeSidebar
-          activeDestinationId={activeDestinationId}
-          friendsBadge={friendsBadge}
-          isAuthenticated={username !== null}
-          username={username ?? ""}
-          onOpenAuthForm={(mode) => router.push(`/?tab=profile&auth=${mode}`)}
-          onLogout={signOut}
-          onSelect={goToHome}
-        />
-      </div>
+      {showDesktopSidebar ? (
+        <div className="hidden lg:contents">
+          <HomeSidebar
+            activeDestinationId={activeDestinationId}
+            friendsBadge={friendsBadge}
+            isAuthenticated={username !== null}
+            username={username ?? ""}
+            onOpenAuthForm={(mode) => router.push(`/?tab=profile&auth=${mode}`)}
+            onLogout={signOut}
+            onSelect={goToHome}
+          />
+        </div>
+      ) : null}
       <MobileTabBar
         activeTab={activeTabForDestination}
         onNavigateAttempt={onNavigateAttempt}

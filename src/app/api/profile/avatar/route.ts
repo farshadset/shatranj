@@ -8,6 +8,7 @@ import {
   getSupabaseAdmin,
   stableProfileId,
 } from '@/lib/profile/supabase-persistence'
+import { guardPlayerSession } from '@/lib/auth/player-session-guard'
 
 /**
  * The avatar route: one deterministic object per account in the Supabase Storage
@@ -15,8 +16,9 @@ import {
  * through this route so the browser never learns the bucket's location or the
  * service role behind it.
  *
- * Security posture, matched to what the rest of the profile API can honestly
- * enforce (its writes are keyed by username, not by a session):
+ * Security posture:
+ * - The caller must own the player session named in the form, so knowing a
+ *   username is not enough to replace that account's face.
  * - The uploaded bytes are sniffed by signature, not by the client's claimed
  *   content type — a `.png` of HTML or a polyglot is refused before it leaves
  *   the request.
@@ -178,11 +180,6 @@ export async function POST(request: Request): Promise<Response> {
     )
   }
 
-  const hydrationError = await hydrateProfileStore()
-  if (hydrationError) {
-    return hydrationError
-  }
-
   let form: FormData
   try {
     form = await request.formData()
@@ -201,6 +198,16 @@ export async function POST(request: Request): Promise<Response> {
       { error: { code: 'INVALID_REQUEST', message: 'نام کاربری و فایل تصویر الزامی است.' } },
       { status: 400 }
     )
+  }
+
+  const guard = await guardPlayerSession(request, username, { mutation: true })
+  if (guard) {
+    return guard
+  }
+
+  const hydrationError = await hydrateProfileStore()
+  if (hydrationError) {
+    return hydrationError
   }
 
   // The account has to exist — the same question registration asks a new name.

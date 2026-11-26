@@ -8,6 +8,12 @@ import {
   verifyAdminToken,
 } from '@/lib/admin/session'
 import { verifyAdminPassword } from '@/lib/admin/password'
+import {
+  checkCredentialRateLimit,
+  recordCredentialFailure,
+  recordCredentialSuccess,
+  tooManyRequests,
+} from '@/lib/security/rate-limit'
 
 /**
  * Signing in as the administrator, and out again.
@@ -41,6 +47,11 @@ export async function POST(request: Request): Promise<Response> {
     )
   }
 
+  const rate = checkCredentialRateLimit({ scope: 'admin-login', request })
+  if (!rate.allowed) {
+    return tooManyRequests(rate)
+  }
+
   let password = ''
   try {
     const body = (await request.json()) as { password?: unknown }
@@ -50,6 +61,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   if (!password || !(await verifyAdminPassword(password))) {
+    recordCredentialFailure({ scope: 'admin-login', request })
     // One message and one code for every kind of wrong answer, including no answer: a
     // response that said "that password is nearly right" would be a way of guessing.
     return jsonResponse(
@@ -57,6 +69,8 @@ export async function POST(request: Request): Promise<Response> {
       401,
     )
   }
+
+  recordCredentialSuccess({ scope: 'admin-login', request })
 
   const token = await createAdminToken()
   if (!token) {

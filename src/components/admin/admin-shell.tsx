@@ -52,10 +52,12 @@ export function AdminShell({
           >
             {SECTIONS.map((section) => {
               const isActive = section.id === active
+              // Nine prefetches compete with the desk's own data on a one-core server.
               return (
                 <Link
                   key={section.id}
                   href={section.href}
+                  prefetch={false}
                   aria-current={isActive ? 'page' : undefined}
                   className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
                     isActive

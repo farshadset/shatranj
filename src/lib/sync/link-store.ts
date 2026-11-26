@@ -1,12 +1,15 @@
 import type { Database, Json, Tables } from '@/lib/profile/database.types'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
+import { toPersianDigits } from '@/lib/news/format'
 import { ChessApiError } from '@/lib/chess/http'
 import { decryptToken, encryptToken } from './crypto'
 import type {
   ImportedGame,
   LinkedAccount,
+  LinkedAccountOverview,
   LinkedAccountProfile,
   LinkedRating,
+  RatingSeries,
   SyncProvider,
   TimeClass,
 } from './types'
@@ -31,6 +34,10 @@ type GameInsert = Database['public']['Tables']['imported_games']['Insert']
 
 type LinkRow = Tables<'account_links'>
 type GameRow = Tables<'imported_games'>
+type LinkHistoryStamp = Pick<
+  Tables<'sync_link_history'>,
+  'external_id' | 'external_username' | 'linked_at'
+>
 
 /** The account categories both platforms publish, in the order a reader scans them. */
 export const TIME_CLASSES: TimeClass[] = [
@@ -63,21 +70,44 @@ function unwrap<T>(result: { data: T | null; error: { message: string } | null }
 }
 
 /**
- * The games one import may bring in.
+ * The games one import may bring in, and nothing more.
  *
- * A ceiling rather than a default: an import is a single request that reads other
- * people's servers, so an unbounded one is a way to hold a worker open for as long as the
- * platform keeps answering. Both providers are told the number up front rather than being
- * interrupted part way, so a capped run is a shorter history and not a broken one.
+ * 2000 is a product limit, not an estimate: no request can ask for a longer history.
+ * Besides making the archive predictable, it keeps a run bounded — reading another
+ * platform's history costs its rate limit and this box's single core, and the reader
+ * cannot spend either indefinitely. A connect asks for `DEFAULT_IMPORT_GAMES`; only the
+ * explicit backlog behind the daily sync asks for the full ceiling.
+ *
+ * `'all'` survives as a legacy input for old queued jobs and old callers; it is clamped
+ * to the same ceiling rather than honoured.
  */
-export const MAX_IMPORT_GAMES = 500
-export const DEFAULT_IMPORT_GAMES = 200
+export const MAX_IMPORT_GAMES = 2000
+export const DEFAULT_IMPORT_GAMES = 300
 
-/** Reads a requested count and holds it to the ceiling. */
-export function clampImportCount(requested: unknown): number {
+/**
+ * Reads a requested count and holds every value, including `'all'`, to the ceiling.
+ *
+ * The ceiling and fallback are plan-dependent now: a bronze connect may bring in a
+ * thousand games, a free Google account three hundred, and a paid plan the full two
+ * thousand. The caller that knows the plan passes both; the defaults keep older
+ * callers bounded by the old ceiling.
+ */
+export function clampImportCount(
+  requested: unknown,
+  options?: { ceiling?: number; fallback?: number }
+): number {
+  const ceiling = Math.min(
+    MAX_IMPORT_GAMES,
+    Math.max(1, Math.floor(options?.ceiling ?? MAX_IMPORT_GAMES))
+  )
+  const fallback = Math.min(
+    ceiling,
+    Math.max(1, Math.floor(options?.fallback ?? DEFAULT_IMPORT_GAMES))
+  )
+  if (requested === 'all') return ceiling
   const value = Number(requested)
-  if (!Number.isFinite(value)) return DEFAULT_IMPORT_GAMES
-  return Math.min(MAX_IMPORT_GAMES, Math.max(1, Math.floor(value)))
+  if (!Number.isFinite(value)) return fallback
+  return Math.min(ceiling, Math.max(1, Math.floor(value)))
 }
 
 /* -------------------------------------------------------------------------- */
@@ -180,6 +210,8 @@ function toLinkedAccount(row: LinkRow): LinkedAccount {
     lastSyncedAt: row.last_synced_at,
     lastImportedAt: row.last_imported_at,
     lastSyncError: row.last_sync_error,
+    autoSync: row.auto_sync,
+    mergeHistory: row.merge_history,
   }
 }
 
@@ -192,6 +224,56 @@ export async function listLinkedAccounts(ownerUsername: string): Promise<LinkedA
     .order('provider', { ascending: true })
   const rows = unwrap<LinkRow[]>({ data, error }) ?? []
   return rows.map(toLinkedAccount)
+}
+
+/**
+ * The rating after each imported game, by speed, oldest first.
+ *
+ * Drawn from the games this site already holds rather than from a fresh provider call:
+ * every imported row carries the owner's rating at the time it was played, so the history
+ * the list below reads is enough to draw the card above it.
+ */
+async function readRatingHistory(
+  linkId: string
+): Promise<Partial<Record<TimeClass, RatingSeries>>> {
+  const { data, error } = await admin()
+    .from('imported_games')
+    .select('time_class, owner_rating, played_at')
+    .eq('link_id', linkId)
+    .not('owner_rating', 'is', null)
+    .not('played_at', 'is', null)
+    .not('time_class', 'is', null)
+    .order('played_at', { ascending: true })
+
+  const rows = unwrap<Partial<GameRow>[]>({ data, error }) ?? []
+  const series: Partial<Record<TimeClass, RatingSeries>> = {}
+
+  for (const row of rows) {
+    const timeClass = row.time_class as TimeClass | null
+    if (!timeClass || !TIME_CLASSES.includes(timeClass)) continue
+    const rating = row.owner_rating
+    const playedAt = row.played_at
+    if (typeof rating !== 'number' || !playedAt) continue
+
+    const entry = series[timeClass] ?? { history: [], historyDates: [] }
+    entry.history.push(rating)
+    entry.historyDates.push(playedAt)
+    series[timeClass] = entry
+  }
+
+  return series
+}
+
+/** Every attached profile, with the rating series behind its cards. */
+export async function listLinkedAccountsWithRatingHistory(
+  ownerUsername: string
+): Promise<LinkedAccountOverview[]> {
+  const links = await listLinkedAccounts(ownerUsername)
+  const histories = await Promise.all(links.map((link) => readRatingHistory(link.id)))
+  return links.map((link, index) => ({
+    ...link,
+    ratingHistory: histories[index] ?? {},
+  }))
 }
 
 /** One profile, by platform. Null when that platform is not linked. */
@@ -237,6 +319,8 @@ export interface GameQuery {
   timeClass?: TimeClass | null
   eco?: string | null
   result?: string | null
+  /** The earliest `played_at` the plan may show. Null means all of it. */
+  since?: string | null
 }
 
 /**
@@ -291,6 +375,7 @@ export async function listImportedGames(
   if (query.timeClass) scoped.eq('time_class', query.timeClass)
   if (query.eco) scoped.eq('eco', query.eco)
   if (query.result) scoped.eq('result', query.result)
+  if (query.since) scoped.gte('played_at', query.since)
 
   const { data, error, count } = await scoped
     .order('played_at', { ascending: false, nullsFirst: false })
@@ -298,6 +383,44 @@ export async function listImportedGames(
   const rows = unwrap<Partial<GameRow>[]>({ data, error }) ?? []
 
   return { games: rows.map(toImportedGame), total: count ?? rows.length }
+}
+
+export interface OpponentRecord {
+  /** From the owner's side, the same direction as `imported_games.result`. */
+  win: number
+  loss: number
+  draw: number
+  games: number
+}
+
+/**
+ * The owner's lifetime result against one imported opponent.
+ *
+ * Only the imported rows can answer this without asking a provider for the opponent's whole
+ * history, and asking would be a second rate-limited request for a number the card can
+ * label honestly as "from imported games". The name is matched exactly as the game row
+ * carries it, which is the provider's own casing for that game.
+ */
+export async function readOpponentRecord(
+  linkId: string,
+  opponentUsername: string
+): Promise<OpponentRecord> {
+  const { data, error } = await admin()
+    .from('imported_games')
+    .select('result')
+    .eq('link_id', linkId)
+    .eq('opponent_username', opponentUsername)
+
+  const rows = unwrap<Array<{ result: string | null }>>({ data, error }) ?? []
+  const record: OpponentRecord = { win: 0, loss: 0, draw: 0, games: 0 }
+  for (const row of rows) {
+    if (row.result === 'win') record.win += 1
+    else if (row.result === 'loss') record.loss += 1
+    else if (row.result === 'draw') record.draw += 1
+    else continue
+    record.games += 1
+  }
+  return record
 }
 
 /** The opening breakdown shown beside the list: how often each opening was played. */
@@ -340,9 +463,113 @@ export interface LinkUpsert {
   ratings: Partial<Record<TimeClass, LinkedRating>>
   totalGames: number | null
   verified: boolean
-  verificationMethod: 'oauth' | 'username_only'
+  verificationMethod: 'oauth' | 'username_only' | 'profile_token'
   /** Only ever set for a provider that issued one. Stored encrypted. */
   accessToken?: string | null
+  /** How many providers this plan may have linked at once. Omitted means the old two. */
+  maxLinks?: number
+}
+
+/**
+ * Whether a write names the same provider account as the row it replaces.
+ *
+ * The provider's own id settles it when both sides have one, because lichess and chess.com
+ * both keep that id across a rename — a renamed player is the same account and its history
+ * stays. Rows written before the id column existed fall back to the username, compared
+ * without case because neither provider treats it as case-sensitive.
+ */
+function isSameProviderAccount(
+  existing: { external_id: string | null; external_username: string },
+  incoming: { externalId: string | null; externalUsername: string }
+): boolean {
+  if (existing.external_id && incoming.externalId) {
+    return existing.external_id === incoming.externalId
+  }
+  return (
+    existing.external_username.trim().toLowerCase() ===
+    incoming.externalUsername.trim().toLowerCase()
+  )
+}
+
+/**
+ * How long one reader must keep a provider account before attaching another.
+ *
+ * A connect now imports the latest games, so switching accounts repeatedly would let one
+ * reader pull several players' histories through this site. The window starts at the last
+ * attach and is read from `sync_link_history`, which an unlink does not delete.
+ */
+const LINK_CHANGE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Refuses a provider-account swap inside the cooldown, and allows everything else.
+ *
+ * Re-authorising the account already attached is not a swap: lichess tokens expire and
+ * get revoked, and a valid reader reconnecting their own profile must not be locked out.
+ * A fresh owner with no history is always allowed — there is nothing to cooldown yet.
+ */
+export async function assertLinkChangeAllowed(input: {
+  ownerUsername: string
+  provider: SyncProvider
+  externalId: string | null
+  externalUsername: string
+}): Promise<void> {
+  const { data, error } = await admin()
+    .from('sync_link_history')
+    .select('external_id, external_username, linked_at')
+    .eq('owner_username', input.ownerUsername)
+    .eq('provider', input.provider)
+    .order('linked_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  const latest = unwrap<LinkHistoryStamp | null>({ data, error })
+  if (!latest) return
+
+  if (
+    isSameProviderAccount(latest, {
+      externalId: input.externalId,
+      externalUsername: input.externalUsername,
+    })
+  ) {
+    return
+  }
+
+  const elapsed = Date.now() - Date.parse(latest.linked_at)
+  if (!Number.isFinite(elapsed) || elapsed >= LINK_CHANGE_COOLDOWN_MS) return
+
+  const daysLeft = Math.max(1, Math.ceil((LINK_CHANGE_COOLDOWN_MS - elapsed) / DAY_MS))
+  throw new ChessApiError(
+    429,
+    'LINK_CHANGE_COOLDOWN',
+    `هر ماه فقط یک بار می‌توانید حساب همگام‌سازی را متصل یا تغییر دهید؛ ${toPersianDigits(String(daysLeft))} روز دیگر دوباره تلاش کنید.`
+  )
+}
+
+/**
+ * Writes the account a reader attached, for the cooldown above to read later.
+ *
+ * A failed insert does not fail the connect: the games are already attached, and the
+ * only thing missing is one enforcement record. It is logged rather than ignored, so the
+ * hole shows up in the logs instead of silently widening.
+ */
+async function recordLinkHistory(input: {
+  ownerUsername: string
+  ownerKind: 'account' | 'guest'
+  provider: SyncProvider
+  externalId: string | null
+  externalUsername: string
+}): Promise<void> {
+  const { error } = await admin().from('sync_link_history').insert({
+    owner_username: input.ownerUsername,
+    owner_kind: input.ownerKind,
+    provider: input.provider,
+    external_id: input.externalId,
+    external_username: input.externalUsername,
+    linked_at: new Date().toISOString(),
+  })
+  if (error) {
+    console.warn('[sync] link history write failed', error.message)
+  }
 }
 
 /**
@@ -350,10 +577,47 @@ export interface LinkUpsert {
  *
  * Keyed on (provider, owner) rather than on the provider's username, so re-linking a
  * different profile replaces the old one rather than leaving two rows for one player, and
- * so re-running the same link is a refresh instead of a second copy.
+ * so re-running the same link is a refresh instead of a second copy. When the provider
+ * account itself changes, the games brought in from the previous account are removed with
+ * it — keeping them left two players' histories under one name, and every later import
+ * had no way to tell which games belonged to the account on screen.
+ *
+ * A change is also refused outright inside the 30-day window; see
+ * `assertLinkChangeAllowed`.
  */
 export async function upsertLinkedAccount(input: LinkUpsert): Promise<LinkedAccount> {
   const now = new Date().toISOString()
+  const db = admin()
+
+  if (input.maxLinks !== undefined) {
+    const { data: linksData, error: linksError } = await db
+      .from('account_links')
+      .select('provider')
+      .eq('owner_username', input.ownerUsername)
+    const links = unwrap<Array<{ provider: string }>>({ data: linksData, error: linksError }) ?? []
+    const providers = new Set(links.map((link) => link.provider))
+    if (!providers.has(input.provider) && providers.size >= Math.max(0, input.maxLinks)) {
+      throw new ChessApiError(
+        403,
+        'PLAN_LIMIT',
+        `طرح شما اجازه اتصال بیش از ${toPersianDigits(String(input.maxLinks))} حساب را ندارد.`
+      )
+    }
+  }
+
+  const { data: currentData, error: currentError } = await db
+    .from('account_links')
+    .select('id, external_id, external_username')
+    .eq('provider', input.provider)
+    .eq('owner_username', input.ownerUsername)
+    .maybeSingle()
+  const existing = unwrap<{
+    id: string
+    external_id: string | null
+    external_username: string
+  } | null>({ data: currentData, error: currentError })
+  const replacesAccount = existing !== null && !isSameProviderAccount(existing, input)
+  await assertLinkChangeAllowed(input)
 
   const payload: LinkInsert = {
     provider: input.provider,
@@ -376,11 +640,27 @@ export async function upsertLinkedAccount(input: LinkUpsert): Promise<LinkedAcco
     verification_method: input.verificationMethod,
     token_ciphertext: input.accessToken ? encryptToken(input.accessToken) : null,
     token_created_at: input.accessToken ? now : null,
+    // Re-authorising starts the link clean: the stored failure described a credential
+    // that has just been replaced.
+    last_sync_error: null,
     last_synced_at: now,
     updated_at: now,
   }
 
-  const { data, error } = await admin()
+  if (replacesAccount && existing) {
+    payload.imported_game_count = 0
+    payload.last_imported_at = null
+
+    const { error: clearError } = await db
+      .from('imported_games')
+      .delete()
+      .eq('link_id', existing.id)
+    if (clearError) {
+      throw new ChessApiError(500, 'SYNC_STORE_FAILED', clearError.message)
+    }
+  }
+
+  const { data, error } = await db
     .from('account_links')
     .upsert(payload, { onConflict: 'provider,owner_username' })
     .select('*')
@@ -389,6 +669,9 @@ export async function upsertLinkedAccount(input: LinkUpsert): Promise<LinkedAcco
   const row = unwrap<LinkRow | null>({ data, error })
   if (!row) {
     throw new ChessApiError(500, 'SYNC_STORE_FAILED', 'ذخیره اتصال ممکن نشد.')
+  }
+  if (existing === null || replacesAccount) {
+    await recordLinkHistory(input)
   }
   return toLinkedAccount(row)
 }
@@ -462,7 +745,67 @@ export async function recordLinkFailure(
     .eq('provider', provider)
 }
 
-/** Detaches a profile. Its imported games go with it, by cascade. */
+/**
+ * Turns the daily catch-up on or off for one link.
+ *
+ * The flag is stored on the row, not in the browser, because the scheduler runs on the
+ * server and has no browser to read it from. The stored value is returned rather than the
+ * requested one, so the screen renders what the next import will actually see.
+ */
+export async function setAutoSync(
+  ownerUsername: string,
+  provider: SyncProvider,
+  enabled: boolean
+): Promise<boolean> {
+  return setLinkFlag(ownerUsername, provider, 'auto_sync', enabled)
+}
+
+/**
+ * Makes a link's games part of the player's own history and rating, or stops it.
+ *
+ * Like `auto_sync`, the flag is on the link so every reader of the profile sees the same
+ * answer; unlike it, turning this on changes numbers, which is why the profile rating
+ * read is told to forget whatever it cached.
+ */
+export async function setMergeHistory(
+  ownerUsername: string,
+  provider: SyncProvider,
+  enabled: boolean
+): Promise<boolean> {
+  return setLinkFlag(ownerUsername, provider, 'merge_history', enabled)
+}
+
+async function setLinkFlag(
+  ownerUsername: string,
+  provider: SyncProvider,
+  column: 'auto_sync' | 'merge_history',
+  enabled: boolean
+): Promise<boolean> {
+  const patch: LinkUpdate =
+    column === 'auto_sync' ? { auto_sync: enabled } : { merge_history: enabled }
+  const { data, error } = await admin()
+    .from('account_links')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('owner_username', ownerUsername)
+    .eq('provider', provider)
+    .select(column)
+    .maybeSingle()
+  if (error) {
+    throw new ChessApiError(500, 'SYNC_STORE_FAILED', error.message)
+  }
+  if (!data) {
+    throw new ChessApiError(404, 'LINK_NOT_FOUND', 'این حساب متصل نیست.')
+  }
+  const stored = data as { auto_sync?: boolean; merge_history?: boolean }
+  return column === 'auto_sync' ? stored.auto_sync === true : stored.merge_history === true
+}
+
+/**
+ * Detaches a profile. Its imported games go with it, by cascade.
+ *
+ * `sync_link_history` is deliberately left alone: deleting it here would make "unlink,
+ * then attach another profile" the way around the 30-day cooldown.
+ */
 export async function unlinkAccount(ownerUsername: string, provider: SyncProvider): Promise<boolean> {
   const { error } = await admin()
     .from('account_links')

@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 
-import { CLASS_LABELS } from '@/lib/chess/anti-cheat/review'
+import { CLASS_LABELS } from '@/lib/chess/anti-cheat/classes'
 import { PlayerAvatar } from '@/components/chess/player-strip'
 import { MoveClassIcon, TALLY_ORDER, classColor } from './move-class-icon'
 import type { AnalysisMove, AnalysisPlayer } from '@/lib/chess/analysis/types'

@@ -7,6 +7,12 @@
  * before hashing, because a fingerprint that includes `timeout after 1204ms`
  * groups by timing rather than by cause.
  *
+ * Numbers are matched without `\b` on purpose: in `1204ms` the boundary between
+ * the digit and the unit is not a word boundary, so `\b\d+\b` leaves the two
+ * durations in separate groups. The detail target/endpoint is part of the key
+ * too, otherwise every dead click on one page collapses into a single row and
+ * the panel loses the control that is actually broken.
+ *
  * FNV-1a rather than a cryptographic hash on purpose: this value chooses a row in
  * the panel, it is not a security boundary, and a 64-bit digest of a bounded
  * message is more than enough to keep groups apart. It also keeps this module
@@ -15,13 +21,14 @@
  * failure waiting for the first page compile.
  */
 
+import { redactDetailValue, redactRoute, redactText } from './redact'
+
 export function normaliseMessage(message: string | null): string {
   if (!message) return ''
   return message
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<uuid>')
-    .replace(/https?:\/\/\S+/gi, '<url>')
-    .replace(/\b\d{5,}\b/g, '<n>')
-    .replace(/\b\d+\b/g, '<n>')
+    .replace(/(?:https?|wss?):\/\/\S+/gi, '<url>')
+    .replace(/\d+/g, '<n>')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 300)
@@ -38,11 +45,23 @@ function fnv1a64(input: string): string {
   return hash.toString(16).padStart(16, '0')
 }
 
+function detailKey(detail: Record<string, unknown> | null | undefined): string {
+  if (!detail) return ''
+  const target =
+    typeof detail.target === 'string' ? normaliseMessage(redactText(detail.target)) : ''
+  const endpoint =
+    typeof detail.endpoint === 'string' ? redactDetailValue('endpoint', detail.endpoint) ?? '' : ''
+  return target || endpoint ? `${target}|${endpoint}` : ''
+}
+
 export function fingerprintOf(
   kind: string,
   name: string,
   route: string | null,
-  message: string | null
+  message: string | null,
+  detail?: Record<string, unknown> | null
 ): string {
-  return fnv1a64(`${kind}|${name}|${route ?? ''}|${normaliseMessage(message)}`)
+  const context = detailKey(detail)
+  const base = `${kind}|${name}|${redactRoute(route) ?? ''}|${normaliseMessage(redactText(message))}`
+  return fnv1a64(context ? `${base}|${context}` : base)
 }

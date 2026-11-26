@@ -16,17 +16,23 @@ export class ChessApiError extends Error {
    * show the finished board immediately instead of waiting for the next poll.
    */
   snapshot: RoomSnapshot | null
+  /**
+   * Machine-readable facts about a rejection — the quota feature, its limit and when
+   * it resets. The message is for the reader; this is for the upgrade prompt.
+   */
+  details: Record<string, unknown> | null
 
   constructor(
     status: number,
     code: string,
     message: string,
-    options?: { snapshot?: RoomSnapshot }
+    options?: { snapshot?: RoomSnapshot; details?: Record<string, unknown> }
   ) {
     super(message)
     this.name = 'ChessApiError'
     this.status = status
     this.code = code
     this.snapshot = options?.snapshot ?? null
+    this.details = options?.details ?? null
   }
 }

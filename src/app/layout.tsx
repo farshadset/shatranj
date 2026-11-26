@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import localFont from 'next/font/local'
 import { AppToast } from '@/components/ui/app-toast'
 import { PwaClient } from '@/components/pwa/pwa-client'
+import { SoundEffectsInstaller } from '@/components/sound/sound-effects-installer'
 import { TelemetryClient } from '@/components/telemetry/telemetry-client'
 import './globals.css'
 
@@ -97,6 +98,10 @@ export default function RootLayout({
         {/* The browser's error feed. Mounted once, like the toast and the worker,
             so a page's failure is reported without the page having to know how. */}
         <TelemetryClient />
+        {/* The one listener that turns the first tap into permission to play media.
+            Board sounds arrive from polls and timers, which browsers do not count as
+            a gesture of their own. */}
+        <SoundEffectsInstaller />
       </body>
     </html>
   )

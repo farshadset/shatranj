@@ -725,6 +725,42 @@ test.describe('puzzle tab', () => {
     )!
     await expect(page.getByTestId(`chess-square-${solverMove.from}`)).toBeEnabled()
   })
+
+  test('the solved tick leaves with the move that earned it, and comes back with it', async ({
+    page,
+  }) => {
+    await openPuzzleTab(page)
+
+    const puzzle = await shownPuzzle(page)
+    const line = solverMovesOf(puzzle)
+    for (let step = 0; step < line.length; step += 1) {
+      const position = positionSolverFaces(puzzle, step)
+      const move = position
+        .moves({ verbose: true })
+        .find(
+          (candidate) => `${candidate.from}${candidate.to}${candidate.promotion ?? ''}` === line[step]
+        )!
+      await page.getByTestId(`chess-square-${move.from}`).click()
+      if (move.promotion) {
+        await page.getByTestId(`puzzle-promotion-${move.promotion}`).click()
+      } else {
+        await page.getByTestId(`chess-square-${move.to}`).click()
+      }
+      await page.waitForTimeout(800)
+    }
+    await expect(page.getByTestId('chess-solved-badge')).toHaveCount(1)
+
+    // Stepping back through the line puts the board on a position that was never
+    // solved, so the tick must not hang over it.
+    await page.getByTestId('puzzle-win-modal-close').click()
+    const controls = page.getByTestId('puzzle-move-controls')
+    await controls.getByRole('button', { name: 'حرکت قبلی' }).click()
+    await expect(page.getByTestId('chess-solved-badge')).toHaveCount(0)
+
+    // Forward to the end again: the tick marks the final move, and it is back.
+    await controls.getByRole('button', { name: 'حرکت آخر' }).click()
+    await expect(page.getByTestId('chess-solved-badge')).toHaveCount(1)
+  })
 })
 
 test.describe('puzzles are served at the player rating, without repeats', () => {

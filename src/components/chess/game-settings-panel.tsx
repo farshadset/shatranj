@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { BoardSkinPicker } from '@/components/chess/board-skin-picker'
 import { PieceSkinPicker } from '@/components/chess/piece-skin-picker'
+import { SoundToggle } from '@/components/sound/sound-toggle'
 import { FoldPanel } from '@/components/ui/fold-panel'
 import {
   VOICE_COMMAND_EXAMPLES,
@@ -92,6 +93,8 @@ export function GameSettingsPanel({
       data-testid="game-settings-panel"
     >
       <p className="text-base font-semibold text-[#ffffff]">تنظیمات بازی</p>
+
+      <SoundToggle />
 
       {onBoardRotationChange ? (
         <label

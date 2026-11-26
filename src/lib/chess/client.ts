@@ -1,8 +1,21 @@
+import { Chess, type Square } from 'chess.js'
+
 import { ChessApiError } from './api-error'
 import { getClientId } from '@/lib/client-identity'
 import { reportClientEvent } from '@/lib/telemetry/client'
-import type { EngineOpinion } from '@/lib/chess/analysis/engine-opinion'
-import type { FreeMove } from '@/lib/chess/free-moves'
+import {
+  evaluationInWhiteFrame,
+  type EngineOpinion,
+} from '@/lib/chess/analysis/engine-opinion'
+import { applyFreeMove, type FreeMove } from '@/lib/chess/free-moves'
+import {
+  classifyByExpectedPoints,
+  expectedWinChance,
+} from '@/lib/chess/anti-cheat/classes'
+import {
+  readCachedBrowserAnswer,
+  writeCachedBrowserAnswer,
+} from '@/lib/chess/analysis/browser-answer-cache'
 import { isCorrespondenceTimeControlMs } from './time-control'
 import { LobbyGame, RoomSession, RoomSnapshot } from './types'
 import type { GameAnalysis } from './analysis/types'
@@ -15,6 +28,7 @@ interface ApiErrorPayload {
   error?: {
     code?: string
     message?: string
+    details?: Record<string, unknown>
   }
 }
 
@@ -138,7 +152,8 @@ async function parseApiResponse<T>(response: Response): Promise<T> {
     const error = new ChessApiError(
       response.status,
       payload.error?.code ?? 'REQUEST_FAILED',
-      payload.error?.message ?? 'Request failed.'
+      payload.error?.message ?? 'Request failed.',
+      payload.error?.details ? { details: payload.error.details } : undefined
     )
     // Some rejections still changed game state (a recorded timeout on an
     // otherwise-rejected move). Keeping the snapshot lets the caller adopt it.
@@ -367,13 +382,17 @@ export async function fetchGameAnalysis(input: {
   /** Aborts the wait when the reader cancels the review. */
   signal?: AbortSignal
 }): Promise<GameAnalysisResponse> {
-  const depth = input.depth ? `?depth=${encodeURIComponent(String(input.depth))}` : ''
-  const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/analysis${depth}`), {
-    method: 'GET',
-    cache: 'no-store',
-    headers: input.token ? tokenHeader(input.token) : undefined,
-    signal: input.signal,
-  })
+  const query = new URLSearchParams({ clientId: getClientId() })
+  if (input.depth) query.set('depth', String(input.depth))
+  const response = await fetch(
+    apiUrl(`/api/chess/rooms/${input.roomId}/analysis?${query.toString()}`),
+    {
+      method: 'GET',
+      cache: 'no-store',
+      headers: input.token ? tokenHeader(input.token) : undefined,
+      signal: input.signal,
+    }
+  )
   return parseApiResponse<GameAnalysisResponse>(response)
 }
 
@@ -452,10 +471,8 @@ export async function fetchHistoryGame(input: {
  * because a reader who stood on hundreds of positions has no use for all of them.
  */
 const ENGINE_ANSWER_CACHE_LIMIT = 160
-const engineAnswerCache = new Map<
-  string,
-  EngineOpinion & { cached: boolean; played: FreeMove | null }
->()
+type BestMoveAnswer = EngineOpinion & { cached: boolean; played: FreeMove | null }
+const engineAnswerCache = new Map<string, BestMoveAnswer>()
 const engineAnswerKey = (input: {
   fen: string
   depth?: number
@@ -466,6 +483,125 @@ const engineAnswerKey = (input: {
     input.depth ?? 0,
     input.played ? `${input.played.from}${input.played.to}${input.played.promotion ?? ''}` : '-',
   ].join('|')
+
+function rememberEngineAnswer(key: string, answer: BestMoveAnswer): void {
+  engineAnswerCache.set(key, answer)
+  if (engineAnswerCache.size > ENGINE_ANSWER_CACHE_LIMIT) {
+    const oldest = engineAnswerCache.keys().next()
+    if (!oldest.done) engineAnswerCache.delete(oldest.value)
+  }
+}
+
+/**
+ * How many of the engine's lines the analysis page's own answer carries.
+ *
+ * Ten is what the server's best-move endpoint asks for, so a browser answer and a
+ * server answer have the same shape and the line beside the key is the same length
+ * whichever one produced it.
+ */
+const BROWSER_BEST_MOVE_WIDTH = 10
+
+/**
+ * The same question, asked of the reader's own engine.
+ *
+ * The analysis page's engine line is the Self-Analysis half of the chess.com model:
+ * the search runs on the device that is reading, not on the server. It is only ever
+ * about a position the reader is looking at, never about a game in progress, and the
+ * server remains the answer for human games because a browser cannot be trusted with
+ * an opponent's game — but a position on the analysis page is not a game.
+ *
+ * `undefined` means this browser could not answer and the caller should ask the server;
+ * `null` means it answered and the position has no move, which is what a finished
+ * position returns and is not a reason to ask anyone else.
+ */
+async function bestMoveFromBrowser(input: {
+  fen: string
+  depth?: number
+  played?: { from: string; to: string; promotion?: 'q' | 'r' | 'b' | 'n' }
+}): Promise<BestMoveAnswer | null | undefined> {
+  if (typeof window === 'undefined') return undefined
+
+  const asked = Number.isFinite(input.depth) ? Number(input.depth) : 16
+  const depth = Math.max(1, Math.min(18, Math.round(asked)))
+  const { analysePositionsBrowser } = await import('./browser-engine')
+
+  const toSan = (uci: string): string => {
+    try {
+      return new Chess(input.fen).move(uci)?.san ?? uci
+    } catch {
+      return uci
+    }
+  }
+
+  let answer = readCachedBrowserAnswer(input.fen, depth, BROWSER_BEST_MOVE_WIDTH)
+  const cached = answer !== null
+  if (!answer) {
+    const [searched] = await analysePositionsBrowser(
+      [input.fen],
+      depth,
+      BROWSER_BEST_MOVE_WIDTH
+    )
+    if (!searched) return null
+    writeCachedBrowserAnswer(input.fen, depth, searched)
+    answer = searched
+  }
+
+  const sideToMove = new Chess(input.fen).turn() === 'w' ? 'w' : 'b'
+  const alternatives = answer.topMoves.map((entry) => ({
+    san: toSan(entry.uci),
+    cp: entry.cp,
+  }))
+
+  let played: FreeMove | null = null
+  if (input.played) {
+    const applied = applyFreeMove(
+      input.fen,
+      input.played.from as Square,
+      input.played.to as Square,
+      input.played.promotion
+    )
+    if (applied) {
+      let after = readCachedBrowserAnswer(applied.fen, depth, 1)
+      if (!after) {
+        const [searched] = await analysePositionsBrowser([applied.fen], depth, 1)
+        if (searched) {
+          writeCachedBrowserAnswer(applied.fen, depth, searched)
+          after = searched
+        }
+      }
+      if (after) {
+        /* The position after the move is the opponent's to move, so the engine scored
+           it for them. Both numbers have to be in the mover's frame before they can be
+           compared: the best line's score already is, and this one is a sign away. */
+        const bestWin = expectedWinChance(answer.cp)
+        const playedWin = expectedWinChance(-after.cp)
+        const pointsLost = Math.max(0, bestWin - playedWin)
+        // The engine's UCI carries the promotion piece (`e7e8q`), so the played move
+        // has to carry it too or a promotion played as the best move is classified as
+        // a different move that happened to land on the same squares.
+        const playedUci = `${input.played.from}${input.played.to}${input.played.promotion ?? ''}`
+        played = {
+          san: applied.san,
+          from: input.played.from as Square,
+          to: input.played.to as Square,
+          color: applied.color,
+          evaluationCp: evaluationInWhiteFrame(-after.cp, sideToMove),
+          moveClass: classifyByExpectedPoints(pointsLost, playedUci === answer.uci),
+          expectedPointsLost: pointsLost,
+        }
+      }
+    }
+  }
+
+  return {
+    best: { san: toSan(answer.uci), uci: answer.uci, cp: answer.cp },
+    alternatives,
+    sideToMove,
+    evaluationCp: evaluationInWhiteFrame(answer.cp, sideToMove),
+    cached,
+    played,
+  }
+}
 
 /**
  * Asks the engine what it would play in this position, and answers in the same notation
@@ -493,6 +629,21 @@ export async function fetchBestMove(input: {
   const held = engineAnswerCache.get(key)
   if (held) return held
 
+  /* The browser first, because the search is the same search and the device is the one
+     that is waiting. A device that cannot run it falls through to the server, which is
+     also the path for a browser that was never there. */
+  let browser: BestMoveAnswer | null | undefined
+  try {
+    browser = await bestMoveFromBrowser(input)
+  } catch {
+    browser = undefined
+  }
+  if (browser !== undefined) {
+    if (!browser) return null
+    rememberEngineAnswer(key, browser)
+    return browser
+  }
+
   const response = await fetch(apiUrl('/api/chess/best-move'), {
     method: 'POST',
     cache: 'no-store',
@@ -514,12 +665,49 @@ export async function fetchBestMove(input: {
     played: payload.played ?? null,
     cached: payload.cached === true,
   }
-  engineAnswerCache.set(key, answer)
-  if (engineAnswerCache.size > ENGINE_ANSWER_CACHE_LIMIT) {
-    const oldest = engineAnswerCache.keys().next()
-    if (!oldest.done) engineAnswerCache.delete(oldest.value)
-  }
+  rememberEngineAnswer(key, answer)
   return answer
+}
+
+/**
+ * Spends one key press, before the line starts.
+ *
+ * The key may be answered by this browser rather than the server, so the search route
+ * cannot be the counter. This request is the counter: it carries one event id for the
+ * press, and the server ignores a repeat of that id. A quota rejection is thrown so
+ * the page can show the upgrade prompt; any other failure is logged and allowed,
+ * because a broken counter must not be the reason the key stops working.
+ */
+export function createUsageEventId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+export async function consumeKeyUse(eventId = createUsageEventId()): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(apiUrl('/api/chess/usage'), {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        feature: 'best-move.key',
+        clientId: getClientId(),
+        eventId,
+      }),
+    })
+  } catch (error) {
+    console.warn('[usage] key quota check failed; allowing', error)
+    return
+  }
+
+  try {
+    await parseApiResponse(response)
+  } catch (error) {
+    if (error instanceof ChessApiError && error.code === 'QUOTA_EXCEEDED') throw error
+    console.warn('[usage] key quota check failed; allowing', error)
+  }
 }
 
 /**

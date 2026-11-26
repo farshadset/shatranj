@@ -253,14 +253,6 @@ export function GameArcChart({
   const marked = useMemo(() => pliesToMark(data), [data])
 
   /**
-   * The reader's moves, appended to the game's own points.
-   *
-   * They extend the plot rather than replace any of it: the chart is the game's shape,
-   * and a line the reader chose to walk is drawn on after it rather than over it. Only
-   * moves the engine has judged are plotted, because a point drawn at zero for a move
-   * nobody measured would be the chart claiming a position that was never read.
-   */
-  /**
    * The reader's own line, plotted on its own path rather than added to the game's.
    *
    * The two share the axis, which is the point: a move the reader tried from the fourth
@@ -268,6 +260,9 @@ export function GameArcChart({
    * there would sit. Adding them to the game's points instead would put two points on
    * one ply and draw a spike between a position the game reached and one the reader
    * tried from the same place — a chart saying the game did both.
+   *
+   * Only moves the engine has judged are plotted, because a point drawn at zero for a
+   * move nobody measured would be the chart claiming a position that was never read.
    */
   const freePoints = useMemo<ArcDatum[]>(() => {
     const branch = data.find((point) => point.ply === branchPly)
@@ -279,13 +274,28 @@ export function GameArcChart({
         free: true,
       }))
       .filter((point) => point.cp !== null) as ArcDatum[]
-    // Anchored at the position the reader branched from, so their line starts where the
-    // game's does rather than floating above the middle of it.
-    return branch && rest.length > 0 ? [{ ...branch, free: false }, ...rest] : rest
+    if (rest.length === 0) return []
+    /* Anchored at the position the reader branched from, so their line starts where the
+       game's does rather than floating above the middle of it. A branch taken before the
+       first move has no game point to anchor to, and the starting position is even by
+       definition — it is where the game's own curve begins too. */
+    const anchor =
+      branch ??
+      (branchPly === 0
+        ? { ply: 0, cp: 0, moveClass: null, free: false }
+        : null)
+    return anchor ? [{ ...anchor, free: false }, ...rest] : rest
   }, [branchPly, data, freeMoves])
 
-  /** The axis runs to the game, which is the longer of the two and the one it measures. */
-  const spanPlies = totalPlies
+  /**
+   * The axis runs to whichever line is longer.
+   *
+   * The game is what the chart usually measures, but a reader can branch from the last
+   * move and play on: those positions are past the game's end, and an axis that stopped
+   * there would draw their line outside the plot, which reads as the chart not moving at
+   * all. The game's own curve is unchanged; it simply ends before the right edge.
+   */
+  const spanPlies = Math.max(totalPlies, branchPly + freeMoves.length)
 
   const geometry = useMemo(() => {
     // A dot's radius off the right edge, so the last move is whole: the plot runs to the
@@ -322,8 +332,9 @@ export function GameArcChart({
 
   // Nothing to plot. An empty frame with a scale on it reads as a game that was drawn
   // and happened to be flat, which is a different and wrong claim from the engine
-  // having had nothing to say about this game at all.
-  if (data.length === 0) {
+  // having had nothing to say about this game at all. A reader's own judged moves are
+  // still something to plot even when the game itself could not be reviewed.
+  if (data.length === 0 && freePoints.length === 0) {
     return (
       <div className="rounded-[4px] bg-[#262421] px-3 py-4 text-center text-sm text-[#7e766f]">
         ارزیابی موتوری برای این بازی در دسترس نیست.
@@ -348,7 +359,14 @@ export function GameArcChart({
   // last moves were never judged has points that stop short of the right edge. Every line
   // in the drawing and the ground itself are cut to this, rather than to the plot's own
   // edge, so nothing carries on over the margin past the last move.
-  const plotRight = points[points.length - 1].x
+  const gameRight = points[points.length - 1].x
+  // The reader's line can run past the end of the game, and the ground has to reach
+  // whatever was drawn last or the last of their moves is left on the panel's colour.
+  const freeRight =
+    freePoints.length > 0
+      ? geometry.xFor(freePoints[freePoints.length - 1].ply)
+      : gameRight
+  const plotRight = Math.max(gameRight, freeRight)
 
   return (
     <div ref={boxRef} className="relative rounded-[4px] bg-[#1E1E1E] p-3" data-testid="game-arc">
@@ -441,7 +459,7 @@ export function GameArcChart({
               line rather than by a different colour: everything here is the same
               judgement on the same scale, and the line is what says which side of it a
               move was made on. */}
-          {freeMoves.length > 0 && branchPly > 0 ? (
+          {freeMoves.length > 0 ? (
             <line
               x1={geometry.xFor(branchPly + 0.5)}
               y1={PLOT_TOP}
@@ -532,22 +550,24 @@ export function GameArcChart({
           {/* The reader's own moves, marked where their line runs. Outlined in the
               chart's own ground so a dot shared with a game point reads as two things on
               one ply rather than one thing drawn twice. */}
-          {freePoints.slice(1).map((point) => (
-            <circle
-              key={`free-${point.ply}`}
-              cx={geometry.xFor(point.ply)}
-              cy={geometry.yFor(point.cp)}
-              r={DOT_RADIUS}
-              fill={classColor(point.moveClass ?? 'best')}
-              stroke={GROUND}
-              strokeWidth="2"
-            />
-          ))}
+          {freePoints
+            .filter((point) => point.free)
+            .map((point) => (
+              <circle
+                key={`free-${point.ply}`}
+                cx={geometry.xFor(point.ply)}
+                cy={geometry.yFor(point.cp)}
+                r={DOT_RADIUS}
+                fill={classColor(point.moveClass ?? 'best')}
+                stroke={GROUND}
+                strokeWidth="2"
+              />
+            ))}
 
           {/* The end of the game, drawn on top of everything else so it is the last
-              thing the eye lands on. It closes the plot, so it stands on the edge of the
-              ground rather than on the edge of the drawing. */}
-          <line x1={plotRight} y1={0} x2={plotRight} y2={PLOT_BOTTOM} stroke={GRID} strokeWidth="1" />
+              thing the eye lands on. It closes the game's plot; a reader's line that
+              carries on past it is drawn beyond this rule rather than instead of it. */}
+          <line x1={gameRight} y1={0} x2={gameRight} y2={PLOT_BOTTOM} stroke={GRID} strokeWidth="1" />
         </svg>
       ) : null}
     </div>

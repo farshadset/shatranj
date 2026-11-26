@@ -12,16 +12,16 @@ export interface RatingCategoryStat {
   category: RatingCategory;
   rating: number;
   gamesPlayed: number;
-  /** Current rating minus the rating where this month's series began. */
+  /** Current rating minus the rating where the recorded series began. */
   change: number;
-  /** This month's rating after each rated game, oldest first. */
+  /** The rating after each rated game, oldest first. */
   history: number[];
   /** When each history point was recorded, ISO; parallel to history. */
   historyDates: string[];
 }
 
 /** The titles and pool icons the rating cards share with the lobby's pools. */
-const RATING_CATEGORY_META: Record<
+export const RATING_CATEGORY_META: Record<
   RatingCategory,
   { label: string; iconSrc?: string; iconPath?: string }
 > = {
@@ -34,7 +34,7 @@ const RATING_CATEGORY_META: Record<
   },
 };
 
-/** The chart's chess.com palette — one blue whether the month won or lost. */
+/** The chart's chess.com palette — one blue whether the series won or lost. */
 const RATING_CHART_COLORS = {
   line: "#749bbf",
   fill: "rgba(116, 155, 191, 0.22)",
@@ -47,10 +47,10 @@ const RATING_CHART_COLORS = {
  * flat run at the last rating from that game to today instead of compressing
  * the zig-zag — and the vertical span rides a padded domain so the dip only
  * touches the floor when the rating truly collapsed there, never as a side
- * effect of a small monthly drift. Hovering rides the wave: a guide line, a dot
- * on the curve and a small label naming the rating the account had at that
- * moment. A category without points keeps only the axis; one whose rating has
- * not moved draws a flat line through the middle.
+ * effect of a small drift. Hovering rides the wave: a guide line, a dot on the
+ * curve and a small label naming the rating the account had at that moment. A
+ * category without points keeps only the axis; one whose rating has not moved
+ * draws a flat line through the middle.
  */
 function RatingSparkline({ points, dates }: { points: number[]; dates: string[] }) {
   const [hover, setHover] = useState<{
@@ -62,18 +62,24 @@ function RatingSparkline({ points, dates }: { points: number[]; dates: string[] 
   const width = 100;
   const height = 24;
   const n = points.length;
+  // Latin digits with Persian month names, like chess.com's label; the year joins
+  // once the wave reaches past the current one.
+  const yearFormat = new Intl.DateTimeFormat("fa-u-nu-latn", { year: "numeric" });
+  const dayFormat = new Intl.DateTimeFormat("fa-u-nu-latn", { day: "numeric", month: "short" });
+  const dayYearFormat = new Intl.DateTimeFormat("fa-u-nu-latn", {
+    day: "numeric",
+    month: "short",
+    year: "2-digit",
+  });
+  const currentYear = yearFormat.format(new Date());
 
-  // Horizontal: the series spans the calendar month, so the newest game sits at
-  // its own date and the line keeps running flat to "today" afterwards.
-  const monthMs = 30 * 24 * 60 * 60 * 1000;
-  const windowStart = Date.now() - monthMs;
+  // Horizontal: the series spans everything recorded, from the first game's date to
+  // today, so a quiet stretch rides flat at the last rating instead of squeezing the
+  // older games against the recent edge.
   const timed =
-    n > 0 &&
+    n > 1 &&
     dates.length === n &&
-    dates.every((date) => {
-      const t = new Date(date).getTime();
-      return Number.isFinite(t) && t >= windowStart - 60_000;
-    });
+    dates.every((date) => Number.isFinite(new Date(date).getTime()));
 
   // Vertical: the wave rides a domain padded 30% of the observed range on both
   // sides, so contact with the axis means a genuine rating collapse rather than
@@ -99,16 +105,19 @@ function RatingSparkline({ points, dates }: { points: number[]; dates: string[] 
         t: new Date(dates[index] ?? "").getTime(),
       }))
       .sort((a, b) => a.t - b.t);
-    const timeX = (t: number) => ((t - windowStart) / monthMs) * width;
     const first = raw[0];
     const last = raw[raw.length - 1];
-    if (first && timeX(first.t) > 0.5) {
+    const start = Math.min(first.t, Date.now());
+    const end = Math.max(Date.now(), last.t);
+    const spanMs = Math.max(end - start, 1);
+    const timeX = (t: number) => ((t - start) / spanMs) * width;
+    if (timeX(first.t) > 0.5) {
       coords.push({ x: 0, y: y(first.rating), rating: first.rating, date: first.date });
     }
     for (const point of raw) {
       coords.push({ x: timeX(point.t), y: y(point.rating), rating: point.rating, date: point.date });
     }
-    if (last && timeX(last.t) < width - 0.5) {
+    if (timeX(last.t) < width - 0.5) {
       coords.push({ x: width, y: y(last.rating), rating: last.rating, date: new Date().toISOString() });
     }
   } else if (n > 1) {
@@ -121,7 +130,7 @@ function RatingSparkline({ points, dates }: { points: number[]; dates: string[] 
       });
     });
   } else if (n === 1) {
-    // One game this month: the rating held from that session to today.
+    // One game recorded: the rating held from that session to today.
     coords.push({ x: 0, y: height / 2, rating: points[0] ?? 1200, date: dates[0] ?? "" });
     coords.push({ x: width, y: height / 2, rating: points[0] ?? 1200, date: new Date().toISOString() });
   }
@@ -144,7 +153,7 @@ function RatingSparkline({ points, dates }: { points: number[]; dates: string[] 
     }
     // The label is clamped so it never hangs past the card on the edge points;
     // the dot and guide line inside the svg stay exactly on the curve.
-    const halfLabel = 30;
+    const halfLabel = 38;
     const rawLeft = coords[best].x * (rect.width / width);
     setHover({
       index: best,
@@ -225,10 +234,10 @@ function RatingSparkline({ points, dates }: { points: number[]; dates: string[] 
               {coords[hover.index].rating}
             </span>
             <span className="ms-1 text-[9px] leading-none text-[#b3b3b3]" dir="rtl">
-              {/* Latin digits with the Persian month name, like chess.com's label. */}
-              {new Intl.DateTimeFormat("fa-u-nu-latn", { day: "numeric", month: "short" }).format(
-                new Date(coords[hover.index].date),
-              )}
+              {(yearFormat.format(new Date(coords[hover.index].date)) === currentYear
+                ? dayFormat
+                : dayYearFormat
+              ).format(new Date(coords[hover.index].date))}
             </span>
           </div>
         </>
@@ -246,35 +255,43 @@ const RATING_TREND_COLORS = {
 /**
  * One card in the profile's Elo row, chess.com's overview cards: the pool icon
  * names the series, the account's Elo in that category sits beneath it, the
- * month's rise or fall rides beside the number, and the rating wave runs under
+ * series' rise or fall rides beside the number, and the rating wave runs under
  * the card on the time axis. The games played count disambiguates a seeded 1200
  * from an earned one.
  */
-export function ProfileRatingCard({
-  category,
+export function RatingCard({
+  label,
+  iconSrc,
+  iconPath,
   rating,
   gamesPlayed,
-  change,
-  history,
-  historyDates,
+  change = 0,
+  history = [],
+  historyDates = [],
+  testId,
+  changeTestId,
 }: {
-  category: RatingCategory;
+  label: string;
+  iconSrc?: string;
+  iconPath?: string;
   rating: number;
   gamesPlayed: number;
-  change: number;
-  history: number[];
-  historyDates: string[];
+  change?: number;
+  history?: number[];
+  historyDates?: string[];
+  testId: string;
+  changeTestId?: string;
 }) {
-  const meta = RATING_CATEGORY_META[category];
   const trendColor = change >= 0 ? RATING_TREND_COLORS.up : RATING_TREND_COLORS.down;
   const changeUp = change > 0;
   return (
     <div className="rounded-xl bg-[#2A2A2A] px-2 py-2.5">
       <div className="flex items-center gap-2" dir="ltr">
-        {meta.iconSrc ? (
+        {iconSrc ? (
+          // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={meta.iconSrc}
-            alt={meta.label}
+            src={iconSrc}
+            alt={label}
             width={34}
             height={34}
             className="h-[34px] w-[34px] shrink-0"
@@ -288,18 +305,18 @@ export function ProfileRatingCard({
             {/* The sun's thin spikes hollow the glyph out, so visually it runs a
                 touch larger than the webp pool icons' mass — full-scale keeps its
                 tips on par with the rocket, bolt and stopwatch seen beside it. */}
-            <path fill="currentColor" d={meta.iconPath} />
+            <path fill="currentColor" d={iconPath} />
           </svg>
         )}
         <div className="min-w-0 flex-1">
-          <p className="text-[10px] font-bold text-slate-400">{meta.label}</p>
+          <p className="text-[10px] font-bold text-slate-400">{label}</p>
           {/* The number row wraps instead of overflowing: on a narrow phone with a
               four-digit rating and a three-digit change there is not room in one
               line, and a nowrap flex would push the chip past the card border. */}
           <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5">
             <p
               className="text-base font-bold leading-tight text-slate-100 lg:text-lg"
-              data-testid={`profile-rating-${category}`}
+              data-testid={testId}
             >
               {String(rating)}
             </p>
@@ -307,7 +324,7 @@ export function ProfileRatingCard({
               <div
                 className="flex items-center gap-0.5"
                 dir="ltr"
-                data-testid={`profile-rating-change-${category}`}
+                data-testid={changeTestId}
               >
                 <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3 w-3">
                   <path
@@ -335,5 +352,37 @@ export function ProfileRatingCard({
         {String(gamesPlayed)} بازی
       </p>
     </div>
+  );
+}
+
+export function ProfileRatingCard({
+  category,
+  rating,
+  gamesPlayed,
+  change,
+  history,
+  historyDates,
+}: {
+  category: RatingCategory;
+  rating: number;
+  gamesPlayed: number;
+  change: number;
+  history: number[];
+  historyDates: string[];
+}) {
+  const meta = RATING_CATEGORY_META[category];
+  return (
+    <RatingCard
+      label={meta.label}
+      iconSrc={meta.iconSrc}
+      iconPath={meta.iconPath}
+      rating={rating}
+      gamesPlayed={gamesPlayed}
+      change={change}
+      history={history}
+      historyDates={historyDates}
+      testId={`profile-rating-${category}`}
+      changeTestId={`profile-rating-change-${category}`}
+    />
   );
 }

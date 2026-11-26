@@ -10,6 +10,8 @@ import { BOT_LEVELS, DEFAULT_BOT_LEVEL_ID, getBotLevel } from '@/lib/chess/bot-l
 import { chooseScriptedBotMove, scriptedProfileFor } from '@/lib/chess/scripted-bot'
 import { bothKingSquares, kingState } from '@/lib/chess/check-square'
 import { capturedBy } from '@/lib/chess/captured'
+import { playMoveSound, playResultSound, playSound } from '@/lib/sound/sound-effects'
+import { SoundToggle } from '@/components/sound/sound-toggle'
 import { MobileTabBar } from "@/components/home/mobile-tab-bar";
 
 const BOT_ROOM_ID = 'BOT'
@@ -163,6 +165,12 @@ export function OfflineChessRoom() {
   const botTimerRef = useRef<number | null>(null)
   const clockTimerRef = useRef<number | null>(null)
   const lastTickRef = useRef<number | null>(null)
+  /** The status the last sound answered, so a finished game is announced once. */
+  const soundedStatusRef = useRef<BotStatus | null>(null)
+  /** The player's clock is warned about once per game. */
+  const soundedLowTimeRef = useRef(false)
+  /** The one start chime for the game the page opens on. */
+  const startedGameSoundRef = useRef(false)
   const [botLevelId, setBotLevelId] = useState(DEFAULT_BOT_LEVEL_ID)
   const [timeControlId, setTimeControlId] = useState(TIME_CONTROLS[1].id)
   const [snapshot, setSnapshot] = useState<RoomSnapshot>(() => {
@@ -290,6 +298,29 @@ export function OfflineChessRoom() {
     }
   }, [isGameActive])
 
+  /**
+   * The player's own clock gets one warning as it enters the last half minute.
+   *
+   * The snapshot ticks here, so no timer is needed: the interval that drains the clock
+   * re-renders with the new value and this notices the crossing. The bot's clock is not
+   * warned about — it is not the player's to spend.
+   */
+  useEffect(() => {
+    if (!isGameActive) return
+    if (snapshot.whiteTimeMs > 30_000) return
+    if (soundedLowTimeRef.current) return
+    soundedLowTimeRef.current = true
+    playSound('low-time')
+  }, [isGameActive, snapshot.whiteTimeMs])
+
+  /** The board appears on a fresh game; a rematch and a reset have their own path. */
+  useEffect(() => {
+    if (startedGameSoundRef.current) return
+    if (!isGameActive || snapshot.moves.length > 0) return
+    startedGameSoundRef.current = true
+    playSound('game-start')
+  }, [isGameActive, snapshot.moves.length])
+
   const whiteCaptured = useMemo(() => collectCapturedPieces(chessState, 'w'), [chessState])
   const blackCaptured = useMemo(() => collectCapturedPieces(chessState, 'b'), [chessState])
 
@@ -331,6 +362,7 @@ export function OfflineChessRoom() {
           botTimerRef.current = null
           return
         }
+        playMoveSound(result.san)
         setSnapshot((current) => {
           const nextMoves: MoveHistoryEntry[] = [
             ...baseMoves,
@@ -376,6 +408,7 @@ export function OfflineChessRoom() {
       setPendingPromotion(null)
       return null
     }
+    playMoveSound(moveResult.san)
     const entry: MoveHistoryEntry = {
       from: moveResult.from,
       to: moveResult.to,
@@ -485,6 +518,9 @@ export function OfflineChessRoom() {
     setPendingPromotion(null)
     setIsBotThinking(false)
     setDidResign(false)
+    soundedStatusRef.current = 'active'
+    soundedLowTimeRef.current = false
+    playSound('game-start')
   }
 
   const handleResign = () => {
@@ -495,6 +531,30 @@ export function OfflineChessRoom() {
 
   const gameStatus: BotStatus = didResign ? 'resigned' : snapshot.status
   const isGameOver = gameStatus !== 'active'
+
+  /**
+   * The sounds of a finished game.
+   *
+   * A mate's sound already played with the mating move; the result bar appearing a
+   * moment later is the same event. Resigning or flagging has no move of its own, and
+   * those are what this effect answers.
+   */
+  useEffect(() => {
+    const previous = soundedStatusRef.current
+    soundedStatusRef.current = gameStatus
+    if (previous === null || previous === gameStatus || previous !== 'active') return
+    if (gameStatus === 'resigned') {
+      playResultSound('lost')
+      return
+    }
+    if (gameStatus === 'draw') {
+      playResultSound('drawn')
+      return
+    }
+    if (gameStatus === 'timeout') {
+      playResultSound(snapshot.winner === 'white' ? 'won' : 'lost')
+    }
+  }, [gameStatus, snapshot.winner])
 
   const statusLine = useMemo(() => {
     if (gameStatus === 'checkmate') {
@@ -604,6 +664,9 @@ export function OfflineChessRoom() {
                   </button>
                 ))}
               </div>
+            </div>
+            <div className="sm:col-span-2">
+              <SoundToggle />
             </div>
           </section>
         ) : null}

@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
+import { useRouter } from "next/navigation";
 import type { NewsArticle } from "@/lib/news/aggregator";
 import { slugFor } from "@/lib/news/slug";
 import {
@@ -8,6 +16,8 @@ import {
   formatRelativeTime,
   toPersianDigits,
 } from "@/lib/news/format";
+import { DeepSeekBar } from "./deepseek-bar";
+import { useDeepSeekRewrite } from "./use-deepseek-rewrite";
 
 /**
  * The administrator's desk: every scraped article, and the decisions about which
@@ -82,6 +92,7 @@ interface BackfillOutcomeResponse {
 }
 
 const PAGE_SIZES = [24, 48, 96] as const;
+const SELECT_ALL_PAGE_SIZE = 96;
 const BACKFILL_WAIT_MS = 20000;
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -96,6 +107,7 @@ function persianNumber(value: number): string {
 }
 
 export function NewsDesk() {
+  const router = useRouter();
   const [state, setState] = useState<LoadState>("loading");
   const [data, setData] = useState<DeskResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +124,8 @@ export function NewsDesk() {
   /** Keys with a request in flight, so one slow row does not lock the whole desk. */
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selectedCatalog, setSelectedCatalog] = useState<DeskArticle[] | null>(null);
+  const [selectingAll, setSelectingAll] = useState(false);
 
   /** The scrape's live progress, shown while it walks the six months. */
   const [scrape, setScrape] = useState<{
@@ -145,6 +159,7 @@ export function NewsDesk() {
 
   useEffect(() => {
     setSelected(new Set());
+    setSelectedCatalog(null);
   }, [debouncedQuery, status, source, sort, pageSize, offset]);
 
   const load = useCallback(async () => {
@@ -197,6 +212,8 @@ export function NewsDesk() {
     void load();
   }, [load]);
 
+  const deepseek = useDeepSeekRewrite(load);
+
   // A row can fall off the end after a publish shrinks the filtered list; walk back to
   // the last page that still has rows rather than showing an empty screen over a pager
   // that says there are five.
@@ -216,6 +233,8 @@ export function NewsDesk() {
   const allSelected =
     articles.length > 0 &&
     articles.every((article) => selected.has(article.id));
+  const allMatchingSelected =
+    totalMatching > 0 && selected.size === totalMatching;
 
   useEffect(() => {
     if (selectAll.current) {
@@ -224,8 +243,11 @@ export function NewsDesk() {
   }, [selected, allSelected]);
 
   const selectedRows = useMemo(
-    () => articles.filter((article) => selected.has(article.id)),
-    [articles, selected],
+    () =>
+      (selectedCatalog ?? articles).filter((article) =>
+        selected.has(article.id),
+      ),
+    [articles, selected, selectedCatalog],
   );
   const selectedPublishable = selectedRows.filter(
     (article) => article.approvedAt === null && article.isTranslated,
@@ -234,22 +256,114 @@ export function NewsDesk() {
     (article) => article.approvedAt !== null,
   ).length;
 
-  const toggleSelected = useCallback((id: string) => {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
+  const toggleSelected = useCallback(
+    (id: string) => {
+      setSelected((current) => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+      setSelectedCatalog((current) => {
+        if (!current || current.some((article) => article.id === id)) {
+          return current;
+        }
+        const article = articles.find((entry) => entry.id === id);
+        return article ? [...current, article] : current;
+      });
+    },
+    [articles],
+  );
+
+  /**
+   * The card is the link. The tick, the source link and the DeepSeek controls live inside
+   * it, so a click that landed on one of those must not also navigate — otherwise ticking
+   * a story would open it, and the card would fight its own buttons.
+   */
+  const openArticle = useCallback(
+    (event: MouseEvent<HTMLElement>, id: string) => {
+      if (event.defaultPrevented) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest("a,button,input,label,select,textarea")
+      ) {
+        return;
+      }
+      router.push(`/news/${slugFor(id)}`);
+    },
+    [router],
+  );
 
   const selectAllOnPage = useCallback(
     (checked: boolean) => {
       setSelected(
         checked ? new Set(articles.map((article) => article.id)) : new Set(),
       );
+      setSelectedCatalog(null);
     },
     [articles],
+  );
+
+  const fetchAllMatching = useCallback(async (): Promise<DeskArticle[]> => {
+    const all: DeskArticle[] = [];
+    let nextOffset = 0;
+
+    for (;;) {
+      const parameters = new URLSearchParams({
+        limit: String(SELECT_ALL_PAGE_SIZE),
+        offset: String(nextOffset),
+        status,
+        sort,
+      });
+      if (debouncedQuery) parameters.set("q", debouncedQuery);
+      if (source) parameters.set("source", source);
+
+      const response = await fetch(`/api/admin/news?${parameters.toString()}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        throw new Error(payload?.error?.message ?? "خبرها در دسترس نیست.");
+      }
+
+      const payload = (await response.json()) as DeskResponse;
+      all.push(...payload.articles);
+      if (payload.articles.length === 0 || all.length >= payload.total) break;
+      nextOffset += payload.articles.length;
+    }
+
+    return all;
+  }, [debouncedQuery, status, source, sort]);
+
+  const selectAllResults = useCallback(
+    async (checked: boolean) => {
+      if (!checked) {
+        setSelected(new Set());
+        setSelectedCatalog(null);
+        return;
+      }
+
+      setSelectingAll(true);
+      setError(null);
+      try {
+        const all = await fetchAllMatching();
+        setSelected(new Set(all.map((article) => article.id)));
+        setSelectedCatalog(all);
+      } catch (cause) {
+        setError(
+          cause instanceof Error ? cause.message : "انتخاب همه انجام نشد.",
+        );
+      } finally {
+        setSelectingAll(false);
+      }
+    },
+    [fetchAllMatching],
   );
 
   const toggle = useCallback(
@@ -356,6 +470,7 @@ export function NewsDesk() {
           );
         }
         setSelected(new Set());
+        setSelectedCatalog(null);
         void load();
       } catch (cause) {
         await load();
@@ -513,6 +628,11 @@ export function NewsDesk() {
           منبع اخبار: Chess.com، ChessBase، فیده و گاردیان — آخرین بازهٔ ۶ ماه.
         </p>
       </div>
+
+      <DeepSeekBar
+        deepseek={deepseek}
+        selectedKeys={selectedRows.map((article) => article.id)}
+      />
 
       <div
         className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/40 p-3"
@@ -673,7 +793,10 @@ export function NewsDesk() {
           </button>
           <button
             type="button"
-            onClick={() => setSelected(new Set())}
+            onClick={() => {
+              setSelected(new Set());
+              setSelectedCatalog(null);
+            }}
             data-testid="news-desk-bulk-clear"
             className="text-xs text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline"
           >
@@ -693,13 +816,30 @@ export function NewsDesk() {
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-        <span data-testid="news-desk-page-info">
-          {totalMatching === 0
-            ? "خبری نیست"
-            : `${persianNumber(offset + 1)}–${persianNumber(
-                Math.min(offset + articles.length, totalMatching),
-              )} از ${persianNumber(totalMatching)}`}
-        </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <span data-testid="news-desk-page-info">
+            {totalMatching === 0
+              ? "خبری نیست"
+              : `${persianNumber(offset + 1)}–${persianNumber(
+                  Math.min(offset + articles.length, totalMatching),
+                )} از ${persianNumber(totalMatching)}`}
+          </span>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={allMatchingSelected || selectingAll}
+              disabled={totalMatching === 0 || selectingAll || refreshing}
+              onChange={(event) => void selectAllResults(event.target.checked)}
+              data-testid="news-desk-select-all-results"
+              className="h-4 w-4 accent-cyan-400 disabled:opacity-40"
+            />
+            {selectingAll
+              ? "در حال انتخاب همه…"
+              : allMatchingSelected
+                ? "همهٔ نتایج انتخاب شده‌اند"
+                : `انتخاب همهٔ ${persianNumber(totalMatching)} نتیجه`}
+          </label>
+        </div>
         <div className="flex gap-2">
           <button
             type="button"
@@ -739,11 +879,12 @@ export function NewsDesk() {
             return (
               <article
                 key={article.id}
+                onClick={(event) => openArticle(event, article.id)}
                 className={[
-                  "flex flex-col overflow-hidden rounded-2xl border transition",
+                  "flex cursor-pointer flex-col overflow-hidden rounded-2xl border transition",
                   isPublished
-                    ? "border-emerald-500/40 bg-emerald-500/[0.06]"
-                    : "border-slate-800 bg-slate-900/40",
+                    ? "border-emerald-500/40 bg-emerald-500/[0.06] hover:border-emerald-400/70"
+                    : "border-slate-800 bg-slate-900/40 hover:border-slate-600",
                 ].join(" ")}
                 data-testid={`news-desk-row-${article.id}`}
               >
@@ -765,6 +906,14 @@ export function NewsDesk() {
                   {isPublished ? (
                     <span className="absolute end-2 top-2 rounded-md bg-emerald-500/90 px-2 py-0.5 text-[10px] font-bold text-slate-950">
                       منتشر شده
+                    </span>
+                  ) : null}
+                  {article.rewrittenAt ? (
+                    <span
+                      className="absolute bottom-2 start-2 rounded-md bg-violet-400/90 px-2 py-0.5 text-[10px] font-bold text-slate-950"
+                      data-testid={`news-desk-rewritten-${article.id}`}
+                    >
+                      بازنویسی‌شده
                     </span>
                   ) : null}
                 </div>
@@ -829,6 +978,30 @@ export function NewsDesk() {
                       >
                         متن اصلی ↗
                       </a>
+                      {deepseek.status?.enabled ? (
+                        <button
+                          type="button"
+                          onClick={() => void deepseek.start([article.id])}
+                          disabled={
+                            !deepseek.ready || deepseek.busy || deepseek.running
+                          }
+                          data-testid={`news-desk-deepseek-row-${article.id}`}
+                          className="text-xs text-violet-300 underline-offset-2 hover:text-violet-200 hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          DeepSeek
+                        </button>
+                      ) : null}
+                      {article.rewrittenAt ? (
+                        <button
+                          type="button"
+                          onClick={() => void deepseek.undo(article.id)}
+                          disabled={deepseek.busy || deepseek.running}
+                          data-testid={`news-desk-undo-${article.id}`}
+                          className="text-xs text-amber-300 underline-offset-2 hover:text-amber-200 hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          بازگردانی
+                        </button>
+                      ) : null}
                     </div>
                     <label className="flex cursor-pointer items-center gap-2 text-xs font-bold">
                       <input
@@ -895,10 +1068,11 @@ function DeskThumb({
         // The proxy, same as the reader's card: publishers' pictures are not ours to
         // hotlink and most refuse a direct request anyway.
         <img
-          src={`/api/news/image?url=${encodeURIComponent(imageUrl)}`}
+          src={`/api/news/image?url=${encodeURIComponent(imageUrl)}&w=480`}
           alt=""
           loading="lazy"
           decoding="async"
+          fetchPriority="low"
           onError={() => setFailed(true)}
           className="h-full w-full object-cover"
         />

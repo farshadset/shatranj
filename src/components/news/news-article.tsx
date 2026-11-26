@@ -6,6 +6,16 @@ import type { ArticleBlock } from '@/lib/news/article-scraper'
 import { formatRelativeTime } from '@/lib/news/format'
 import { MobileTabBar } from '@/components/home/mobile-tab-bar'
 
+interface ArticleVersion {
+  id: string
+  title: string
+  blocks: ArticleBlock[]
+  original: boolean
+  unavailable?: boolean
+  /** The original text is fetched only when the reader asks for it. */
+  needsLoad?: boolean
+}
+
 interface ArticlePayload {
   slug: string
   title: string
@@ -21,6 +31,7 @@ interface ArticlePayload {
   link: string
   /** True when the publisher could not be read and the body is missing. */
   bodyUnavailable?: boolean
+  versions?: ArticleVersion[]
 }
 
 /**
@@ -120,7 +131,9 @@ function Block({ block, pageUrl }: { block: ArticleBlock; pageUrl: string }) {
  */
 export function NewsArticle({ slug }: { slug: string }) {
   const [article, setArticle] = useState<ArticlePayload | null>(null)
+  const [versionIndex, setVersionIndex] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
+  const [isLoadingOriginal, setIsLoadingOriginal] = useState(false)
   const [isTimedOut, setIsTimedOut] = useState(false)
 
   const load = useCallback(async () => {
@@ -140,7 +153,9 @@ export function NewsArticle({ slug }: { slug: string }) {
         signal: controller.signal,
       })
       if (!response.ok) throw new Error('این خبر در دسترس نیست.')
-      setArticle((await response.json()) as ArticlePayload)
+      const payload = (await response.json()) as ArticlePayload
+      setArticle(payload)
+      setVersionIndex(Math.max(0, (payload.versions?.length ?? 1) - 1))
     } catch {
       setArticle(null)
       setIsTimedOut(true)
@@ -153,6 +168,55 @@ export function NewsArticle({ slug }: { slug: string }) {
   useEffect(() => {
     void load()
   }, [load])
+
+  const loadOriginal = useCallback(async () => {
+    if (isLoadingOriginal) return
+    setIsLoadingOriginal(true)
+    try {
+      const response = await fetch(
+        `/api/news/article?slug=${encodeURIComponent(slug)}&original=1`,
+        { cache: 'no-store' },
+      )
+      if (!response.ok) throw new Error('متن اصلی در دسترس نیست.')
+      const original = (await response.json()) as {
+        title?: string
+        blocks?: ArticleBlock[]
+        unavailable?: boolean
+      }
+      setArticle((current) => {
+        if (!current?.versions) return current
+        return {
+          ...current,
+          versions: current.versions.map((version) =>
+            version.id === 'original'
+              ? {
+                  ...version,
+                  title: original.title || version.title,
+                  blocks: original.blocks ?? [],
+                  needsLoad: false,
+                  unavailable:
+                    original.unavailable === true || (original.blocks?.length ?? 0) === 0,
+                }
+              : version,
+          ),
+        }
+      })
+    } catch {
+      setArticle((current) => {
+        if (!current?.versions) return current
+        return {
+          ...current,
+          versions: current.versions.map((version) =>
+            version.id === 'original'
+              ? { ...version, needsLoad: false, unavailable: true }
+              : version,
+          ),
+        }
+      })
+    } finally {
+      setIsLoadingOriginal(false)
+    }
+  }, [isLoadingOriginal, slug])
 
   if (!article) {
     return (
@@ -196,7 +260,20 @@ export function NewsArticle({ slug }: { slug: string }) {
     )
   }
 
-  const hasBody = article.blocks.length > 0
+  const versions = article.versions?.length
+    ? article.versions
+    : [
+        {
+          id: 'current',
+          title: article.title,
+          blocks: article.blocks,
+          original: false,
+        },
+      ]
+  const currentVersion = versions[Math.min(versionIndex, versions.length - 1)]
+  const isOriginal = currentVersion.original
+  const hasBody = currentVersion.blocks.length > 0 && !currentVersion.unavailable
+  const isOriginalLoading = currentVersion.needsLoad === true && isLoadingOriginal
 
   return (
     <main className="flex min-h-screen flex-col bg-[#080D1E] text-slate-100" data-testid="news-article-page">
@@ -242,9 +319,80 @@ export function NewsArticle({ slug }: { slug: string }) {
         </div>
 
         <header className="mt-6">
-          <h1 className="text-xl font-black leading-10 text-slate-100 sm:text-2xl sm:leading-12" data-testid="news-article-title">
-            {article.title}
+          <h1
+            className="text-xl font-black leading-10 text-slate-100 sm:text-2xl sm:leading-12"
+            data-testid="news-article-title"
+            dir={isOriginal ? 'ltr' : 'rtl'}
+            lang={isOriginal ? 'en' : 'fa'}
+          >
+            {currentVersion.title}
           </h1>
+
+          <div
+            className="mt-4 inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900/60 p-1"
+            dir="ltr"
+            data-testid="news-article-version-switcher"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                const next = Math.max(0, versionIndex - 1)
+                setVersionIndex(next)
+                if (versions[next]?.needsLoad) void loadOriginal()
+              }}
+              disabled={versionIndex <= 0}
+              aria-label="نسخه قبلی"
+              data-testid="news-article-version-prev"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-slate-300 transition hover:bg-slate-800 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                className="h-4 w-4"
+              >
+                <path d="M15 6l-6 6 6 6" />
+              </svg>
+            </button>
+            <span
+              className="min-w-6 text-center text-xs font-bold text-slate-300"
+              data-testid="news-article-version-count"
+              aria-label={`${versions.length} نسخه`}
+            >
+              {versions.length.toLocaleString('fa-IR')}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const next = Math.min(versions.length - 1, versionIndex + 1)
+                setVersionIndex(next)
+                if (versions[next]?.needsLoad) void loadOriginal()
+              }}
+              disabled={versionIndex >= versions.length - 1}
+              aria-label="نسخه بعدی"
+              data-testid="news-article-version-next"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-slate-300 transition hover:bg-slate-800 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                className="h-4 w-4"
+              >
+                <path d="M9 6l6 6-6 6" />
+              </svg>
+            </button>
+          </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-3 text-xs font-medium text-slate-500">
             {article.byline ? <span data-testid="news-article-byline">{article.byline}</span> : null}
@@ -284,18 +432,38 @@ export function NewsArticle({ slug }: { slug: string }) {
         ) : null}
 
         {!isLoading && hasBody ? (
-          <div data-testid="news-article-body">
-            {article.blocks.map((block, index) => (
+          <div
+            data-testid="news-article-body"
+            dir={isOriginal ? 'ltr' : 'rtl'}
+            className={isOriginal ? 'text-left' : undefined}
+          >
+            {currentVersion.blocks.map((block, index) => (
               <Block key={index} block={block} pageUrl={article.link} />
             ))}
           </div>
         ) : null}
 
         {!isLoading && !hasBody ? (
-          <p className="mt-8 rounded-2xl border border-slate-800 bg-slate-900/60 p-6 text-center text-sm leading-7 text-slate-400">
-            متن کامل این خبر از سایت {article.sourceName} خوانده نشد. می‌توانید آن را از سایت
-            اصلی بخوانید.
-          </p>
+          isOriginalLoading ? (
+            <p
+              className="mt-8 rounded-2xl border border-slate-800 bg-slate-900/60 p-6 text-center text-sm leading-7 text-slate-400"
+              data-testid="news-article-version-loading"
+            >
+              در حال خواندن متن اصلی خبر…
+            </p>
+          ) : currentVersion.unavailable ? (
+            <p
+              className="mt-8 rounded-2xl border border-slate-800 bg-slate-900/60 p-6 text-center text-sm leading-7 text-slate-400"
+              data-testid="news-article-version-unavailable"
+            >
+              متن این نسخه از خبر در دسترس نیست.
+            </p>
+          ) : (
+            <p className="mt-8 rounded-2xl border border-slate-800 bg-slate-900/60 p-6 text-center text-sm leading-7 text-slate-400">
+              متن کامل این خبر از سایت {article.sourceName} خوانده نشد. می‌توانید آن را از سایت
+              اصلی بخوانید.
+            </p>
+          )
         ) : null}
 
         {/* Always offered, even when the body rendered: the publisher's own page has the

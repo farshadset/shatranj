@@ -44,6 +44,7 @@ function readerClientId(owner: Owner): string | null {
   return owner.kind === 'guest' && isReaderOwner(owner) ? getClientId() : null
 }
 import { formatPersianDate, toPersianDigits } from '@/lib/news/format'
+import { paginationItems } from '@/lib/sync/pagination'
 import { findBoardSkin } from '@/lib/chess/board-skins'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { pieceFileName, pieceImagePath } from '@/lib/chess/piece-skins'
@@ -543,7 +544,7 @@ export function GameHistoryPanel({
 } = {}) {
   const readOnly = ownerOverride !== undefined
   const router = useRouter()
-  const pageSize = limit ?? 15
+  const pageSize = limit ?? 25
   const [owner, setOwner] = useState<Owner | null>(ownerOverride ?? null)
   const [data, setData] = useState<HistoryResponse | null>(null)
   const [source, setSource] = useState<HistorySource | 'all'>('all')
@@ -731,7 +732,7 @@ export function GameHistoryPanel({
           tabs, so the panes stack as one continuous tab bar. */}
       <div>
         {!compact && (
-        <div className="flex overflow-hidden rounded-t-lg border border-[#3A3A3A] bg-[#1E1E1E]" role="tablist" data-testid="history-tabs">
+        <div className="flex rounded-t-lg border border-[#3A3A3A] bg-[#1E1E1E]" role="tablist" data-testid="history-tabs">
           <button
             type="button"
             role="tab"
@@ -782,7 +783,7 @@ export function GameHistoryPanel({
                   type="button"
                   onClick={() => setFilterMenuOpen((open) => !open)}
                   data-testid="history-filter"
-                  className="flex h-full items-center gap-1.5 border-0 bg-[#1E1E1E] px-4 text-xs font-semibold text-[#f0f0f0] transition hover:bg-[#2b2b2b] focus:outline-none"
+                  className="flex h-full items-center gap-1.5 rounded-se-lg border-0 bg-[#1E1E1E] px-4 text-xs font-semibold text-[#f0f0f0] transition hover:bg-[#2b2b2b] focus:outline-none"
                 >
                   {filterLabel}
                   <svg
@@ -834,7 +835,7 @@ export function GameHistoryPanel({
                     >
                       همه
                     </button>
-                    <span className="block px-3 pt-1.5 text-[10px] font-bold text-[#8A8A8A]">
+                    <span className="block px-3 pt-1.5 text-[10px] font-bold text-white">
                       نتیجه
                     </span>
                     {(['win', 'loss', 'draw'] as const).map((next) => (
@@ -857,7 +858,7 @@ export function GameHistoryPanel({
                         {RESULT_LABELS[next]}
                       </button>
                     ))}
-                    <span className="block px-3 pt-1.5 text-[10px] font-bold text-[#8A8A8A]">
+                    <span className="block px-3 pt-1.5 text-[10px] font-bold text-white">
                       از کجا
                     </span>
                     {(['site', 'lichess', 'chesscom'] as HistorySource[]).map((next) => (
@@ -1103,29 +1104,53 @@ export function GameHistoryPanel({
         )}
 
         {tab === 'games' && total > pageSize ? (
-          <div className="mt-4 flex items-center justify-center gap-3">
+          <nav
+            className="mt-4 flex flex-wrap items-center justify-center gap-1.5"
+            aria-label="صفحه‌بندی تاریخچه"
+            data-testid="history-pagination"
+          >
             <button
               type="button"
               onClick={() => setPage((current) => Math.max(0, current - 1))}
               disabled={page === 0}
               data-testid="history-page-prev"
-              className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#4d4d4d] hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg border border-[#3A3A3A] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
             >
               قبلی
             </button>
-            <span className="text-[11px] text-slate-400">
-              صفحه {toPersianDigits(String(page + 1))} از {toPersianDigits(String(Math.ceil(total / pageSize)))}
-            </span>
+            {paginationItems(page + 1, Math.ceil(total / pageSize)).map((item, index) =>
+              item === 'gap' ? (
+                <span key={`gap-${index}`} className="px-1 text-xs text-slate-500">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => setPage(item - 1)}
+                  aria-current={item === page + 1 ? 'page' : undefined}
+                  data-testid={`history-page-number-${item}`}
+                  className={[
+                    'min-w-[2rem] rounded-lg border px-2 py-1.5 text-xs font-semibold transition',
+                    item === page + 1
+                      ? 'border-cyan-400 bg-cyan-500/15 text-cyan-200'
+                      : 'border-[#3A3A3A] text-slate-300 hover:bg-[#333333]',
+                  ].join(' ')}
+                >
+                  {toPersianDigits(String(item))}
+                </button>
+              ),
+            )}
             <button
               type="button"
               onClick={() => setPage((current) => current + 1)}
               disabled={(page + 1) * pageSize >= total}
               data-testid="history-page-next"
-              className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#4d4d4d] hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg border border-[#3A3A3A] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
             >
               بعدی
             </button>
-          </div>
+          </nav>
         ) : null}
         </div>
       </div>

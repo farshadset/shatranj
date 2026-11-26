@@ -671,7 +671,7 @@ export function UserProfilePage({ target }: { target: string }) {
                 <div className="mt-2 space-y-2">
                   <p className="text-sm font-semibold text-slate-200">اخیر</p>
                   <GameHistoryPanel
-                    limit={10}
+                    limit={25}
                     compact
                     ownerOverride={{ username: trimmedTarget.toLowerCase(), kind: 'account' }}
                   />

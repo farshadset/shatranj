@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { requireDataApi } from "./data-api-guard";
 
 test.beforeAll(requireDataApi);
@@ -129,6 +130,81 @@ const approvedAtOf = async (key: string): Promise<string | null> => {
   return rows[0]?.approved_at ?? null;
 };
 
+const bodyRow = async (key: string, title: string, blocks: unknown[]) => {
+  const { url, headers } = supabase();
+  return fetch(`${url}/rest/v1/news_article_bodies?on_conflict=key`, {
+    method: "POST",
+    headers: {
+      ...headers,
+      "Content-Type": "application/json",
+      Prefer: "return=minimal,resolution=merge-duplicates",
+    },
+    body: JSON.stringify([
+      {
+        key,
+        title_fa: title,
+        blocks_fa: blocks,
+        hero_image: null,
+        byline: null,
+        published_at: daysAgo(4),
+        source: "e2e",
+        previous_title_fa: null,
+        previous_blocks_fa: null,
+      },
+    ]),
+  });
+};
+
+const patchBody = async (key: string, value: Record<string, unknown>) => {
+  const { url, headers } = supabase();
+  return fetch(`${url}/rest/v1/news_article_bodies?key=eq.${encodeURIComponent(key)}`, {
+    method: "PATCH",
+    headers: {
+      ...headers,
+      "Content-Type": "application/json",
+      Prefer: "return=minimal",
+    },
+    body: JSON.stringify(value),
+  });
+};
+
+const deleteBody = async (key: string) => {
+  const { url, headers } = supabase();
+  await fetch(`${url}/rest/v1/news_article_bodies?key=eq.${encodeURIComponent(key)}`, {
+    method: "DELETE",
+    headers,
+  });
+};
+
+const originalBodyFile = (key: string): string =>
+  resolve(
+    process.cwd(),
+    ".news-data/bodies",
+    `${createHash("sha1").update(key).digest("hex")}.json`,
+  );
+
+const writeOriginalBody = (key: string, title: string, text: string) => {
+  const file = originalBodyFile(key);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(
+    file,
+    JSON.stringify({
+      scrapedAt: new Date().toISOString(),
+      title,
+      heroImage: null,
+      blocks: [{ type: "paragraph", text }],
+      byline: null,
+      publishedAt: daysAgo(4),
+    }),
+    "utf8",
+  );
+};
+
+const removeOriginalBody = (key: string) => {
+  const file = originalBodyFile(key);
+  if (existsSync(file)) unlinkSync(file);
+};
+
 const setApproved = async (key: string, value: string | null) => {
   const { url, headers } = supabase();
   await fetch(
@@ -243,6 +319,31 @@ test("a single tick and a bulk tick publish only what they should", async ({
   }
 });
 
+test("select all results selects every matching row, not only this page", async ({
+  page,
+}) => {
+  await signIn(page);
+  await resetSeedState();
+  await page.goto("/admin/news");
+  await page.getByTestId("news-desk-search").fill(token);
+  await expect(deskRows(page)).toHaveCount(4);
+
+  const selectAllResults = page.getByTestId("news-desk-select-all-results");
+  await expect(selectAllResults).toBeEnabled();
+  await selectAllResults.click();
+
+  await expect(page.getByTestId("news-desk-bulk")).toContainText(
+    "۴ انتخاب‌شده",
+  );
+  await expect(selectAllResults).toBeChecked();
+  await expect(page.getByTestId("news-desk-bulk-publish")).toContainText("(۲)");
+
+  await page.getByTestId("news-desk-bulk-publish").click();
+  await expect.poll(() => approvedAtOf(keys.a), { timeout: 20_000 }).not.toBeNull();
+  await expect.poll(() => approvedAtOf(keys.d), { timeout: 20_000 }).not.toBeNull();
+  await expect.poll(() => approvedAtOf(keys.c), { timeout: 20_000 }).toBeNull();
+});
+
 test("the API pages and sorts the filtered archive", async ({ page }) => {
   await signIn(page);
   await resetSeedState();
@@ -278,4 +379,259 @@ test("the API pages and sorts the filtered archive", async ({ page }) => {
   expect(
     draftPage.articles.find((article) => article.id === keys.c)?.isTranslated,
   ).toBe(false);
+});
+
+test("the DeepSeek panel starts a rewrite from a row", async ({ page }) => {
+  await signIn(page);
+  await resetSeedState();
+
+  await page.route("**/api/admin/deepseek/status", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        enabled: true,
+        running: true,
+        loggedIn: true,
+        error: null,
+      }),
+    }),
+  );
+
+  let job: {
+    id: string;
+    status: "running" | "done";
+    total: number;
+    done: number;
+    failed: number;
+    currentKey: string | null;
+    currentTitle: string | null;
+    step: string;
+    results: Array<{ key: string; title: string; ok: boolean }>;
+    error: string | null;
+    startedAt: string;
+    finishedAt: string | null;
+  } | null = null;
+
+  await page.route("**/api/admin/news/rewrite/status**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ job }),
+    }),
+  );
+
+  const posted: string[][] = [];
+  await page.route("**/api/admin/news/rewrite", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const payload = route.request().postDataJSON() as { keys: string[] };
+    posted.push(payload.keys);
+    job = {
+      id: "e2e-deepseek-job",
+      status: "running",
+      total: payload.keys.length,
+      done: 0,
+      failed: 0,
+      currentKey: payload.keys[0] ?? null,
+      currentTitle: "ققنوس",
+      step: "در حال بازنویسی متن",
+      results: [],
+      error: null,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+    };
+    await route.fulfill({
+      status: 202,
+      contentType: "application/json",
+      body: JSON.stringify({ job }),
+    });
+  });
+
+  await page.goto("/admin/news");
+  await page.getByTestId("news-desk-search").fill(token);
+  await expect(deskRows(page)).toHaveCount(4);
+  await expect(page.getByTestId("news-desk-deepseek")).toBeVisible();
+  await expect(page.getByTestId("news-desk-deepseek-status")).toHaveText(
+    "آماده",
+  );
+
+  await page.getByTestId(`news-desk-deepseek-row-${keys.a}`).click();
+  await expect.poll(() => posted).toEqual([[keys.a]]);
+  await expect(page.getByTestId("news-desk-deepseek-job")).toContainText(
+    "در حال بازنویسی متن",
+  );
+
+  job = {
+    ...job!,
+    status: "done",
+    done: 1,
+    currentKey: null,
+    currentTitle: null,
+    step: "تمام شد",
+    results: [{ key: keys.a, title: "ققنوس", ok: true }],
+    finishedAt: new Date().toISOString(),
+  };
+  await expect(page.getByTestId("news-desk-deepseek-job")).toContainText(
+    "تمام شد",
+    { timeout: 10_000 },
+  );
+});
+
+test("the DeepSeek card opens the debug browser on the first click", async ({
+  page,
+}) => {
+  let launched = false;
+  await signIn(page);
+  await page.route("**/api/admin/deepseek/status", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        enabled: false,
+        running: false,
+        loggedIn: false,
+        error: null,
+      }),
+    }),
+  );
+  await page.route("http://127.0.0.1:9223/health", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true }),
+    }),
+  );
+  await page.route("http://127.0.0.1:9223/status", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        enabled: true,
+        running: true,
+        loggedIn: true,
+        error: null,
+      }),
+    }),
+  );
+  await page.route("http://127.0.0.1:9223/launch", (route) => {
+    launched = true;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        alreadyRunning: false,
+        launched: true,
+        port: 9222,
+        path: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      }),
+    });
+  });
+
+  await page.goto("/admin/news");
+  await expect(page.getByTestId("news-desk-deepseek")).toBeVisible();
+  await expect(page.getByTestId("news-desk-deepseek-status")).toHaveText(
+    "وصل نیست",
+  );
+
+  await page.getByTestId("news-desk-deepseek-connect").click();
+  await expect(page.getByTestId("news-desk-deepseek-status")).toHaveText(
+    "آماده",
+  );
+  expect(launched).toBe(true);
+
+  const stored = await page.evaluate(() =>
+    localStorage.getItem("chillichess.deepseek.bridge.v1"),
+  );
+  expect(stored).toContain('"url":"http://127.0.0.1:9223"');
+  expect(stored).toContain('"token":""');
+
+  await page.reload();
+  await expect(page.getByTestId("news-desk-deepseek-status")).toHaveText(
+    "آماده",
+  );
+  await expect(
+    page.getByTestId("news-desk-deepseek-connect-form"),
+  ).toHaveCount(0);
+
+  await page.getByTestId("news-desk-deepseek-settings").click();
+  await page.getByTestId("news-desk-deepseek-disconnect").click();
+  await expect(page.getByTestId("news-desk-deepseek-status")).toHaveText(
+    "وصل نیست",
+  );
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("chillichess.deepseek.bridge.v1"),
+    ),
+  ).toBeNull();
+});
+
+test("clicking a news card opens this site's article page", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/admin/news");
+
+  const card = page.getByTestId(`news-desk-row-${keys.a}`);
+  await expect(card).toBeVisible();
+  await card.locator("h3").click();
+
+  await expect(page).toHaveURL(/\/news\/[^/?#]+$/);
+  await expect(page.getByTestId("news-article-page")).toBeVisible();
+});
+
+test("the article version switcher counts the original and rewritten versions", async ({
+  page,
+}) => {
+  await signIn(page);
+  await resetSeedState();
+  await deleteBody(keys.a);
+
+  const originalTitle = `Original E2E story A ${token}`;
+  const previousTitle = `نسخهٔ پیشین ${token}`;
+  const currentTitle = `نسخهٔ تازه ${token}`;
+  const originalText = `Original English body for ${token}.`;
+  const previousText = `متن نسخهٔ پیشین ${token}.`;
+  const currentText = `متن نسخهٔ تازه ${token}.`;
+
+  writeOriginalBody(keys.a, originalTitle, originalText);
+
+  try {
+    await page.goto("/admin/news");
+    await page.getByTestId(`news-desk-row-${keys.a}`).locator("h3").click();
+    await expect(page.getByTestId("news-article-page")).toBeVisible();
+    await expect(page.getByTestId("news-article-version-count")).toHaveText("۱");
+    await expect(page.getByTestId("news-article-title")).toHaveText(originalTitle);
+
+    const inserted = await bodyRow(keys.a, currentTitle, [
+      { type: "paragraph", text: currentText },
+    ]);
+    expect(inserted.ok, await inserted.text()).toBe(true);
+    await page.reload();
+    await expect(page.getByTestId("news-article-version-count")).toHaveText("۲");
+    await expect(page.getByTestId("news-article-title")).toHaveText(currentTitle);
+
+    const patched = await patchBody(keys.a, {
+      previous_title_fa: previousTitle,
+      previous_blocks_fa: [{ type: "paragraph", text: previousText }],
+    });
+    expect(patched.ok, await patched.text()).toBe(true);
+    await page.reload();
+    await expect(page.getByTestId("news-article-version-count")).toHaveText("۳");
+    await expect(page.getByTestId("news-article-title")).toHaveText(currentTitle);
+
+    await page.getByTestId("news-article-version-prev").click();
+    await expect(page.getByTestId("news-article-title")).toHaveText(previousTitle);
+    await expect(page.getByTestId("news-article-body")).toContainText(previousText);
+
+    await page.getByTestId("news-article-version-prev").click();
+    await expect(page.getByTestId("news-article-title")).toHaveText(originalTitle);
+    await expect(page.getByTestId("news-article-body")).toContainText(originalText);
+    await expect(page.getByTestId("news-article-body")).toHaveAttribute("dir", "ltr");
+
+    await page.getByTestId("news-article-version-next").click();
+    await expect(page.getByTestId("news-article-title")).toHaveText(previousTitle);
+    await page.getByTestId("news-article-version-next").click();
+    await expect(page.getByTestId("news-article-title")).toHaveText(currentTitle);
+  } finally {
+    removeOriginalBody(keys.a);
+    await deleteBody(keys.a);
+  }
 });

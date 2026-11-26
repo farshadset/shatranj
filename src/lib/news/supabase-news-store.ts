@@ -2,9 +2,12 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type {
   NewsDeskPage,
   NewsDeskQuery,
+  NewsRewriteInput,
   NewsStore,
   StoredArticle,
+  StoredNewsRewrite,
 } from './store'
+import type { ArticleBlock } from './article-scraper'
 
 /**
  * News in the database.
@@ -49,9 +52,25 @@ interface NewsRow {
   image_checked_at: string | null
   fetched_at: string
   approved_at: string | null
+  rewritten_at: string | null
+  rewrite_source: string | null
+}
+
+interface RewriteRow {
+  key: string
+  title_fa: string
+  blocks_fa: ArticleBlock[]
+  hero_image: string | null
+  byline: string | null
+  published_at: string | null
+  rewritten_at: string
+  source: string
+  previous_title_fa: string | null
+  previous_blocks_fa: ArticleBlock[] | null
 }
 
 const TABLE = 'news_articles'
+const REWRITE_TABLE = 'news_article_bodies'
 
 /**
  * Insert batches, well under the URL length PostgREST allows.
@@ -137,6 +156,8 @@ export function createSupabaseNewsStore(client: SupabaseClient): NewsStore {
       imageCheckedAt: row.image_checked_at,
       fetchedAt: row.fetched_at,
       approvedAt: row.approved_at,
+      rewrittenAt: row.rewritten_at,
+      rewriteSource: row.rewrite_source,
     }
   }
 
@@ -159,6 +180,8 @@ export function createSupabaseNewsStore(client: SupabaseClient): NewsStore {
       // Never written here. Publication is a person's decision and `addArticles` is the
       // scraper's; a store that set this on the way in would publish whatever it scraped.
       approved_at: article.approvedAt ?? null,
+      rewritten_at: article.rewrittenAt ?? null,
+      rewrite_source: article.rewriteSource ?? null,
     }
   }
 
@@ -208,18 +231,32 @@ export function createSupabaseNewsStore(client: SupabaseClient): NewsStore {
     ): Promise<Array<{ key: string; link: string; sourceId: string }>> {
       if (limit <= 0) return []
       return run(async () => {
-        const rows = unwrap(
+        // Two statements because PostgREST cannot put `order` on a PATCH: it returns the
+        // updated rows through a CTE, and qualifying the order by the table name fails
+        // with `column news_articles.published_at does not exist`. The select chooses
+        // the newest rows; the update claims only the ones still unclaimed, so two
+        // callers cannot check the same article twice.
+        const candidates = unwrap(
           await client
             .from(TABLE)
-            .update({ image_checked_at: checkedAt })
+            .select('key')
             .is('image_url', null)
             .is('image_checked_at', null)
             .not('published_at', 'is', null)
             .order('published_at', { ascending: false })
-            .limit(limit)
+            .limit(limit),
+        ) as Array<{ key: string }>
+        const keys = candidates.map((row) => row.key)
+        if (keys.length === 0) return []
+        const rows = unwrap(
+          await client
+            .from(TABLE)
+            .update({ image_checked_at: checkedAt })
+            .in('key', keys)
+            .is('image_checked_at', null)
             .select('key, link, source_id'),
-        )
-        return rows.map((row: { key: string; link: string; source_id: string }) => ({
+        ) as Array<{ key: string; link: string; source_id: string }>
+        return rows.map((row) => ({
           key: row.key,
           link: row.link,
           sourceId: row.source_id,
@@ -278,6 +315,62 @@ export function createSupabaseNewsStore(client: SupabaseClient): NewsStore {
           changed += Number(result.data ?? 0)
         }
         return changed
+      })
+    },
+
+    async getArticle(key: string): Promise<StoredArticle | null> {
+      return run(async () => {
+        const row = unwrap(
+          await client.from(TABLE).select('*').eq('key', key).maybeSingle(),
+        ) as NewsRow | null
+        return row ? fromRow(row) : null
+      })
+    },
+
+    async readRewrite(key: string): Promise<StoredNewsRewrite | null> {
+      return run(async () => {
+        const row = unwrap(
+          await client.from(REWRITE_TABLE).select('*').eq('key', key).maybeSingle(),
+        ) as RewriteRow | null
+        if (!row) return null
+        return {
+          key: row.key,
+          title: row.title_fa,
+          blocks: Array.isArray(row.blocks_fa) ? row.blocks_fa : [],
+          heroImage: row.hero_image,
+          byline: row.byline,
+          publishedAt: row.published_at,
+          rewrittenAt: row.rewritten_at,
+          source: row.source,
+          previousTitle: row.previous_title_fa,
+          previousBlocks: Array.isArray(row.previous_blocks_fa) ? row.previous_blocks_fa : null,
+        }
+      })
+    },
+
+    async saveRewrite(rewrite: NewsRewriteInput): Promise<void> {
+      return run(async () => {
+        const { error } = await client.rpc('save_news_rewrite', {
+          p_key: rewrite.key,
+          p_title: rewrite.title,
+          p_summary: rewrite.summary,
+          p_blocks: rewrite.blocks,
+          p_hero_image: rewrite.heroImage,
+          p_byline: rewrite.byline,
+          p_published_at: rewrite.publishedAt,
+          p_source: rewrite.source ?? 'deepseek-browser',
+        })
+        if (error) throw new Error(`[news] supabase ${error.message}`)
+      })
+    },
+
+    async undoRewrite(key: string): Promise<boolean> {
+      return run(async () => {
+        const { data, error } = await client.rpc('undo_news_rewrite', {
+          p_key: key,
+        })
+        if (error) throw new Error(`[news] supabase ${error.message}`)
+        return data === true
       })
     },
 

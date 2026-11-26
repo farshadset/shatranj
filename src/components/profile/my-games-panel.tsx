@@ -5,6 +5,7 @@ import { Play } from 'lucide-react'
 import Link from 'next/link'
 import { getClientId } from '@/lib/chess/client'
 import { formatRelativeTime, toPersianDigits } from '@/lib/news/format'
+import { paginationItems } from '@/lib/sync/pagination'
 import type { HistoryEntry, HistorySource, HistoryTotals } from '@/lib/history/types'
 import type { SyncProvider } from '@/lib/sync/types'
 
@@ -403,30 +404,53 @@ export function MyGamesPanel() {
       )}
 
       {total > PAGE_SIZE ? (
-        <div className="mt-4 flex items-center justify-center gap-3">
+        <nav
+          className="mt-4 flex flex-wrap items-center justify-center gap-1.5"
+          aria-label="صفحه‌بندی تاریخچه"
+          data-testid="history-pagination"
+        >
           <button
             type="button"
             onClick={() => setPage((current) => Math.max(0, current - 1))}
             disabled={page === 0}
             data-testid="history-page-prev"
-            className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#4d4d4d] hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg border border-[#3A3A3A] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
           >
             قبلی
           </button>
-          <span className="text-[11px] text-slate-400">
-            صفحه {toPersianDigits(String(page + 1))} از{' '}
-            {toPersianDigits(String(Math.ceil(total / PAGE_SIZE)))}
-          </span>
+          {paginationItems(page + 1, Math.ceil(total / PAGE_SIZE)).map((item, index) =>
+            item === 'gap' ? (
+              <span key={`gap-${index}`} className="px-1 text-xs text-slate-500">
+                …
+              </span>
+            ) : (
+              <button
+                key={item}
+                type="button"
+                onClick={() => setPage(item - 1)}
+                aria-current={item === page + 1 ? 'page' : undefined}
+                data-testid={`history-page-number-${item}`}
+                className={[
+                  'min-w-[2rem] rounded-lg border px-2 py-1.5 text-xs font-semibold transition',
+                  item === page + 1
+                    ? 'border-cyan-400 bg-cyan-500/15 text-cyan-200'
+                    : 'border-[#3A3A3A] text-slate-300 hover:bg-[#333333]',
+                ].join(' ')}
+              >
+                {toPersianDigits(String(item))}
+              </button>
+            ),
+          )}
           <button
             type="button"
             onClick={() => setPage((current) => current + 1)}
             disabled={(page + 1) * PAGE_SIZE >= total}
             data-testid="history-page-next"
-            className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition hover:border-[#4d4d4d] hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg border border-[#3A3A3A] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-50"
           >
             بعدی
           </button>
-        </div>
+        </nav>
       ) : null}
     </div>
   )

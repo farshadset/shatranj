@@ -4,9 +4,12 @@ import path from "path";
 import type {
   NewsDeskPage,
   NewsDeskQuery,
+  NewsRewriteInput,
   NewsStore,
   StoredArticle,
+  StoredNewsRewrite,
 } from "./store";
+import type { ArticleBlock } from "./article-scraper";
 
 /**
  * News on the local disk, as a JSON file.
@@ -34,6 +37,8 @@ const DATA_DIR = path.resolve(
 );
 const DATA_FILE = path.join(DATA_DIR, "news.json");
 const TEMP_FILE = path.join(DATA_DIR, "news.json.tmp");
+const REWRITE_FILE = path.join(DATA_DIR, "rewrites.json");
+const REWRITE_TEMP_FILE = path.join(DATA_DIR, "rewrites.json.tmp");
 
 /** The shape on disk. Bumped only when the article shape itself changes. */
 const FILE_VERSION = 1;
@@ -41,6 +46,15 @@ const FILE_VERSION = 1;
 interface NewsFile {
   version: number;
   articles: StoredArticle[];
+}
+
+interface DiskRewrite extends StoredNewsRewrite {
+  previousSummary: string | null;
+}
+
+interface RewriteFile {
+  version: number;
+  rewrites: Record<string, DiskRewrite>;
 }
 
 /**
@@ -108,6 +122,25 @@ async function writeFile_(file: NewsFile): Promise<void> {
   }
   await writeFile(TEMP_FILE, JSON.stringify(file, null, 2), "utf-8");
   await rename(TEMP_FILE, DATA_FILE);
+}
+
+async function readRewrites(): Promise<RewriteFile> {
+  if (!existsSync(REWRITE_FILE)) return { version: 1, rewrites: {} };
+  try {
+    const parsed = JSON.parse(await readFile(REWRITE_FILE, "utf-8")) as Partial<RewriteFile>;
+    if (parsed?.version !== 1 || !parsed.rewrites) return { version: 1, rewrites: {} };
+    return { version: 1, rewrites: parsed.rewrites };
+  } catch {
+    return { version: 1, rewrites: {} };
+  }
+}
+
+async function writeRewrites(file: RewriteFile): Promise<void> {
+  if (!existsSync(DATA_DIR)) {
+    await mkdir(DATA_DIR, { recursive: true });
+  }
+  await writeFile(REWRITE_TEMP_FILE, JSON.stringify(file, null, 2), "utf-8");
+  await rename(REWRITE_TEMP_FILE, REWRITE_FILE);
 }
 
 /**
@@ -303,6 +336,98 @@ export function createDiskNewsStore(): NewsStore {
         }
         if (changed > 0) await writeFile_(file);
         return changed;
+      });
+    },
+
+    async getArticle(key: string): Promise<StoredArticle | null> {
+      const file = await readFile_();
+      return file.articles.find((article) => article.key === key) ?? null;
+    },
+
+    async readRewrite(key: string): Promise<StoredNewsRewrite | null> {
+      const file = await readRewrites();
+      const row = file.rewrites[key];
+      if (!row) return null;
+      return {
+        key: row.key,
+        title: row.title,
+        blocks: row.blocks,
+        heroImage: row.heroImage,
+        byline: row.byline,
+        publishedAt: row.publishedAt,
+        rewrittenAt: row.rewrittenAt,
+        source: row.source,
+        previousTitle: row.previousTitle ?? null,
+        previousBlocks: row.previousBlocks ?? null,
+      };
+    },
+
+    async saveRewrite(rewrite: NewsRewriteInput): Promise<void> {
+      return enqueue(async () => {
+        const news = await readFile_();
+        const article = news.articles.find((entry) => entry.key === rewrite.key);
+        if (!article) throw new Error(`[news] article ${rewrite.key} is not stored`);
+
+        const rewrites = await readRewrites();
+        const previous = rewrites.rewrites[rewrite.key];
+        const rewrittenAt = new Date().toISOString();
+        const source = rewrite.source ?? "deepseek-browser";
+
+        rewrites.rewrites[rewrite.key] = {
+          ...rewrite,
+          rewrittenAt,
+          source,
+          previousTitle: article.title,
+          previousSummary: article.summary,
+          previousBlocks: previous?.blocks ?? null,
+        };
+
+        article.title = rewrite.title;
+        article.summary = rewrite.summary;
+        article.rewrittenAt = rewrittenAt;
+        article.rewriteSource = source;
+
+        await writeFile_(news);
+        await writeRewrites(rewrites);
+      });
+    },
+
+    async undoRewrite(key: string): Promise<boolean> {
+      return enqueue(async () => {
+        const rewrites = await readRewrites();
+        const row = rewrites.rewrites[key];
+        if (!row || row.previousTitle === null) return false;
+
+        const news = await readFile_();
+        const article = news.articles.find((entry) => entry.key === key);
+        if (!article) return false;
+
+        article.title = row.previousTitle;
+        article.summary = row.previousSummary ?? "";
+
+        if (row.previousBlocks === null) {
+          article.rewrittenAt = null;
+          article.rewriteSource = null;
+          delete rewrites.rewrites[key];
+        } else {
+          const rewrittenAt = new Date().toISOString();
+          article.rewrittenAt = rewrittenAt;
+          article.rewriteSource = "restored";
+          rewrites.rewrites[key] = {
+            ...row,
+            title: row.previousTitle,
+            blocks: row.previousBlocks,
+            rewrittenAt,
+            source: "restored",
+            previousTitle: null,
+            previousSummary: null,
+            previousBlocks: null,
+          };
+        }
+
+        await writeFile_(news);
+        await writeRewrites(rewrites);
+        return true;
       });
     },
 

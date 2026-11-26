@@ -394,7 +394,9 @@ async function clientIdsByRoom(
 export async function listSiteHistory(
   identity: SitePlayerIdentity,
   limit: number,
-  offset: number
+  offset: number,
+  result?: string | null,
+  since?: string | null
 ): Promise<{ entries: HistoryEntry[]; total: number }> {
   const admin = getSupabaseAdmin()
   if (!admin) {
@@ -407,16 +409,41 @@ export async function listSiteHistory(
   const roomIds = Array.from(seats.keys())
   if (roomIds.length === 0) return { entries: [], total: 0 }
 
-  const { data, error, count } = await admin
+  let scoped = admin
     .from('games')
     .select(HISTORY_COLUMNS, { count: 'exact' })
-    .in('room_id', roomIds)
     .in('status', [...FINISHED_STATUSES])
     // Bot games are practice against the engine, not the quick and lobby games the
     // profile's history is a record of. They stay in the rooms table and the admin view,
     // but a ladder win against a bot has no place beside a game against a person.
     .eq('opponent_is_bot', false)
     .gt('move_count', 0)
+
+  if (result === 'draw') {
+    scoped = scoped.in('room_id', roomIds).eq('status', 'draw')
+  } else if (result === 'win' || result === 'loss') {
+    // The result belongs to the seat, and a room can put this player on either
+    // colour, so the filter is one `winner` clause per colour they sat on.
+    const whiteRooms = roomIds.filter((roomId) => seats.get(roomId) === 'white')
+    const blackRooms = roomIds.filter((roomId) => seats.get(roomId) === 'black')
+    const whiteWinner = result === 'win' ? 'white' : 'black'
+    const blackWinner = result === 'win' ? 'black' : 'white'
+    const clauses: string[] = []
+    if (whiteRooms.length > 0) {
+      clauses.push(`and(room_id.in.(${whiteRooms.join(',')}),winner.eq.${whiteWinner})`)
+    }
+    if (blackRooms.length > 0) {
+      clauses.push(`and(room_id.in.(${blackRooms.join(',')}),winner.eq.${blackWinner})`)
+    }
+    if (clauses.length === 0) return { entries: [], total: 0 }
+    scoped = scoped.or(clauses.join(','))
+  } else {
+    scoped = scoped.in('room_id', roomIds)
+  }
+
+  if (since) scoped = scoped.gte('ended_at', since)
+
+  const { data, error, count } = await scoped
     .order('ended_at', { ascending: false, nullsFirst: false })
     .range(offset, offset + limit - 1)
 
@@ -577,7 +604,8 @@ export interface SiteHeadToHeadEntry {
  * neither side anything.
  */
 export async function listSiteHeadToHead(
-  identity: SitePlayerIdentity
+  identity: SitePlayerIdentity,
+  since?: string | null
 ): Promise<SiteHeadToHeadEntry[]> {
   const admin = getSupabaseAdmin()
   if (!admin) return []
@@ -585,7 +613,7 @@ export async function listSiteHeadToHead(
   const seats = await seatsForIdentity(identity)
   if (seats.size === 0) return []
 
-  const { data } = await admin
+  let scoped = admin
     .from('games')
     .select(HISTORY_COLUMNS)
     .in('room_id', Array.from(seats.keys()))
@@ -593,7 +621,10 @@ export async function listSiteHeadToHead(
     // The same reason the list leaves bots out: a match record is against people.
     .eq('opponent_is_bot', false)
     .gt('move_count', 0)
-    .range(0, 999)
+
+  if (since) scoped = scoped.gte('ended_at', since)
+
+  const { data } = await scoped.range(0, 999)
 
   const rows = (data ?? []) as Array<Record<string, unknown>>
   const groups = new Map<string, SiteHeadToHeadEntry>()

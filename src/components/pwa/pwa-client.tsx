@@ -135,7 +135,7 @@ export function PwaClient() {
     <div className="fixed inset-x-0 bottom-28 z-40 flex justify-center px-4">
       <div
         data-testid="pwa-install-banner"
-        className="flex max-w-md items-center gap-3 rounded-xl border border-[#3A7D78] bg-[#E8E2D4] px-4 py-3 shadow-lg backdrop-blur"
+        className="relative flex max-w-md items-center gap-3 rounded-xl border border-[#3A7D78] bg-[#E8E2D4] px-4 py-3 shadow-lg backdrop-blur"
         role="region"
         aria-label="نصب اپلیکیشن"
       >
@@ -145,23 +145,37 @@ export function PwaClient() {
           style={{ backgroundImage: "url('/icons/pwa/icon-192.png')" }}
         />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-[#1E1E1E]">نصب چیلی‌چس</p>
-          <p className="text-xs text-[#5b564d]">روی صفحه گوشی، مثل یک اپ واقعی.</p>
+          <p className="text-sm font-bold text-[#1E1E1E]">Install chillichess</p>
+          <p className="text-xs text-[#5b564d]">نصب روی موبایل.</p>
         </div>
         <button
           type="button"
           onClick={install}
+          aria-label="نصب"
           data-testid="pwa-install-confirm"
-          className="shrink-0 rounded-lg bg-[#3A7D78] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#2f6864]"
+          className="shrink-0 rounded-lg bg-[#3A7D78] p-2 text-white transition hover:bg-[#2f6864]"
         >
-          نصب
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className="h-5 w-5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <path d="m7 10 5 5 5-5" />
+            <path d="M12 15V3" />
+          </svg>
         </button>
         <button
           type="button"
           onClick={dismiss}
           aria-label="بستن"
           data-testid="pwa-install-dismiss"
-          className="shrink-0 rounded-full border border-[#bdb6a8] px-2 text-xs font-bold leading-5 text-[#5b564d] transition hover:border-[#8a8377] hover:text-[#1E1E1E]"
+          className="absolute -right-3 -top-3 z-10 shrink-0 rounded-full border border-[#bdb6a8] bg-[#E8E2D4] px-2 text-xs font-bold leading-5 text-[#5b564d] transition hover:border-[#8a8377] hover:text-[#1E1E1E]"
         >
           ×
         </button>

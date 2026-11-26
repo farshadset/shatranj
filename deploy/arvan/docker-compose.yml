@@ -54,6 +54,7 @@ services:
         # args and not just runtime environment.
         NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:?set it in .env.production}
         NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?set it in .env.production}
+        NEXT_PUBLIC_RECAPTCHA_SITE_KEY: ${NEXT_PUBLIC_RECAPTCHA_SITE_KEY:-}
         NEXT_PUBLIC_CHESS_API_BASE_URL: ""
     image: ${WEB_IMAGE:-chillichess-web:local}
     container_name: chillichess-web
@@ -83,8 +84,9 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 
-  # Replaces the two Vercel crons: the anti-cheat queue is claimed row by row in the
-  # database and closing a stale game twice is a no-op, so this can run unconditionally.
+  # Replaces the scheduled jobs: analyse, prune, and the background import worker. The
+  # anti-cheat and import queues are claimed row by row in the database, and closing a
+  # stale game twice is a no-op, so this can run unconditionally.
   cron:
     image: curlimages/curl:8.11.1
     container_name: chillichess-cron

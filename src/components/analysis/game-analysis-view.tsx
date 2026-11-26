@@ -12,12 +12,25 @@ import { AccuracyOverview, AnalysisTakeaways } from "./analysis-summary";
 import { EvaluationBar } from "./evaluation-bar";
 import { GameArcChart, toArcData } from "./game-arc-chart";
 import {
+  consumeKeyUse,
+  createUsageEventId,
   fetchBestMove,
   fetchGameAnalysis,
   fetchRoom,
-  recordFeatureUsage,
 } from "@/lib/chess/client";
-import { readPreferredReviewDepth } from "@/lib/chess/review-depth";
+import { ChessApiError } from "@/lib/chess/api-error";
+import {
+  QuotaLimitDialog,
+  type QuotaNotice,
+} from "@/components/analysis/quota-limit-dialog";
+import {
+  effectiveReviewDepth,
+  readPreferredReviewDepth,
+} from "@/lib/chess/review-depth";
+import {
+  readClientReview,
+  writeClientReview,
+} from "@/lib/chess/analysis/client-review-store";
 import {
   fetchGameHistoryAnalysis,
   fetchHistoryGame,
@@ -44,7 +57,11 @@ import type {
   AnalysisPlayer,
   GameAnalysis,
 } from "@/lib/chess/analysis/types";
-import type { MoveHistoryEntry, PlayerColor } from "@/lib/chess/types";
+import type {
+  MoveHistoryEntry,
+  PlayerColor,
+  RoomSnapshot,
+} from "@/lib/chess/types";
 import type { MoveClass } from "@/lib/chess/anti-cheat/review";
 import { readStoredSession } from "@/lib/chess/session-storage";
 import { botSeatLabel } from "@/lib/chess/bot-ladder";
@@ -294,6 +311,21 @@ export interface AnalysisGameSource {
   playedAt: string | null
 }
 
+function quotaNoticeFrom(error: unknown): QuotaNotice | null {
+  if (!(error instanceof ChessApiError) || error.code !== "QUOTA_EXCEEDED") {
+    return null;
+  }
+  const details = (error.details ?? {}) as Record<string, unknown>;
+  return {
+    feature: details.feature === "key" ? "key" : "analysis",
+    plan: typeof details.plan === "string" ? details.plan : undefined,
+    limit: typeof details.limit === "number" ? details.limit : undefined,
+    used: typeof details.used === "number" ? details.used : undefined,
+    resetAt: typeof details.resetAt === "string" ? details.resetAt : null,
+    message: error.message,
+  };
+}
+
 export function GameAnalysisView({
   roomId,
   gameSource = null,
@@ -304,6 +336,7 @@ export function GameAnalysisView({
   const [analysis, setAnalysis] = useState<GameAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [quotaNotice, setQuotaNotice] = useState<QuotaNotice | null>(null);
 
   /**
    * The moves on their own, read without waiting for the engine.
@@ -335,6 +368,17 @@ export function GameAnalysisView({
    * to the game it is returning to.
    */
   const canceledByReader = useRef(false);
+
+  /**
+   * The ply whose key press has already spent its quota.
+   *
+   * The effect below can run again for the same press when the review's move list
+   * settles, and React's development double-invoke runs it twice on purpose. The
+   * server dedupes by event id as well, but not asking twice is cheaper and keeps a
+   * single press from reading as two in the local state.
+   */
+  const keyQuotaStartRef = useRef<number | null>(null);
+  const keyQuotaEventRef = useRef<{ start: number; eventId: string } | null>(null);
 
   /**
    * Which half of the sidebar is open.
@@ -616,6 +660,12 @@ export function GameAnalysisView({
         })
         .catch((cause: unknown) => {
           if (cancelled || canceledByReader.current) return;
+          const quota = quotaNoticeFrom(cause);
+          if (quota) {
+            setQuotaNotice(quota);
+            setError(quota.message);
+            return;
+          }
           setError(
             cause instanceof Error ? cause.message : "تحلیل بازی در دسترس نیست.",
           );
@@ -641,59 +691,133 @@ export function GameAnalysisView({
       return;
     }
 
-    // The cheap read first, and not awaited: it decides when the replay starts, and the
-    // replay starts while the engine is still going whatever order the two resolve in.
-    fetchRoom(roomId, stored, controller.signal)
-      .then((response) => {
+    const requestedDepth = readPreferredReviewDepth();
+
+    const applyAnalysis = (payload: GameAnalysis) => {
+      if (cancelled || canceledByReader.current) return;
+      setAnalysis(payload);
+      // Opened on the first move, not the last: the page is a review, and a review is
+      // walked from the beginning. Arriving on the final position with the graph's
+      // worst moment already under the reader's eye starts the walk backwards, and the
+      // move list's first entry — the one every reader wants first — is two dozen
+      // presses away. The arc shows where the game ends either way; the board shows
+      // where the reader is, and the reader has not moved yet.
+      //
+      // `current ?? 0` because the review answers after the replay has already been
+      // on screen for the length of the engine's think, and a reader who stepped into
+      // the game while waiting is not to be thrown back to move one when it lands.
+      setStep((current) => current ?? 0);
+    };
+
+    const loadServerAnalysis = () => {
+      fetchGameAnalysis({
+        roomId,
+        token: stored,
+        depth: requestedDepth,
+        signal: controller.signal,
+      })
+        .then((response) => applyAnalysis(response.analysis))
+        .catch((cause: unknown) => {
+          if (cancelled || canceledByReader.current) return;
+          const quota = quotaNoticeFrom(cause);
+          if (quota) {
+            setQuotaNotice(quota);
+            setError(quota.message);
+            return;
+          }
+          setError(
+            cause instanceof Error ? cause.message : "تحلیل بازی در دسترس نیست.",
+          );
+        });
+    };
+
+    void (async () => {
+      // The room is read before the review is asked for, because it says whether this
+      // is a bot game. A bot game is reviewed in this browser from the answers the
+      // live bar already collected, which is the Self-Analysis half of the chess.com
+      // model; a human game stays on the server, where the move list is the stored one
+      // rather than the client's. The room read is one cheap request against the
+      // engine pass it saves.
+      let snapshot: RoomSnapshot | null = null;
+      try {
+        const response = await fetchRoom(roomId, stored, controller.signal);
+        snapshot = response.snapshot;
         if (cancelled) return;
-        setMoves(response.snapshot.moves ?? []);
+        setMoves(snapshot.moves ?? []);
         // The reader sits where they sat in the game, as the watch page does. The
         // session is the only record of that on this browser; the snapshot's seat ids
         // are the fallback for a session written before the colour was stored.
         const seat =
           storedSession?.color ??
           (storedSession?.playerId
-            ? response.snapshot.players.white?.id === storedSession.playerId
+            ? snapshot.players.white?.id === storedSession.playerId
               ? "white"
-              : response.snapshot.players.black?.id === storedSession.playerId
+              : snapshot.players.black?.id === storedSession.playerId
                 ? "black"
                 : null
             : null);
         if (seat) setPerspective(seat);
-      })
-      .catch(() => {
+      } catch {
         // Nothing to replay, and the analysis request is still worth waiting for. The
         // loading screen it falls back to is the one this page had before.
         if (!cancelled) setMoves([]);
-      });
+      }
 
-    fetchGameAnalysis({
-      roomId,
-      token: stored,
-      depth: readPreferredReviewDepth(),
-      signal: controller.signal,
-    })
-      .then((response) => {
-        if (cancelled || canceledByReader.current) return;
-        setAnalysis(response.analysis);
-        // Opened on the first move, not the last: the page is a review, and a review is
-        // walked from the beginning. Arriving on the final position with the graph's
-        // worst moment already under the reader's eye starts the walk backwards, and the
-        // move list's first entry — the one every reader wants first — is two dozen
-        // presses away. The arc shows where the game ends either way; the board shows
-        // where the reader is, and the reader has not moved yet.
-        //
-        // `current ?? 0` because the review answers after the replay has already been
-        // on screen for the length of the engine's think, and a reader who stepped into
-        // the game while waiting is not to be thrown back to move one when it lands.
-        setStep((current) => current ?? 0);
-      })
-      .catch((cause: unknown) => {
-        if (cancelled || canceledByReader.current) return;
-        setError(
-          cause instanceof Error ? cause.message : "تحلیل بازی در دسترس نیست.",
+      if (cancelled || canceledByReader.current) return;
+
+      if (!snapshot) {
+        loadServerAnalysis();
+        return;
+      }
+
+      const botGame = Boolean(
+        snapshot.players.white?.isBot || snapshot.players.black?.isBot,
+      );
+      if (!botGame) {
+        loadServerAnalysis();
+        return;
+      }
+
+      // The same refusals the server route makes. A review of a game in progress would
+      // classify moves nobody has played, and storing it would serve that partial review
+      // after the game ends; an abandoned game has no result to review. Asking the
+      // server keeps the page's error the one it would have shown before.
+      if (
+        snapshot.status === "waiting" ||
+        snapshot.status === "active" ||
+        snapshot.drawReason?.startsWith("aborted:")
+      ) {
+        loadServerAnalysis();
+        return;
+      }
+
+      // The same depth the server would actually run at: a long game is reviewed a
+      // step shallower rather than searched until the device gives up, and the client
+      // store has to key on that number or a revisit would search the whole game again.
+      const depth = effectiveReviewDepth(requestedDepth, snapshot.moves?.length ?? 0);
+      const held = readClientReview(roomId, depth);
+      if (held) {
+        applyAnalysis(held);
+        return;
+      }
+
+      try {
+        const { buildBrowserReview } = await import(
+          "@/lib/chess/analysis/browser-review"
         );
-      });
+        const built = await buildBrowserReview(snapshot, depth);
+        if (cancelled || canceledByReader.current) return;
+        writeClientReview(roomId, depth, built);
+        applyAnalysis(built);
+      } catch (browserError) {
+        console.info(
+          "[analysis] browser review unavailable, asking the server",
+          browserError,
+        );
+        if (cancelled || canceledByReader.current) return;
+        loadServerAnalysis();
+      }
+    })();
 
     return () => {
       cancelled = true;
@@ -931,6 +1055,8 @@ export function GameAnalysisView({
      stitched out of answers about a game the board has left. */
   useEffect(() => {
     if (variationStart === null) {
+      keyQuotaStartRef.current = null;
+      keyQuotaEventRef.current = null;
       setEngineLine([]);
       setEnginePending(false);
       setEngineTopMoves([]);
@@ -939,7 +1065,8 @@ export function GameAnalysisView({
       setEnginePlaying(false);
       return;
     }
-    const head = Math.max(0, variationStart - 1);
+    const start = variationStart;
+    const head = Math.max(0, start - 1);
     setEngineDone(false);
     setEnginePlaying(false);
     setEngineLine([]);
@@ -952,33 +1079,53 @@ export function GameAnalysisView({
       const startFen = chess.fen();
       let cancelled = false;
       setEnginePending(true);
-      fetchBestMove({ fen: startFen, depth: ENGINE_ASK_DEPTH })
-        .then((opinion) => {
-          if (cancelled) return;
-          setEnginePending(false);
-          if (!opinion) {
-            setEngineDone(true);
-            return;
-          }
-          setEngineEvals([evaluationAfterBestMove(opinion)]);
-          setEngineTopMoves(opinion.alternatives);
-          setEngineLine([opinion.best.san]);
-          // The key has now actually produced an answer — fresh or served from the
-          // browser's own cache, which to the reader is the same use. Counted here
-          // rather than at the press so a press the engine never answers turns no
-          // counter anywhere.
-          recordFeatureUsage("best-move.key");
-        })
-        .catch(() => {
-          // No engine here. The stored answer is still worth showing, and is what the
-          // board falls back to below, so the key does nothing rather than showing a
-          // line the engine has not vouched for.
-          if (!cancelled) {
+
+      if (!keyQuotaEventRef.current || keyQuotaEventRef.current.start !== start) {
+        keyQuotaEventRef.current = { start, eventId: createUsageEventId() };
+      }
+      const eventId = keyQuotaEventRef.current.eventId;
+
+      const ask = async () => {
+        if (keyQuotaStartRef.current !== start) {
+          try {
+            await consumeKeyUse(eventId);
+            if (cancelled) return;
+            keyQuotaStartRef.current = start;
+          } catch (cause) {
+            if (cancelled) return;
+            const quota = quotaNoticeFrom(cause);
+            if (quota) setQuotaNotice(quota);
             setEngineLine([]);
             setEnginePending(false);
             setEngineDone(true);
+            return;
           }
-        });
+        }
+        if (cancelled) return;
+        fetchBestMove({ fen: startFen, depth: ENGINE_ASK_DEPTH })
+          .then((opinion) => {
+            if (cancelled) return;
+            setEnginePending(false);
+            if (!opinion) {
+              setEngineDone(true);
+              return;
+            }
+            setEngineEvals([evaluationAfterBestMove(opinion)]);
+            setEngineTopMoves(opinion.alternatives);
+            setEngineLine([opinion.best.san]);
+          })
+          .catch(() => {
+            // No engine here. The stored answer is still worth showing, and is what the
+            // board falls back to below, so the key does nothing rather than showing a
+            // line the engine has not vouched for.
+            if (!cancelled) {
+              setEngineLine([]);
+              setEnginePending(false);
+              setEngineDone(true);
+            }
+          });
+      };
+      void ask();
       return () => {
         cancelled = true;
       };
@@ -1257,15 +1404,48 @@ export function GameAnalysisView({
   }, [gameFen, freeMoves]);
 
   /**
-   * The ply the chart should mark, and null whenever the board is not on the game.
+   * The ply the chart should mark, and null whenever the board is not on a line the
+   * chart plots.
    *
-   * The chart plots the game. While the reader is on the engine's answer, or on moves of
-   * their own, the position on the board is one the game never reached, and a marker
-   * drawn there is the chart claiming a move was played that was not. The move list
-   * draws nothing in the same situation; the chart has to as well.
+   * The chart plots the game, and it plots the reader's own moves from the move they
+   * branched at. While the reader is on the engine's answer, the position on the board
+   * is one neither line reaches, and a marker drawn there is the chart claiming a move
+   * was played that was not. The reader's own line is plotted, so its marker follows
+   * the board along it.
    */
-  const chartActivePly =
-    lineReady || freeMoves.length > 0 ? null : (currentMove?.ply ?? null);
+  const chartActivePly = lineReady
+    ? null
+    : freeMoves.length > 0
+      ? branchPly + freeMoves.length
+      : (currentMove?.ply ?? null);
+
+  /**
+   * The badge the board hangs on the piece that just moved.
+   *
+   * It belongs to the move that produced the position on the board. While the reader is
+   * on their own line that move is the last of their free moves, not the game move they
+   * branched from: the branch badge stayed frozen over a square the reader had already
+   * played over, naming a move the position no longer ends with. A free move the engine
+   * has not judged yet has no class, and no badge is drawn for it rather than the game's
+   * badge left standing in its place.
+   */
+  const boardMoveBadge = useMemo((): {
+    square: Square;
+    moveClass: MoveClass;
+  } | null => {
+    if (lineReady) return null;
+    if (freeMoves.length > 0) {
+      const last = freeMoves[freeMoves.length - 1];
+      return last.moveClass
+        ? { square: last.to, moveClass: last.moveClass as MoveClass }
+        : null;
+    }
+    if (!currentMove) return null;
+    return {
+      square: currentMove.to as Square,
+      moveClass: currentMove.class as MoveClass,
+    };
+  }, [lineReady, freeMoves, currentMove]);
 
   /**
    * What the engine says about the position on the board, asked when the reader stops.
@@ -1870,6 +2050,12 @@ export function GameAnalysisView({
             </a>
           )}
         </div>
+        {quotaNotice ? (
+          <QuotaLimitDialog
+            notice={quotaNotice}
+            onClose={() => setQuotaNotice(null)}
+          />
+        ) : null}
       </main>
     );
   }
@@ -1970,11 +2156,15 @@ export function GameAnalysisView({
                   graph still knows the story, and one who wants the numbers has them next. */}
               {sidebarTab === "analysis" ? (
                 <>
-                  {/* The reader's try-out line is a board concern and no longer a chart
-                      one: a second line on the game's arc read as a second story, and the
-                      game's shape is the only story this chart exists to tell. */}
+                  {/* The reader's own moves are a second line on the arc, branching
+                      from the move they left the game at and judged by the same engine
+                      and the same bands as the game's own moves. That is what makes a
+                      position they set up by hand readable as an evaluation: the chart
+                      answers "what was that move worth" beside the game it was tried on. */}
                   <GameArcChart
                     data={toArcData(analysis.whiteMoves, analysis.blackMoves)}
+                    freeMoves={freeMoves}
+                    branchPly={branchPly}
                     totalPlies={analysis.totalPlies}
                     activePly={chartActivePly}
                     onSelectPly={(ply) => goTo(ply)}
@@ -2091,15 +2281,9 @@ export function GameAnalysisView({
                        about one move, and the board is the one the reader is already
                        looking at. Null at the starting position, which is not a move. */
                     /* The badge marks the move that was played, so it goes with the
-                       arrow when the board stops showing that move. */
-                    moveClassBadge={
-                      currentMove && !lineReady
-                        ? {
-                            square: currentMove.to as Square,
-                            moveClass: currentMove.class as MoveClass,
-                          }
-                        : null
-                    }
+                       arrow when the board stops showing that move — and it follows the
+                       reader's own line when they play one. */
+                    moveClassBadge={boardMoveBadge}
                     perspective={perspective}
                     selectedSquare={selectedSquare}
                     highlightedMoves={legalTargets}
@@ -2173,6 +2357,12 @@ export function GameAnalysisView({
           </div>
         </section>
       </div>
+      {quotaNotice ? (
+        <QuotaLimitDialog
+          notice={quotaNotice}
+          onClose={() => setQuotaNotice(null)}
+        />
+      ) : null}
     </main>
   );
 }

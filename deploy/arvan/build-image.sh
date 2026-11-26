@@ -31,6 +31,7 @@ image="${1:-${IMAGE:-}}"
 value() { grep -E "^$1=" .env.production | head -1 | cut -d= -f2-; }
 supabase_url="$(value NEXT_PUBLIC_SUPABASE_URL)"
 supabase_key="$(value NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)"
+recaptcha_site_key="$(value NEXT_PUBLIC_RECAPTCHA_SITE_KEY || true)"
 [ -n "$supabase_url" ] && [ -n "$supabase_key" ] || {
   echo "NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY are empty in .env.production" >&2
   exit 1
@@ -44,6 +45,7 @@ docker buildx build \
   -f docker/web.Dockerfile \
   --build-arg NEXT_PUBLIC_SUPABASE_URL="$supabase_url" \
   --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$supabase_key" \
+  --build-arg NEXT_PUBLIC_RECAPTCHA_SITE_KEY="$recaptcha_site_key" \
   --build-arg NEXT_PUBLIC_CHESS_API_BASE_URL="" \
   -t "$image" \
   --push \

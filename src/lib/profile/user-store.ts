@@ -95,7 +95,7 @@ class ProfileApiError extends Error {
   }
 }
 
-class UserStore {
+export class UserStore {
   private usersByName = new Map<string, RegisteredUser>();
 
   private cloneNotifications(
@@ -563,6 +563,50 @@ class UserStore {
     return { username };
   }
 
+  /**
+   * Creates a profile for an OAuth-only account.
+   *
+   * The empty password hash is deliberate: `login` compares against it and can
+   * never match, so a Google-created name cannot be claimed with a password.
+   */
+  createOAuthUser(input: { username: string }): { username: string } {
+    const username = input.username.trim();
+    if (username.length < 3) {
+      throw new ProfileApiError(
+        400,
+        "INVALID_USERNAME",
+        "نام کاربری باید حداقل ۳ کاراکتر باشد.",
+      );
+    }
+    if (isProfaneUsername(username)) {
+      throw new ProfileApiError(400, "INVALID_USERNAME", getProfanityReason());
+    }
+
+    const normalized = this.normalizeUsername(username);
+    if (this.usersByName.has(normalized)) {
+      throw new ProfileApiError(
+        409,
+        "USERNAME_TAKEN",
+        "این نام کاربری قبلاً ثبت شده است.",
+      );
+    }
+
+    this.usersByName.set(normalized, {
+      username,
+      passwordHash: "",
+      createdAt: Date.now(),
+      lastActiveAt: Date.now(),
+      presenceVisibility: "everyone",
+      friends: [],
+      incomingRequests: [],
+      outgoingRequests: [],
+      incomingGameInvites: [],
+      notifications: [],
+    });
+
+    return { username };
+  }
+
   login(input: { username: string; password: string }): { username: string } {
     const username = input.username.trim();
     const password = input.password;
@@ -583,10 +627,15 @@ class UserStore {
     }
 
     const normalized = this.normalizeUsername(username);
-    const user = this.getUserByNormalizedUsername(
-      normalized,
-      "نام کاربری یا رمز عبور اشتباه است.",
-    );
+    const user = this.usersByName.get(normalized);
+    if (!user) {
+      throw new ProfileApiError(
+        401,
+        "INVALID_CREDENTIALS",
+        "نام کاربری یا رمز عبور اشتباه است.",
+      );
+    }
+    this.ensureSocialState(user);
     const passwordHash = this.hashPassword(password);
     if (user.passwordHash !== passwordHash) {
       throw new ProfileApiError(
@@ -731,6 +780,62 @@ class UserStore {
   }
 
   /**
+   * Gives a password to an account that signed up through Google.
+   *
+   * The route that calls this proves the caller owns the account with the player
+   * session cookie first. Without that proof this would be an account takeover:
+   * an OAuth profile has no current password to compare, so the username alone
+   * would be enough to claim it.
+   */
+  setPassword(input: {
+    username: string;
+    nextPassword: string;
+    confirmNextPassword: string;
+  }): { username: string } {
+    const username = input.username.trim();
+    const nextPassword = input.nextPassword;
+    const confirmNextPassword = input.confirmNextPassword;
+
+    if (!username) {
+      throw new ProfileApiError(
+        400,
+        "INVALID_USERNAME",
+        "نام کاربری الزامی است.",
+      );
+    }
+    if (nextPassword.length < 6) {
+      throw new ProfileApiError(
+        400,
+        "INVALID_PASSWORD",
+        "رمز عبور باید حداقل ۶ کاراکتر باشد.",
+      );
+    }
+    if (nextPassword !== confirmNextPassword) {
+      throw new ProfileApiError(
+        400,
+        "PASSWORD_MISMATCH",
+        "تکرار رمز عبور با رمز عبور یکسان نیست.",
+      );
+    }
+
+    const normalized = this.normalizeUsername(username);
+    const user = this.getUserByNormalizedUsername(normalized);
+    if (user.passwordHash) {
+      throw new ProfileApiError(
+        409,
+        "PASSWORD_ALREADY_SET",
+        "این حساب از قبل رمز عبور دارد.",
+      );
+    }
+
+    this.markUserActive(user);
+    user.passwordHash = this.hashPassword(nextPassword);
+    this.usersByName.set(normalized, user);
+
+    return { username: user.username };
+  }
+
+  /**
    * Sets who may see the account show up as online, and echoes the stance back.
    *
    * The stance reads itself out through the friends overview the page already
@@ -792,6 +897,12 @@ class UserStore {
     /** This account's own stance on who may see it online, so the settings
      *  panel shows what is stored rather than what it last wrote. */
     presenceVisibility: PresenceVisibility;
+    /**
+     * Whether this account has a password to change. A Google-created profile
+     * carries an empty hash, so its row says "set a password" rather than
+     * "change a password" and omits the current-password field.
+     */
+    hasPassword: boolean;
     /** Whether the reader may be told the target is online; null means not told. */
     presence: boolean | null;
   } {
@@ -838,6 +949,7 @@ class UserStore {
       incomingCount: incomingRequests.length,
       joinedAt: user.createdAt,
       presenceVisibility: user.presenceVisibility,
+      hasPassword: user.passwordHash.length > 0,
       presence: this.presenceFor(user, viewerNormalized),
     };
   }

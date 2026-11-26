@@ -18,10 +18,13 @@ import {
   joinRoom,
 } from "@/lib/chess/client";
 import { PuzzleContent } from "@/components/puzzle/puzzle-content";
+import { GoogleSignInButton } from "@/components/auth/google-sign-in-button";
+import { useRecaptcha } from "@/components/auth/use-recaptcha";
 import {
   dismissAppToast,
   showAppToast,
 } from "@/components/ui/app-toast";
+import { playSound } from "@/lib/sound/sound-effects";
 import {
   HomeSidebar,
   SIDEBAR_DESTINATIONS,
@@ -108,6 +111,8 @@ interface ApiResponse {
   incomingGameInvites?: GameInviteItem[];
   users?: Array<{ username: string; relation: FriendRelation }>;
   joinedAt?: number;
+  /** False for a Google-created account, which has no password yet. */
+  hasPassword?: boolean;
   /** The signed-in account's own stance on who may see it online. */
   presenceVisibility?: "everyone" | "friends" | "nobody";
   notifications?: NotificationItem[];
@@ -1736,7 +1741,9 @@ interface ProfileContentProps {
   onNewPasswordChange: (value: string) => void;
   confirmNewPassword: string;
   onConfirmNewPasswordChange: (value: string) => void;
+  hasPassword: boolean;
   onChangePassword: () => void;
+  onSetPassword: () => void;
   friends: string[];
   incomingRequests: string[];
   outgoingRequests: string[];
@@ -1785,6 +1792,8 @@ interface ProfileContentProps {
   onPresenceVisibilityChange: (
     visibility: "everyone" | "friends" | "nobody",
   ) => void;
+  /** True when a reCAPTCHA site key is configured for this build. */
+  recaptchaEnabled: boolean;
 }
 
 function KeyIcon() {
@@ -1819,7 +1828,9 @@ function AccountManagementPanel({
   onNewPasswordChange,
   confirmNewPassword,
   onConfirmNewPasswordChange,
+  hasPassword,
   onChangePassword,
+  onSetPassword,
   isSubmitting,
 }: {
   profileName: string;
@@ -1837,7 +1848,9 @@ function AccountManagementPanel({
   onNewPasswordChange: (value: string) => void;
   confirmNewPassword: string;
   onConfirmNewPasswordChange: (value: string) => void;
+  hasPassword: boolean;
   onChangePassword: () => void;
+  onSetPassword: () => void;
   isSubmitting: boolean;
 }) {
   const [draft, setDraft] = useState("");
@@ -2298,36 +2311,43 @@ function AccountManagementPanel({
           <KeyIcon />
         </span>
         <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-          تغییر رمز عبور
+          {hasPassword ? "تغییر رمز عبور" : "ثبت رمز عبور"}
         </span>
       </button>
 
       {/* The form opens on the spot, inside the management view — no panel swap:
-          three password fields and their submit under the row that asked for
-          them. Every password field is marked dir="ltr": a password on a Persian
-          page otherwise inherits the page's direction, which reverses the order
-          the characters are read in and puts the caret at the wrong end of what
-          has been typed. The words around a field are Persian and stay as they
-          are; only the characters being typed are Latin. */}
+          the password fields and their submit under the row that asked for them.
+          An account with a password gets the current-password field first; one
+          created by Google has no password to confirm, so it starts with the new
+          password and the row says "set" rather than "change". Every password
+          field is marked dir="ltr": a password on a Persian page otherwise
+          inherits the page's direction, which reverses the order the characters
+          are read in and puts the caret at the wrong end of what has been typed.
+          The words around a field are Persian and stay as they are; only the
+          characters being typed are Latin. */}
       {openSection === "password" ? (
         <div
           className="space-y-3 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] p-3"
           data-testid="profile-account-password-form"
         >
+          {hasPassword ? (
+            <label className="block space-y-2">
+              <span className="text-xs text-slate-400">رمز عبور فعلی</span>
+              <input
+                type="password"
+                dir="ltr"
+                value={currentPassword}
+                onChange={(event) => onCurrentPasswordChange(event.target.value)}
+                data-testid="profile-current-password-input"
+                className="w-full rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2 text-left text-sm text-slate-100 outline-none transition placeholder:text-right focus:border-[#CBD5E1]"
+                placeholder="رمز فعلی"
+              />
+            </label>
+          ) : null}
           <label className="block space-y-2">
-            <span className="text-xs text-slate-400">رمز عبور فعلی</span>
-            <input
-              type="password"
-              dir="ltr"
-              value={currentPassword}
-              onChange={(event) => onCurrentPasswordChange(event.target.value)}
-              data-testid="profile-current-password-input"
-              className="w-full rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2 text-left text-sm text-slate-100 outline-none transition placeholder:text-right focus:border-[#CBD5E1]"
-              placeholder="رمز فعلی"
-            />
-          </label>
-          <label className="block space-y-2">
-            <span className="text-xs text-slate-400">رمز عبور جدید</span>
+            <span className="text-xs text-slate-400">
+              {hasPassword ? "رمز عبور جدید" : "رمز عبور"}
+            </span>
             <input
               type="password"
               dir="ltr"
@@ -2339,7 +2359,9 @@ function AccountManagementPanel({
             />
           </label>
           <label className="block space-y-2">
-            <span className="text-xs text-slate-400">تکرار رمز عبور جدید</span>
+            <span className="text-xs text-slate-400">
+              {hasPassword ? "تکرار رمز عبور جدید" : "تکرار رمز عبور"}
+            </span>
             <input
               type="password"
               dir="ltr"
@@ -2354,12 +2376,16 @@ function AccountManagementPanel({
           </label>
           <button
             type="button"
-            onClick={onChangePassword}
+            onClick={hasPassword ? onChangePassword : onSetPassword}
             disabled={isSubmitting}
-            data-testid="profile-change-password-btn"
+            data-testid={
+              hasPassword
+                ? "profile-change-password-btn"
+                : "profile-set-password-btn"
+            }
             className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed"
           >
-            تغییر رمز عبور
+            {hasPassword ? "تغییر رمز عبور" : "ثبت رمز عبور"}
           </button>
         </div>
       ) : null}
@@ -2401,7 +2427,9 @@ function ProfileContent(props: ProfileContentProps) {
     onNewPasswordChange,
     confirmNewPassword,
     onConfirmNewPasswordChange,
+    hasPassword,
     onChangePassword,
+    onSetPassword,
     friends,
     incomingRequests,
     outgoingRequests,
@@ -2432,6 +2460,7 @@ function ProfileContent(props: ProfileContentProps) {
     onAvatarUploaded,
     presenceVisibility,
     onPresenceVisibilityChange,
+    recaptchaEnabled,
   } = props;
 
   const isRegisterMode = mode === "register";
@@ -2759,7 +2788,7 @@ function ProfileContent(props: ProfileContentProps) {
 
         <div className="space-y-2">
           <p className="text-sm font-semibold text-slate-200">اخیر</p>
-          <GameHistoryPanel limit={10} compact />
+          <GameHistoryPanel limit={25} compact />
         </div>
 
         {/* Three password fields sitting under the fold pushed the panel's
@@ -3091,7 +3120,9 @@ function ProfileContent(props: ProfileContentProps) {
               onNewPasswordChange={onNewPasswordChange}
               confirmNewPassword={confirmNewPassword}
               onConfirmNewPasswordChange={onConfirmNewPasswordChange}
+              hasPassword={hasPassword}
               onChangePassword={onChangePassword}
+              onSetPassword={onSetPassword}
               isSubmitting={isSubmitting}
             />
             ) : null}
@@ -3271,6 +3302,35 @@ function ProfileContent(props: ProfileContentProps) {
             ? "ثبت‌نام"
             : "ورود"}
       </button>
+      <div className="flex items-center gap-3 py-1" aria-hidden="true">
+        <span className="h-px flex-1 bg-[#3A3A3A]" />
+        <span className="text-xs text-slate-500">یا</span>
+        <span className="h-px flex-1 bg-[#3A3A3A]" />
+      </div>
+      <GoogleSignInButton />
+      {recaptchaEnabled ? (
+        <p className="text-center text-[11px] leading-5 text-slate-500">
+          این فرم با reCAPTCHA محافظت می‌شود؛{" "}
+          <a
+            href="https://policies.google.com/privacy"
+            target="_blank"
+            rel="noreferrer"
+            className="text-slate-400 underline-offset-2 hover:underline"
+          >
+            حریم خصوصی
+          </a>{" "}
+          و{" "}
+          <a
+            href="https://policies.google.com/terms"
+            target="_blank"
+            rel="noreferrer"
+            className="text-slate-400 underline-offset-2 hover:underline"
+          >
+            شرایط
+          </a>{" "}
+          گوگل اعمال می‌شود.
+        </p>
+      ) : null}
       <button
         type="button"
         onClick={onPlayAsGuest}
@@ -3307,9 +3367,23 @@ function PlaceholderContent({ title }: { title: string }) {
   );
 }
 
+const GOOGLE_AUTH_ERROR_MESSAGES: Record<string, string> = {
+  google_not_configured: "ورود با گوگل هنوز پیکربندی نشده است.",
+  google_denied: "ورود با گوگل لغو شد.",
+  google_state: "درخواست ورود منقضی شده است. دوباره تلاش کنید.",
+  google_token: "گوگل ورود را تأیید نکرد. دوباره تلاش کنید.",
+  google_email_unverified: "ایمیل حساب گوگل تأیید نشده است.",
+  google_profile: "ساخت پروفایل با گوگل انجام نشد.",
+  google_persistence: "ذخیره اطلاعات ورود انجام نشد. کمی بعد دوباره تلاش کنید.",
+  google_session: "نشست ورود ساخته نشد. دوباره تلاش کنید.",
+  google_failed: "ورود با گوگل انجام نشد. دوباره تلاش کنید.",
+};
+
 export function HomeShell() {
   const router = useRouter();
   const isDesktop = useIsDesktop();
+  const { isConfigured: recaptchaEnabled, execute: executeRecaptcha } =
+    useRecaptcha();
   const [activeTab, setActiveTab] = useState<FooterTab>("home");
   // Which sidebar row is highlighted. Kept rather than derived from `activeTab` and
   // `activePanel`, because those two do not identify a destination on their own: the
@@ -3372,6 +3446,8 @@ export function HomeShell() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  /** A Google-created account has no password yet, so the same row offers to set one. */
+  const [hasPassword, setHasPassword] = useState(true);
   const [friends, setFriends] = useState<string[]>([]);
   // When the signed-in account joined. Read with the friends overview, which is the
   // response already carrying the account's own facts home.
@@ -3486,12 +3562,14 @@ export function HomeShell() {
   const clearAuthState = useCallback((message?: string) => {
     localStorage.removeItem(PROFILE_USERNAME_STORAGE_KEY);
     clearAllStoredSessions();
+    void fetch("/api/auth/session", { method: "DELETE" }).catch(() => {});
     setIsAuthenticated(false);
     setProfileName("");
     setDraftName("");
     setFriends([]);
     setJoinedAt(null);
     setPresenceVisibility("everyone");
+    setHasPassword(true);
     setIncomingRequests([]);
     setOutgoingRequests([]);
     setIncomingRequestCount(0);
@@ -3549,6 +3627,9 @@ export function HomeShell() {
         setJoinedAt(
           typeof payload.joinedAt === "number" ? payload.joinedAt : null,
         );
+        if (typeof payload.hasPassword === "boolean") {
+          setHasPassword(payload.hasPassword);
+        }
         if (
           payload.presenceVisibility === "everyone" ||
           payload.presenceVisibility === "friends" ||
@@ -3596,14 +3677,20 @@ export function HomeShell() {
           payload.notifications ?? [];
         const seen = seenNotificationIds.current;
         if (seen !== null) {
-          const fresh = nextNotifications.find(
-            (notification) =>
-              !notification.read &&
-              notification.type === "friend_request_received" &&
-              !seen.has(notification.id),
+          const fresh = nextNotifications.filter(
+            (notification) => !notification.read && !seen.has(notification.id),
           );
-          if (fresh) {
-            showAppToast(fresh.message, "info");
+          if (fresh.length > 0) {
+            // One chime for the poll, however many notifications landed in it: a
+            // burst of three sounds would read as an error.
+            playSound("notification");
+            const freshRequest = fresh.find(
+              (notification) =>
+                notification.type === "friend_request_received",
+            );
+            if (freshRequest) {
+              showAppToast(freshRequest.message, "info");
+            }
           }
         }
         seenNotificationIds.current = new Set(
@@ -3720,6 +3807,100 @@ export function HomeShell() {
     setDraftName(stored);
     setIsAuthenticated(true);
   }, []);
+
+  /**
+   * The tail of a Google sign-in.
+   *
+   * The callback redirects here with `auth=google` and the session cookie set; the
+   * name is read back from the server rather than put in the URL, so a copied link
+   * cannot sign anyone in. The error branch is the same redirect shape with
+   * `auth_error`, and both are removed from the address once handled.
+   */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const auth = params.get("auth");
+    const authError = params.get("auth_error");
+
+    if (authError) {
+      setActiveTab("profile");
+      setActivePanel("overview");
+      showAppToast(
+        GOOGLE_AUTH_ERROR_MESSAGES[authError] ??
+          "ورود با گوگل انجام نشد. دوباره تلاش کنید.",
+      );
+      params.delete("auth_error");
+      const query = params.toString();
+      window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+      );
+      return;
+    }
+
+    if (auth !== "google") {
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch("/api/auth/session", { cache: "no-store" });
+        if (!response.ok) {
+          if (!cancelled) {
+            showAppToast("نشست ورود پیدا نشد. دوباره با گوگل وارد شوید.");
+          }
+          return;
+        }
+        const payload = (await response.json()) as { username?: unknown };
+        const username =
+          typeof payload.username === "string" ? payload.username.trim() : "";
+        if (!username || cancelled) {
+          return;
+        }
+
+        localStorage.setItem(PROFILE_USERNAME_STORAGE_KEY, username);
+        setProfileName(username);
+        setDraftName(username);
+        setIsAuthenticated(true);
+        setIsGuestMode(false);
+        setPassword("");
+        setConfirmPassword("");
+        setActiveTab("profile");
+        setActivePanel("overview");
+        const destination = SIDEBAR_DESTINATIONS.find(
+          (item) =>
+            item.tab === "profile" && (item.panel ?? "overview") === "overview",
+        );
+        if (destination) {
+          setActiveSidebarDestinationId(destination.id);
+        }
+        await loadFriendsOverview(username, true);
+        await loadNotifications(username, true);
+        if (!cancelled) {
+          showAppToast("با موفقیت با گوگل وارد شدید.");
+        }
+      } catch {
+        if (!cancelled) {
+          showAppToast("خطا در دریافت نشست ورود.");
+        }
+      } finally {
+        if (!cancelled) {
+          params.delete("auth");
+          const query = params.toString();
+          window.history.replaceState(
+            null,
+            "",
+            `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadFriendsOverview, loadNotifications]);
 
   useEffect(() => {
     setGuestName(getGuestName());
@@ -4719,16 +4900,30 @@ export function HomeShell() {
     setIsSubmitting(true);
     dismissAppToast();
     try {
+      let captchaToken: string | null = null;
+      if (recaptchaEnabled) {
+        captchaToken = await executeRecaptcha(
+          profileMode === "register" ? "register" : "login",
+        );
+        if (!captchaToken) {
+          showAppToast(
+            "تأیید امنیتی انجام نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.",
+          );
+          return;
+        }
+      }
+
       const response = await fetch(
         `/api/profile?action=${profileMode === "register" ? "register" : "login"}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            profileMode === "register"
+          body: JSON.stringify({
+            ...(profileMode === "register"
               ? { username: normalized, password, confirmPassword }
-              : { username: normalized, password },
-          ),
+              : { username: normalized, password }),
+            ...(captchaToken ? { captchaToken } : {}),
+          }),
         },
       );
       const payload = await parseJsonSafe(response);
@@ -4751,6 +4946,7 @@ export function HomeShell() {
       setDraftName(savedName);
       setIsGuestMode(false);
       setIsAuthenticated(true);
+      setHasPassword(true);
       setActiveTab("profile");
       setPassword("");
       setConfirmPassword("");
@@ -4810,6 +5006,50 @@ export function HomeShell() {
       setNewPassword("");
       setConfirmNewPassword("");
       showAppToast("رمز عبور با موفقیت تغییر کرد.");
+    } catch {
+      showAppToast("خطا در ارتباط با سرور پروفایل.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSetPassword = async () => {
+    if (!profileName.trim()) {
+      showAppToast("ابتدا وارد حساب کاربری شوید.");
+      return;
+    }
+    if (newPassword.length < 6) {
+      showAppToast("رمز عبور باید حداقل ۶ کاراکتر باشد.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      showAppToast("تکرار رمز عبور با رمز عبور یکسان نیست.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    dismissAppToast();
+    try {
+      const response = await fetch("/api/profile?action=setPassword", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: profileName.trim(),
+          newPassword,
+          confirmNewPassword,
+        }),
+      });
+      const payload = await parseJsonSafe(response);
+      if (!response.ok) {
+        showAppToast(payload.error?.message ?? "ثبت رمز عبور انجام نشد.");
+        return;
+      }
+
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setHasPassword(true);
+      showAppToast("رمز عبور با موفقیت ثبت شد. از این پس می‌توانی با آن وارد شوی.");
     } catch {
       showAppToast("خطا در ارتباط با سرور پروفایل.");
     } finally {
@@ -5328,7 +5568,9 @@ export function HomeShell() {
               onNewPasswordChange={setNewPassword}
               confirmNewPassword={confirmNewPassword}
               onConfirmNewPasswordChange={setConfirmNewPassword}
+              hasPassword={hasPassword}
               onChangePassword={handleChangePassword}
+              onSetPassword={handleSetPassword}
               friends={friends}
               incomingRequests={incomingRequests}
               outgoingRequests={outgoingRequests}
@@ -5361,6 +5603,7 @@ export function HomeShell() {
               onAvatarUploaded={setAvatarVersion}
               presenceVisibility={presenceVisibility}
               onPresenceVisibilityChange={handlePresenceVisibilityChange}
+              recaptchaEnabled={recaptchaEnabled}
             />
           ) : null}
 

@@ -1,3 +1,5 @@
+import type { ArticleBlock } from './article-scraper'
+
 /**
  * Where fetched news is kept between refreshes.
  *
@@ -67,6 +69,41 @@ export interface StoredArticle {
    * read.
    */
   approvedAt?: string | null;
+  /**
+   * When the card text was last rewritten by DeepSeek, or null for scraped/translated
+   * text. The desk shows a badge from this; the reader only sees the result.
+   */
+  rewrittenAt?: string | null;
+  /** Which rewriter produced the current text, when `rewrittenAt` is set. */
+  rewriteSource?: string | null;
+}
+
+/** A rewritten article body, as the reader's article page needs it. */
+export interface StoredNewsRewrite {
+  key: string;
+  title: string;
+  blocks: ArticleBlock[];
+  heroImage: string | null;
+  byline: string | null;
+  publishedAt: string | null;
+  rewrittenAt: string;
+  source: string;
+  /** The headline that was on the card before the latest rewrite, when one exists. */
+  previousTitle: string | null;
+  /** The body that was shown before the latest rewrite; null when there is no earlier rewrite. */
+  previousBlocks: ArticleBlock[] | null;
+}
+
+/** What the local DeepSeek job writes after one successful rewrite. */
+export interface NewsRewriteInput {
+  key: string;
+  title: string;
+  summary: string;
+  blocks: ArticleBlock[];
+  heroImage: string | null;
+  byline: string | null;
+  publishedAt: string | null;
+  source?: string;
 }
 
 /** How the desk filters the archive by publication state. */
@@ -178,6 +215,30 @@ export interface NewsStore {
   setPublication(
     rows: Array<{ key: string; approvedAt: string | null }>,
   ): Promise<number>;
+  /**
+   * One article by key, or null when it is not stored.
+   *
+   * The rewrite job runs from a list of keys and needs the source, link and original
+   * headline; asking the store for the row keeps that information server-side rather
+   * than trusting the browser to send it back.
+   */
+  getArticle(key: string): Promise<StoredArticle | null>;
+  /** The rewritten body for an article, or null when it has never been rewritten. */
+  readRewrite(key: string): Promise<StoredNewsRewrite | null>;
+  /**
+   * Stores a rewrite: card title and summary, article body, and the version it replaced.
+   *
+   * One method rather than three so the two places a reader sees the text cannot be
+   * updated separately and disagree.
+   */
+  saveRewrite(rewrite: NewsRewriteInput): Promise<void>;
+  /**
+   * Restores the version before the latest rewrite.
+   *
+   * Returns false when there is nothing to restore — not an error, and deliberately not
+   * one, because a double click on undo should be a no-op rather than a failure message.
+   */
+  undoRewrite(key: string): Promise<boolean>;
   /**
    * The newest stored articles, most recent first.
    *

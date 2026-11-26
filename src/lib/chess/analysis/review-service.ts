@@ -1,11 +1,9 @@
 import { buildReview } from '@/lib/chess/anti-cheat/review'
 import type { GameForAnalysis } from '@/lib/chess/anti-cheat/types'
-import type { ClassifiedMove, GameReview, PlayerReview } from '@/lib/chess/anti-cheat/review'
+import type { GameReview } from '@/lib/chess/anti-cheat/review'
 import { analyseGame } from '@/lib/chess/anti-cheat/replay'
 import { readGameForAnalysis } from '@/lib/chess/anti-cheat/store'
 import { readRating } from '@/lib/chess/supabase-game-store'
-import { MAIA_OPPONENT_NAME } from '@/lib/chess/maia/levels'
-import type { PlayerColor } from '@/lib/chess/types'
 import {
   dropCachedReview,
   REVIEW_ENGINE_DEPTH,
@@ -15,17 +13,16 @@ import {
   REVIEW_VERSION,
   type ReviewIdentity,
 } from './review-store'
-import type { AnalysisMove, AnalysisPlayer, GameAnalysis } from './types'
+import {
+  botColorOf,
+  buildWireAnalysis,
+  type ReviewOutcome,
+  type WireSeat,
+} from './review-mapping'
+import type { GameAnalysis } from './types'
 
-/**
- * What a stored review has to match to be served, which is the depth the analysis ran
- * at and the version of the review itself.
- *
- * The depth is read from the analyser rather than repeated here, so that tuning it
- * invalidates every stored review on its own. That is the point: a review is only
- * worth keeping if it is the answer the page would give now, and a row that outlives a
- * change to the thing that produced it is a row quietly lying.
- */
+export type { ReviewOutcome } from './review-mapping'
+
 /**
  * The identity a review is stored and served under when no depth was named.
  *
@@ -68,9 +65,6 @@ const identityAt = (engineDepth: number): ReviewIdentity => ({
  * paying for it again.
  */
 
-
-
-
 /**
  * Thrown when a room cannot be reviewed at all, carrying the status the route
  * should answer with so the caller does not have to classify the failure itself.
@@ -84,20 +78,6 @@ export class AnalysisError extends Error {
     super(message)
     this.name = 'AnalysisError'
   }
-}
-
-/**
- * The part of a room state the review's wording needs.
- *
- * A live room carries a full snapshot; a game reviewed from its record carries only
- * what the words on the page need — how it ended and, where it matters, why. The
- * room's shape satisfies this by structure, so either kind of caller hands over the
- * same field.
- */
-export interface ReviewOutcome {
-  status: string
-  winner?: PlayerColor | null
-  drawReason?: string | null
 }
 
 /**
@@ -143,6 +123,12 @@ export async function getGameAnalysisCached(
     engineDepth?: number
     force?: boolean
     game?: GameForAnalysis & { botRating?: number | null }
+    /**
+     * Runs only when the review is not already stored, immediately before the engine
+     * pass. This is where a daily quota is spent: a cached review costs no engine
+     * work, and a request that is refused here has not started any.
+     */
+    beforeCompute?: () => Promise<unknown>
   }
 ): Promise<{ analysis: GameAnalysis; cached: boolean }> {
   const { snapshot } = options
@@ -155,6 +141,7 @@ export async function getGameAnalysisCached(
     if (stored) return { analysis: stored, cached: true }
   }
 
+  await options.beforeCompute?.()
   const payload = await computeAnalysis(roomId, snapshot, identity.engineDepth, options.game)
   await writeCachedReview(roomId, payload, identity)
   return { analysis: payload, cached: false }
@@ -233,78 +220,29 @@ async function computeAnalysis(
     )
   }
 
-  return {
+  const whiteSeat: WireSeat = {
+    name: game.whiteName,
+    playerId: game.whiteKey,
+    rating: whiteRating,
+    isBot: botColor === 'white',
+    botRating: botColor === 'white' ? game.botRating ?? null : null,
+  }
+  const blackSeat: WireSeat = {
+    name: game.blackName,
+    playerId: game.blackKey,
+    rating: blackRating,
+    isBot: botColor === 'black',
+    botRating: botColor === 'black' ? game.botRating ?? null : null,
+  }
+
+  return buildWireAnalysis(
     roomId,
-    status: snapshot.status,
-    white: seatFor(review.white, game.whiteName, game.whiteKey, whiteRating, botColor === 'white', botColor === 'white' ? game.botRating : null),
-    black: seatFor(review.black, game.blackName, game.blackKey, blackRating, botColor === 'black', botColor === 'black' ? game.botRating : null),
-    result: resultFor(snapshot),
-    available: review.available,
-    unavailableReason: review.available
-      ? null
-      : unavailableReason(game.moves.length, analysis.skippedReason),
-    reviewedPlies: review.white.moves.length + review.black.moves.length,
-    totalPlies: game.moves.length,
-    whiteMoves: review.white.moves.map(toWireMove),
-    blackMoves: review.black.moves.map(toWireMove),
-    arc: review.arc,
-  }
-}
-
-/** The classified move in the shape the wire uses. */
-function toWireMove(move: ClassifiedMove): AnalysisMove {
-  return {
-    ply: move.ply,
-    san: move.san,
-    from: move.from,
-    to: move.to,
-    piece: move.piece,
-    color: move.color,
-    class: move.class,
-    expectedPointsLost: move.expectedPointsLost,
-    cpLoss: move.cpLoss,
-    isBestMove: move.isBestMove,
-    bestMoveSan: move.bestMoveSan,
-    bestMoveFrom: move.bestMoveFrom,
-    bestMoveTo: move.bestMoveTo,
-    note: move.note,
-    evalBeforeCp: move.evalBeforeCp,
-    evalAfterCp: move.evalAfterCp,
-    thinkMs: move.thinkMs,
-  }
-}
-
-/**
- * One seat, as the page draws it.
- *
- * The review supplies the tally and the estimated level. The name, rating and bot
- * badge come from elsewhere, because none of them is a property of how well the
- * player moved and reconstructing them from the review would mean guessing.
- */
-function seatFor(
-  review: PlayerReview,
-  storedName: string | null,
-  playerId: string | null,
-  rating: number | null,
-  isBot: boolean,
-  botRating: number | null = null
-): AnalysisPlayer {
-  // The moves are dropped because they are sent once, at the top level, rather than
-  // twice. A player has one list split by colour so the move list can pair the two
-  // sides up by row, and repeating every move inside each seat's summary would make
-  // the payload twice the size for no gain.
-  const { moves, ...summary } = review
-  void moves
-  return {
-    ...summary,
-    // The stored name wins over the review's fallback, which is only ever the colour
-    // and would replace a real name with it.
-    name: storedName ?? review.name,
-    rating,
-    isBot,
-    botRating,
-    playerId,
-  }
+    snapshot,
+    analysis,
+    review,
+    game.moves.length,
+    { white: whiteSeat, black: blackSeat }
+  )
 }
 
 /** The stored rating for a seat, or null when it has none. */
@@ -318,69 +256,6 @@ async function ratingFor(playerKey: string | null): Promise<number | null> {
     // not be the reason the page fails.
     return null
   }
-}
-
-/**
- * Which seat the bot took.
- *
- * The game stores one flag for the whole game rather than per seat, so the seat's
- * name is the only thing that says which side it was on. The room writes the bot's
- * name from a constant, which is what is matched on: matching on the word "bot"
- * loosely would also match a human who chose that for their username.
- */
-function botColorOf(
-  opponentIsBot: boolean,
-  whiteName: string | null,
-  blackName: string | null
-): 'white' | 'black' | null {
-  if (!opponentIsBot) return null
-  const named = (name: string | null) => (name ?? '').startsWith(MAIA_OPPONENT_NAME)
-  if (named(blackName)) return 'black'
-  if (named(whiteName)) return 'white'
-  // The flag is set and neither name carries the marker, which is a game created
-  // before the name was written. The bot is seated second by the room, so Black is
-  // the only seat it can have been.
-  return 'black'
-}
-
-/** The result as a number and a word, for the header. */
-function resultFor(snapshot: ReviewOutcome): GameAnalysis['result'] {
-  if (snapshot.status === 'waiting') return { score: null, label: 'در انتظار حریف' }
-  if (snapshot.status === 'active') return { score: null, label: 'در حال بازی' }
-  if (snapshot.status === 'draw') {
-    // A game abandoned in the opening was never played, so it reports no result
-    // rather than a draw: nothing was won.
-    if (snapshot.drawReason?.startsWith('aborted:')) {
-      return { score: null, label: 'بازی لغو شد' }
-    }
-    return {
-      score: 0.5,
-      label: snapshot.drawReason ? `مساوی — ${snapshot.drawReason}` : 'مساوی',
-    }
-  }
-  if (snapshot.winner === 'white') return { score: 1, label: 'برد سفید' }
-  if (snapshot.winner === 'black') return { score: 0, label: 'برد مشکی' }
-  return { score: null, label: 'پایان یافت' }
-}
-
-/**
- * Why there is no review, in words a player can act on.
- *
- * Says so plainly, because the alternative on screen is a game of moves with no
- * verdicts on them and no explanation, which reads as a broken page rather than as
- * a feature that needs a server-side engine. The engine's own message stays in the
- * server log: it is a diagnostic, and an English error string shown to a Persian
- * player reads as a fault rather than as the explanation.
- */
-function unavailableReason(moveCount: number, skippedReason: string | null): string {
-  if (moveCount === 0) return 'این بازی هیچ حرکتی ندارد و قابل تحلیل نیست.'
-  if (skippedReason?.includes('engine could not be started')) {
-    return 'موتور تحلیل در این سرور در دسترس نیست، پس حرکت‌ها ارزیابی نشده‌اند. بازی و فهرست حرکت‌ها همچنان قابل مشاهده است.'
-  }
-  if (skippedReason?.includes('below the minimum')) {
-    return 'این بازی آن‌قدر کوتاه بوده که حرکت‌هایش قابل ارزیابی نبوده‌اند.'
-  }
-  return 'تحلیل حرکت‌به‌حرکت این بازی در دسترس نیست، اما بازی و فهرست حرکت‌ها همچنان قابل مشاهده است.'
 }
 
 export { PROVIDER_REVIEW_KEY_PREFIX } from './review-store'

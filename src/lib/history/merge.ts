@@ -59,6 +59,8 @@ export interface HistoryQuery {
   /** Set to keep one board and drop the rest. */
   source?: 'site' | SyncProviderFilter | null
   result?: string | null
+  /** The earliest date the plan may show; null for the whole record. */
+  since?: string | null
 }
 
 type SyncProviderFilter = 'lichess' | 'chesscom'
@@ -100,17 +102,22 @@ export async function readHistory(query: HistoryQuery): Promise<HistoryResult> {
   const wanted = Math.max(1, query.limit)
   const perSource = query.offset + wanted
 
-  const links = await listLinkedAccounts(query.owner.username)
+  // Only links their owner chose to count. The sync screen still shows everything each
+  // link has imported; what is gated here is the claim that those games are this player's
+  // own record, which the checkbox on that screen turns on per link.
+  const links = (await listLinkedAccounts(query.owner.username)).filter(
+    (link) => link.mergeHistory
+  )
   const playerIds = await resolveSiteIdentities(query.owner, query.clientId ?? null)
 
   const sitePromise =
     playerIds.length > 0
-      ? listSiteHistory({ playerIds }, perSource, 0)
+      ? listSiteHistory({ playerIds }, perSource, 0, query.result, query.since)
       : Promise.resolve({ entries: [] as HistoryEntry[], total: 0 })
 
   const headPromise =
     playerIds.length > 0
-      ? listSiteHeadToHead({ playerIds })
+      ? listSiteHeadToHead({ playerIds }, query.since)
       : Promise.resolve([])
 
   // Every linked platform is counted whatever `source` says. The tiles above the list say
@@ -125,6 +132,8 @@ export async function readHistory(query: HistoryQuery): Promise<HistoryResult> {
       // and the row thrown away here costs nothing next to the count that comes with it.
       limit: query.source && query.source !== link.provider ? 1 : perSource,
       offset: 0,
+      result: query.result,
+      since: query.since,
     }),
   }))
 
@@ -143,14 +152,15 @@ export async function readHistory(query: HistoryQuery): Promise<HistoryResult> {
     )
   )
 
-  const filtered = query.result ? merged.filter((entry) => entry.result === query.result) : merged
-
   return {
-    entries: filtered.slice(query.offset, query.offset + wanted),
-    totals: countTotals({
-      site: site.total,
-      ...Object.fromEntries(providers.map((p) => [p.provider, p.read.total])),
-    }),
+    entries: merged.slice(query.offset, query.offset + wanted),
+    totals: countTotals(
+      {
+        site: site.total,
+        ...Object.fromEntries(providers.map((p) => [p.provider, p.read.total])),
+      },
+      query.source
+    ),
     headToHead,
     staleness: providers.map((provider) => ({
       provider: provider.provider,
@@ -160,14 +170,17 @@ export async function readHistory(query: HistoryQuery): Promise<HistoryResult> {
   }
 }
 
-function countTotals(counts: Partial<Record<HistoryEntry['source'], number>>): HistoryTotals {
+function countTotals(
+  counts: Partial<Record<HistoryEntry['source'], number>>,
+  source?: HistoryQuery['source']
+): HistoryTotals {
   const bySource: HistoryTotals['bySource'] = {
     site: counts.site ?? 0,
     lichess: counts.lichess ?? 0,
     chesscom: counts.chesscom ?? 0,
   }
   return {
-    all: bySource.site + bySource.lichess + bySource.chesscom,
+    all: source ? bySource[source] : bySource.site + bySource.lichess + bySource.chesscom,
     bySource,
   }
 }

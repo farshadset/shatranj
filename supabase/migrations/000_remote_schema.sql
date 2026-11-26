@@ -23,8 +23,8 @@ create sequence if not exists public.puzzle_attempts_id_seq;
 -- ===== enums (1) =====
 create type review_label as enum ('no_assistance', 'assistance_found', 'insufficient', 'not_reviewed');
 
--- ===== tables (37) =====
-create table if not exists public.account_links (id uuid not null default gen_random_uuid(), provider text not null, owner_username text not null, owner_kind text not null default 'account'::text, external_id text, external_username text not null, display_name text, avatar_url text, country text, title text, joined_at timestamp with time zone, verified boolean not null default false, verification_method text not null default 'username_only'::text, ratings jsonb not null default '{}'::jsonb, stats jsonb not null default '{}'::jsonb, token_ciphertext text, token_created_at timestamp with time zone, last_synced_at timestamp with time zone, last_imported_at timestamp with time zone, last_sync_error text, imported_game_count integer not null default 0, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now());
+-- ===== tables (42) =====
+create table if not exists public.account_links (id uuid not null default gen_random_uuid(), provider text not null, owner_username text not null, owner_kind text not null default 'account'::text, external_id text, external_username text not null, display_name text, avatar_url text, country text, title text, joined_at timestamp with time zone, verified boolean not null default false, verification_method text not null default 'username_only'::text, ratings jsonb not null default '{}'::jsonb, stats jsonb not null default '{}'::jsonb, token_ciphertext text, token_created_at timestamp with time zone, last_synced_at timestamp with time zone, last_imported_at timestamp with time zone, last_sync_error text, imported_game_count integer not null default 0, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now(), auto_sync boolean not null default false, merge_history boolean not null default false);
 create table if not exists public.admin_credentials (id boolean not null default true, password_hash text not null, updated_at timestamp with time zone not null default now());
 create table if not exists public.admin_passkeys (id uuid not null default gen_random_uuid(), credential_id text not null, public_key bytea not null, counter bigint not null default 0, device_name text, transports text[], attestation_type text, aaguid text, created_at timestamp with time zone not null default now(), last_used_at timestamp with time zone);
 create table if not exists public.anti_cheat_settings (id boolean not null default true, armed boolean not null default false, min_agreeing_signals integer not null default 3, min_games_flagged integer not null default 5, min_baseline_samples integer not null default 5, warning_cooldown_days integer not null default 30, min_plies integer not null default 16, skip_opening_plies integer not null default 8, engine_depth integer not null default 8, updated_at timestamp with time zone not null default now());
@@ -47,9 +47,12 @@ create table if not exists public.game_strength_analyses (room_id text not null,
 create table if not exists public.games (room_id text not null, status text not null default 'waiting'::text, fen text not null, pgn text not null default ''::text, turn text not null default 'white'::text, winner text, draw_reason text, last_move jsonb, time_control_ms integer not null default 0, increment_ms integer not null default 0, white_time_ms integer not null default 0, black_time_ms integer not null default 0, active_since timestamp with time zone, white_player jsonb, black_player jsonb, white_player_id text, black_player_id text, spectator_count integer not null default 0, rematch_offer jsonb, draw_offer jsonb, version integer not null default 1, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now(), matchmaking_open boolean not null default false, rated_applied boolean not null default false, opponent_is_bot boolean not null default false, start_fen text not null default 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'::text, rating_voided boolean not null default false, rating_void_reason text, rating_voided_at timestamp with time zone, rating_white_delta integer, rating_black_delta integer, bot_rating integer, matchmaking_expires_at timestamp with time zone, lobby_open boolean not null default false, ended_at timestamp with time zone, move_count integer not null default 0, correspondence boolean not null default false, draw_declines jsonb not null default '{"black": 0, "white": 0}'::jsonb);
 create table if not exists public.guest_ratings (client_id text not null, rating integer not null default 1200, games_played integer not null default 0, updated_at timestamp with time zone not null default now());
 create table if not exists public.imported_games (id uuid not null default gen_random_uuid(), link_id uuid not null, provider text not null, external_game_id text not null, played_at timestamp with time zone, rated boolean, time_class text, time_control text, rules text, result text not null default 'unknown'::text, owner_color text, opponent_username text, opponent_rating integer, owner_rating integer, opening text, eco text, accuracy numeric, move_count integer, url text, imported_at timestamp with time zone not null default now());
-create table if not exists public.news_articles (key text not null, title text not null, title_original text not null, summary text not null default ''::text, link text not null, source_id text not null, source_name text not null, source_label text not null, source_accent text not null default '#22d3ee'::text, published_at timestamp with time zone, image_url text, image_checked_at timestamp with time zone, fetched_at timestamp with time zone not null default now(), approved_at timestamp with time zone);
+create table if not exists public.news_article_bodies (key text not null, title_fa text not null, blocks_fa jsonb not null, hero_image text, byline text, published_at timestamp with time zone, rewritten_at timestamp with time zone not null default now(), source text not null default 'deepseek-browser'::text, previous_title_fa text, previous_summary_fa text, previous_blocks_fa jsonb);
+create table if not exists public.news_articles (key text not null, title text not null, title_original text not null, summary text not null default ''::text, link text not null, source_id text not null, source_name text not null, source_label text not null, source_accent text not null default '#22d3ee'::text, published_at timestamp with time zone, image_url text, image_checked_at timestamp with time zone, fetched_at timestamp with time zone not null default now(), approved_at timestamp with time zone, rewritten_at timestamp with time zone, rewrite_source text);
+create table if not exists public.oauth_accounts (id uuid not null default gen_random_uuid(), provider text not null, subject text not null, email text, email_verified boolean not null default false, display_name text, avatar_url text, profile_id uuid not null, normalized_username text not null, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now(), last_login_at timestamp with time zone);
 create table if not exists public.player_category_rating_history (player_key text not null, category text not null, rating integer not null, room_id text not null default ''::text, recorded_at timestamp with time zone not null default now());
 create table if not exists public.player_category_ratings (player_key text not null, category text not null, rating integer not null default 1200, games_played integer not null default 0, updated_at timestamp with time zone not null default now());
+create table if not exists public.player_rating_merge_adjustments (player_key text not null, category text not null, delta integer not null default 0, extra_games integer not null default 0, updated_at timestamp with time zone not null default now());
 create table if not exists public.player_strength_profiles (player_key text not null, baseline_elo integer, baseline_samples integer not null default 0, baseline_mad real not null default 0, baseline_updated_at timestamp with time zone, clean_plays integer not null default 0, flagged_plays integer not null default 0, reports_received integer not null default 0, last_warned_at timestamp with time zone, warnings_issued integer not null default 0, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now(), quality_mean double precision, quality_m2 double precision, quality_samples integer not null default 0);
 create table if not exists public.profile_notifications (id text not null default gen_random_uuid(), user_id uuid not null, type text not null, actor_username text not null, read boolean not null default false, created_at timestamp with time zone not null default now());
 create table if not exists public.profile_views (profile_key text not null, viewer_key text not null, viewed_at timestamp with time zone not null default now(), view_day date generated always as (((viewed_at AT TIME ZONE 'UTC'::text))::date) stored not null);
@@ -61,6 +64,8 @@ create table if not exists public.puzzle_progress (profile_id uuid not null, puz
 create table if not exists public.puzzle_ratings (player_key text not null, rating integer not null default 1500, deviation double precision not null default 150, volatility double precision not null default 0.06, solved_count integer not null default 0, attempt_count integer not null default 0, streak integer not null default 0, best_streak integer not null default 0, last_played_at timestamp with time zone, updated_at timestamp with time zone not null default now());
 create table if not exists public.puzzle_seen (player_key text not null, puzzle_id text not null, solved boolean not null default false, attempts smallint not null default 1, hint_used boolean not null default false, puzzle_rating integer, rating_at_time integer, rating_delta integer, solved_at timestamp with time zone, first_seen_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now());
 create table if not exists public.puzzles (id text not null, fen text not null, solution text[] not null, last_move text, initial_ply integer, rating integer not null, rating_deviation integer not null, popularity integer not null, nb_plays bigint not null default 0, themes text[] not null default '{}'::text[], opening_tags text[] not null default '{}'::text[], game_url text, side_to_move character(1) not null, difficulty smallint not null, move_count smallint not null, created_at timestamp with time zone not null default now());
+create table if not exists public.sync_import_jobs (id uuid not null default gen_random_uuid(), link_id uuid not null, owner_username text not null, owner_kind text not null default 'account'::text, provider text not null, status text not null default 'queued'::text, scanned integer not null default 0, stored integer not null default 0, skipped integer not null default 0, error text, created_at timestamp with time zone not null default now(), started_at timestamp with time zone, finished_at timestamp with time zone, updated_at timestamp with time zone not null default now(), max_games integer);
+create table if not exists public.sync_link_history (id uuid not null default gen_random_uuid(), owner_username text not null, owner_kind text not null default 'account'::text, provider text not null, external_id text, external_username text not null, linked_at timestamp with time zone not null default now());
 
 -- ===== views (1) =====
 create or replace view public.confirmed_clean_games as
@@ -72,7 +77,7 @@ create or replace view public.confirmed_clean_games as
    FROM game_strength_analyses
   WHERE review_label = 'no_assistance'::review_label;;
 
--- ===== constraints (95) =====
+-- ===== constraints (113) =====
 alter table public.account_links add constraint account_links_pkey PRIMARY KEY (id);
 alter table public.admin_credentials add constraint admin_credentials_pkey PRIMARY KEY (id);
 alter table public.admin_passkeys add constraint admin_passkeys_pkey PRIMARY KEY (id);
@@ -94,9 +99,12 @@ alter table public.game_strength_analyses add constraint game_strength_analyses_
 alter table public.games add constraint games_pkey PRIMARY KEY (room_id);
 alter table public.guest_ratings add constraint guest_ratings_pkey PRIMARY KEY (client_id);
 alter table public.imported_games add constraint imported_games_pkey PRIMARY KEY (id);
+alter table public.news_article_bodies add constraint news_article_bodies_pkey PRIMARY KEY (key);
 alter table public.news_articles add constraint news_articles_pkey PRIMARY KEY (key);
+alter table public.oauth_accounts add constraint oauth_accounts_pkey PRIMARY KEY (id);
 alter table public.player_category_rating_history add constraint player_category_rating_history_pkey PRIMARY KEY (player_key, category, recorded_at);
 alter table public.player_category_ratings add constraint player_category_ratings_pkey PRIMARY KEY (player_key, category);
+alter table public.player_rating_merge_adjustments add constraint player_rating_merge_adjustments_pkey PRIMARY KEY (player_key, category);
 alter table public.player_strength_profiles add constraint player_strength_profiles_pkey PRIMARY KEY (player_key);
 alter table public.profile_notifications add constraint profile_notifications_pkey PRIMARY KEY (id);
 alter table public.profile_views add constraint profile_views_pkey PRIMARY KEY (profile_key, viewer_key, view_day);
@@ -107,6 +115,8 @@ alter table public.puzzle_progress add constraint puzzle_progress_pkey PRIMARY K
 alter table public.puzzle_ratings add constraint puzzle_ratings_pkey PRIMARY KEY (player_key);
 alter table public.puzzle_seen add constraint puzzle_seen_pkey PRIMARY KEY (player_key, puzzle_id);
 alter table public.puzzles add constraint puzzles_pkey PRIMARY KEY (id);
+alter table public.sync_import_jobs add constraint sync_import_jobs_pkey PRIMARY KEY (id);
+alter table public.sync_link_history add constraint sync_link_history_pkey PRIMARY KEY (id);
 alter table public.account_links add constraint account_links_provider_owner_username_key UNIQUE (provider, owner_username);
 alter table public.admin_passkeys add constraint admin_passkeys_credential_id_key UNIQUE (credential_id);
 alter table public.cheat_reports add constraint cheat_reports_room_id_reporter_key_key UNIQUE (room_id, reporter_key);
@@ -114,12 +124,13 @@ alter table public.engine_answers add constraint engine_answers_identity_key UNI
 alter table public.game_moves add constraint game_moves_room_id_ply_key UNIQUE (room_id, ply);
 alter table public.game_reviews add constraint game_reviews_identity_key UNIQUE (room_id, engine_depth, review_version);
 alter table public.imported_games add constraint imported_games_link_id_external_game_id_key UNIQUE (link_id, external_game_id);
+alter table public.oauth_accounts add constraint oauth_accounts_provider_subject_key UNIQUE (provider, subject);
 alter table public.profiles add constraint profiles_auth_user_id_key UNIQUE (auth_user_id);
 alter table public.profiles add constraint profiles_normalized_username_key UNIQUE (normalized_username);
 alter table public.provider_game_reviews add constraint provider_game_reviews_identity_key UNIQUE (room_id, engine_depth, review_version);
 alter table public.account_links add constraint account_links_owner_kind_check CHECK ((owner_kind = ANY (ARRAY['account'::text, 'guest'::text])));
 alter table public.account_links add constraint account_links_provider_check CHECK ((provider = ANY (ARRAY['lichess'::text, 'chesscom'::text])));
-alter table public.account_links add constraint account_links_verification_method_check CHECK ((verification_method = ANY (ARRAY['oauth'::text, 'username_only'::text])));
+alter table public.account_links add constraint account_links_verification_method_check CHECK ((verification_method = ANY (ARRAY['oauth'::text, 'username_only'::text, 'profile_token'::text])));
 alter table public.admin_credentials add constraint admin_credentials_singleton CHECK (id);
 alter table public.anti_cheat_settings add constraint anti_cheat_settings_id_check CHECK (id);
 alter table public.bot_stars add constraint bot_stars_accuracy_check CHECK (((accuracy >= (0)::numeric) AND (accuracy <= (100)::numeric)));
@@ -146,7 +157,16 @@ alter table public.games add constraint games_winner_check CHECK ((winner = ANY 
 alter table public.imported_games add constraint imported_games_owner_color_check CHECK ((owner_color = ANY (ARRAY['white'::text, 'black'::text])));
 alter table public.imported_games add constraint imported_games_provider_check CHECK ((provider = ANY (ARRAY['lichess'::text, 'chesscom'::text])));
 alter table public.imported_games add constraint imported_games_result_check CHECK ((result = ANY (ARRAY['win'::text, 'loss'::text, 'draw'::text, 'unknown'::text])));
+alter table public.news_article_bodies add constraint news_article_bodies_blocks_is_array CHECK ((jsonb_typeof(blocks_fa) = 'array'::text));
 alter table public.player_category_ratings add constraint player_category_ratings_category_check CHECK ((category = ANY (ARRAY['bullet'::text, 'blitz'::text, 'rapid'::text, 'daily'::text])));
+alter table public.player_rating_merge_adjustments add constraint player_rating_merge_adjustments_category_check CHECK ((category = ANY (ARRAY['global'::text, 'bullet'::text, 'blitz'::text, 'rapid'::text, 'daily'::text])));
+alter table public.sync_import_jobs add constraint sync_import_jobs_max_games_check CHECK (((max_games IS NULL) OR (max_games > 0)));
+alter table public.sync_import_jobs add constraint sync_import_jobs_provider_check CHECK ((provider = ANY (ARRAY['lichess'::text, 'chesscom'::text])));
+alter table public.sync_import_jobs add constraint sync_import_jobs_scanned_check CHECK ((scanned >= 0));
+alter table public.sync_import_jobs add constraint sync_import_jobs_skipped_check CHECK ((skipped >= 0));
+alter table public.sync_import_jobs add constraint sync_import_jobs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'done'::text, 'error'::text])));
+alter table public.sync_import_jobs add constraint sync_import_jobs_stored_check CHECK ((stored >= 0));
+alter table public.sync_link_history add constraint sync_link_history_provider_check CHECK ((provider = ANY (ARRAY['lichess'::text, 'chesscom'::text])));
 alter table public.cheat_reports add constraint cheat_reports_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
 alter table public.cheating_warnings add constraint cheating_warnings_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
 alter table public.friendships add constraint friendships_addressee_id_fkey FOREIGN KEY (addressee_id) REFERENCES profiles(id) ON DELETE CASCADE;
@@ -161,6 +181,8 @@ alter table public.game_reviews add constraint game_reviews_room_id_fkey FOREIGN
 alter table public.game_sessions add constraint game_sessions_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
 alter table public.game_strength_analyses add constraint game_strength_analyses_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
 alter table public.imported_games add constraint imported_games_link_id_fkey FOREIGN KEY (link_id) REFERENCES account_links(id) ON DELETE CASCADE;
+alter table public.news_article_bodies add constraint news_article_bodies_key_fkey FOREIGN KEY (key) REFERENCES news_articles(key) ON DELETE CASCADE;
+alter table public.oauth_accounts add constraint oauth_accounts_profile_id_fkey FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE;
 alter table public.profile_notifications add constraint profile_notifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE;
 alter table public.profiles add constraint profiles_auth_user_id_fkey FOREIGN KEY (auth_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 alter table public.puzzle_attempts add constraint puzzle_attempts_profile_id_fkey FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE;
@@ -168,8 +190,10 @@ alter table public.puzzle_attempts add constraint puzzle_attempts_puzzle_id_fkey
 alter table public.puzzle_player_stats add constraint puzzle_player_stats_profile_id_fkey FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE;
 alter table public.puzzle_progress add constraint puzzle_progress_profile_id_fkey FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE;
 alter table public.puzzle_progress add constraint puzzle_progress_puzzle_id_fkey FOREIGN KEY (puzzle_id) REFERENCES puzzles(id) ON DELETE CASCADE;
+alter table public.sync_import_jobs add constraint sync_import_jobs_link_id_fkey FOREIGN KEY (link_id) REFERENCES account_links(id) ON DELETE CASCADE;
 
--- ===== indexes (47) =====
+-- ===== indexes (55) =====
+CREATE INDEX account_links_auto_sync_due_idx ON public.account_links USING btree (last_imported_at) WHERE auto_sync;
 CREATE INDEX cheat_reports_reported_idx ON public.cheat_reports USING btree (reported_key, created_at DESC);
 CREATE INDEX cheating_warnings_player_room_idx ON public.cheating_warnings USING btree (player_key, room_id);
 CREATE UNIQUE INDEX cheating_warnings_player_room_unique ON public.cheating_warnings USING btree (player_key, room_id);
@@ -203,7 +227,10 @@ CREATE INDEX imported_games_link_played_at_idx ON public.imported_games USING bt
 CREATE INDEX imported_games_link_result_idx ON public.imported_games USING btree (link_id, result);
 CREATE INDEX news_articles_approved_idx ON public.news_articles USING btree (approved_at) WHERE (approved_at IS NOT NULL);
 CREATE UNIQUE INDEX news_articles_recent_idx ON public.news_articles USING btree (published_at DESC NULLS LAST, fetched_at DESC);
+CREATE INDEX news_articles_rewritten_idx ON public.news_articles USING btree (rewritten_at DESC) WHERE (rewritten_at IS NOT NULL);
 CREATE INDEX news_articles_source_idx ON public.news_articles USING btree (source_id, published_at DESC NULLS LAST) WHERE (approved_at IS NOT NULL);
+CREATE INDEX oauth_accounts_profile_id_idx ON public.oauth_accounts USING btree (profile_id);
+CREATE INDEX oauth_accounts_provider_email_idx ON public.oauth_accounts USING btree (provider, lower(email));
 CREATE INDEX player_category_rating_history_key_time_idx ON public.player_category_rating_history USING btree (player_key, category, recorded_at);
 CREATE INDEX player_strength_profiles_flagged_idx ON public.player_strength_profiles USING btree (flagged_plays) WHERE (flagged_plays > 0);
 CREATE INDEX profile_notifications_user_idx ON public.profile_notifications USING btree (user_id, read);
@@ -217,8 +244,12 @@ CREATE INDEX puzzle_seen_player_idx ON public.puzzle_seen USING btree (player_ke
 CREATE INDEX puzzles_difficulty_rating_idx ON public.puzzles USING btree (difficulty, rating);
 CREATE INDEX puzzles_opening_tags_idx ON public.puzzles USING gin (opening_tags);
 CREATE INDEX puzzles_themes_idx ON public.puzzles USING gin (themes);
+CREATE UNIQUE INDEX sync_import_jobs_active_link_idx ON public.sync_import_jobs USING btree (link_id) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]));
+CREATE INDEX sync_import_jobs_owner_idx ON public.sync_import_jobs USING btree (owner_username, created_at DESC);
+CREATE INDEX sync_import_jobs_queued_idx ON public.sync_import_jobs USING btree (created_at) WHERE (status = 'queued'::text);
+CREATE INDEX sync_link_history_owner_idx ON public.sync_link_history USING btree (owner_username, provider, linked_at DESC);
 
--- ===== functions (64) =====
+-- ===== functions (68) =====
 CREATE OR REPLACE FUNCTION public.abort_expired_first_moves()
  RETURNS TABLE(room_id text)
  LANGUAGE plpgsql
@@ -819,6 +850,65 @@ begin
          rating_white_delta = v_white_delta,
          rating_black_delta = v_black_delta
    where room_id = p_room_id;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION public.apply_rating_merge(p_player_key text, p_global_rating integer, p_global_games integer, p_categories jsonb, p_adjustments jsonb, p_imported_history jsonb)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_rating_key text := substr(p_player_key, 3);
+begin
+  if p_player_key not like 'u:%' then
+    raise exception 'rating merge expects a profile key, got %', p_player_key;
+  end if;
+
+  update public.profiles
+     set rating = greatest(1, p_global_rating),
+         games_played = greatest(0, p_global_games)
+   where rating_key = v_rating_key;
+
+  insert into public.player_category_ratings (player_key, category, rating, games_played, updated_at)
+  select p_player_key,
+         entry->>'category',
+         greatest(1, coalesce((entry->>'rating')::integer, 1200)),
+         greatest(0, coalesce((entry->>'games_played')::integer, 0)),
+         now()
+    from jsonb_array_elements(coalesce(p_categories, '[]'::jsonb)) as entry
+  on conflict (player_key, category) do update
+    set rating = excluded.rating,
+        games_played = excluded.games_played,
+        updated_at = excluded.updated_at;
+
+  delete from public.player_category_rating_history
+   where player_key = p_player_key
+     and room_id like 'imported:%';
+
+  insert into public.player_category_rating_history (player_key, category, rating, room_id, recorded_at)
+  select p_player_key,
+         entry->>'category',
+         greatest(1, (entry->>'rating')::integer),
+         entry->>'room_id',
+         (entry->>'recorded_at')::timestamptz
+    from jsonb_array_elements(coalesce(p_imported_history, '[]'::jsonb)) as entry
+  on conflict (player_key, category, recorded_at) do nothing;
+
+  delete from public.player_rating_merge_adjustments where player_key = p_player_key;
+
+  insert into public.player_rating_merge_adjustments (player_key, category, delta, extra_games, updated_at)
+  select p_player_key,
+         entry->>'category',
+         coalesce((entry->>'delta')::integer, 0),
+         coalesce((entry->>'extra_games')::integer, 0),
+         now()
+    from jsonb_array_elements(coalesce(p_adjustments, '[]'::jsonb)) as entry
+  on conflict (player_key, category) do update
+    set delta = excluded.delta,
+        extra_games = excluded.extra_games,
+        updated_at = excluded.updated_at;
 end;
 $function$
 ;
@@ -1747,15 +1837,31 @@ $function$
 ;
 CREATE OR REPLACE FUNCTION public.prune_client_events(p_retain_days integer DEFAULT 30)
  RETURNS integer
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select public.prune_client_events_batch(p_retain_days, 10000);
+$function$
+;
+CREATE OR REPLACE FUNCTION public.prune_client_events_batch(p_retain_days integer DEFAULT 30, p_batch_size integer DEFAULT 2000)
+ RETURNS integer
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'public'
 AS $function$
 declare
   removed integer;
+  batch_size integer := greatest(1, least(coalesce(p_batch_size, 2000), 10000));
 begin
   delete from public.client_events
-   where created_at < now() - make_interval(days => greatest(1, p_retain_days));
+   where id in (
+     select id
+       from public.client_events
+      where created_at < now() - make_interval(days => greatest(1, coalesce(p_retain_days, 30)))
+      order by created_at, id
+      limit batch_size
+   );
   get diagnostics removed = row_count;
   return removed;
 end;
@@ -2267,6 +2373,70 @@ BEGIN
 END;
 $function$
 ;
+CREATE OR REPLACE FUNCTION public.save_news_rewrite(p_key text, p_title text, p_summary text, p_blocks jsonb, p_hero_image text DEFAULT NULL::text, p_byline text DEFAULT NULL::text, p_published_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_source text DEFAULT 'deepseek-browser'::text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  old_title text;
+  old_summary text;
+  old_blocks jsonb;
+begin
+  if p_key is null or btrim(p_key) = '' then
+    raise exception 'key is required';
+  end if;
+  if p_title is null or btrim(p_title) = '' then
+    raise exception 'title is required';
+  end if;
+  if p_blocks is null or jsonb_typeof(p_blocks) <> 'array' then
+    raise exception 'blocks must be a JSON array';
+  end if;
+
+  select title, summary
+    into old_title, old_summary
+    from public.news_articles
+   where key = p_key
+   for update;
+
+  if not found then
+    raise exception 'news article % not found', p_key;
+  end if;
+
+  select blocks_fa
+    into old_blocks
+    from public.news_article_bodies
+   where key = p_key;
+
+  update public.news_articles
+     set title = p_title,
+         summary = coalesce(p_summary, ''),
+         rewritten_at = now(),
+         rewrite_source = p_source
+   where key = p_key;
+
+  insert into public.news_article_bodies as body (
+    key, title_fa, blocks_fa, hero_image, byline, published_at, rewritten_at, source,
+    previous_title_fa, previous_summary_fa, previous_blocks_fa
+  ) values (
+    p_key, p_title, p_blocks, p_hero_image, p_byline, p_published_at, now(), p_source,
+    old_title, old_summary, old_blocks
+  )
+  on conflict (key) do update set
+    previous_title_fa = old_title,
+    previous_summary_fa = old_summary,
+    previous_blocks_fa = old_blocks,
+    title_fa = excluded.title_fa,
+    blocks_fa = excluded.blocks_fa,
+    hero_image = excluded.hero_image,
+    byline = excluded.byline,
+    published_at = excluded.published_at,
+    rewritten_at = now(),
+    source = excluded.source;
+end;
+$function$
+;
 CREATE OR REPLACE FUNCTION public.seat_rating(p_room_id text, p_color text)
  RETURNS integer
  LANGUAGE sql
@@ -2472,6 +2642,52 @@ AS $function$
   limit 300;
 $function$
 ;
+CREATE OR REPLACE FUNCTION public.undo_news_rewrite(p_key text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  prev_title text;
+  prev_summary text;
+  prev_blocks jsonb;
+begin
+  select previous_title_fa, previous_summary_fa, previous_blocks_fa
+    into prev_title, prev_summary, prev_blocks
+    from public.news_article_bodies
+   where key = p_key
+   for update;
+
+  if not found or prev_title is null then
+    return false;
+  end if;
+
+  update public.news_articles
+     set title = prev_title,
+         summary = coalesce(prev_summary, ''),
+         rewritten_at = case when prev_blocks is null then null else now() end,
+         rewrite_source = case when prev_blocks is null then null else 'restored' end
+   where key = p_key;
+
+  if prev_blocks is null then
+    delete from public.news_article_bodies where key = p_key;
+  else
+    update public.news_article_bodies
+       set title_fa = prev_title,
+           blocks_fa = prev_blocks,
+           previous_title_fa = null,
+           previous_summary_fa = null,
+           previous_blocks_fa = null,
+           rewritten_at = now(),
+           source = 'restored'
+     where key = p_key;
+  end if;
+
+  return true;
+end;
+$function$
+;
 CREATE OR REPLACE FUNCTION public.update_news_translations(rows jsonb)
  RETURNS integer
  LANGUAGE plpgsql
@@ -2607,7 +2823,7 @@ $function$
 CREATE TRIGGER game_moves_count AFTER INSERT ON public.game_moves FOR EACH ROW EXECUTE FUNCTION games_count_moves();
 CREATE TRIGGER games_mark_ended BEFORE INSERT OR UPDATE OF status ON public.games FOR EACH ROW EXECUTE FUNCTION mark_game_ended();
 
--- ===== rls (37) =====
+-- ===== rls (42) =====
 alter table account_links enable row level security;
 alter table admin_credentials enable row level security;
 alter table admin_passkeys enable row level security;
@@ -2631,9 +2847,12 @@ alter table game_strength_analyses enable row level security;
 alter table games enable row level security;
 alter table guest_ratings enable row level security;
 alter table imported_games enable row level security;
+alter table news_article_bodies enable row level security;
 alter table news_articles enable row level security;
+alter table oauth_accounts enable row level security;
 alter table player_category_rating_history enable row level security;
 alter table player_category_ratings enable row level security;
+alter table player_rating_merge_adjustments enable row level security;
 alter table player_strength_profiles enable row level security;
 alter table profile_notifications enable row level security;
 alter table profile_views enable row level security;
@@ -2645,6 +2864,8 @@ alter table puzzle_progress enable row level security;
 alter table puzzle_ratings enable row level security;
 alter table puzzle_seen enable row level security;
 alter table puzzles enable row level security;
+alter table sync_import_jobs enable row level security;
+alter table sync_link_history enable row level security;
 
 -- ===== policies (0) =====
 
@@ -2653,7 +2874,7 @@ alter table puzzles enable row level security;
 grant usage on schema public to postgres, anon, authenticated, service_role;
 create schema if not exists graphql_public;
 
--- ===== table_grants (231) =====
+-- ===== table_grants (266) =====
 grant DELETE on table public.account_links to service_role;
 grant INSERT on table public.account_links to service_role;
 grant REFERENCES on table public.account_links to anon, authenticated, service_role;
@@ -2808,6 +3029,13 @@ grant SELECT on table public.imported_games to service_role;
 grant TRIGGER on table public.imported_games to anon, authenticated, service_role;
 grant TRUNCATE on table public.imported_games to anon, authenticated, service_role;
 grant UPDATE on table public.imported_games to service_role;
+grant DELETE on table public.news_article_bodies to service_role;
+grant INSERT on table public.news_article_bodies to service_role;
+grant REFERENCES on table public.news_article_bodies to anon, authenticated, service_role;
+grant SELECT on table public.news_article_bodies to service_role;
+grant TRIGGER on table public.news_article_bodies to anon, authenticated, service_role;
+grant TRUNCATE on table public.news_article_bodies to anon, authenticated, service_role;
+grant UPDATE on table public.news_article_bodies to service_role;
 grant DELETE on table public.news_articles to service_role;
 grant INSERT on table public.news_articles to service_role;
 grant REFERENCES on table public.news_articles to anon, authenticated, service_role;
@@ -2815,6 +3043,13 @@ grant SELECT on table public.news_articles to service_role;
 grant TRIGGER on table public.news_articles to anon, authenticated, service_role;
 grant TRUNCATE on table public.news_articles to anon, authenticated, service_role;
 grant UPDATE on table public.news_articles to service_role;
+grant DELETE on table public.oauth_accounts to service_role;
+grant INSERT on table public.oauth_accounts to service_role;
+grant REFERENCES on table public.oauth_accounts to service_role;
+grant SELECT on table public.oauth_accounts to service_role;
+grant TRIGGER on table public.oauth_accounts to service_role;
+grant TRUNCATE on table public.oauth_accounts to service_role;
+grant UPDATE on table public.oauth_accounts to service_role;
 grant DELETE on table public.player_category_rating_history to service_role;
 grant INSERT on table public.player_category_rating_history to service_role;
 grant REFERENCES on table public.player_category_rating_history to service_role;
@@ -2829,6 +3064,13 @@ grant SELECT on table public.player_category_ratings to service_role;
 grant TRIGGER on table public.player_category_ratings to service_role;
 grant TRUNCATE on table public.player_category_ratings to service_role;
 grant UPDATE on table public.player_category_ratings to service_role;
+grant DELETE on table public.player_rating_merge_adjustments to service_role;
+grant INSERT on table public.player_rating_merge_adjustments to service_role;
+grant REFERENCES on table public.player_rating_merge_adjustments to service_role;
+grant SELECT on table public.player_rating_merge_adjustments to service_role;
+grant TRIGGER on table public.player_rating_merge_adjustments to service_role;
+grant TRUNCATE on table public.player_rating_merge_adjustments to service_role;
+grant UPDATE on table public.player_rating_merge_adjustments to service_role;
 grant DELETE on table public.player_strength_profiles to service_role;
 grant INSERT on table public.player_strength_profiles to service_role;
 grant REFERENCES on table public.player_strength_profiles to service_role;
@@ -2885,8 +3127,22 @@ grant REFERENCES on table public.puzzles to service_role;
 grant SELECT on table public.puzzles to service_role;
 grant TRIGGER on table public.puzzles to service_role;
 grant TRUNCATE on table public.puzzles to service_role;
+grant DELETE on table public.sync_import_jobs to service_role;
+grant INSERT on table public.sync_import_jobs to service_role;
+grant REFERENCES on table public.sync_import_jobs to service_role;
+grant SELECT on table public.sync_import_jobs to service_role;
+grant TRIGGER on table public.sync_import_jobs to service_role;
+grant TRUNCATE on table public.sync_import_jobs to service_role;
+grant UPDATE on table public.sync_import_jobs to service_role;
+grant DELETE on table public.sync_link_history to service_role;
+grant INSERT on table public.sync_link_history to service_role;
+grant REFERENCES on table public.sync_link_history to service_role;
+grant SELECT on table public.sync_link_history to service_role;
+grant TRIGGER on table public.sync_link_history to service_role;
+grant TRUNCATE on table public.sync_link_history to service_role;
+grant UPDATE on table public.sync_link_history to service_role;
 
--- ===== routine_grants (64) =====
+-- ===== routine_grants (68) =====
 revoke all on function public.abort_expired_first_moves() from public;
 grant execute on function public.abort_expired_first_moves() to service_role;
 grant execute on function public.abort_expired_first_moves() to anon;
@@ -2907,6 +3163,8 @@ grant execute on function public.apply_puzzle_result(p_player_key text, p_puzzle
 grant execute on function public.apply_puzzle_result(p_player_key text, p_puzzle_id text, p_puzzle_rating double precision, p_puzzle_deviation double precision, p_solved boolean, p_hint_used boolean) to authenticated;
 revoke all on function public.apply_rated_result(p_room_id text, p_result text) from public;
 grant execute on function public.apply_rated_result(p_room_id text, p_result text) to service_role;
+revoke all on function public.apply_rating_merge(p_player_key text, p_global_rating integer, p_global_games integer, p_categories jsonb, p_adjustments jsonb, p_imported_history jsonb) from public;
+grant execute on function public.apply_rating_merge(p_player_key text, p_global_rating integer, p_global_games integer, p_categories jsonb, p_adjustments jsonb, p_imported_history jsonb) to service_role;
 revoke all on function public.award_bot_star(p_client_id text, p_bot_tier_id text, p_stars smallint, p_accuracy numeric, p_room_id text) from public;
 grant execute on function public.award_bot_star(p_client_id text, p_bot_tier_id text, p_stars smallint, p_accuracy numeric, p_room_id text) to service_role;
 revoke all on function public.charge_engine_seconds(p_seconds numeric) from public;
@@ -3017,6 +3275,8 @@ revoke all on function public.prune_abandoned_rooms(p_interval interval) from pu
 grant execute on function public.prune_abandoned_rooms(p_interval interval) to service_role;
 revoke all on function public.prune_client_events(p_retain_days integer) from public;
 grant execute on function public.prune_client_events(p_retain_days integer) to service_role;
+revoke all on function public.prune_client_events_batch(p_retain_days integer, p_batch_size integer) from public;
+grant execute on function public.prune_client_events_batch(p_retain_days integer, p_batch_size integer) to service_role;
 revoke all on function public.prune_engine_budget() from public;
 grant execute on function public.prune_engine_budget() to service_role;
 grant execute on function public.prune_engine_budget() to anon;
@@ -3057,6 +3317,8 @@ revoke all on function public.resolve_game_session(p_room_id text, p_token text)
 grant execute on function public.resolve_game_session(p_room_id text, p_token text) to service_role;
 revoke all on function public.rls_auto_enable() from public;
 grant execute on function public.rls_auto_enable() to service_role;
+revoke all on function public.save_news_rewrite(p_key text, p_title text, p_summary text, p_blocks jsonb, p_hero_image text, p_byline text, p_published_at timestamp with time zone, p_source text) from public;
+grant execute on function public.save_news_rewrite(p_key text, p_title text, p_summary text, p_blocks jsonb, p_hero_image text, p_byline text, p_published_at timestamp with time zone, p_source text) to service_role;
 revoke all on function public.seat_rating(p_room_id text, p_color text) from public;
 grant execute on function public.seat_rating(p_room_id text, p_color text) to service_role;
 grant execute on function public.seat_rating(p_room_id text, p_color text) to anon;
@@ -3087,6 +3349,8 @@ revoke all on function public.unaccepted_quick_matches() from public;
 grant execute on function public.unaccepted_quick_matches() to service_role;
 grant execute on function public.unaccepted_quick_matches() to anon;
 grant execute on function public.unaccepted_quick_matches() to authenticated;
+revoke all on function public.undo_news_rewrite(p_key text) from public;
+grant execute on function public.undo_news_rewrite(p_key text) to service_role;
 revoke all on function public.update_news_translations(rows jsonb) from public;
 grant execute on function public.update_news_translations(rows jsonb) to service_role;
 revoke all on function public.void_game_rating(p_room_id text, p_reason text) from public;

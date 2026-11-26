@@ -84,6 +84,9 @@ yarn-error.log*
 # keep the env template in version control
 !.env.example
 
+# Local secret the DeepSeek bridge prints once and the admin page stores.
+/.deepseek-bridge-token
+
 # Copied from node_modules at build time by scripts/copy-engine.mjs.
 /engine
 

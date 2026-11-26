@@ -11,7 +11,12 @@ import {
   type ReviewOutcome,
 } from '@/lib/chess/analysis/review-service'
 import { readGame } from '@/lib/chess/supabase-game-store'
-import { effectiveReviewDepth, normalizeReviewDepth } from '@/lib/chess/review-depth'
+import {
+  clampReviewDepth,
+  effectiveReviewDepth,
+  normalizeReviewDepth,
+} from '@/lib/chess/review-depth'
+import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
 
 /**
  * The move-by-move review of a finished game that is not one of ours.
@@ -53,6 +58,10 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const params = new URL(request.url).searchParams
     const owner = resolveOwnerFromQuery(params)
+    const viewer = await resolveViewer(request, {
+      username: owner.kind === 'account' ? owner.username : null,
+      clientId: params.get('clientId'),
+    })
 
     const source = params.get('source')
     if (!source || !SOURCES.includes(source as HistorySource)) {
@@ -90,6 +99,7 @@ export async function GET(request: Request): Promise<Response> {
     }
 
     const requestedDepth = normalizeReviewDepth(params.get('depth'))
+    const planDepth = clampReviewDepth(requestedDepth, viewer.entitlements.maxReviewDepth)
 
     /**
      * A game of ours is reviewed under its room id, whichever page asked.
@@ -118,7 +128,7 @@ export async function GET(request: Request): Promise<Response> {
           409
         )
       }
-      const reviewDepth = effectiveReviewDepth(requestedDepth, plies)
+      const reviewDepth = effectiveReviewDepth(planDepth, plies)
       const { analysis, cached } = await getGameAnalysisCached(gameId, {
         snapshot: {
           status: row.status,
@@ -127,6 +137,7 @@ export async function GET(request: Request): Promise<Response> {
           drawReason: row.draw_reason,
         },
         engineDepth: reviewDepth,
+        beforeCompute: () => consumeQuota(viewer, 'analysis'),
       })
       return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
     }
@@ -152,7 +163,7 @@ export async function GET(request: Request): Promise<Response> {
       )
     }
 
-    const reviewDepth = effectiveReviewDepth(requestedDepth, game.moves.length)
+    const reviewDepth = effectiveReviewDepth(planDepth, game.moves.length)
     const reviewKey = reviewKeyOf(board, gameId)
 
     // A provider's PGN is all there is: its result header decides the outcome, and the
@@ -168,6 +179,7 @@ export async function GET(request: Request): Promise<Response> {
     const { analysis, cached } = await getGameAnalysisCached(reviewKey, {
       snapshot: outcome,
       engineDepth: reviewDepth,
+      beforeCompute: () => consumeQuota(viewer, 'analysis'),
       game: {
         roomId: reviewKey,
         startFen: game.startFen,
@@ -200,7 +212,13 @@ export async function GET(request: Request): Promise<Response> {
   } catch (error) {
     const apiError = asApiError(error)
     return jsonResponse(
-      { error: { code: apiError.code, message: apiError.message } },
+      {
+        error: {
+          code: apiError.code,
+          message: apiError.message,
+          ...(apiError.details ? { details: apiError.details } : {}),
+        },
+      },
       apiError.status
     )
   }

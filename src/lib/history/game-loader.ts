@@ -31,10 +31,10 @@ export interface PlayableGame {
   /**
    * Moves in standard algebraic notation, in order, from `startFen`.
    *
-   * Carried with their clocks rather than as bare strings because the two sources that
-   * have them keep them per move and the one that does not — a provider PGN — has no way
-   * to. The reader is shown a clock reading of zero for a game whose source never
-   * recorded one, which says less than showing nothing there does.
+   * Carried with their clocks rather than as bare strings because our own move table
+   * and a provider PGN with clock comments both record them per move. A PGN without
+   * them leaves the fields null, and the viewer draws no clock rather than a column of
+   * zeros that says less than showing nothing there does.
    */
   moves: PlayableGameMove[]
   /** How the game ended, as the machine tag the history row dresses up. */
@@ -91,13 +91,34 @@ function headerFromPgn(pgn: string): PlayableGame['header'] {
 }
 
 /**
+ * The clock a PGN comment leaves behind, in milliseconds.
+ *
+ * Both providers write this as `{ [%clk 0:03:00] }` after the move it belongs to, and
+ * chess.com also writes fractions of a second. The value is time remaining, not time
+ * spent, which is what the strips and the move list draw.
+ */
+export function readClockMs(comment: string | undefined): number | null {
+  if (!comment) return null
+  const match = /\[%clk\s+(\d+):(\d{2}):(\d{2}(?:\.\d+)?)\]/.exec(comment)
+  if (!match) return null
+  return Math.round(
+    (Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 1000
+  )
+}
+
+/**
  * Turns a PGN into moves, replaying them to prove they are a game.
  *
  * The replay is not decoration. A PGN that fails to parse is a provider sending something
  * the viewer cannot show, and returning a half-played position would present it as though
  * it were the game. Failing here says the game cannot be shown, which is honest.
+ *
+ * Provider PGNs can carry clock comments, and when they do the reader gets the clock
+ * each move left behind. chess.js keys comments by the position after the move; a game
+ * that repeats a position would overwrite the earlier reading, but the live clock is
+ * the useful one at that point and the replay here is in move order anyway.
  */
-function parsePgn(pgn: string, label: string): {
+export function parsePgn(pgn: string, label: string): {
   startFen: string
   moves: PlayableGameMove[]
   chess: Chess
@@ -108,10 +129,18 @@ function parsePgn(pgn: string, label: string): {
   } catch {
     throw new ChessApiError(422, 'PGN_UNREADABLE', `بازی ${label} قابل خواندن نیست.`)
   }
+  const comments = new Map(chess.getComments().map((entry) => [entry.fen, entry.comment]))
+  const moves = chess.history({ verbose: true }).map((move) => {
+    const remainingMs = readClockMs(comments.get(move.after))
+    return {
+      san: move.san,
+      whiteTimeMs: move.color === 'w' ? remainingMs : null,
+      blackTimeMs: move.color === 'b' ? remainingMs : null,
+    }
+  })
   return {
     startFen: chess.header().FEN || STANDARD_START,
-    // A PGN carries no clocks, so the reader is shown none rather than a column of zeros.
-    moves: chess.history().map((san) => ({ san, whiteTimeMs: null, blackTimeMs: null })),
+    moves,
     chess,
   }
 }
@@ -264,10 +293,15 @@ export async function loadSiteGame(roomId: string): Promise<PlayableGame> {
  * comes from the Accept header rather than a parameter.
  */
 export async function loadLichessGame(gameId: string): Promise<PlayableGame> {
-  const response = await fetch(`https://lichess.org/game/export/${encodeURIComponent(gameId)}`, {
-    headers: { Accept: 'application/x-chess-pgn', 'User-Agent': lichessUserAgent() },
-    cache: 'no-store',
-  })
+  // The export omits clocks unless asked, and the viewer needs them to show the time
+  // beside each move instead of a column of zeros.
+  const response = await fetch(
+    `https://lichess.org/game/export/${encodeURIComponent(gameId)}?clocks=true`,
+    {
+      headers: { Accept: 'application/x-chess-pgn', 'User-Agent': lichessUserAgent() },
+      cache: 'no-store',
+    }
+  )
   if (response.status === 404) {
     throw new ChessApiError(404, 'GAME_NOT_FOUND', 'این بازی در lichess پیدا نشد.')
   }

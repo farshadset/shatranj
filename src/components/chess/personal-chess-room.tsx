@@ -22,6 +22,12 @@ import { isSpeechRecognitionSupported } from '@/lib/chess/speech-recognition'
 import { isSpeechSynthesisSupported } from '@/lib/chess/speech-synthesis'
 import { useBoardRotationPreference } from '@/lib/chess/board-rotation-preference'
 import {
+  playHistoryMoveSound,
+  playMoveSound,
+  playResultSound,
+  playSound,
+} from '@/lib/sound/sound-effects'
+import {
   readAnyStoredPersonalGame,
   readStoredPersonalGame,
   writeStoredPersonalGame,
@@ -182,6 +188,12 @@ export function PersonalChessRoom({
    * from then on the game on the board is the game that is kept.
    */
   const freshOriginRef = useRef(true)
+  /** The status the last sound answered, so a finished game is announced once. */
+  const soundedStatusRef = useRef<RoomSnapshot['status'] | null>(null)
+  /** The sides already warned about their clock in this game. */
+  const soundedLowTimeRef = useRef<Set<PlayerColor>>(new Set())
+  /** The one start chime for the game the page opens on. */
+  const startedGameSoundRef = useRef(false)
   /**
    * Put the stored game back after hydration, never during render: the server has no
    * `localStorage`, and reading it in the initializer would make the first client
@@ -218,6 +230,8 @@ export function PersonalChessRoom({
       setActiveTimeControl(nextTimeControl)
     }
     setSnapshot(stored ?? freshSnapshot(nextTimeControl))
+    soundedStatusRef.current = null
+    soundedLowTimeRef.current = new Set()
     setStorageReady(true)
     // A new time control is a new game, so the restore repeats with its own slot.
   }, [timeControlMinutes, incrementSeconds, timeControlPinned])
@@ -432,6 +446,7 @@ export function PersonalChessRoom({
       setPendingPromotion(null)
       return
     }
+    playMoveSound(moveResult.san)
     const now = Date.now()
     // نوبتی که تمام شده از ساعت مهره‌اش کم شده است؛ انقضای نوبت قبل از این حرکت به
     // حساب می‌آید، و ساعت بعدی از لحظه‌ی ثبت این حرکت دوباره می‌سوزد.
@@ -559,25 +574,27 @@ const goToFirstMove = useCallback(() => {
 
 const goToPreviousMove = useCallback(() => {
   stopAutoPlay()
-  setReviewMoveIndex((current) => {
-    const start = current === null ? moveCount : current
-    return Math.max(0, start - 1)
-  })
-}, [moveCount, stopAutoPlay])
+  const start = reviewMoveIndex === null ? moveCount : reviewMoveIndex
+  const target = Math.max(0, start - 1)
+  if (target !== start) playHistoryMoveSound(snapshot.moves, target)
+  setReviewMoveIndex(target)
+}, [moveCount, reviewMoveIndex, snapshot.moves, stopAutoPlay])
 
 const goToNextMove = useCallback(() => {
   stopAutoPlay()
-  setReviewMoveIndex((current) => {
-    if (current === null) return null
-    const next = current + 1
-    return next >= moveCount ? null : next
-  })
-}, [moveCount, stopAutoPlay])
+  if (reviewMoveIndex === null) return
+  const next = reviewMoveIndex + 1
+  const target = next >= moveCount ? null : next
+  playHistoryMoveSound(snapshot.moves, target)
+  setReviewMoveIndex(target)
+}, [moveCount, reviewMoveIndex, snapshot.moves, stopAutoPlay])
 
 const goToLastMove = useCallback(() => {
   stopAutoPlay()
+  if (reviewMoveIndex === null) return
+  playHistoryMoveSound(snapshot.moves, null)
   setReviewMoveIndex(null)
-}, [stopAutoPlay])
+}, [reviewMoveIndex, snapshot.moves, stopAutoPlay])
 
 // Stepping back is reading, not playing: anything agreed on the live board — a
 // selection, its targets, a promotion question — leaves the past position empty.
@@ -632,18 +649,14 @@ const handleToggleAutoPlay = useCallback(() => {
 useEffect(() => {
   if (!isAutoPlaying || reviewMoveIndex === null) return
   const timer = window.setTimeout(() => {
-    setReviewMoveIndex((current) => {
-      if (current === null) return null
-      const next = current + 1
-      if (next >= moveCount) {
-        setIsAutoPlaying(false)
-        return null
-      }
-      return next
-    })
+    const next = reviewMoveIndex + 1
+    const target = next >= moveCount ? null : next
+    playHistoryMoveSound(snapshot.moves, target)
+    if (target === null) setIsAutoPlaying(false)
+    setReviewMoveIndex(target)
   }, 2000)
   return () => window.clearTimeout(timer)
-}, [isAutoPlaying, moveCount, reviewMoveIndex])
+}, [isAutoPlaying, moveCount, reviewMoveIndex, snapshot.moves])
 
 /**
  * پرچم افتاده است و بازی تمام است.
@@ -697,6 +710,75 @@ useEffect(() => {
   }
 }, [snapshot])
 
+/**
+ * The sounds of a finished local game.
+ *
+ * A mate's sound already played with the mating move, and the game-over card landing a
+ * moment later is that same event. A resignation and a flag fall arrive without a move
+ * of their own, so they are the endings this effect answers.
+ */
+useEffect(() => {
+  const previous = soundedStatusRef.current
+  soundedStatusRef.current = snapshot.status
+  if (previous === null || previous === snapshot.status || previous !== 'active') return
+  if (snapshot.status === 'draw') {
+    playResultSound('drawn')
+    return
+  }
+  if (snapshot.status === 'timeout') {
+    playResultSound('lost')
+    return
+  }
+  if (snapshot.status === 'checkmate' && snapshot.drawReason?.includes('resigned')) {
+    playResultSound('lost')
+  }
+}, [snapshot.status, snapshot.drawReason])
+
+/**
+ * One warning per side as its clock enters the last half minute.
+ *
+ * Both seats are played from the same screen, so both deserve the warning; each side
+ * gets one per game rather than one per turn, because a clock that keeps crossing the
+ * same line is not news. Multi-day games are left out: half a minute is not a meaningful
+ * warning on a clock measured in days.
+ */
+useEffect(() => {
+  if (snapshot.status !== 'active') return
+  if (snapshot.timeControlMs > 3_600_000) return
+  if (!snapshot.activeSince) return
+  const side = snapshot.turn
+  if (soundedLowTimeRef.current.has(side)) return
+  const remaining = side === 'white' ? snapshot.whiteTimeMs : snapshot.blackTimeMs
+  const msLeft = remaining - Math.max(0, Date.now() - snapshot.activeSince)
+  const warnAtMs = 30_000
+  if (msLeft <= warnAtMs) {
+    soundedLowTimeRef.current.add(side)
+    playSound('low-time')
+    return
+  }
+  const delay = msLeft - warnAtMs
+  if (delay > 2_147_000_000) return
+  const timer = window.setTimeout(() => {
+    soundedLowTimeRef.current.add(side)
+    playSound('low-time')
+  }, delay)
+  return () => window.clearTimeout(timer)
+}, [snapshot])
+
+/**
+ * The chime of the game the page opens on.
+ *
+ * The stored game is put back a frame after mount, so this waits for that and stays
+ * quiet for a game that was already under way. A reset or a new time control has its
+ * own start path.
+ */
+useEffect(() => {
+  if (!storageReady || startedGameSoundRef.current) return
+  if (snapshot.status !== 'active' || snapshot.moves.length > 0) return
+  startedGameSoundRef.current = true
+  playSound('game-start')
+}, [storageReady, snapshot.status, snapshot.moves.length])
+
 const resetGame = () => {
   stopAutoPlay()
   // موارد تازه دوباره «بازیِ اجرانشده»اند: تا اولین حرکت‌شان نوشته نمی‌شوند.
@@ -704,6 +786,8 @@ const resetGame = () => {
   // بازی مجدد با کنترل خودِ بازی روی صفحه ادامه می‌یابد، نه کنترل URL: بازیِ
   // هفت‌روزه‌ای که بدون پارامتر بازگشته، دوباره هفت‌روزه باز می‌شود.
   setSnapshot(freshSnapshot(activeTimeControl))
+  soundedLowTimeRef.current = new Set()
+  playSound('game-start')
   setReviewMoveIndex(null)
   setError(null)
   clearSelection()
@@ -970,6 +1054,7 @@ const resetGame = () => {
                 activeIndex={boardMoveIndex}
                 onSelectMove={(index) => {
                   stopAutoPlay()
+                  playHistoryMoveSound(snapshot.moves, index + 1)
                   setReviewMoveIndex(index + 1)
                 }}
               />

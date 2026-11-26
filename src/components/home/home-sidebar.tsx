@@ -52,6 +52,7 @@ export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
   { id: 'friends', label: 'دوستان', tab: 'profile', panel: 'friends' },
   { id: 'games', label: 'بازی‌های من', tab: 'profile', panel: 'games' },
   { id: 'sync', label: 'همگام سازی', tab: 'home', href: '/sync' },
+  { id: 'pricing', label: 'قیمت', tab: 'home', href: '/pricing' },
   // Last, and last on purpose: it is the one destination that is about the site rather
   // than about playing, so it belongs below everything a player came here to do.
   { id: 'about', label: 'درباره ما', tab: 'home', href: '/about' },
@@ -67,6 +68,7 @@ export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
  */
 import Link from 'next/link'
 import { ProfileAvatar } from "@/components/profile/profile-avatar"
+import { SoundToggle } from "@/components/sound/sound-toggle"
 
 export type AuthFormMode = 'login' | 'register'
 
@@ -99,6 +101,7 @@ const DRAWN_ICONS: Record<
   puzzle: { src: '/icons/nav/puzzle.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 307 },
   game: { src: '/icons/nav/home.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 347 },
   about: { src: '/icons/nav/about.png', canvasWidth: 806, canvasHeight: 1080, drawnPx: 423 },
+  pricing: { src: '/icons/nav/pricing.png', canvasWidth: 179, canvasHeight: 240, drawnPx: 120 },
 }
 
 function DrawnIcon({ tab }: { tab: string }): JSX.Element {
@@ -161,7 +164,7 @@ export function HomeSidebar({
     <nav
       aria-label="ناوبری اصلی"
       data-testid="home-sidebar"
-      className="sticky top-0 flex h-screen w-60 shrink-0 flex-col gap-1 bg-[#141414] px-3 py-5"
+      className="sticky top-0 flex h-screen w-60 shrink-0 flex-col gap-1 overflow-y-auto bg-[#141414] px-3 py-5"
     >
       {destinations.map((destination) => {
         const isActive = destination.id === activeDestinationId
@@ -207,6 +210,7 @@ export function HomeSidebar({
         className="relative mt-auto pt-3 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-[#3A3A3A] before:to-transparent"
         data-testid="sidebar-auth-block"
       >
+        <SoundToggle variant="rail" />
         {isAuthenticated ? (
           <>
             <Link

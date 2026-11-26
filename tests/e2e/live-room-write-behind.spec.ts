@@ -375,6 +375,44 @@ test('a row finished outside the process is adopted, not overwritten', async () 
   expect(await readMoveRows(roomId)).toHaveLength(0)
 })
 
+test('an active row advanced outside the mirror is adopted so chat is not blocked', async () => {
+  const base = 'http://127.0.0.1:3001'
+  const { roomId, white, version } = await pairUp(base)
+
+  const first = await move(base, roomId, white.token, 'e2', 'e4')
+  expect(first.status).toBe(200)
+
+  // The move is buffered. Another writer advances the still-active row, which
+  // is what a second instance or a racing client looks like to this process.
+  const { url, headers } = rest()
+  const patch = await fetch(`${url}/rest/v1/games?room_id=eq.${roomId}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ version: version + 10 }),
+  })
+  expect(patch.ok).toBe(true)
+
+  // Chat flushes the room first. The flush hits the stale version; the row is
+  // active and must be adopted, not retried forever: otherwise every chat
+  // message in the room answers 503 PERSISTENCE_UNAVAILABLE.
+  const chat = await fetch(`${base}/api/chess/rooms/${roomId}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: white.token, kind: 'text', value: 'سلام' }),
+  })
+  expect(chat.status).toBe(200)
+  const payload = (await chat.json()) as {
+    snapshot?: { chatMessages?: Array<{ value?: string }> }
+  }
+  expect(payload.snapshot?.chatMessages?.some((message) => message.value === 'سلام')).toBe(true)
+
+  const rows = await fetch(
+    `${url}/rest/v1/game_chat?room_id=eq.${roomId}&select=value`,
+    { headers }
+  ).then((response) => response.json() as Promise<Array<{ value: string }>>)
+  expect(rows.some((row) => row.value === 'سلام')).toBe(true)
+})
+
 test('a correspondence game is still mirrored move by move', async () => {
   const base = 'http://127.0.0.1:3001'
   const created = await fetch(`${base}/api/chess/rooms`, {

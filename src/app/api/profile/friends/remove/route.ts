@@ -1,5 +1,6 @@
 import { asProfileApiError, getUserStore } from '@/lib/profile/user-store'
 import { hydrateProfileStore, saveProfileStore } from '@/lib/profile/persistence'
+import { guardPlayerSession } from '@/lib/auth/player-session-guard'
 
 interface RemoveFriendBody {
   username: string
@@ -8,11 +9,6 @@ interface RemoveFriendBody {
 
 export async function POST(request: Request): Promise<Response> {
   try {
-    const hydrationError = await hydrateProfileStore()
-    if (hydrationError) {
-      return hydrationError
-    }
-
     let body: RemoveFriendBody
     try {
       body = (await request.json()) as RemoveFriendBody
@@ -21,6 +17,16 @@ export async function POST(request: Request): Promise<Response> {
         { error: { code: 'INVALID_JSON', message: 'Request body must be valid JSON.' } },
         { status: 400 }
       )
+    }
+
+    const guard = await guardPlayerSession(request, body.username, { mutation: true })
+    if (guard) {
+      return guard
+    }
+
+    const hydrationError = await hydrateProfileStore()
+    if (hydrationError) {
+      return hydrationError
     }
 
     const result = getUserStore().removeFriend({

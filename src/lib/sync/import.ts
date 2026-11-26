@@ -1,4 +1,5 @@
 import { asApiError, ChessApiError } from '@/lib/chess/http'
+import { newestGames } from './games'
 import {
   clampImportCount,
   getLinkWithToken,
@@ -8,22 +9,31 @@ import {
   refreshLinkedAccount,
   upsertImportedGames,
 } from './link-store'
-import { fetchLichessAccount, fetchLichessGames } from './providers/lichess'
+import { LICHESS_RECONNECT_MESSAGE } from './messages'
+import { fetchLichessAccount, fetchLichessGames, fetchLichessPublicProfile } from './providers/lichess'
 import {
   fetchChesscomGames,
   fetchChesscomProfile,
   fetchChesscomStats,
   MAX_IMPORT_MONTHS,
 } from './providers/chesscom'
-import type { ImportSummary, ImportedGame, LinkedRating, SyncProvider, TimeClass } from './types'
+import type {
+  ImportProgress,
+  ImportSummary,
+  ImportedGame,
+  LinkedAccountProfile,
+  LinkedRating,
+  SyncProvider,
+  TimeClass,
+} from './types'
 
 /**
  * Pulling a player's history in and putting it where this site can use it.
  *
  * Both providers are read the same way round: refresh the profile first, so the ratings on
- * screen are current before any games are claimed, then fetch, then write. Games are
- * upserted rather than inserted, so running this twice over the same history is an update
- * and not a doubled record.
+ * screen are current before any games are claimed, then fetch, then write. A game already
+ * stored against the link is left alone, so running this twice over the same history
+ * writes only what is new.
  */
 
 /**
@@ -36,7 +46,7 @@ import type { ImportSummary, ImportedGame, LinkedRating, SyncProvider, TimeClass
  */
 const WRITE_BATCH_SIZE = 100
 
-/** The game ids already stored against a link, so a run can say what was new. */
+/** The game ids already stored against a link: a run writes only the rest. */
 async function countExisting(linkId: string): Promise<Set<string>> {
   const known = new Set<string>()
   // Read in pages because a link may hold more rows than one response will carry.
@@ -54,17 +64,16 @@ async function countExisting(linkId: string): Promise<Set<string>> {
 /**
  * Turns an imported game into the columns the table holds.
  *
- * The PGN is deliberately left out. It is on `ImportedGame` because both providers send it
- * and the parsers read the clock, the result, the ECO and the opening out of its headers —
- * but it is not written, and the column does not exist. Storing it measured 1583 bytes a
- * game against 491 without it, which is the difference between the free tier filling up
- * at 640 accounts and at 2060.
+ * The PGN is deliberately left out. It is on `ImportedGame` because chess.com's archive
+ * sends it and its parser reads the clock, the result, the ECO and the opening out of its
+ * headers — but it is not written, and the column does not exist. Storing it measured 1583
+ * bytes a game against 491 without it, which is the difference between the free tier
+ * filling up at 640 accounts and at 2060.
  *
  * The cost of leaving it out is zero for anything that only reads a history, because
  * neither platform requires a token to publish a game's text again. The cost is real for
- * anything that needs the *moves*, which is why the extraction that does — turning a
- * player's own games into puzzles — has to happen on the game object right here, before it
- * goes out of scope, and store what it produced.
+ * anything that needs the *moves*, which is why such work has to happen on the game object
+ * right here, before it goes out of scope, and store what it produced.
  */
 function toRow(game: ImportedGame, linkId: string) {
   return {
@@ -124,35 +133,44 @@ function withRecords(
   return merged
 }
 
-/** Writes the fetched games, in batches, and returns what the run did. */
+/**
+ * Writes the fetched games that are not stored yet, in batches, and returns what the run
+ * did.
+ *
+ * A game already on the link is left untouched. It was upserted back on every run for a
+ * while, and a repeat import of a long history rewrote every row through PostgREST for
+ * nothing the provider is likely to have changed — the same history is what the next run
+ * asks for.
+ */
 async function writeGames(
   linkId: string,
   provider: SyncProvider,
   games: ImportedGame[],
   known: Set<string>,
   skipped: number,
-  startedAt: string
+  startedAt: string,
+  onProgress?: (progress: ImportProgress) => void
 ): Promise<ImportSummary> {
-  let inserted = 0
-  for (const game of games) {
-    if (!known.has(game.externalGameId)) inserted += 1
-  }
+  const fresh = games.filter((game) => !known.has(game.externalGameId))
+  let stored = 0
 
-  for (let index = 0; index < games.length; index += WRITE_BATCH_SIZE) {
-    const batch = games.slice(index, index + WRITE_BATCH_SIZE)
+  for (let index = 0; index < fresh.length; index += WRITE_BATCH_SIZE) {
+    const batch = fresh.slice(index, index + WRITE_BATCH_SIZE)
     await upsertImportedGames(
       linkId,
       provider,
       batch.map((game) => toRow(game, linkId))
     )
+    stored += batch.length
+    onProgress?.({ scanned: games.length, stored, skipped })
   }
 
   return {
     provider,
     scanned: games.length,
-    stored: games.length,
-    inserted,
-    updated: games.length - inserted,
+    stored,
+    inserted: stored,
+    updated: 0,
     skipped,
     startedAt,
     finishedAt: new Date().toISOString(),
@@ -160,11 +178,73 @@ async function writeGames(
 }
 
 /**
+ * Reads a lichess link's account, using the token when it still works and the public
+ * profile when it does not.
+ *
+ * The token is proof of ownership, not the only source of what this page shows: lichess
+ * publishes the profile, the ratings and the whole game history by name. A token that has
+ * expired or been revoked therefore stops being a reason to leave the link dead, and the
+ * same fallback covers a token that will not decrypt after a secret rotation. Only a name
+ * that no longer resolves needs the reader to authorise again.
+ */
+export async function readLichessAccount(
+  link: { externalUsername: string },
+  accessToken: string | null
+): Promise<{
+  account: {
+    id: string
+    username: string
+    title: string | null
+    profile: LinkedAccountProfile
+    ratings: Partial<Record<TimeClass, LinkedRating>>
+  }
+  accessToken: string | null
+}> {
+  if (accessToken) {
+    try {
+      const account = await fetchLichessAccount(accessToken)
+      return { account, accessToken }
+    } catch (error) {
+      const apiError = asApiError(error)
+      if (apiError.code !== 'LICHESS_TOKEN_EXPIRED') throw apiError
+      console.warn(
+        '[sync/lichess] stored token was rejected; reading the public profile',
+        link.externalUsername
+      )
+    }
+  } else {
+    console.warn('[sync/lichess] no stored token; reading the public profile', link.externalUsername)
+  }
+
+  let publicAccount
+  try {
+    publicAccount = await fetchLichessPublicProfile(link.externalUsername)
+  } catch (error) {
+    const apiError = asApiError(error)
+    if (apiError.code === 'LICHESS_USER_NOT_FOUND') {
+      throw new ChessApiError(404, 'LICHESS_RECONNECT_REQUIRED', LICHESS_RECONNECT_MESSAGE)
+    }
+    throw apiError
+  }
+
+  return {
+    account: {
+      id: publicAccount.id,
+      username: publicAccount.profile.username,
+      title: publicAccount.profile.title,
+      profile: publicAccount.profile,
+      ratings: publicAccount.ratings,
+    },
+    accessToken: null,
+  }
+}
+
+/**
  * Refreshes a link's profile from its provider, without importing anything.
  *
  * Separated from the import because the ratings on screen should be current whether or not
- * the reader also pressed the button that fetches games, and because a profile refresh
- * that fails is a smaller failure than an import that fails.
+ * an import has run, and because a profile refresh that fails is a smaller failure than an
+ * import that fails.
  */
 export async function refreshProfile(
   ownerUsername: string,
@@ -176,17 +256,7 @@ export async function refreshProfile(
   }
 
   if (provider === 'lichess') {
-    // Without a token there is no way to ask who the link belongs to any more, but the
-    // public profile is still readable by name, so the ratings refresh and the ownership
-    // flag simply stays as it was.
-    if (!found.accessToken) {
-      throw new ChessApiError(
-        401,
-        'LICHESS_TOKEN_EXPIRED',
-        'توکن lichess معتبر نیست. اتصال را دوباره برقرار کنید.'
-      )
-    }
-    const account = await fetchLichessAccount(found.accessToken)
+    const { account } = await readLichessAccount(found.link, found.accessToken)
     await refreshLinkedAccount(ownerUsername, 'lichess', {
       externalId: account.id,
       externalUsername: account.username,
@@ -211,17 +281,21 @@ export async function refreshProfile(
 }
 
 /**
- * Refreshes the profile and brings the games in.
+ * Refreshes the profile and brings the latest games in.
  *
- * The whole run is one request, and the row it writes at the end is how the interface
- * knows whether it worked. A failure is recorded against the link rather than only
- * returned, so a profile whose last import broke says so when it is next opened rather
- * than showing a quiet, stale history.
+ * Called directly by the history screen's catch-up, and by the queue worker for the
+ * connect-time and daily imports. Every run is capped by `clampImportCount`, so no caller
+ * can read more than the latest 2000 games. The row it writes at the end is how the
+ * interface knows whether it worked. A failure is recorded against the link rather than
+ * only returned, so a profile whose last import broke says so when it is next opened
+ * rather than showing a quiet, stale history.
  */
 export async function runImport(params: {
   ownerUsername: string
   provider: SyncProvider
   maxGames?: unknown
+  /** Called as the run gets on, so a background job can show its counters. */
+  onProgress?: (progress: ImportProgress) => void
 }): Promise<ImportSummary> {
   const startedAt = new Date().toISOString()
   const { ownerUsername, provider } = params
@@ -231,27 +305,30 @@ export async function runImport(params: {
   if (!found) {
     throw new ChessApiError(404, 'LINK_NOT_FOUND', 'این حساب متصل نیست.')
   }
+  if (provider === 'chesscom' && !found.link.verified) {
+    throw new ChessApiError(
+      403,
+      'CHESSCOM_VERIFICATION_REQUIRED',
+      'برای وارد کردن بازی‌های chess.com ابتدا مالکیت حساب را تأیید کنید.'
+    )
+  }
   const linkId = found.link.id
 
   try {
     let fetched: { games: ImportedGame[]; skipped: number }
 
     if (provider === 'lichess') {
-      if (!found.accessToken) {
-        throw new ChessApiError(
-          401,
-          'LICHESS_TOKEN_EXPIRED',
-          'توکن lichess معتبر نیست. اتصال را دوباره برقرار کنید.'
-        )
-      }
+      const { account, accessToken } = await readLichessAccount(found.link, found.accessToken)
 
-      // Read as the owner, so the ratings on the link come from the token rather than
-      // from a public call that a rate limit would eventually throttle.
-      const account = await fetchLichessAccount(found.accessToken)
+      // The token is used when it still opens, because it names the account after a
+      // rename and lichess serves its owner's export faster. When it does not, the public
+      // profile and the public export carry the run.
       fetched = await fetchLichessGames({
         username: account.username,
         max: maxGames,
-        accessToken: found.accessToken,
+        accessToken,
+        onProgress: (read, skipped) =>
+          params.onProgress?.({ scanned: read, stored: 0, skipped }),
       })
 
       // The games carry a per-speed record that the account endpoint does not, so the two
@@ -272,9 +349,18 @@ export async function runImport(params: {
       ])
 
       // chess.com's monthly archives are a whole month at a time, so the requested game
-      // count becomes a month count and the ceiling applies to months.
+      // count becomes a month count and the ceiling applies to months. At 200 games a
+      // month, the 2000-game backlog asks for ten of them. The month's games are then cut
+      // to the requested count below: reading a month is unavoidable, but storing all of
+      // it makes a "100 games" request write 436 rows and report a number the reader
+      // never chose.
       const months = Math.min(MAX_IMPORT_MONTHS, Math.max(1, Math.ceil(maxGames / 200)))
-      fetched = await fetchChesscomGames({ username, months })
+      fetched = await fetchChesscomGames({
+        username,
+        months,
+        onProgress: (read, skipped) =>
+          params.onProgress?.({ scanned: read, stored: 0, skipped }),
+      })
 
       const records = recordsFromGames(fetched.games)
 
@@ -287,13 +373,18 @@ export async function runImport(params: {
     }
 
     const known = await countExisting(linkId)
+    // lichess already respects `max`; chess.com returns whole months, so the newest
+    // games in those months are the ones the request actually asked for.
+    const gamesToWrite =
+      provider === 'chesscom' ? newestGames(fetched.games, maxGames) : fetched.games
     const summary = await writeGames(
       linkId,
       provider,
-      fetched.games,
+      gamesToWrite,
       known,
       fetched.skipped,
-      startedAt
+      startedAt,
+      params.onProgress
     )
 
     const { total } = await listImportedGames(linkId, { limit: 1, offset: 0 })

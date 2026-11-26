@@ -89,6 +89,22 @@ export function normalizeReviewDepth(raw: unknown): ReviewDepth {
 }
 
 /**
+ * The deepest step a plan allows, as one of the four real steps.
+ *
+ * Not `Math.min`: a plan capped at ten must not produce a depth the engine was never
+ * measured at. The steps are the vocabulary the cache and the engine are keyed on,
+ * so a cap lands on the nearest step at or below it.
+ */
+export function clampReviewDepth(requested: number, maxDepth: number): ReviewDepth {
+  const normalized = normalizeReviewDepth(requested)
+  let allowed: ReviewDepth = REVIEW_DEPTHS[0].depth
+  for (const step of REVIEW_DEPTHS) {
+    if (step.depth <= maxDepth) allowed = step.depth
+  }
+  return normalized <= allowed ? normalized : allowed
+}
+
+/**
  * Where the browser keeps the choice, written by the room's settings panel and read
  * by the page that runs the review.
  */
