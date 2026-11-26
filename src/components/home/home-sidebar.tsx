@@ -195,6 +195,38 @@ export function HomeSidebar({
   // list a reader reaches shows only what somebody published.
   const destinations = SIDEBAR_DESTINATIONS
 
+  const footerActions = SIDEBAR_FOOTER_ACTIONS.map((action) => {
+    const isActive = action.id === activeDestinationId
+    const badge = action.id === 'notifications' ? notificationUnreadCount : 0
+    return (
+      <button
+        key={action.id}
+        type="button"
+        onClick={() => onSelect(action)}
+        aria-label={action.label}
+        aria-current={isActive ? 'page' : undefined}
+        title={action.label}
+        data-testid={`sidebar-action-${action.id}`}
+        className={[
+          'relative flex h-9 flex-1 items-center justify-center rounded-lg border transition',
+          isActive
+            ? 'border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_3px_10px_rgba(0,0,0,0.2)]'
+            : 'border-transparent text-slate-400 hover:bg-[#232323] hover:text-slate-100',
+        ].join(' ')}
+      >
+        <FooterIcon id={action.id} />
+        {badge > 0 ? (
+          <span
+            data-testid="sidebar-notifications-badge"
+            className="absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-cyan-400 px-1 text-center text-[10px] font-bold leading-4 text-slate-950"
+          >
+            {badge > 99 ? '99+' : badge}
+          </span>
+        ) : null}
+      </button>
+    )
+  })
+
   return (
     <nav
       aria-label="ناوبری اصلی"
@@ -245,43 +277,6 @@ export function HomeSidebar({
         className="relative mt-auto pt-3 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-[#3A3A3A] before:to-transparent"
         data-testid="sidebar-auth-block"
       >
-        <div
-          className="mb-1 flex items-center gap-1"
-          data-testid="sidebar-footer-actions"
-        >
-          {SIDEBAR_FOOTER_ACTIONS.map((action) => {
-            const isActive = action.id === activeDestinationId
-            const badge =
-              action.id === 'notifications' ? notificationUnreadCount : 0
-            return (
-              <button
-                key={action.id}
-                type="button"
-                onClick={() => onSelect(action)}
-                aria-label={action.label}
-                aria-current={isActive ? 'page' : undefined}
-                title={action.label}
-                data-testid={`sidebar-action-${action.id}`}
-                className={[
-                  'relative flex h-9 flex-1 items-center justify-center rounded-lg border transition',
-                  isActive
-                    ? 'border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_3px_10px_rgba(0,0,0,0.2)]'
-                    : 'border-transparent text-slate-400 hover:bg-[#232323] hover:text-slate-100',
-                ].join(' ')}
-              >
-                <FooterIcon id={action.id} />
-                {badge > 0 ? (
-                  <span
-                    data-testid="sidebar-notifications-badge"
-                    className="absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-cyan-400 px-1 text-center text-[10px] font-bold leading-4 text-slate-950"
-                  >
-                    {badge > 99 ? '99+' : badge}
-                  </span>
-                ) : null}
-              </button>
-            )
-          })}
-        </div>
         {isAuthenticated ? (
           <>
             <Link
@@ -297,30 +292,47 @@ export function HomeSidebar({
               </p>
               <ProfileAvatar name={username} size={36} />
             </Link>
-            <button
-              type="button"
-              onClick={onLogout}
-              data-testid="sidebar-logout-btn"
-              className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-right text-sm font-bold text-slate-200 transition hover:bg-[#232323]"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                className="h-5 w-5 shrink-0"
+            {/* The three chrome controls share the logout's line rather than taking a
+                row of their own: they are the bottom edge of the rail, and the profile
+                link above already separates the account from the rest. */}
+            <div className="mb-1 flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onLogout}
+                data-testid="sidebar-logout-btn"
+                className="flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-right text-sm font-bold text-slate-200 transition hover:bg-[#232323]"
               >
-                <path d="M14 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-2M18 15l3-3-3-3M21 12H9" />
-              </svg>
-              <span className="flex-1">خروج</span>
-            </button>
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  className="h-[18px] w-[18px] shrink-0"
+                >
+                  <path d="M14 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-2M18 15l3-3-3-3M21 12H9" />
+                </svg>
+                <span>خروج</span>
+              </button>
+              <div
+                className="flex min-w-0 flex-1 items-center gap-1"
+                data-testid="sidebar-footer-actions"
+              >
+                {footerActions}
+              </div>
+            </div>
           </>
         ) : (
           <>
+            <div
+              className="mb-1 flex items-center gap-1"
+              data-testid="sidebar-footer-actions"
+            >
+              {footerActions}
+            </div>
             <button
               type="button"
               onClick={() => onOpenAuthForm('register')}
