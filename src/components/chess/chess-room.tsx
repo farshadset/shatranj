@@ -51,7 +51,7 @@ import { ChessBoard } from "./chess-board";
 import { BotWinModal, type BotWinStarStatus } from "./bot-win-modal";
 import { GameOverModal } from "./game-over-modal";
 import { EvaluationBar } from "@/components/analysis/evaluation-bar";
-import type { LiveBotEval } from "@/lib/chess/analysis/live-eval-core";
+import type { LiveEval } from "@/lib/chess/analysis/live-eval-core";
 import { MoveList } from "./move-list";
 import { RoomLikeShare } from "./room-like-share";
 import { PlayerStrip, PlayerStripResult } from "./player-strip";
@@ -897,7 +897,7 @@ export function ChessRoom() {
   const [isSendingChat, setIsSendingChat] = useState(false);
   const [reviewMoveIndex, setReviewMoveIndex] = useState<number | null>(null);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
-  const [liveEval, setLiveEval] = useState<LiveBotEval | null>(null);
+  const [liveEval, setLiveEval] = useState<LiveEval | null>(null);
   const liveEvalRequestRef = useRef<string | null>(null);
   /**
    * The engine's evaluation of every position this game has shown, keyed by the
@@ -4035,39 +4035,57 @@ export function ChessRoom() {
   /**
    * Loads the browser's engine before the first move needs it.
    *
-   * The live bar asks the browser's worker about every bot move, and the first
+   * The live cache asks the browser's worker about every move, and the first
    * question would otherwise pay for the 1.8MB download and compile while the
    * reader is looking at a bar with nothing in it. The engine is also what a
    * Stockfish-tier bot moves with, so this is work that game was going to need
    * anyway; a Maia game is the one that gains, because its moves never touch it.
+   * A human game uses the same worker to fill the review cache, so it is warmed
+   * for a player who is in the game; a spectator has no cache to fill and does not
+   * pay for the download.
    */
   useEffect(() => {
-    if (!isBotGame) return;
+    const status = hydratedSnapshot?.status;
+    if (!status || status === "waiting") return;
+    if (!isBotGame && !session?.color) return;
     void import("@/lib/chess/browser-engine")
       .then(({ preloadBrowserEngine }) => preloadBrowserEngine())
       .catch(() => {
         // A device that cannot run the engine falls back to the server on the first
-        // move. Nothing here is worth telling the reader about.
+        // bot move, and a human game's review searches the gaps when it opens.
+        // Nothing here is worth telling the reader about.
       });
-  }, [isBotGame]);
+  }, [hydratedSnapshot?.status, isBotGame, session?.color]);
 
   /**
-   * The live evaluation of a bot game, one move at a time.
+   * The live evaluation of a game, one move at a time.
+   *
+   * A bot game draws the answer on the bar. A human game calls the same path only to
+   * fill the browser's answer cache: the room keeps no eval for it, so nothing on the
+   * board can show one before the game is over. The cache is what lets the analysis
+   * page build the review from answers this browser already has instead of asking the
+   * server for a second engine pass.
    *
    * The answer is built in this browser, from the engine it already runs for the
    * bot, and the positions it searches are kept for the review that opens after the
-   * game. The server route remains the fallback for a device that cannot run the
-   * engine. It asks about the ply the room just showed, not whichever ply is
-   * newest by the time the server reads: a reload can miss older ones, but a bot
-   * reply must not turn the player's own move into an ungraded one.
+   * game. The worker serialises the searches, so a game that moves faster than the
+   * engine falls behind rather than overlapping; the review searches whatever is
+   * still missing when it opens. The server route remains the fallback for a bot game
+   * on a device that cannot run the engine. It asks about the ply the room just
+   * showed, not whichever ply is newest by the time the server reads: a reload can
+   * miss older ones, but a bot reply must not turn the player's own move into an
+   * ungraded one.
    */
   useEffect(() => {
-    if (!isBotGame) return;
     const room = hydratedSnapshot;
     const token = session?.token;
     if (!room || !token || room.status === "waiting" || room.moves.length === 0) {
       return;
     }
+    // A human game's cache only matters to a player sitting in the game. A spectator
+    // has no review to open, and running an engine in their browser is work nobody
+    // asked for.
+    if (!isBotGame && !session?.color) return;
     // The optimistic board already carries the player's move before the server has
     // written it. Asking now would grade a ply the database cannot answer for, so the
     // request waits for the round trip and then names the move it saw land.
@@ -4081,18 +4099,28 @@ export function ChessRoom() {
 
     void (async () => {
       try {
-        // The browser is asked first, because the game is against a bot and the engine
-        // is already on this device: the answer arrives without a round trip, and the
-        // positions it searches are kept for the review that opens after the game. A
-        // device that cannot run the engine falls back to the server, which is the
-        // only path for a human game and the safety net for a bot one.
-        let body: LiveBotEval;
+        // The browser is asked first, because the engine is already on this device:
+        // the answer arrives without a round trip, and the positions it searches are
+        // kept for the review that opens after the game. A device that cannot run the
+        // engine falls back to the server for a bot game; a human game has no server
+        // route and leaves the gaps to its review.
+        let body: LiveEval;
         try {
-          const { getLiveBotEvalBrowser } = await import(
+          const { getLiveEvalBrowser } = await import(
             "@/lib/chess/analysis/browser-live-eval"
           );
-          body = await getLiveBotEvalBrowser(room, requestedPly);
+          body = await getLiveEvalBrowser(room, requestedPly);
         } catch (browserError) {
+          if (!isBotGame) {
+            console.info(
+              "[ChessRoom] browser live review unavailable; the review will search the gaps",
+              browserError,
+            );
+            if (liveEvalRequestRef.current === key) {
+              liveEvalRequestRef.current = null;
+            }
+            return;
+          }
           console.info(
             "[ChessRoom] browser live review unavailable, asking the server",
             browserError,
@@ -4112,8 +4140,9 @@ export function ChessRoom() {
             }
             return;
           }
-          body = (await response.json()) as LiveBotEval;
+          body = (await response.json()) as LiveEval;
         }
+        if (!isBotGame) return;
         // Both ends of the move are positions the board can be showing, so both are
         // kept: the move after this one reaches the same square the next request
         // asks about, and walking back one ply finds its eval from here.
@@ -4128,13 +4157,19 @@ export function ChessRoom() {
             : body,
         );
       } catch (error) {
-        console.warn("[ChessRoom] bot live review failed", error);
+        console.warn("[ChessRoom] live review failed", error);
         if (liveEvalRequestRef.current === key) {
           liveEvalRequestRef.current = null;
         }
       }
     })();
-  }, [hydratedSnapshot, isBotGame, isMakingMove, session?.token]);
+  }, [
+    hydratedSnapshot,
+    isBotGame,
+    isMakingMove,
+    session?.color,
+    session?.token,
+  ]);
 
   const reviewRoomId = hydratedSnapshot?.roomId ?? null;
   const reviewMoveCount = hydratedSnapshot?.moves.length ?? 0;
@@ -4161,12 +4196,12 @@ export function ChessRoom() {
     reviewEvalRequestRef.current = key;
     void (async () => {
       try {
-        let body: LiveBotEval;
+        let body: LiveEval;
         try {
-          const { getLiveBotEvalBrowser } = await import(
+          const { getLiveEvalBrowser } = await import(
             "@/lib/chess/analysis/browser-live-eval"
           );
-          body = await getLiveBotEvalBrowser(room, ply);
+          body = await getLiveEvalBrowser(room, ply);
         } catch (browserError) {
           console.info(
             "[ChessRoom] browser review unavailable for reviewed ply, asking the server",
@@ -4185,7 +4220,7 @@ export function ChessRoom() {
             });
             return;
           }
-          body = (await response.json()) as LiveBotEval;
+          body = (await response.json()) as LiveEval;
         }
         setEvalByPly((previous) => ({
           ...previous,

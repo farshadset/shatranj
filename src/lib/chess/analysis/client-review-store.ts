@@ -2,13 +2,14 @@ import { REVIEW_VERSION } from './review-version'
 import type { GameAnalysis } from './types'
 
 /**
- * A bot game's review, kept in the reader's own browser.
+ * A review built in the reader's own browser, kept beside them.
  *
- * The server keeps human reviews in `game_reviews` because a finished game cannot
- * change and the review is the same answer for everyone who asks. A bot game's review
- * is the reader's own: it is built from their device's engine answers, so the natural
- * place to keep it is beside them. It also makes the second visit to a review as cheap
- * as the first, which is the behaviour the server's cache gives human games.
+ * The server keeps reviews in `game_reviews` because a finished game cannot change
+ * and the review is the same answer for everyone who asks. A browser-built review is
+ * the reader's own: it comes from their device's engine answers, so the natural place
+ * to keep it is beside them. It also makes the second visit to a review as cheap as
+ * the first. Bot games have always been built this way; a human game a player sat in
+ * is built from the answers the live cache collected while they played.
  *
  * The key carries `REVIEW_VERSION`, the same signal the server's rows carry, so a
  * change to the review's shape invalidates both stores at once.

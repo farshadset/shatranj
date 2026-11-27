@@ -13,13 +13,14 @@ import {
 } from './browser-answer-cache'
 
 /**
- * Builds a finished bot game's review in the reader's browser.
+ * Builds a finished game's review in the reader's browser.
  *
- * This is the Self-Analysis half of the chess.com model: a game the reader played
- * against a bot is replayed and measured on their own machine, from the answers the
- * live bar already collected, so opening the review costs nothing on the server and
- * nothing to wait for. The server keeps the human games, where the move list has to be
- * the stored one rather than the client's.
+ * This is the Self-Analysis half of the chess.com model: a game the reader played is
+ * replayed and measured on their own machine, from the answers the live cache already
+ * collected, so opening the review costs nothing on the server and nothing to wait
+ * for. A human game's move list comes from the server's snapshot, which the page
+ * fetched before calling this, so the client is not the authority on what was played;
+ * the server's anti-cheat pass reads the stored game independently.
  *
  * The caller falls back to the server route when the browser's engine cannot run. That
  * is not a degraded path with a different answer: the engine build and the depth are
@@ -46,7 +47,9 @@ function gameFromSnapshot(snapshot: RoomSnapshot): GameForAnalysis {
     blackKey: null,
     whiteName: snapshot.players.white?.name ?? null,
     blackName: snapshot.players.black?.name ?? null,
-    opponentIsBot: true,
+    opponentIsBot: Boolean(
+      snapshot.players.white?.isBot || snapshot.players.black?.isBot,
+    ),
     timeControlMs: snapshot.timeControlMs,
     incrementMs: snapshot.incrementMs,
   }
@@ -79,7 +82,7 @@ function seatsFromSnapshot(snapshot: RoomSnapshot): {
 }
 
 /**
- * Builds the review of a finished bot game from the room snapshot.
+ * Builds the review of a finished game from the room snapshot.
  *
  * Rejects when the browser's engine cannot answer, so the caller can fall back to the
  * server with one catch. A review with no engine is still a review of the timing, but

@@ -17,25 +17,28 @@ import { evaluationInWhiteFrame } from './engine-opinion'
 import { DEFAULT_REVIEW_DEPTH } from '../review-depth'
 
 /**
- * The live evaluation of a bot game, with the engine kept behind an interface.
+ * The live evaluation of a game, with the engine kept behind an interface.
  *
  * The server asks the shared engine and writes the answers to `engine_answers`; the
  * browser asks its own worker and keeps them in local storage. The arithmetic — which
  * position was before the move, what the move cost, which class it falls in — is the
  * same in both places, so it lives here and neither runtime has to reimplement it.
  *
- * This is for bot games only. A human opponent's browser is not a place to run an
- * engine during a live game: the analysis is one DevTools window away from the player
- * it is grading. The room only calls this path when the opponent is a bot.
+ * Bot games draw this number on the eval bar as they are played. Human games run it
+ * only to fill the browser's answer cache: the result is never put in the room's
+ * state, so nothing on the board can show it, and the review that opens from the
+ * analysis page is built from the same answers. That does not make the cache secret
+ * from the player — it is their own browser — which is why the server's anti-cheat
+ * pass still reads the stored game and judges it independently.
  */
 
 /**
- * The depth and width used for a bot game's live evaluation.
+ * The depth and width used for a live evaluation.
  *
- * The depth is the one the star award asks for, so the answers written here are the
- * answers that award reads back when the game ends. The width is what a review needs
- * to rank a move, not the ten lines the analysis page shows: four is the smallest
- * answer that can say whether the played move was the engine's first choice.
+ * The depth is the review's default, so the answers written here are the answers the
+ * post-game review reads back when it opens at that depth. The width is what a review
+ * needs to rank a move, not the ten lines the analysis page shows: four is the
+ * smallest answer that can say whether the played move was the engine's first choice.
  */
 export const LIVE_EVAL_DEPTH = DEFAULT_REVIEW_DEPTH
 export const LIVE_EVAL_WIDTH = 4
@@ -53,7 +56,7 @@ export interface LiveEvalProvider {
   search(fens: string[], depth: number, width: number): Promise<Array<EngineResult | null>>
 }
 
-export interface LiveBotEval {
+export interface LiveEval {
   roomId: string
   /** The 1-based ply this answer is about. */
   ply: number
@@ -131,12 +134,13 @@ async function ensureAnswers(
 }
 
 /**
- * Judges one move of a bot game.
+ * Judges one move of a game.
  *
  * The game is whatever the caller replayed. The server reads it from the live overlay
  * or the database, which is the authority; the browser reads it from its own snapshot,
- * which is safe here because the game is against a bot and the star award is still
- * decided by the server.
+ * which is safe because the review page reads the room again from the server before
+ * building, and the server's anti-cheat pass judges the stored game regardless of what
+ * this browser cached.
  *
  * `ply` is the move the caller saw land. It is not always the newest one: the bot
  * moves 700ms after the player, and the room's review request can arrive after
@@ -144,11 +148,11 @@ async function ensureAnswers(
  * and never answer for the player's, so the caller names the ply it asked about
  * and the server refuses one the game does not have yet.
  */
-export async function buildLiveBotEval(
+export async function buildLiveEval(
   game: Pick<GameForAnalysis, 'roomId' | 'startFen' | 'moves'>,
   ply: number | undefined,
   provider: LiveEvalProvider
-): Promise<LiveBotEval> {
+): Promise<LiveEval> {
   if (game.moves.length === 0) {
     throw new ChessApiError(404, 'ROOM_NOT_ANALYSABLE', 'این بازی حرکتی برای ارزیابی ندارد.')
   }

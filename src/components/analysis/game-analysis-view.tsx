@@ -733,11 +733,11 @@ export function GameAnalysisView({
 
     void (async () => {
       // The room is read before the review is asked for, because it says whether this
-      // is a bot game. A bot game is reviewed in this browser from the answers the
-      // live bar already collected, which is the Self-Analysis half of the chess.com
-      // model; a human game stays on the server, where the move list is the stored one
-      // rather than the client's. The room read is one cheap request against the
-      // engine pass it saves.
+      // game can be reviewed from this browser. A bot game always can, from the answers
+      // the live bar collected; a human game can for a player who sat in it, because
+      // the same live path cached the answers while they played. The room read is one
+      // cheap request against the engine pass it saves, and the server's anti-cheat
+      // pass still reads the stored game.
       let snapshot: RoomSnapshot | null = null;
       try {
         const response = await fetchRoom(roomId, stored, controller.signal);
@@ -773,7 +773,17 @@ export function GameAnalysisView({
       const botGame = Boolean(
         snapshot.players.white?.isBot || snapshot.players.black?.isBot,
       );
-      if (!botGame) {
+      // A spectator's browser never ran the live cache, and a review built there would
+      // search the whole game from scratch in the wrong place. The server route is the
+      // one that was always used for that reader.
+      const satInGame =
+        Boolean(storedSession?.color) ||
+        Boolean(
+          storedSession?.playerId &&
+            (snapshot.players.white?.id === storedSession.playerId ||
+              snapshot.players.black?.id === storedSession.playerId),
+        );
+      if (!botGame && !satInGame) {
         loadServerAnalysis();
         return;
       }

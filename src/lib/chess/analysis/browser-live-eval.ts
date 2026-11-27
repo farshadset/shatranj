@@ -5,8 +5,8 @@ import type { EngineResult } from '../anti-cheat/replay-core'
 import type { StoredMove } from '../anti-cheat/types'
 import type { RoomSnapshot } from '../types'
 import {
-  buildLiveBotEval,
-  type LiveBotEval,
+  buildLiveEval,
+  type LiveEval,
   type LiveEvalProvider,
 } from './live-eval-core'
 import {
@@ -15,16 +15,18 @@ import {
 } from './browser-answer-cache'
 
 /**
- * A bot game's live evaluation, run on the reader's own machine.
+ * A live evaluation, run on the reader's own machine.
  *
- * Only bot games come here. A human opponent's browser is not a place to run an engine
- * during a live game: the analysis is one DevTools window away from the player it is
- * grading. The room checks the opponent before calling this, and falls back to the
- * server route when the browser cannot run the engine.
+ * Bot games show the answer on the eval bar while they are played. Human games call
+ * this only to fill the answer cache: the room never reads the returned number into
+ * its state for them, so nothing on the board shows it. The cached answers are what
+ * makes the post-game review construction instead of a second engine pass; the
+ * server's anti-cheat pass still reads the stored game, so a player who opens the
+ * cache during play is judged by what they actually played.
  *
- * The game is the room's own snapshot, which is safe for a bot game: the star award is
- * still decided by the server from the stored game, and this number is only what the
- * reader is shown while playing.
+ * The game is the room's own snapshot. For a human game that snapshot is the server's
+ * hydrated state, and the review page reads it from the server again before building,
+ * so the moves are not the client's invention.
  */
 
 function gameFromSnapshot(
@@ -66,16 +68,18 @@ const provider: LiveEvalProvider = {
 }
 
 /**
- * Judges one move of a bot game in the browser.
+ * Judges one move in the browser.
  *
- * Throws when the browser's engine cannot be reached, which is the signal the room
- * uses to ask the server instead. The errors are the same `ChessApiError`s the server
- * route throws, so a caller that only wants to know whether an answer arrived can catch
- * all of them the same way.
+ * Throws when the browser's engine cannot be reached. For a bot game that is the
+ * signal the room uses to ask the server instead; a human game has no server route
+ * to fall back to, so that move's positions are left to the review and the next move
+ * tries the browser again. The errors are the same `ChessApiError`s the server route
+ * throws, so a caller that only wants to know whether an answer arrived can catch all
+ * of them the same way.
  */
-export function getLiveBotEvalBrowser(
+export function getLiveEvalBrowser(
   snapshot: RoomSnapshot,
   ply?: number
-): Promise<LiveBotEval> {
-  return buildLiveBotEval(gameFromSnapshot(snapshot), ply, provider)
+): Promise<LiveEval> {
+  return buildLiveEval(gameFromSnapshot(snapshot), ply, provider)
 }

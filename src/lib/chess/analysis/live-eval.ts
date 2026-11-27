@@ -10,8 +10,8 @@ import { getLiveRoom } from '../live-room-overlay'
 import type { EngineResult } from '../anti-cheat/replay-core'
 import type { StoredMove } from '../anti-cheat/types'
 import {
-  buildLiveBotEval,
-  type LiveBotEval,
+  buildLiveEval,
+  type LiveEval,
   type LiveEvalProvider,
 } from './live-eval-core'
 
@@ -19,11 +19,14 @@ import {
  * The server's side of a bot game's live evaluation.
  *
  * The judgement itself is shared with the browser, which runs it on the reader's own
- * worker for bot games. What is server-only is where the game and the answers come
- * from: the live room overlay or the database, and the `engine_answers` table.
+ * worker for both bot and human games. This module is the server path: the route that
+ * serves a bot game whose browser cannot run the engine. It refuses a human game,
+ * whose live answers stay in the player's browser and whose review the server judges
+ * from the stored game instead. What is server-only is where the game and the answers
+ * come from: the live room overlay or the database, and the `engine_answers` table.
  */
 
-export type { LiveBotEval } from './live-eval-core'
+export type { LiveEval } from './live-eval-core'
 
 /**
  * The bot game as the overlay holds it, shaped like the analyser's game read.
@@ -130,11 +133,11 @@ const provider: LiveEvalProvider = {
 export async function getLiveBotEval(
   roomId: string,
   ply?: number,
-): Promise<LiveBotEval> {
+): Promise<LiveEval> {
   const game = liveGameForBotEval(roomId) ?? (await readGameForAnalysis(roomId))
   if (!game) {
     throw new ChessApiError(404, 'ROOM_NOT_ANALYSABLE', 'این بازی حرکتی برای ارزیابی ندارد.')
   }
 
-  return buildLiveBotEval(game, ply, provider)
+  return buildLiveEval(game, ply, provider)
 }
