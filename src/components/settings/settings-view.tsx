@@ -62,7 +62,7 @@ export function SettingsView() {
   const [ratingKey, setRatingKey] = useState<string | null>(null);
   const [identityLoaded, setIdentityLoaded] = useState(false);
   const [ratingKeyLoaded, setRatingKeyLoaded] = useState(false);
-  const { level, hasChosen, setLevel } = usePuzzleStartLevel(ratingKey);
+  const { level, setLevel } = usePuzzleStartLevel(ratingKey);
 
   useEffect(() => {
     const stored =
@@ -142,26 +142,16 @@ export function SettingsView() {
                 data-testid="settings-puzzle-section"
               >
                 <span className="block p-1.5 text-sm font-semibold text-[#ffffff]">
-                  تنظیمات پازل
+                  سطح پازل
                 </span>
-                <p className="px-1.5 text-xs leading-5 text-[#b9b5ae]">
-                  سطحی که پازل بعدی از آن شروع می‌شود.
-                </p>
                 {puzzleLevelReady ? (
-                  <>
-                    <div className="mt-1">
-                      <PuzzleLevelSelect
-                        difficultyId={level}
-                        onChange={setLevel}
-                        testId="settings-puzzle-level"
-                      />
-                    </div>
-                    <p className="mt-2 px-1.5 text-xs text-slate-500">
-                      {hasChosen
-                        ? "این انتخاب در مراجعهٔ بعدی به تب پازل اعمال می‌شود."
-                        : "هنوز سطحی انتخاب نکرده‌اید؛ پازل از سطح پیشنهادی خودش شروع می‌کند."}
-                    </p>
-                  </>
+                  <div className="mt-1">
+                    <PuzzleLevelSelect
+                      difficultyId={level}
+                      onChange={setLevel}
+                      testId="settings-puzzle-level"
+                    />
+                  </div>
                 ) : (
                   <p
                     className="mt-2 px-1.5 text-xs text-slate-500"
