@@ -136,40 +136,43 @@ export function SettingsView() {
             boardDark={activeBoardSkin.dark}
             reviewDepth={reviewDepth}
             onReviewDepthChange={setReviewDepth}
-          />
-        </section>
-
-        <section
-          className="mt-4 rounded-2xl border border-[#3A3A3A] bg-[#1B1B1B] p-4"
-          data-testid="settings-puzzle-section"
-        >
-          <h2 className="text-base font-semibold text-white">تنظیمات پازل</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-400">
-            سطحی که پازل بعدی از آن شروع می‌شود.
-          </p>
-          {puzzleLevelReady ? (
-            <>
-              <div className="mt-2.5">
-                <PuzzleLevelSelect
-                  difficultyId={level}
-                  onChange={setLevel}
-                  testId="settings-puzzle-level"
-                />
+            puzzleLevelSlot={
+              <div
+                className="rounded-[4px] p-1.5"
+                data-testid="settings-puzzle-section"
+              >
+                <span className="block p-1.5 text-sm font-semibold text-[#ffffff]">
+                  تنظیمات پازل
+                </span>
+                <p className="px-1.5 text-xs leading-5 text-[#b9b5ae]">
+                  سطحی که پازل بعدی از آن شروع می‌شود.
+                </p>
+                {puzzleLevelReady ? (
+                  <>
+                    <div className="mt-1">
+                      <PuzzleLevelSelect
+                        difficultyId={level}
+                        onChange={setLevel}
+                        testId="settings-puzzle-level"
+                      />
+                    </div>
+                    <p className="mt-2 px-1.5 text-xs text-slate-500">
+                      {hasChosen
+                        ? "این انتخاب در مراجعهٔ بعدی به تب پازل اعمال می‌شود."
+                        : "هنوز سطحی انتخاب نکرده‌اید؛ پازل از سطح پیشنهادی خودش شروع می‌کند."}
+                    </p>
+                  </>
+                ) : (
+                  <p
+                    className="mt-2 px-1.5 text-xs text-slate-500"
+                    data-testid="settings-puzzle-loading"
+                  >
+                    در حال خواندن سطح ذخیره‌شده…
+                  </p>
+                )}
               </div>
-              <p className="mt-3 text-xs text-slate-500">
-                {hasChosen
-                  ? "این انتخاب در مراجعهٔ بعدی به تب پازل اعمال می‌شود."
-                  : "هنوز سطحی انتخاب نکرده‌اید؛ پازل از سطح پیشنهادی خودش شروع می‌کند."}
-              </p>
-            </>
-          ) : (
-            <p
-              className="mt-3 text-xs text-slate-500"
-              data-testid="settings-puzzle-loading"
-            >
-              در حال خواندن سطح ذخیره‌شده…
-            </p>
-          )}
+            }
+          />
         </section>
       </div>
     </main>

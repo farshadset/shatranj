@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { BoardSkinPicker } from '@/components/chess/board-skin-picker'
 import { PieceSkinPicker } from '@/components/chess/piece-skin-picker'
 import { SoundToggle } from '@/components/sound/sound-toggle'
@@ -49,6 +49,7 @@ export function GameSettingsPanel({
   boardDark,
   reviewDepth,
   onReviewDepthChange,
+  puzzleLevelSlot,
 }: {
   /** Whether the board turns to face whoever has the move. Wired by the personal
    *  room only, so the row is drawn only where the switch actually turns something. */
@@ -78,6 +79,9 @@ export function GameSettingsPanel({
   /** How deep the review of a finished game searches, as this browser asked last. */
   reviewDepth: ReviewDepth
   onReviewDepthChange: (depth: ReviewDepth) => void
+  /** The settings page's puzzle level row, drawn under the review depth. The room
+   *  leaves it out: a puzzle preference is not part of the board's panel. */
+  puzzleLevelSlot?: ReactNode
 }) {
   // One section at a time: opening another folds the previous one shut, so the panel
   // never grows past the height of the section the reader is actually looking at.
@@ -301,6 +305,8 @@ export function GameSettingsPanel({
           })}
         </div>
       </div>
+
+      {puzzleLevelSlot}
 
       <hr className="my-3 border-[#3f3b38]" />
 
