@@ -75,6 +75,25 @@ export async function GET(request: Request): Promise<Response> {
     | { closed_waiting?: number; closed_flag_fall?: number; closed_abandoned?: number }
     | null
 
+  // Bot games are exempt from the sweep above because they are resumed, not timed.
+  // This is the other half of that rule: after half an hour with no authenticated
+  // poll, the game is paused rather than left `active` forever. The ladder still
+  // offers it back, and reopening resumes the same room.
+  const idleBotResult = await (
+    admin.rpc as unknown as (
+      name: 'close_idle_bot_games',
+      args: { p_idle_after: string }
+    ) => Promise<{ data: number | null; error: { message: string } | null }>
+  )('close_idle_bot_games', { p_idle_after: '30 minutes' })
+  if (idleBotResult.error) {
+    console.warn(
+      '[prune] close_idle_bot_games failed; the rest of the sweep continues:',
+      idleBotResult.error.message
+    )
+  }
+  const closedIdleBotGames =
+    typeof idleBotResult.data === 'number' ? idleBotResult.data : 0
+
   // The telemetry table is deliberately larger than the game tables and has no
   // reason to be kept forever. Its retention rides this sweep rather than its own
   // schedule: a failure to prune is not worth failing the room cleanup for, and a
@@ -129,6 +148,7 @@ export async function GET(request: Request): Promise<Response> {
         waiting: row?.closed_waiting ?? 0,
         flagFell: row?.closed_flag_fall ?? 0,
         abandoned: row?.closed_abandoned ?? 0,
+        idleBotGames: closedIdleBotGames,
       },
       prunedClientEvents: prunedEvents,
       clientEventPruneBatches: pruneBatches,

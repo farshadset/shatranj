@@ -379,11 +379,17 @@ export async function fetchGameAnalysis(input: {
   token: string
   /** The depth the review should run at, as the reader chose in the settings. */
   depth?: number
+  /**
+   * The id of the click that asked for this review. The page already spent the quota
+   * under this id, so the route's own charge is the same use rather than a second one.
+   */
+  eventId?: string
   /** Aborts the wait when the reader cancels the review. */
   signal?: AbortSignal
 }): Promise<GameAnalysisResponse> {
   const query = new URLSearchParams({ clientId: getClientId() })
   if (input.depth) query.set('depth', String(input.depth))
+  if (input.eventId) query.set('eventId', input.eventId)
   const response = await fetch(
     apiUrl(`/api/chess/rooms/${input.roomId}/analysis?${query.toString()}`),
     {
@@ -410,6 +416,11 @@ export async function fetchGameHistoryAnalysis(input: {
   owner: { username: string; kind: 'account' | 'guest' }
   /** The depth the review should run at, as the reader chose in the settings. */
   depth?: number
+  /**
+   * The id of the click that asked for this review. The page already spent the quota
+   * under this id, so the route's own charge is the same use rather than a second one.
+   */
+  eventId?: string
   /** Aborts the wait when the reader cancels the review. */
   signal?: AbortSignal
 }): Promise<GameAnalysisResponse> {
@@ -422,6 +433,7 @@ export async function fetchGameHistoryAnalysis(input: {
   })
   if (input.playedAt) query.set('playedAt', input.playedAt)
   if (input.depth) query.set('depth', String(input.depth))
+  if (input.eventId) query.set('eventId', input.eventId)
   const response = await fetch(apiUrl(`/api/history/analysis?${query.toString()}`), {
     method: 'GET',
     cache: 'no-store',
@@ -670,13 +682,11 @@ export async function fetchBestMove(input: {
 }
 
 /**
- * Spends one key press, before the line starts.
+ * One click, one event id.
  *
- * The key may be answered by this browser rather than the server, so the search route
- * cannot be the counter. This request is the counter: it carries one event id for the
- * press, and the server ignores a repeat of that id. A quota rejection is thrown so
- * the page can show the upgrade prompt; any other failure is logged and allowed,
- * because a broken counter must not be the reason the key stops working.
+ * The id is what makes a quota charge idempotent: a browser fallback and the server
+ * that answers it send the same id, so the click is spent once. It is also how the
+ * key's continuation searches share the one key the reader pressed.
  */
 export function createUsageEventId(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -684,7 +694,229 @@ export function createUsageEventId(): string {
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-export async function consumeKeyUse(eventId = createUsageEventId()): Promise<void> {
+export interface UsageOwner {
+  username: string
+  kind: 'account' | 'guest'
+}
+
+type UsageFeature = 'best-move.key' | 'analysis.open'
+
+interface CachedUsageAllowance {
+  used: number
+  limit: number
+  resetAt: string | null
+  updatedAt: number
+}
+
+interface PendingUsage {
+  feature: UsageFeature
+  eventId: string
+  owner?: UsageOwner
+  at: number
+}
+
+const USAGE_ALLOWANCE_STORAGE_KEY = 'chilli-usage-allowance-v1'
+const PENDING_USAGE_STORAGE_KEY = 'chilli-usage-pending-v1'
+const PENDING_USAGE_LIMIT = 200
+
+function quotaFeatureName(feature: UsageFeature): 'analysis' | 'key' {
+  return feature === 'analysis.open' ? 'analysis' : 'key'
+}
+
+function readUsageAllowances(): Partial<Record<UsageFeature, CachedUsageAllowance>> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = window.localStorage.getItem(USAGE_ALLOWANCE_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, CachedUsageAllowance>
+    const allowances: Partial<Record<UsageFeature, CachedUsageAllowance>> = {}
+    for (const feature of ['analysis.open', 'best-move.key'] as UsageFeature[]) {
+      const entry = parsed?.[feature]
+      if (
+        entry &&
+        Number.isFinite(entry.used) &&
+        Number.isFinite(entry.limit) &&
+        entry.limit > 0
+      ) {
+        allowances[feature] = entry
+      }
+    }
+    return allowances
+  } catch {
+    return {}
+  }
+}
+
+function writeUsageAllowance(
+  feature: UsageFeature,
+  quota: { used: number; limit: number; resetAt: string | null }
+): void {
+  if (typeof window === 'undefined') return
+  try {
+    const allowances = readUsageAllowances()
+    allowances[feature] = { ...quota, updatedAt: Date.now() }
+    window.localStorage.setItem(USAGE_ALLOWANCE_STORAGE_KEY, JSON.stringify(allowances))
+  } catch {
+    // The next successful online spend rewrites it; an unreadable cache fails closed.
+  }
+}
+
+function currentAllowance(feature: UsageFeature): CachedUsageAllowance | null {
+  const entry = readUsageAllowances()[feature]
+  if (!entry) return null
+  if (entry.resetAt) {
+    const reset = Date.parse(entry.resetAt)
+    if (Number.isFinite(reset) && Date.now() >= reset) return null
+  }
+  return entry
+}
+
+/**
+ * Offline use is metered against the last allowance the server reported.
+ *
+ * The engine runs in this browser, so there is no server-side call to charge while
+ * the network is down. The cached `used`/`limit` from the last successful spend is
+ * the only honest bound: with room left it is decremented here and the event id is
+ * queued for reconciliation; with none — or with no cache at all — the use is
+ * refused instead of silently becoming free. The cache is client-side state and a
+ * determined reader can edit it; this closes the accidental offline bypass, not a
+ * tamper-proof meter, which browser-side analysis cannot provide.
+ */
+function spendOfflineAllowance(
+  feature: UsageFeature,
+  eventId: string,
+  owner?: UsageOwner
+): 'spent' | 'exhausted' | 'unknown' {
+  const entry = currentAllowance(feature)
+  if (!entry) return 'unknown'
+  if (entry.used >= entry.limit) return 'exhausted'
+  writeUsageAllowance(feature, {
+    used: entry.used + 1,
+    limit: entry.limit,
+    resetAt: entry.resetAt,
+  })
+  queuePendingUsage({ feature, eventId, owner, at: Date.now() })
+  return 'spent'
+}
+
+function readPendingUsage(): PendingUsage[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(PENDING_USAGE_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as PendingUsage[]
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (use) =>
+            use &&
+            typeof use.eventId === 'string' &&
+            (use.feature === 'analysis.open' || use.feature === 'best-move.key')
+        )
+      : []
+  } catch {
+    return []
+  }
+}
+
+function queuePendingUsage(use: PendingUsage): void {
+  if (typeof window === 'undefined') return
+  try {
+    const pending = readPendingUsage()
+    pending.push(use)
+    const trimmed = pending.slice(-PENDING_USAGE_LIMIT)
+    window.localStorage.setItem(PENDING_USAGE_STORAGE_KEY, JSON.stringify(trimmed))
+  } catch {
+    // The local allowance was already decremented; reconciliation can wait.
+  }
+}
+
+function removePendingUsage(eventId: string): void {
+  if (typeof window === 'undefined') return
+  try {
+    const pending = readPendingUsage().filter((use) => use.eventId !== eventId)
+    window.localStorage.setItem(PENDING_USAGE_STORAGE_KEY, JSON.stringify(pending))
+  } catch {
+    // Nothing to recover; the same id may be sent again and is idempotent.
+  }
+}
+
+let flushingPendingUsage = false
+
+/**
+ * Sends the uses that were allowed offline, once a connection is back.
+ *
+ * The event ids make this safe: the server ignores an id it has already counted, so
+ * a flush that overlaps a page's own spend cannot charge twice. A rejected use is
+ * dropped rather than retried forever — it was already shown, and the next online
+ * spend refreshes the allowance.
+ */
+export async function flushPendingUsage(): Promise<void> {
+  if (flushingPendingUsage) return
+  if (typeof window === 'undefined') return
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return
+  const pending = readPendingUsage()
+  if (pending.length === 0) return
+  flushingPendingUsage = true
+  try {
+    for (const use of pending) {
+      let response: Response
+      try {
+        response = await fetch(apiUrl('/api/chess/usage'), {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            feature: use.feature,
+            clientId: getClientId(),
+            eventId: use.eventId,
+            ...(use.owner ? { owner: use.owner.username, ownerKind: use.owner.kind } : {}),
+          }),
+        })
+      } catch {
+        // Still offline; the rest stay queued for the next attempt.
+        break
+      }
+      if (response.ok) {
+        const payload = (await response
+          .json()
+          .catch(() => null)) as { used?: number; limit?: number; resetAt?: string | null } | null
+        if (
+          payload &&
+          typeof payload.used === 'number' &&
+          typeof payload.limit === 'number'
+        ) {
+          writeUsageAllowance(use.feature, {
+            used: payload.used,
+            limit: payload.limit,
+            resetAt: payload.resetAt ?? null,
+          })
+        }
+      }
+      removePendingUsage(use.eventId)
+    }
+  } finally {
+    flushingPendingUsage = false
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    void flushPendingUsage()
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void flushPendingUsage()
+  })
+  // A reload after an offline session has no `online` event to wait for.
+  window.setTimeout(() => {
+    void flushPendingUsage()
+  }, 3_000)
+}
+
+async function consumeUse(
+  feature: UsageFeature,
+  eventId: string,
+  owner?: UsageOwner
+): Promise<void> {
   let response: Response
   try {
     response = await fetch(apiUrl('/api/chess/usage'), {
@@ -692,22 +924,92 @@ export async function consumeKeyUse(eventId = createUsageEventId()): Promise<voi
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        feature: 'best-move.key',
+        feature,
         clientId: getClientId(),
         eventId,
+        ...(owner ? { owner: owner.username, ownerKind: owner.kind } : {}),
       }),
     })
   } catch (error) {
-    console.warn('[usage] key quota check failed; allowing', error)
-    return
+    const offline = spendOfflineAllowance(feature, eventId, owner)
+    if (offline === 'spent') {
+      console.info(`[usage] ${feature} spent from the cached offline allowance`, error)
+      return
+    }
+    if (offline === 'exhausted') {
+      const entry = currentAllowance(feature)
+      throw new ChessApiError(429, 'QUOTA_EXCEEDED', 'سهمیه امروز شما تمام شده است.', {
+        details: {
+          feature: quotaFeatureName(feature),
+          ...(entry
+            ? { used: entry.used, limit: entry.limit, resetAt: entry.resetAt }
+            : {}),
+        },
+      })
+    }
+    throw new ChessApiError(
+      503,
+      'QUOTA_UNVERIFIED',
+      'برای شمارش سهمیه باید یک بار به اینترنت وصل شوید.',
+      { details: { feature: quotaFeatureName(feature) } }
+    )
   }
 
   try {
-    await parseApiResponse(response)
+    const payload = await parseApiResponse<{
+      used?: number
+      limit?: number
+      resetAt?: string | null
+    }>(response)
+    if (typeof payload.used === 'number' && typeof payload.limit === 'number') {
+      writeUsageAllowance(feature, {
+        used: payload.used,
+        limit: payload.limit,
+        resetAt: payload.resetAt ?? null,
+      })
+    }
   } catch (error) {
     if (error instanceof ChessApiError && error.code === 'QUOTA_EXCEEDED') throw error
-    console.warn('[usage] key quota check failed; allowing', error)
+    console.warn(`[usage] ${feature} quota check failed; allowing`, error)
   }
+}
+
+/**
+ * Spends one key press, before the line starts.
+ *
+ * The key may be answered by this browser rather than the server, so the search route
+ * cannot be the counter. This request is the counter: it carries one event id for the
+ * press, and the server ignores a repeat of that id. A quota rejection is thrown so
+ * the page can show the upgrade prompt. When the network is down the cached allowance
+ * pays for the press; with none left, or none ever seen, the press is refused rather
+ * than becoming free. A non-quota server error is still logged and allowed, because a
+ * broken counter must not be the reason the key stops working.
+ */
+export async function consumeKeyUse(eventId = createUsageEventId()): Promise<void> {
+  await consumeUse('best-move.key', eventId)
+}
+
+/**
+ * Spends one analysis before the review is built.
+ *
+ * The review may be built in this browser, so the review route cannot be the counter.
+ * This request is the counter, and it carries one event id for the click so a server
+ * fallback after a browser failure reuses it instead of charging twice. A quota
+ * rejection is thrown so the page can show the upgrade prompt. Offline, the cached
+ * allowance from the last successful spend is decremented and the event id queued for
+ * reconciliation; with no allowance left the build is refused instead of running
+ * uncounted. A non-quota server error is still logged and allowed, because a broken
+ * counter must not be the reason a review that can be produced is refused.
+ *
+ * `owner` is passed for a history game because the history route names the owner in
+ * the request and its quota identity is that owner; sending the same pair here keeps
+ * the event id under one identity, which is what makes the fallback idempotent.
+ */
+export async function consumeAnalysisUse(
+  eventId = createUsageEventId(),
+  owner?: UsageOwner
+): Promise<void> {
+  await consumeUse('analysis.open', eventId, owner)
 }
 
 /**
@@ -1044,6 +1346,24 @@ export async function acceptRematch(input: { roomId: string; token: string }): P
     body: JSON.stringify({ token: input.token }),
   })
   return parseApiResponse<SessionResponse>(response)
+}
+
+/**
+ * Finds the room this token was moved to by an accepted rematch.
+ *
+ * The finished room is still the only room the browser knows by name, so this
+ * asks it where the game went. Null means there was no accepted rematch.
+ */
+export async function resolveRematchRoom(input: {
+  roomId: string
+  token: string
+}): Promise<{ roomId: string | null }> {
+  const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/rematch/result`), {
+    method: 'GET',
+    cache: 'no-store',
+    headers: tokenHeader(input.token),
+  })
+  return parseApiResponse<{ roomId: string | null }>(response)
 }
 
 /**

@@ -16,6 +16,11 @@ import {
   type BotTier,
 } from "@/lib/chess/bot-ladder";
 import {
+  BOT_LEVELS,
+  OFFLINE_BOT_LEVEL_STORAGE_KEY,
+  OFFLINE_NEW_GAME_STORAGE_KEY,
+} from "@/lib/chess/bot-levels";
+import {
   rememberMaiaLevel,
   readPreferredMaiaLevel,
 } from "@/lib/chess/maia/preferences";
@@ -80,6 +85,21 @@ export function BotOpponentPicker() {
   const [error, setError] = useState<string | null>(null);
   const [openGames, setOpenGames] = useState<OpenBotGame[]>([]);
   const [starsByTier, setStarsByTier] = useState<StarsByTier>({});
+  const [offline, setOffline] = useState(false);
+
+  // Starting a game is a round trip, and a player who has just lost their
+  // connection should be sent to the room that works without one instead of
+  // watching a request time out.
+  useEffect(() => {
+    const update = () => setOffline(!navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
 
   // The stars this browser has earned, read once on arrival. The read is asked
   // before the ladder paints so a rung already beaten shows its badge on the
@@ -169,6 +189,24 @@ export function BotOpponentPicker() {
     (nextTierId: string) => {
       if (isStarting) return;
       const next = getBotTier(nextTierId);
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        // The ladder's rungs are forty; the offline room knows five. Handing it the
+        // nearest one keeps the strength the player just chose instead of resetting
+        // every offline game to the default.
+        const nearest = BOT_LEVELS.reduce((best, level) =>
+          Math.abs(level.rating - next.rating) < Math.abs(best.rating - next.rating)
+            ? level
+            : best,
+        );
+        try {
+          window.localStorage.setItem(OFFLINE_BOT_LEVEL_STORAGE_KEY, nearest.id);
+          window.localStorage.setItem(OFFLINE_NEW_GAME_STORAGE_KEY, nearest.id);
+        } catch {
+          // The room falls back to its own remembered level.
+        }
+        router.push("/offline");
+        return;
+      }
       setTierId(next.id);
       setError(null);
       setIsStarting(true);
@@ -205,6 +243,42 @@ export function BotOpponentPicker() {
     [isStarting, router],
   );
 
+  /**
+   * Goes back to the game this browser left open.
+   *
+   * The idle sweep may have paused it while the tab was closed; waking it is a small
+   * request, and it is sent before the navigation so the room opens on the game rather
+   * than on the pause. A failed wake is not fatal: the room is the destination either
+   * way, and an already-active game needs no wake.
+   */
+  const handleContinue = useCallback(
+    (roomId: string) => {
+      if (isStarting) return;
+      setIsStarting(true);
+      const clientId = buildPlayerIdentity(null);
+      void (async () => {
+        if (clientId) {
+          const controller = new AbortController();
+          const timer = window.setTimeout(() => controller.abort(), 4_000);
+          try {
+            await fetch("/api/chess/bot-games/reopen", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ roomId, clientId }),
+              signal: controller.signal,
+            });
+          } catch {
+            // The room is the destination whether or not the wake was needed.
+          } finally {
+            window.clearTimeout(timer);
+          }
+        }
+        router.push(`/online?room=${roomId}`);
+      })();
+    },
+    [isStarting, router],
+  );
+
   // `max-w-3xl`, sized to the six-column grid rather than to the window, so the
   // whole page stays one narrow column however wide the window gets. The ladder
   // is the only control here and at full width it is a wall of forty faces.
@@ -222,13 +296,20 @@ export function BotOpponentPicker() {
         </p>
       ) : null}
 
+      {offline ? (
+        <p
+          className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-center text-sm font-semibold text-amber-100"
+          data-testid="bot-offline-notice"
+        >
+          اینترنت قطع است — بازی آفلاین با ربات از همان‌جا که رها کرده‌اید ادامه می‌یابد.
+        </p>
+      ) : null}
+
       {openGames[0] ? (
         <button
           type="button"
           disabled={isStarting}
-          onClick={() =>
-            router.push(`/online?room=${openGames[0]!.roomId}`)
-          }
+          onClick={() => handleContinue(openGames[0]!.roomId)}
           className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#4d5969] bg-[#36404c] px-4 py-3 text-right transition hover:border-[#5d6d7e] hover:bg-[#404c59] disabled:cursor-not-allowed disabled:opacity-60"
           data-testid="bot-continue-game"
         >
@@ -244,6 +325,15 @@ export function BotOpponentPicker() {
         disabled={isStarting}
         starsByTier={starsByTier}
       />
+
+      <button
+        type="button"
+        onClick={() => router.push("/offline")}
+        className="w-full rounded-xl border border-[#4d5969] bg-[#2f3742] px-4 py-3 text-sm font-semibold text-slate-200 transition hover:border-[#5d6d7e] hover:bg-[#36404c]"
+        data-testid="bot-offline-link"
+      >
+        بازی آفلاین با ربات — بدون اینترنت
+      </button>
     </main>
   );
 }

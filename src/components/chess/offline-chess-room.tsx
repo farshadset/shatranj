@@ -6,7 +6,13 @@ import { ChessBoard } from './chess-board'
 import { MoveList } from './move-list'
 import { PlayerBar } from './player-bar'
 import { MoveHistoryEntry, PieceCode, PlayerColor, RoomSnapshot } from '@/lib/chess/types'
-import { BOT_LEVELS, DEFAULT_BOT_LEVEL_ID, getBotLevel } from '@/lib/chess/bot-levels'
+import {
+  BOT_LEVELS,
+  DEFAULT_BOT_LEVEL_ID,
+  getBotLevel,
+  OFFLINE_BOT_LEVEL_STORAGE_KEY,
+  OFFLINE_NEW_GAME_STORAGE_KEY,
+} from '@/lib/chess/bot-levels'
 import { chooseScriptedBotMove, scriptedProfileFor } from '@/lib/chess/scripted-bot'
 import { bothKingSquares, kingState } from '@/lib/chess/check-square'
 import { capturedBy } from '@/lib/chess/captured'
@@ -15,7 +21,6 @@ import { SoundToggle } from '@/components/sound/sound-toggle'
 import { MobileTabBar } from "@/components/home/mobile-tab-bar";
 
 const BOT_ROOM_ID = 'BOT'
-const BOT_LEVEL_STORAGE_KEY = 'offline-chess-bot-level'
 type PromotionPiece = 'q' | 'r' | 'b' | 'n'
 type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k'
 type BotStatus = RoomSnapshot['status'] | 'resigned'
@@ -39,6 +44,67 @@ const TIME_CONTROLS: TimeControlOption[] = [
   { id: 'rapid', label: '۵+۲', minutes: 5, incrementSeconds: 2 },
   { id: 'classical', label: '۱۰+۵', minutes: 10, incrementSeconds: 5 },
 ]
+
+const OFFLINE_GAME_STORAGE_KEY = 'offline-chess-game-v1'
+const OFFLINE_GAME_VERSION = 1
+const ROOM_STATUSES: RoomSnapshot['status'][] = [
+  'waiting',
+  'active',
+  'checkmate',
+  'draw',
+  'timeout',
+]
+
+interface SavedOfflineGame {
+  version: number
+  snapshot: RoomSnapshot
+  botLevelId: string
+  timeControlId: string
+  didResign: boolean
+  savedAt: number
+}
+
+/**
+ * The offline game survives a reload because nothing else holds it.
+ *
+ * A server room is resumed from its room id; this one has no server, so the whole
+ * snapshot (position, move list, both clocks) is the save file. The FEN is parsed on
+ * read: a corrupt or half-written entry must fall back to a fresh game, never to a
+ * board that throws on the first render.
+ */
+function readSavedOfflineGame(): SavedOfflineGame | null {
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_GAME_STORAGE_KEY)
+    if (!raw) return null
+    const saved = JSON.parse(raw) as SavedOfflineGame
+    if (saved?.version !== OFFLINE_GAME_VERSION) return null
+    if (!saved.snapshot || typeof saved.snapshot.fen !== 'string') return null
+    if (!Array.isArray(saved.snapshot.moves)) return null
+    if (!ROOM_STATUSES.includes(saved.snapshot.status)) return null
+    if (!TIME_CONTROLS.some((option) => option.id === saved.timeControlId)) return null
+    if (!BOT_LEVELS.some((level) => level.id === saved.botLevelId)) return null
+    new Chess(saved.snapshot.fen)
+    return saved
+  } catch {
+    return null
+  }
+}
+
+function writeSavedOfflineGame(game: SavedOfflineGame): void {
+  try {
+    window.localStorage.setItem(OFFLINE_GAME_STORAGE_KEY, JSON.stringify(game))
+  } catch {
+    // A full or disabled store must not stop the game in progress.
+  }
+}
+
+function clearSavedOfflineGame(): void {
+  try {
+    window.localStorage.removeItem(OFFLINE_GAME_STORAGE_KEY)
+  } catch {
+    // Same as above: nothing to recover here.
+  }
+}
 
 const PIECE_VALUES: Record<PieceType, number> = {
   p: 100,
@@ -146,6 +212,20 @@ function buildSnapshot(input: {
   }
 }
 
+function freshSnapshot(botLevelId: string, timeControlId: string): RoomSnapshot {
+  const control = TIME_CONTROLS.find((option) => option.id === timeControlId) ?? TIME_CONTROLS[1]
+  return buildSnapshot({
+    chess: new Chess(),
+    lastMove: null,
+    moves: [],
+    botName: getBotLevel(botLevelId).label,
+    timeControlMs: control.minutes * 60000,
+    incrementMs: control.incrementSeconds * 1000,
+    whiteTimeMs: control.minutes * 60000,
+    blackTimeMs: control.minutes * 60000,
+  })
+}
+
 /**
  * The icons one side has taken, read off the position.
  *
@@ -171,22 +251,15 @@ export function OfflineChessRoom() {
   const soundedLowTimeRef = useRef(false)
   /** The one start chime for the game the page opens on. */
   const startedGameSoundRef = useRef(false)
+  const snapshotRef = useRef<RoomSnapshot | null>(null)
+  const restoredRef = useRef(false)
+  const resumeBotRef = useRef(false)
+  const [hydrated, setHydrated] = useState(false)
   const [botLevelId, setBotLevelId] = useState(DEFAULT_BOT_LEVEL_ID)
   const [timeControlId, setTimeControlId] = useState(TIME_CONTROLS[1].id)
-  const [snapshot, setSnapshot] = useState<RoomSnapshot>(() => {
-    const chess = new Chess()
-    const control = TIME_CONTROLS[1]
-    return buildSnapshot({
-      chess,
-      lastMove: null,
-      moves: [],
-      botName: getBotLevel(DEFAULT_BOT_LEVEL_ID).label,
-      timeControlMs: control.minutes * 60000,
-      incrementMs: control.incrementSeconds * 1000,
-      whiteTimeMs: control.minutes * 60000,
-      blackTimeMs: control.minutes * 60000,
-    })
-  })
+  const [snapshot, setSnapshot] = useState<RoomSnapshot>(() =>
+    freshSnapshot(DEFAULT_BOT_LEVEL_ID, TIME_CONTROLS[1].id)
+  )
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null)
   const [moveTargets, setMoveTargets] = useState<Square[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -199,10 +272,6 @@ export function OfflineChessRoom() {
   const botProfile = useMemo(
     () => scriptedProfileFor(botLevel.rating),
     [botLevel.rating]
-  )
-  const timeControl = useMemo(
-    () => TIME_CONTROLS.find((option) => option.id === timeControlId) ?? TIME_CONTROLS[1],
-    [timeControlId]
   )
   const chessState = useMemo(() => new Chess(snapshot.fen), [snapshot.fen])
   const king = kingState(snapshot.fen)
@@ -226,16 +295,109 @@ export function OfflineChessRoom() {
     }
   }, [])
 
+  const persistGame = useCallback(() => {
+    const current = snapshotRef.current
+    if (!current) return
+    writeSavedOfflineGame({
+      version: OFFLINE_GAME_VERSION,
+      snapshot: current,
+      botLevelId,
+      timeControlId,
+      didResign,
+      savedAt: Date.now(),
+    })
+  }, [botLevelId, timeControlId, didResign])
+
+  /**
+   * The save is read after hydration, not in the state initializers: the server
+   * renders this page without a localStorage, and reading it during the first render
+   * would hydrate a different board than the HTML.
+   */
   useEffect(() => {
-    const saved = localStorage.getItem(BOT_LEVEL_STORAGE_KEY)?.trim()
+    // StrictMode mounts effects twice in development; the second run would see the
+    // one-shot new-game key already consumed and resume the old save over it.
+    if (restoredRef.current) return
+    restoredRef.current = true
+    let requestedLevel: string | null = null
+    try {
+      requestedLevel = localStorage.getItem(OFFLINE_NEW_GAME_STORAGE_KEY)
+      if (requestedLevel) localStorage.removeItem(OFFLINE_NEW_GAME_STORAGE_KEY)
+    } catch {
+      requestedLevel = null
+    }
+
+    if (requestedLevel && BOT_LEVELS.some((level) => level.id === requestedLevel)) {
+      const fresh = freshSnapshot(requestedLevel, TIME_CONTROLS[1].id)
+      clearSavedOfflineGame()
+      try {
+        localStorage.setItem(OFFLINE_BOT_LEVEL_STORAGE_KEY, requestedLevel)
+      } catch {
+        // The level is still applied to this session below.
+      }
+      snapshotRef.current = fresh
+      setBotLevelId(requestedLevel)
+      setTimeControlId(TIME_CONTROLS[1].id)
+      setSnapshot(fresh)
+      setDidResign(false)
+      setHydrated(true)
+      return
+    }
+
+    const saved = readSavedOfflineGame()
+    if (saved) {
+      localStorage.setItem(OFFLINE_BOT_LEVEL_STORAGE_KEY, saved.botLevelId)
+      snapshotRef.current = saved.snapshot
+      setBotLevelId(saved.botLevelId)
+      setTimeControlId(saved.timeControlId)
+      setSnapshot(saved.snapshot)
+      setDidResign(saved.didResign)
+      // A reload while the bot was thinking leaves black to move and no timer.
+      resumeBotRef.current =
+        saved.snapshot.status === 'active' &&
+        !saved.didResign &&
+        saved.snapshot.turn === 'black'
+    }
+    setHydrated(true)
+  }, [])
+
+  useEffect(() => {
+    snapshotRef.current = snapshot
+  }, [snapshot])
+
+  /**
+   * Written on moves and results, not on every clock tick. The clocks in the save are
+   * the ones from the last move; `pagehide` writes the ticked-down values.
+   */
+  useEffect(() => {
+    if (!hydrated) return
+    persistGame()
+  }, [hydrated, persistGame, snapshot.moves.length, snapshot.status])
+
+  useEffect(() => {
+    if (!hydrated) return
+    const save = () => persistGame()
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') save()
+    }
+    window.addEventListener('pagehide', save)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('pagehide', save)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [hydrated, persistGame])
+
+  useEffect(() => {
+    const saved = localStorage.getItem(OFFLINE_BOT_LEVEL_STORAGE_KEY)?.trim()
     if (saved && BOT_LEVELS.some((level) => level.id === saved)) {
       setBotLevelId(saved)
     }
   }, [])
 
   useEffect(() => {
-    localStorage.setItem(BOT_LEVEL_STORAGE_KEY, botLevelId)
-  }, [botLevelId])
+    if (!hydrated) return
+    localStorage.setItem(OFFLINE_BOT_LEVEL_STORAGE_KEY, botLevelId)
+  }, [botLevelId, hydrated])
 
   useEffect(() => {
     return () => {
@@ -394,6 +556,20 @@ export function OfflineChessRoom() {
     [botProfile, botLevel.label]
   )
 
+  /**
+   * A game saved while the bot was thinking comes back with black to move and no
+   * pending timer. Without this the board would sit on the bot's turn forever.
+   */
+  useEffect(() => {
+    if (!hydrated || !resumeBotRef.current) return
+    if (snapshot.status !== 'active' || didResign || snapshot.turn !== 'black') {
+      resumeBotRef.current = false
+      return
+    }
+    resumeBotRef.current = false
+    applyBotMove(new Chess(snapshot.fen), snapshot.moves)
+  }, [applyBotMove, didResign, hydrated, snapshot.fen, snapshot.moves, snapshot.status, snapshot.turn])
+
   const commitPlayerMove = (
     move: { from: Square; to: Square; promotion?: PromotionPiece }
   ): MoveHistoryEntry[] | null => {
@@ -499,20 +675,8 @@ export function OfflineChessRoom() {
 
   const resetGame = () => {
     clearTimers()
-    const chess = new Chess()
-    const fresh = timeControl
-    setSnapshot(
-      buildSnapshot({
-        chess,
-        lastMove: null,
-        moves: [],
-        botName: botLevel.label,
-        timeControlMs: fresh.minutes * 60000,
-        incrementMs: fresh.incrementSeconds * 1000,
-        whiteTimeMs: fresh.minutes * 60000,
-        blackTimeMs: fresh.minutes * 60000,
-      })
-    )
+    clearSavedOfflineGame()
+    setSnapshot(freshSnapshot(botLevelId, timeControlId))
     setError(null)
     clearSelection()
     setPendingPromotion(null)

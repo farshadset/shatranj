@@ -8,6 +8,20 @@ export interface BotLevel {
   randomNoise: number
 }
 
+/**
+ * The offline room's opponent preference, shared with the ladder's offline link:
+ * choosing a rung there should hand the offline board the nearest strength rather
+ * than starting every offline game at the default.
+ */
+export const OFFLINE_BOT_LEVEL_STORAGE_KEY = 'offline-chess-bot-level'
+
+/**
+ * Set by the ladder when an offline rung is clicked. The offline room consumes it
+ * once and starts a fresh game at that strength instead of resuming the saved one;
+ * the plain offline link leaves it unset so the saved game comes back.
+ */
+export const OFFLINE_NEW_GAME_STORAGE_KEY = 'offline-chess-new-game'
+
 export const BOT_LEVELS: BotLevel[] = [
   {
     id: 'beginner',

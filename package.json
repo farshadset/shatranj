@@ -44,7 +44,8 @@
     "news:migrate": "npx tsx scripts/migrate-news-to-supabase.mts",
     "news:rewrite:probe": "npx tsx src/lib/news/deepseek/rewrite.probe.ts",
     "news:rewrite:store-probe": "npx tsx src/lib/news/deepseek/rewrite-store.probe.ts",
-    "deepseek:bridge": "npx tsx scripts/deepseek-bridge.ts"
+    "deepseek:bridge": "npx tsx scripts/deepseek-bridge.ts",
+    "anti-cheat:drain": "tsx scripts/drain-analysis-queue.mts"
   },
   "dependencies": {
     "@simplewebauthn/server": "^14.1.0",

@@ -12,6 +12,7 @@ import { AccuracyOverview, AnalysisTakeaways } from "./analysis-summary";
 import { EvaluationBar } from "./evaluation-bar";
 import { GameArcChart, toArcData } from "./game-arc-chart";
 import {
+  consumeAnalysisUse,
   consumeKeyUse,
   createUsageEventId,
   fetchBestMove,
@@ -24,6 +25,7 @@ import {
   type QuotaNotice,
 } from "@/components/analysis/quota-limit-dialog";
 import {
+  clampReviewDepth,
   effectiveReviewDepth,
   readPreferredReviewDepth,
 } from "@/lib/chess/review-depth";
@@ -64,6 +66,7 @@ import type {
 } from "@/lib/chess/types";
 import type { MoveClass } from "@/lib/chess/anti-cheat/review";
 import { readStoredSession } from "@/lib/chess/session-storage";
+import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
 import { botSeatLabel } from "@/lib/chess/bot-ladder";
 import {
   bothKingSquares,
@@ -248,33 +251,12 @@ const ENGINE_ANSWER_DEBOUNCE_MS = 350;
 /**
  * The depth this page asks about a single position.
  *
- * The review behind the page is built at depth twelve, which is the right depth for a
- * pass over every move of a game — it is a fifth of a second a position — but twelve is
- * not where the engine stops changing its mind. Measured on real positions: depth twelve
- * disagrees with depth sixteen on four of five (Bg5 against O-O, Bh6 against Nh3, g3
- * against Kg1, Be2 against h3), and depth sixteen agrees with depth eighteen on all
- * five. Sixteen is where the answers stop moving, at two to five seconds a position —
- * which is what a reader pressing the key and waiting for an answer can be asked to
- * wait, and is why the arrow keeps the review's answer until this one arrives.
+ * The plan's own key ceiling, capped at eighteen where the engine's interactive
+ * searches stop matching sixteen. A free plan asks eight, gold asks eighteen; the
+ * review behind the page may be deeper, but the key is one search the reader is
+ * waiting for. The same number is used for every move of the engine's line, because
+ * two searches at two depths are two engines.
  */
-const ENGINE_ASK_DEPTH = 16;
-
-/**
- * The depth every answer on this page is asked at.
- *
- * One depth, everywhere: the arrow, the bar, the reply and every move of the engine's
- * own line. It was tempting to ask the first move at sixteen and its continuation at
- * twelve, which walks faster and reads no worse — until the numbers beside the line stop
- * being the numbers the engine gave for those positions, because a shallower search
- * answers a slightly different question. A reader comparing two positions on one bar is
- * comparing searches, and two searches at two depths is two engines. Sixteen is also
- * where the answers stop moving: it agrees with eighteen on every position measured,
- * where twelve disagrees with sixteen on four of five.
- *
- * The cost is honest and small: a step of the walk takes seconds the first time a
- * position is asked about and milliseconds afterwards, because every answer is kept.
- */
-const ENGINE_CONTINUATION_DEPTH = ENGINE_ASK_DEPTH;
 
 /**
  * How long a move that was already computed waits before the next one is asked for.
@@ -326,6 +308,42 @@ function quotaNoticeFrom(error: unknown): QuotaNotice | null {
   };
 }
 
+/**
+ * The browser built the review, so there is no server route whose rejection would
+ * stop it. Offline and with no cached allowance to spend, the client refuses the use
+ * itself; this is the message that stops the build rather than falling through to it.
+ */
+function quotaUnverifiedFrom(error: unknown): string | null {
+  return error instanceof ChessApiError && error.code === "QUOTA_UNVERIFIED"
+    ? error.message
+    : null;
+}
+
+/**
+ * One event id per analysis click.
+ *
+ * React invokes an effect twice on mount in development, and two ids would spend two
+ * of a free plan's one daily analysis for one visit. The id is reused for a moment so
+ * the second invocation is the same use; a real revisit later gets a new one and is
+ * spent again, which is what the plan counts.
+ */
+const recentAnalysisEvents = new Map<string, { id: string; at: number }>();
+const ANALYSIS_EVENT_REUSE_MS = 1_000;
+
+function analysisEventId(key: string): string {
+  const now = Date.now();
+  const held = recentAnalysisEvents.get(key);
+  if (held && now - held.at < ANALYSIS_EVENT_REUSE_MS) return held.id;
+  const id = createUsageEventId();
+  recentAnalysisEvents.set(key, { id, at: now });
+  if (recentAnalysisEvents.size > 20) {
+    for (const [heldKey, entry] of recentAnalysisEvents) {
+      if (now - entry.at >= ANALYSIS_EVENT_REUSE_MS) recentAnalysisEvents.delete(heldKey);
+    }
+  }
+  return id;
+}
+
 export function GameAnalysisView({
   roomId,
   gameSource = null,
@@ -337,6 +355,8 @@ export function GameAnalysisView({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [quotaNotice, setQuotaNotice] = useState<QuotaNotice | null>(null);
+  const { entitlements } = usePlanEntitlements();
+  const engineAskDepth = Math.min(18, entitlements?.maxKeyDepth ?? 8);
 
   /**
    * The moves on their own, read without waiting for the engine.
@@ -359,6 +379,15 @@ export function GameAnalysisView({
    * is the page sitting on a loading screen for an answer nobody asked for any more.
    */
   const abortRef = useRef<AbortController | null>(null);
+
+  /**
+   * The event id of the analysis this page was opened for.
+   *
+   * The effect runs again when the plan's entitlements arrive or change, and that is
+   * the same visit, not a second review. A stable id per target keeps the re-run free;
+   * a different room or history game gets a new id and is spent.
+   */
+  const analysisEventRef = useRef<{ key: string; id: string } | null>(null);
 
   /**
    * Whether the reader cancelled the review themselves.
@@ -589,10 +618,18 @@ export function GameAnalysisView({
   const [pendingJudgement, setPendingJudgement] = useState(false);
 
   useEffect(() => {
+    if (!entitlements) return;
     let cancelled = false;
     const controller = new AbortController();
     abortRef.current = controller;
     canceledByReader.current = false;
+
+    const eventIdFor = (key: string): string => {
+      if (analysisEventRef.current?.key !== key) {
+        analysisEventRef.current = { key, id: analysisEventId(key) };
+      }
+      return analysisEventRef.current.id;
+    };
     // A different game is a different review. The previous one is cleared before the
     // first request goes out, because the completion hold below keys on the analysis
     // being present and would otherwise find the old game's answer already there.
@@ -602,6 +639,11 @@ export function GameAnalysisView({
     setStep(null);
     setLoading(true);
     setError(null);
+
+    const requestedDepth = clampReviewDepth(
+      readPreferredReviewDepth(),
+      entitlements.maxReviewDepth,
+    );
 
     if (gameSource) {
       // The review of a watched game: no token, because games from history are owned
@@ -619,12 +661,48 @@ export function GameAnalysisView({
         return;
       }
 
-      // The cheap read first, and not awaited: it decides when the replay starts, and
-      // the replay starts while the engine is still going whatever order the two
-      // resolve in. The moves land already walked through the board's own replay, so
+      // The replay and the review both start from the same record, so the record is
+      // fetched once. The moves land already walked through the board's own replay, so
       // the board on this page and the one on the watch page read the same record the
       // same way.
-      fetchHistoryGame({
+      const reviewKey = `${gameSource.source}:${gameSource.gameId}`;
+      // The click's quota is spent before the browser builds the review, and the same
+      // event id travels to the server fallback so a browser failure is not charged
+      // twice. A fallback that never got a browser build is charged by the route.
+      const eventId = eventIdFor(reviewKey);
+
+      const loadServerHistoryAnalysis = () => {
+        fetchGameHistoryAnalysis({
+          source: gameSource.source,
+          gameId: gameSource.gameId,
+          playedAt: gameSource.playedAt,
+          owner,
+          depth: requestedDepth,
+          eventId,
+          signal: controller.signal,
+        })
+          .then((response) => {
+            if (cancelled || canceledByReader.current) return;
+            setAnalysis(response.analysis);
+            // Opened on the first move, not the last, for the same reason the room's
+            // review is: arriving on the final position starts the walk backwards.
+            setStep((current) => current ?? 0);
+          })
+          .catch((cause: unknown) => {
+            if (cancelled || canceledByReader.current) return;
+            const quota = quotaNoticeFrom(cause);
+            if (quota) {
+              setQuotaNotice(quota);
+              setError(quota.message);
+              return;
+            }
+            setError(
+              cause instanceof Error ? cause.message : "تحلیل بازی در دسترس نیست.",
+            );
+          });
+      };
+
+      const historyGame = fetchHistoryGame({
         source: gameSource.source,
         gameId: gameSource.gameId,
         playedAt: gameSource.playedAt,
@@ -632,44 +710,83 @@ export function GameAnalysisView({
         signal: controller.signal,
       })
         .then((response) => {
-          if (cancelled) return;
+          if (cancelled) return null;
           setMoves(buildTimeline(response.game.startFen, response.game.moves).moves);
           // The reader sits where they sat in the game, as the watch page does.
           setPerspective(ownColorOf(response.game, owner));
+          return response.game;
         })
         .catch(() => {
           // Nothing to replay, and the analysis request is still worth waiting for.
           // The loading screen it falls back to is the one this page had before.
           if (!cancelled) setMoves([]);
+          return null;
         });
 
-      fetchGameHistoryAnalysis({
-        source: gameSource.source,
-        gameId: gameSource.gameId,
-        playedAt: gameSource.playedAt,
-        owner,
-        depth: readPreferredReviewDepth(),
-        signal: controller.signal,
-      })
-        .then((response) => {
-          if (cancelled || canceledByReader.current) return;
-          setAnalysis(response.analysis);
-          // Opened on the first move, not the last, for the same reason the room's
-          // review is: arriving on the final position starts the walk backwards.
-          setStep((current) => current ?? 0);
-        })
-        .catch((cause: unknown) => {
-          if (cancelled || canceledByReader.current) return;
-          const quota = quotaNoticeFrom(cause);
-          if (quota) {
-            setQuotaNotice(quota);
-            setError(quota.message);
-            return;
+      void historyGame.then(async (game) => {
+        if (cancelled || canceledByReader.current) return;
+        if (game) {
+          try {
+            // The plan sells the page, not the engine pass: a review answered from
+            // this browser's cache is still a review. The server fallback below reuses
+            // this event id, so failing over is not a second charge.
+            await consumeAnalysisUse(eventId, owner);
+          } catch (cause) {
+            if (cancelled || canceledByReader.current) return;
+            const quota = quotaNoticeFrom(cause);
+            if (quota) {
+              setQuotaNotice(quota);
+              setError(quota.message);
+              return;
+            }
+            const unverified = quotaUnverifiedFrom(cause);
+            if (unverified) {
+              setError(unverified);
+              return;
+            }
+            console.info("[analysis] quota check failed; continuing", cause);
           }
-          setError(
-            cause instanceof Error ? cause.message : "تحلیل بازی در دسترس نیست.",
-          );
-        });
+          if (cancelled || canceledByReader.current) return;
+          try {
+            // The engine work moves to this device; the record it replays is the one
+            // the server just authorised, so the page is not trusting the client for
+            // what was played.
+            const { buildBrowserHistoryReview } = await import(
+              "@/lib/chess/analysis/browser-review"
+            );
+            const depth = effectiveReviewDepth(requestedDepth, game.moves.length);
+            // The second visit to an imported game is as cheap as the first: the
+            // review is keyed by the game, not by a room, and lives beside the reader
+            // like every browser-built review.
+            const held = readClientReview(reviewKey, depth);
+            if (held) {
+              setAnalysis(held);
+              setStep((current) => current ?? 0);
+              return;
+            }
+            const analysis = await buildBrowserHistoryReview(
+              game,
+              reviewKey,
+              depth,
+            );
+            if (cancelled || canceledByReader.current) return;
+            writeClientReview(reviewKey, depth, analysis);
+            setAnalysis(analysis);
+            setStep((current) => current ?? 0);
+            return;
+          } catch (cause) {
+            // The browser's engine is the cheap path; the server's engine is the one
+            // that still works when this device's cannot. Falling back is not an error
+            // the reader needs to see.
+            console.info(
+              "[analysis] browser review of the imported game failed; asking the server",
+              cause,
+            );
+            if (cancelled || canceledByReader.current) return;
+          }
+        }
+        loadServerHistoryAnalysis();
+      });
 
       return () => {
         cancelled = true;
@@ -691,7 +808,10 @@ export function GameAnalysisView({
       return;
     }
 
-    const requestedDepth = readPreferredReviewDepth();
+    // The click's event id, shared by the browser build and the server fallback so a
+    // failover is one use rather than two. Paths that ask the server before this
+    // browser can build are charged by the route, under the same id.
+    const eventId = eventIdFor(roomId);
 
     const applyAnalysis = (payload: GameAnalysis) => {
       if (cancelled || canceledByReader.current) return;
@@ -714,6 +834,7 @@ export function GameAnalysisView({
         roomId,
         token: stored,
         depth: requestedDepth,
+        eventId,
         signal: controller.signal,
       })
         .then((response) => applyAnalysis(response.analysis))
@@ -801,6 +922,28 @@ export function GameAnalysisView({
         return;
       }
 
+      // The plan sells the page, not the engine pass: a review answered from this
+      // browser's cache is still a review. The server fallback reuses this event id,
+      // so failing over is not a second charge.
+      try {
+        await consumeAnalysisUse(eventId);
+      } catch (cause) {
+        if (cancelled || canceledByReader.current) return;
+        const quota = quotaNoticeFrom(cause);
+        if (quota) {
+          setQuotaNotice(quota);
+          setError(quota.message);
+          return;
+        }
+        const unverified = quotaUnverifiedFrom(cause);
+        if (unverified) {
+          setError(unverified);
+          return;
+        }
+        console.info("[analysis] quota check failed; continuing", cause);
+      }
+      if (cancelled || canceledByReader.current) return;
+
       // The same depth the server would actually run at: a long game is reviewed a
       // step shallower rather than searched until the device gives up, and the client
       // store has to key on that number or a revisit would search the whole game again.
@@ -834,7 +977,7 @@ export function GameAnalysisView({
       controller.abort();
       if (abortRef.current === controller) abortRef.current = null;
     };
-  }, [roomId, gameSource]);
+  }, [roomId, gameSource, entitlements]);
 
   /**
    * The timeline's last instalment, paid before the review takes the screen.
@@ -1105,6 +1248,8 @@ export function GameAnalysisView({
             if (cancelled) return;
             const quota = quotaNoticeFrom(cause);
             if (quota) setQuotaNotice(quota);
+            const unverified = quotaUnverifiedFrom(cause);
+            if (unverified) setError(unverified);
             setEngineLine([]);
             setEnginePending(false);
             setEngineDone(true);
@@ -1112,7 +1257,7 @@ export function GameAnalysisView({
           }
         }
         if (cancelled) return;
-        fetchBestMove({ fen: startFen, depth: ENGINE_ASK_DEPTH })
+        fetchBestMove({ fen: startFen, depth: engineAskDepth })
           .then((opinion) => {
             if (cancelled) return;
             setEnginePending(false);
@@ -1147,7 +1292,7 @@ export function GameAnalysisView({
       setEnginePending(false);
       setEngineDone(true);
     }
-  }, [allMoves, variationStart]);
+  }, [allMoves, variationStart, engineAskDepth]);
 
   /* The rest of the answer, one engine answer at a time: ask about the position the
      previous move produced, and append what comes back. The board is not moved here —
@@ -1198,7 +1343,7 @@ export function GameAnalysisView({
       }
       let opinion = await fetchBestMove({
         fen: chess.fen(),
-        depth: ENGINE_CONTINUATION_DEPTH,
+        depth: engineAskDepth,
       }).catch(() => null);
       if (cancelled) return;
       if (!opinion) {
@@ -1210,7 +1355,7 @@ export function GameAnalysisView({
            engine is not evidence about the position. */
         opinion = await fetchBestMove({
           fen: chess.fen(),
-          depth: ENGINE_CONTINUATION_DEPTH,
+          depth: engineAskDepth,
         }).catch(() => null);
         if (cancelled) return;
       }
@@ -1239,7 +1384,7 @@ export function GameAnalysisView({
       cancelled = true;
       stopComputation();
     };
-  }, [allMoves, engineLine, showBestLine, stopComputation, variationStart]);
+  }, [allMoves, engineAskDepth, engineLine, showBestLine, stopComputation, variationStart]);
 
   /* Play the finished answer out, one move at a time. This is the only place the board
      moves on its own while the answer is up, and it starts only after the last search
@@ -1486,7 +1631,7 @@ export function GameAnalysisView({
     }
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      fetchBestMove({ fen: boardFen, depth: ENGINE_ASK_DEPTH })
+      fetchBestMove({ fen: boardFen, depth: engineAskDepth })
         .then((opinion) => {
           if (!cancelled && opinion) setEngineBest({ fen: boardFen, opinion });
         })
@@ -1503,7 +1648,7 @@ export function GameAnalysisView({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [analysis, boardFen, showBestLine]);
+  }, [analysis, boardFen, showBestLine, engineAskDepth]);
 
   /**
    * The engine's opinion about the position the board is drawing.
@@ -1827,7 +1972,7 @@ export function GameAnalysisView({
             ),
           );
         };
-        fetchBestMove({ fen: boardFen, depth: ENGINE_ASK_DEPTH, played })
+        fetchBestMove({ fen: boardFen, depth: engineAskDepth, played })
           .then((answer) => {
             if (answer?.played) {
               judge({
@@ -1861,6 +2006,7 @@ export function GameAnalysisView({
       legalTargets,
       freeMoves.length,
       currentMove?.ply,
+      engineAskDepth,
       variationComputing,
     ],
   );
