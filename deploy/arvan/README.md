@@ -236,9 +236,11 @@ type = s3
 provider = Other
 endpoint = https://s3.ir-northwest1.arvanstorage.ir
 region = ir-northwest1
-acl = private
 no_check_bucket = true
 ```
+
+`acl = private` را تنظیم نکن: باکت از قبل خصوصی است و ست‌کردن ACL آبجکت به مجوز
+اضافی `s3:PutObjectAcl` نیاز دارد که کاربر بکاپ نباید داشته باشد.
 
 `BACKUP_AGE_RECIPIENT` فقط کلید عمومی age است؛ کلید خصوصی را در
 `~/.config/chillichess-backup/age.key` (یا پسورد منیجر) نگه دار و هرگز روی سرور نگذار.
