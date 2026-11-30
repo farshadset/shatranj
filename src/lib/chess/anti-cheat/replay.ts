@@ -1,4 +1,4 @@
-import { analysePositions, ENGINE_VARIANT_NAME } from './engine'
+import { analysePositions, EngineBusyError, ENGINE_VARIANT_NAME } from './engine'
 import {
   ANSWER_VERSION,
   readCachedAnswers,
@@ -81,6 +81,7 @@ export async function analyseGame(
       try {
         return await analysePositions(fens, engineDepth, multipvWidth)
       } catch (error: unknown) {
+        if (error instanceof EngineBusyError) throw error
         if (engineFailure === null) {
           engineFailure = error instanceof Error ? error.message : String(error)
         }

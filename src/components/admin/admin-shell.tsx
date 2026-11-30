@@ -18,6 +18,7 @@ const SECTIONS = [
   { href: '/admin/anti-cheat', id: 'anti-cheat', label: 'ضدتقلب' },
   { href: '/admin/chat', id: 'chat', label: 'گفتگوها' },
   { href: '/admin/news', id: 'news', label: 'اخبار' },
+  { href: '/admin/backups', id: 'backups', label: 'بکاپ' },
   { href: '/admin/settings', id: 'settings', label: 'تنظیمات' },
 ] as const
 
@@ -52,7 +53,7 @@ export function AdminShell({
           >
             {SECTIONS.map((section) => {
               const isActive = section.id === active
-              // Nine prefetches compete with the desk's own data on a one-core server.
+              // Every prefetch competes with the desk's own data on a one-core server.
               return (
                 <Link
                   key={section.id}

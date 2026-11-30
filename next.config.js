@@ -65,8 +65,11 @@ const nextConfig = {
     // files, and the two must resolve the same TensorFlow instance.
     serverComponentsExternalPackages: ['@tensorflow/tfjs', 'nsfwjs'],
     outputFileTracingIncludes: {
-      '/api/chess/analyse': stockfishFiles,
-      '/api/chess/rooms/**': stockfishFiles,
+      // Every chess route can reach the engine: the review, the live evaluation,
+      // the best-move key and the bot move. The worker-thread entry point is in
+      // `engine/` too, so a route that only listed the WASM would start a pool
+      // with no worker file and silently fall back to the main thread.
+      '/api/chess/**': stockfishFiles,
       // The model is reached through a require built from a relative string,
       // which file tracing cannot follow; without this the route ships without
       // its weights and every avatar upload fails closed.

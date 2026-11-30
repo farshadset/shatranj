@@ -1048,3 +1048,105 @@ export async function getClientEvents(days: number): Promise<ClientEventSummary>
     truncated: (count ?? rows.length) > rows.length,
   }
 }
+
+// ---------------------------------------------------------------------------
+// Backups
+// ---------------------------------------------------------------------------
+
+export type BackupRun = {
+  id: string
+  kind: 'backup' | 'restore_test'
+  status: 'requested' | 'running' | 'succeeded' | 'failed'
+  requestedAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  durationMs: number | null
+  sizeBytes: number | null
+  checksumSha256: string | null
+  filePath: string | null
+  offsite: string | null
+  error: string | null
+  details: Json
+}
+
+type BackupRunRow = {
+  id: string
+  kind: 'backup' | 'restore_test'
+  status: 'requested' | 'running' | 'succeeded' | 'failed'
+  requested_at: string
+  started_at: string | null
+  finished_at: string | null
+  duration_ms: number | null
+  size_bytes: number | null
+  checksum_sha256: string | null
+  file_path: string | null
+  offsite: string | null
+  error: string | null
+  details: Json
+}
+
+function toBackupRun(row: BackupRunRow): BackupRun {
+  return {
+    id: row.id,
+    kind: row.kind,
+    status: row.status,
+    requestedAt: row.requested_at,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    durationMs: row.duration_ms,
+    sizeBytes: row.size_bytes,
+    checksumSha256: row.checksum_sha256,
+    filePath: row.file_path,
+    offsite: row.offsite,
+    error: row.error,
+    details: row.details,
+  }
+}
+
+/** The newest backup and restore-test rows, newest first. */
+export async function listBackupRuns(limit = 20): Promise<BackupRun[]> {
+  const admin = requireClient()
+  const { data, error } = await admin
+    .from('backup_runs' as never)
+    .select(
+      'id,kind,status,requested_at,started_at,finished_at,duration_ms,size_bytes,checksum_sha256,file_path,offsite,error,details',
+    )
+    .order('requested_at', { ascending: false })
+    .limit(Math.min(100, Math.max(1, Math.floor(limit))))
+  if (error) throw new AdminDataUnavailableError(error.message)
+  return ((data ?? []) as unknown as BackupRunRow[]).map(toBackupRun)
+}
+
+export class BackupAlreadyQueuedError extends Error {
+  constructor() {
+    super('یک بکاپ یا تست ریستور از قبل در صف است.')
+    this.name = 'BackupAlreadyQueuedError'
+  }
+}
+
+/**
+ * Queues a job for the host-side script.
+ *
+ * The web container cannot run `pg_dump` — it has no database password and no host
+ * filesystem — so the button only writes a row. The script on the host claims it on its
+ * next tick, which keeps the slow, disk-writing part out of the request.
+ */
+export async function requestBackupRun(
+  kind: 'backup' | 'restore_test',
+): Promise<BackupRun> {
+  const admin = requireClient()
+  const { data, error } = await admin
+    .from('backup_runs' as never)
+    .insert({ kind, status: 'requested' } as never)
+    .select(
+      'id,kind,status,requested_at,started_at,finished_at,duration_ms,size_bytes,checksum_sha256,file_path,offsite,error,details',
+    )
+    .single()
+
+  if (error) {
+    if (error.code === '23505') throw new BackupAlreadyQueuedError()
+    throw new AdminDataUnavailableError(error.message)
+  }
+  if (!data) throw new AdminDataUnavailableError('ردیف بکاپ ساخته نشد.')
+  return toBackupRun(data as unknown as BackupRunRow)
+}

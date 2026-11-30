@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import {
+  MOVE_SEARCH_GRACE_MS,
   runMoveSearch,
   runSearch,
   SEARCH_TIMEOUT_MS,
@@ -16,9 +17,16 @@ import {
   assertEngineBudgetAvailable,
   chargeEngineSearch,
 } from '@/lib/chess/analysis/engine-budget'
+import {
+  EngineBusyError,
+  EnginePoolUnavailableError,
+  getSharedEnginePool,
+  type EnginePool,
+} from './engine-pool'
 
 export type { EngineMove, EngineMoveOptions } from './engine-protocol'
 export { engineOptionsForRating } from './engine-protocol'
+export { EngineBusyError } from './engine-pool'
 
 /**
  * Stockfish access for the anti-cheat analyser.
@@ -409,6 +417,74 @@ function transportFor(engine: StockfishHandle): EngineTransport {
  */
 const SEARCH_TIMEOUT = SEARCH_TIMEOUT_MS
 
+interface PooledRankedMove {
+  uci: string
+  cp: number
+  depth: number
+}
+
+interface PooledSearchResult {
+  best: PooledRankedMove | null
+  top: PooledRankedMove[]
+}
+
+function toEngineMove(result: PooledSearchResult): EngineMove | null {
+  if (!result.best) return null
+  return {
+    uci: result.best.uci,
+    cp: result.best.cp,
+    topMoves: result.top.map(({ uci, cp }) => ({ uci, cp })),
+  }
+}
+
+/**
+ * One search through the worker pool, or null when the pool is not available.
+ *
+ * A worker that dies mid-search is treated as unavailable and the caller falls back
+ * to the warm in-process engine. A full queue is different: that is backpressure, and
+ * it is rethrown so the route can answer with a retry instead of spending the same
+ * CPU on the main thread and making the overload worse.
+ */
+async function pooledSearch(
+  fen: string,
+  depth: number,
+  width: number | undefined,
+  priority: 'high' | 'low',
+): Promise<PooledSearchResult | null> {
+  const pool = await getSharedEnginePool()
+  if (!pool || !pool.usable) return null
+  try {
+    return (await pool.run(
+      'search',
+      { fen, depth, width },
+      { priority, timeoutMs: SEARCH_TIMEOUT },
+    )) as PooledSearchResult
+  } catch (error: unknown) {
+    if (error instanceof EngineBusyError) throw error
+    console.warn('[anti-cheat] engine worker search failed; using the in-process engine:', error)
+    return null
+  }
+}
+
+async function pooledMove(
+  fen: string,
+  options: EngineMoveOptions,
+): Promise<{ uci: string | null } | null> {
+  const pool = await getSharedEnginePool()
+  if (!pool || !pool.usable) return null
+  try {
+    return (await pool.run(
+      'move',
+      { fen, options: options as unknown as Record<string, unknown> },
+      { priority: 'high', timeoutMs: options.movetimeMs + MOVE_SEARCH_GRACE_MS },
+    )) as { uci: string | null }
+  } catch (error: unknown) {
+    if (error instanceof EngineBusyError) throw error
+    console.warn('[anti-cheat] engine worker move failed; using the in-process engine:', error)
+    return null
+  }
+}
+
 /**
  * Runs one search and resolves with the best move and the evaluation.
  *
@@ -422,8 +498,11 @@ export function analysePosition(
 ): Promise<EngineMove | null> {
   if (!isSearchable()) return Promise.resolve(null)
 
-  return withinEngineBudget(true, () =>
-    withEngine(async (engine) => {
+  return withinEngineBudget(true, async () => {
+    const pooled = await pooledSearch(fen, depth, undefined, 'low')
+    if (pooled) return toEngineMove(pooled)
+
+    return withEngine(async (engine) => {
       const { best, top } = await runSearch(
         transportFor(engine),
         fen,
@@ -434,7 +513,7 @@ export function analysePosition(
       if (!best) return null
       return { uci: best.uci, cp: best.cp, topMoves: top }
     })
-  )
+  })
 }
 
 /** Positions between budget reads inside one batch; see `analysePositions`. */
@@ -444,33 +523,146 @@ const BUDGET_READ_EVERY = 8
 const CHARGE_EVERY_SECONDS = 15
 
 /**
- * Analyses many positions through one engine instance.
+ * Analyses many positions through the worker pool, or one warm instance as fallback.
  *
  * Analyses are requested at a single depth for the whole batch rather than per
  * position, so a partially analysed game can never end up with scores mixed
  * from two different search depths.
  */
-export function analysePositions(
+export async function analysePositions(
   fens: string[],
   depth = 8,
   width?: number,
 ): Promise<Array<EngineMove | null>> {
-  if (!isSearchable() || fens.length === 0) return Promise.resolve(fens.map(() => null))
+  if (!isSearchable() || fens.length === 0) return fens.map(() => null)
 
+  const pool = await getSharedEnginePool()
+  if (pool?.usable) {
+    try {
+      return await analysePositionsPooled(pool, fens, depth, width)
+    } catch (error: unknown) {
+      if (error instanceof EngineBusyError) throw error
+      if (error instanceof EnginePoolUnavailableError) {
+        console.warn(
+          '[anti-cheat] the engine pool became unavailable; retrying the batch in-process:',
+          error,
+        )
+        return analysePositionsLocal(fens, depth, width)
+      }
+      throw error
+    }
+  }
+
+  return analysePositionsLocal(fens, depth, width)
+}
+
+/**
+ * The bounded-concurrency batch.
+ *
+ * Each runner holds at most one search at a time and the pool owns the real limit, so
+ * two reviews share the workers instead of one review claiming all of them. The
+ * window is twice the worker count: enough to keep both workers fed while one position
+ * finishes, small enough that a queued review cannot grow the queue without bound.
+ */
+async function analysePositionsPooled(
+  pool: EnginePool,
+  fens: string[],
+  depth: number,
+  width: number | undefined,
+): Promise<Array<EngineMove | null>> {
+  const out: Array<EngineMove | null> = new Array(fens.length).fill(null)
+  let nextIndex = 0
+  let completed = 0
+  let unchargedSeconds = 0
+  let chargeChain: Promise<void> = Promise.resolve()
+  let failure: unknown = null
+
+  const flushCharge = (seconds: number) => {
+    chargeChain = chargeChain.then(() => chargeEngineSearch(seconds))
+  }
+
+  const runners = Array.from(
+    { length: Math.min(Math.max(1, pool.size * 2), fens.length) },
+    async () => {
+      while (true) {
+        if (failure) return
+        const index = nextIndex
+        nextIndex += 1
+        if (index >= fens.length) return
+
+        if (index % BUDGET_READ_EVERY === 0) {
+          try {
+            await assertEngineBudgetAvailable()
+          } catch (error: unknown) {
+            failure = error
+            return
+          }
+        }
+
+        const startedAt = Date.now()
+        try {
+          const result = (await pool.run(
+            'search',
+            { fen: fens[index], depth, width },
+            { priority: 'low', timeoutMs: SEARCH_TIMEOUT },
+          )) as PooledSearchResult
+          out[index] = toEngineMove(result)
+        } catch (error: unknown) {
+          failure = error
+          return
+        } finally {
+          unchargedSeconds += (Date.now() - startedAt) / 1000
+          if (unchargedSeconds >= CHARGE_EVERY_SECONDS) {
+            const seconds = unchargedSeconds
+            unchargedSeconds = 0
+            flushCharge(seconds)
+          }
+          completed += 1
+        }
+
+        if (completed % BUDGET_READ_EVERY === 0) {
+          try {
+            await assertEngineBudgetAvailable()
+          } catch (error: unknown) {
+            failure = error
+            return
+          }
+        }
+      }
+    },
+  )
+
+  await Promise.all(runners)
+  if (unchargedSeconds > 0) {
+    const seconds = unchargedSeconds
+    unchargedSeconds = 0
+    flushCharge(seconds)
+  }
+  await chargeChain
+  if (failure) throw failure
+  return out
+}
+
+/**
+ * The serial fallback, unchanged: one warm engine, one search at a time.
+ *
+ * The budget is read and charged once per batch, not once per search. Both are round
+ * trips to the database, and the review asks about one position per ply: a forty-ply
+ * game paid eighty of them, seconds of wall time that had nothing to do with the
+ * search — measured on this deployment, a six-ply review spent most of its nine
+ * seconds waiting on the counter rather than on the engine. Reading every eighth
+ * position keeps the day's ceiling honest for a long batch, and charging every fifteen
+ * seconds keeps a batch that dies part-way from spending unaccounted CPU. The cost is
+ * also the database's: the same review used to make eighty calls to it through the
+ * free plan's API.
+ */
+function analysePositionsLocal(
+  fens: string[],
+  depth: number,
+  width?: number,
+): Promise<Array<EngineMove | null>> {
   return withEngine(async (engine) => {
     const out: Array<EngineMove | null> = []
-    /**
-     * The budget is read and charged once per batch, not once per search.
-     *
-     * Both are round trips to the database, and the review asks about one position
-     * per ply: a forty-ply game paid eighty of them, seconds of wall time that had
-     * nothing to do with the search — measured on this deployment, a six-ply review
-     * spent most of its nine seconds waiting on the counter rather than on the engine.
-     * Reading every eighth position keeps the day's ceiling honest for a long batch,
-     * and charging every fifteen seconds keeps a batch that dies part-way from
-     * spending unaccounted CPU. The cost is also the database's: the same review used
-     * to make eighty calls to it through the free plan's API.
-     */
     let unchargedSeconds = 0
     const flushCharge = async () => {
       if (unchargedSeconds <= 0) return
@@ -521,14 +713,17 @@ export function engineAvailable(): boolean {
  * The engine's move for a position, as UCI.
  *
  * The rung's strength and budget come from the shared protocol, which carries the
- * ladder's measured bands; the move search itself runs through the same serialised
- * single instance as every other caller here.
+ * ladder's measured bands; the move search runs through the worker pool when it is
+ * available and through the serialised in-process engine otherwise.
  */
-export function suggestEngineMove(
+export async function suggestEngineMove(
   fen: string,
   options: EngineMoveOptions
 ): Promise<string | null> {
-  if (!isSearchable()) return Promise.resolve(null)
+  if (!isSearchable()) return null
+
+  const pooled = await pooledMove(fen, options)
+  if (pooled) return pooled.uci
 
   return withEngine((engine) => runMoveSearch(transportFor(engine), fen, options))
 }

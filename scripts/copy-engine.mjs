@@ -80,6 +80,16 @@ async function main() {
     await cp(from, resolve(binDestination, file), { dereference: true })
   }
 
+  // The server's worker-thread entry point. It is plain CommonJS because the
+  // production image runs the Next standalone server, where no TypeScript loader
+  // exists; the worker loads the two files above by absolute path.
+  const workerSource = resolve(projectRoot, 'scripts', 'engine-worker.cjs')
+  if (!(await exists(workerSource))) {
+    console.error('[engine] scripts/engine-worker.cjs is missing')
+    process.exit(1)
+  }
+  await cp(workerSource, resolve(destination, 'engine-worker.cjs'), { dereference: true })
+
   // The same build is served to the browser, which runs it in a Web Worker for the
   // analysis board, the live review and above-bot tiers' moves. `public/engine/` is
   // what that worker loads, so it has to exist before the first request reaches it

@@ -5,6 +5,7 @@ import {
   AnalysisError,
   getGameAnalysisCached,
 } from '@/lib/chess/analysis/review-service'
+import { EngineBusyError } from '@/lib/chess/anti-cheat/engine'
 import {
   clampReviewDepth,
   effectiveReviewDepth,
@@ -130,6 +131,18 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
 
     return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
   } catch (error: unknown) {
+    if (error instanceof EngineBusyError) {
+      return jsonResponse(
+        {
+          error: {
+            code: error.code,
+            message: 'تحلیل‌های هم‌زمان به سقف ظرفیت سرور رسیده‌اند. چند لحظه بعد دوباره تلاش کنید.',
+          },
+        },
+        error.status,
+        { 'Retry-After': String(error.retryAfterSeconds) }
+      )
+    }
     if (error instanceof AnalysisError) {
       return jsonResponse({ error: { code: error.code, message: error.message } }, error.status)
     }

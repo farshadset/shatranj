@@ -1,4 +1,9 @@
-import { analysePosition, analysePositions, ENGINE_VARIANT_NAME } from '@/lib/chess/anti-cheat/engine'
+import {
+  analysePosition,
+  analysePositions,
+  EngineBusyError,
+  ENGINE_VARIANT_NAME,
+} from '@/lib/chess/anti-cheat/engine'
 import { asApiError, jsonResponse, parseJson } from '@/lib/chess/http'
 import { readCachedAnswer, writeCachedAnswer } from '@/lib/chess/analysis/engine-answer-store'
 import {
@@ -206,6 +211,18 @@ export async function POST(request: Request): Promise<Response> {
 
     return jsonResponse({ opinion: null })
   } catch (error: unknown) {
+    if (error instanceof EngineBusyError) {
+      return jsonResponse(
+        {
+          error: {
+            code: error.code,
+            message: 'موتور تحلیل در حال حاضر اشباع است. چند لحظه بعد دوباره تلاش کنید.',
+          },
+        },
+        error.status,
+        { 'Retry-After': String(error.retryAfterSeconds) }
+      )
+    }
     const apiError = asApiError(error)
     return jsonResponse(
       { error: { code: apiError.code, message: apiError.message } },

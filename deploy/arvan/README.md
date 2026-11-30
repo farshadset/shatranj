@@ -195,10 +195,61 @@ ssh root@<IP> 'cd /opt/chillichess && deploy/arvan/verify.sh'
 
 ## ۹) بکاپ و نگهداری
 
-- **Supabase**: بکاپ روزانه در پنل خودش.
-- **ابرک**: اسنپ‌شات هفتگی (یا همان بکاپ هفتگی پنل).
-- `.env.production` و گواهی‌ها را جای امن نگه دار.
+پلن Free سوپابیس بکاپ خودکار ندارد. بکاپ روی خود ابرک هم کافی نیست: اگر سرور حذف
+شود یا کیف پول آروان صفر شود، همان فایل هم از دست می‌رود. پس سه لایه داریم:
+
+1. **روزانه روی ابرک**: `pg_dump` از schema `public`، تأیید با `pg_restore --list`،
+   نگهداری ۱۴ روز.
+2. **کپی بیرونی**: با `rclone` به آبجکت‌استوریج یا با `rsync` به لپ‌تاپ/NAS.
+3. **تست ریستور ماهانه**: دامپ در یک Postgres موقت داخل Docker ریستور می‌شود و تعداد
+   `games` و `profiles` با زمان بکاپ مقایسه می‌شود.
+
+### نصب یک‌باره
+
+```bash
+scp deploy/arvan/env.backup.example root@<IP>:/opt/chillichess/.env.backup
+ssh root@<IP> 'chmod 600 /opt/chillichess/.env.backup'
+# SUPABASE_DB_URL و مقصد بیرونی را در همان فایل پر کن
+ssh root@<IP> 'bash /opt/chillichess/deploy/arvan/install-backup.sh'
+```
+
+`env.backup` عمداً جدا از `.env.production` است تا رمز دیتابیس وارد کانتینر وب نشود.
+از connection string **Session pooler** استفاده کن اگر سرور IPv6 ندارد؛ رمز را
+URL-encode کن. `pg_dump` با ایمیج `postgres:17-alpine` اجرا می‌شود، پس نسخهٔ کلاینت
+روی هاست مهم نیست.
+
+### پنل مدیر
+
+`/admin/backups` وضعیت آخرین بکاپ و تست ریستور را نشان می‌دهد. دکمهٔ «بکاپ فوری» فقط
+یک ردیف `requested` در جدول `backup_runs` می‌سازد؛ cron میزبان حداکثر تا ۵ دقیقهٔ بعد
+آن را برمی‌دارد. «تست ریستور» هم همین‌طور. هیچ‌کدام داخل کانتینر وب اجرا نمی‌شوند.
+
+### ریستور دستی
+
+```bash
+# روی لپ‌تاپ یا هر ماشینی که به دامپ دسترسی دارد
+docker run --rm -it -v "$PWD:/backups" postgres:17-alpine sh
+# داخل کانتینر:
+createdb -U postgres restore_test
+# دامپ فقط public را دارد و profiles.auth_user_id به auth.users اشاره می‌کند.
+# public خالی را بردار تا خود دامپ بسازد، و جدول auth.users را به‌عنوان stub بساز.
+psql -U postgres -d restore_test -c \
+  'drop schema public cascade; create schema auth; create table auth.users (id uuid primary key);'
+pg_restore -U postgres -d restore_test --no-owner --no-privileges \
+  --disable-triggers --exit-on-error /backups/chillichess-....dump
+```
+
+برای ریستور کامل روی Supabase، اول پروژه را در پلن فعلی نگه دار و از `psql`/`pg_restore`
+روی connection string پروژه استفاده کن. این بکاپ فقط schema `public` را دارد؛
+`auth.users` و Storage با آن نیستند. اگر ورود Google فعال شد، خروجی Auth را جدا
+نگه دار (پنل Supabase → Authentication → Users، یا یک دامپ `auth` در صورت نیاز).
+
+### نگهداری
+
+- `.env.production`، `.env.backup` و گواهی‌ها را جای امن نگه دار.
 - هر چند وقت: `docker system prune -af`.
+- لاگ بکاپ: `/var/log/chillichess-backup.log`.
+- اگر بکاپ `failed` شد، متن خطا در همان صفحهٔ `/admin/backups` و در لاگ است.
 
 ---
 
