@@ -200,8 +200,12 @@ ssh root@<IP> 'cd /opt/chillichess && deploy/arvan/verify.sh'
 
 1. **روزانه روی ابرک**: `pg_dump` از schema `public`، تأیید با `pg_restore --list`،
    نگهداری ۱۴ روز.
-2. **کپی بیرونی**: با `rclone` به آبجکت‌استوریج یا با `rsync` به لپ‌تاپ/NAS.
-3. **تست ریستور ماهانه**: دامپ در یک Postgres موقت داخل Docker ریستور می‌شود و تعداد
+2. **رمزنگاری**: دامپ با `age` رمز می‌شود؛ فقط کلید عمومی روی سرور است و کلید خصوصی
+   آفلاین (لپ‌تاپ/پسورد منیجر) می‌ماند.
+3. **کپی بیرونی**: با `rclone` به باکت آروان؛ مسیرها `daily/`، `monthly/` و `yearly/`
+   هستند و lifecycle باکت ۹۰ روز/۲۴ ماه/۵ سال را نگه می‌دارد. `rsync` به لپ‌تاپ/NAS
+   هم پشتیبانی می‌شود.
+4. **تست ریستور ماهانه**: دامپ در یک Postgres موقت داخل Docker ریستور می‌شود و تعداد
    `games` و `profiles` با زمان بکاپ مقایسه می‌شود.
 
 ### نصب یک‌باره
@@ -219,6 +223,29 @@ ssh root@<IP> 'bash /opt/chillichess/deploy/arvan/install-backup.sh'
 `pg_dump` با ایمیج `postgres:17-alpine` اجرا می‌شود، پس نسخهٔ کلاینت روی هاست مهم
 نیست. Docker Hub از آروان ۴۰۳ می‌دهد؛ آینهٔ آروان را در `BACKUP_PG_IMAGE` بگذار:
 `docker.arvancloud.ir/library/postgres:17-alpine`.
+
+برای آروان، باکت `chillichess-backups` در ریجن `ir-northwest1` با endpoint
+`s3.ir-northwest1.arvanstorage.ir` ساخته شده است. کاربر موقت آروان به‌طور پیش‌فرض
+نمی‌تواند لیست باکت‌ها را ببیند؛ اگر `rclone` خطای `403` روی `PUT /bucket` داد، در
+remotes فایل `rclone.conf` مقدار زیر را اضافه کن تا rclone به‌جای ساختن باکت، مستقیم
+آبجکت را آپلود کند:
+
+```ini
+[arvan]
+type = s3
+provider = Other
+endpoint = https://s3.ir-northwest1.arvanstorage.ir
+region = ir-northwest1
+acl = private
+no_check_bucket = true
+```
+
+`BACKUP_AGE_RECIPIENT` فقط کلید عمومی age است؛ کلید خصوصی را در
+`~/.config/chillichess-backup/age.key` (یا پسورد منیجر) نگه دار و هرگز روی سرور نگذار.
+بدون آن، فایل‌های `.age` در باکت قابل بازگشایی نیستند.
+
+lifecycle باکت باید سه قانون داشته باشد: `daily/` بعد از ۹۰ روز، `monthly/` بعد از
+۷۳۰ روز و `yearly/` بعد از ۱۸۲۵ روز. این قوانین با S3 API یا پنل آروان قابل تنظیم‌اند.
 
 نقش بکاپ را یک‌بار با SQL زیر بساز (به‌جای استفاده از رمز `postgres`). `bypassrls`
 لازم است چون `pg_dump` باید همهٔ ردیف‌های `public` را ببیند، نه فقط ردیف‌هایی که
@@ -243,6 +270,16 @@ alter default privileges in schema public grant select on sequences to backup_ro
 
 ### ریستور دستی
 
+اگر دامپ از باکت می‌آید، اول آن را برگردان و رمزگشایی کن:
+
+```bash
+rclone copyto arvan:chillichess-backups/daily/2026/11/30/chillichess-....dump.age .
+age -d -i ~/.config/chillichess-backup/age.key \
+  -o chillichess-....dump chillichess-....dump.age
+```
+
+سپس:
+
 ```bash
 # روی لپ‌تاپ یا هر ماشینی که به دامپ دسترسی دارد
 docker run --rm -it -v "$PWD:/backups" postgres:17-alpine sh
@@ -257,9 +294,11 @@ pg_restore -U postgres -d restore_test --no-owner --no-privileges \
 ```
 
 برای ریستور کامل روی Supabase، اول پروژه را در پلن فعلی نگه دار و از `psql`/`pg_restore`
-روی connection string پروژه استفاده کن. این بکاپ فقط schema `public` را دارد؛
-`auth.users` و Storage با آن نیستند. اگر ورود Google فعال شد، خروجی Auth را جدا
-نگه دار (پنل Supabase → Authentication → Users، یا یک دامپ `auth` در صورت نیاز).
+روی connection string پروژه استفاده کن. این بکاپ همهٔ schema `public` را دارد و احراز
+هویت این پروژه هم داخل همان است (`profiles.password_hash` و `oauth_accounts`)؛
+`auth.users` سوپابیس در حال حاضر خالی است. اگر روزی به Supabase Auth مهاجرت شد، خروجی
+Auth را جدا نگه دار. Storage/آواتارها هنوز در بکاپ نیستند، و برای رمزگشایی
+`account_links.token_ciphertext` به `ACCOUNT_SYNC_SECRET` نیاز است.
 
 ### نگهداری
 

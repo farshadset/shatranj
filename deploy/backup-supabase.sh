@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Daily Supabase dump, offsite copy, and a monthly restore test.
+# Daily Supabase dump, age-encrypted offsite copy, and a monthly restore test.
 #
 # Runs on the Arvan host, not in the web container: it needs the database password and
 # a disk that survives the container, and `pg_dump` should not compete with a request
 # for the web process. The admin panel only queues rows in `backup_runs`; this script
 # claims them, and also creates the scheduled daily/monthly rows itself.
+#
+# The age private key must never be on this host. Only the public recipient belongs in
+# BACKUP_AGE_RECIPIENT; the offsite bucket is therefore useless to anyone who steals
+# the server or its credentials.
 #
 # Install once after the server is set up:
 #   ssh root@<ip> 'bash /opt/chillichess/deploy/arvan/install-backup.sh'
@@ -33,11 +37,20 @@ BACKUP_DIR="${BACKUP_DIR:-$ROOT/backups}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
 RESTORE_DAY="${BACKUP_RESTORE_TEST_DAY:-1}"
 LOCK_FILE="${BACKUP_LOCK_FILE:-/var/lock/chillichess-backup.lock}"
+OFFSITE_REMOTE="${BACKUP_RCLONE_REMOTE:-}"
+AGE_RECIPIENT="${BACKUP_AGE_RECIPIENT:-}"
 
 : "${SUPABASE_DB_URL:?SUPABASE_DB_URL is not set in $ENV_FILE}"
 command -v docker >/dev/null || die "docker is not installed"
 command -v flock >/dev/null || die "flock is not installed"
 command -v sha256sum >/dev/null || die "sha256sum is not installed"
+if [ -n "$OFFSITE_REMOTE" ]; then
+  [ -n "$AGE_RECIPIENT" ] || die "BACKUP_AGE_RECIPIENT is required when BACKUP_RCLONE_REMOTE is set"
+  command -v rclone >/dev/null || die "BACKUP_RCLONE_REMOTE is set but rclone is not installed"
+fi
+if [ -n "$AGE_RECIPIENT" ]; then
+  command -v age >/dev/null || die "BACKUP_AGE_RECIPIENT is set but age is not installed"
+fi
 
 exec 9>"$LOCK_FILE"
 flock -n 9 || { log "another backup run holds the lock"; exit 0; }
@@ -186,7 +199,10 @@ log "claimed ${KIND} ${RUN_ID}"
 
 finish_backup() {
   local size="$1" checksum="$2" offsite="$3" games="$4" profiles="$5"
+  local encrypted_size="$6" encrypted_checksum="$7" encrypted_file="$8"
   local duration=$(( $(date +%s%3N) - START_MS ))
+  local encrypted="false"
+  [ -n "$encrypted_file" ] && encrypted="true"
   db_exec "update public.backup_runs
     set status = 'succeeded',
         finished_at = now(),
@@ -196,7 +212,14 @@ finish_backup() {
         file_path = :'path',
         offsite = :'offsite',
         error = null,
-        details = jsonb_build_object('games', :'games', 'profiles', :'profiles')
+        details = jsonb_build_object(
+          'games', :'games',
+          'profiles', :'profiles',
+          'encrypted', :'encrypted'::boolean,
+          'encrypted_size', :'encrypted_size'::bigint,
+          'encrypted_checksum', :'encrypted_checksum',
+          'encrypted_file', :'encrypted_file'
+        )
     where id = :'id'::uuid;" \
     -v id="$RUN_ID" \
     -v duration="$duration" \
@@ -205,14 +228,24 @@ finish_backup() {
     -v path="$BACKUP_FILE" \
     -v offsite="$offsite" \
     -v games="$games" \
-    -v profiles="$profiles"
+    -v profiles="$profiles" \
+    -v encrypted="$encrypted" \
+    -v encrypted_size="$encrypted_size" \
+    -v encrypted_checksum="$encrypted_checksum" \
+    -v encrypted_file="$encrypted_file"
 }
 
 run_backup() {
   local stamp name size checksum offsite games profiles
+  local encrypted_size=0 encrypted_checksum="" encrypted_file=""
+  local year month day remote_root remote_path archive_name
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  year="${stamp:0:4}"
+  month="${stamp:4:2}"
+  day="${stamp:6:2}"
   name="chillichess-${stamp}.dump"
   BACKUP_FILE="$BACKUP_DIR/$name"
+  ENCRYPTED_FILE=""
 
   CURRENT_STAGE="dump"
   log "dumping $name"
@@ -235,23 +268,49 @@ run_backup() {
   games="$(db_value "select count(*) from public.games;")"
   profiles="$(db_value "select count(*) from public.profiles;")"
 
+  if [ -n "$AGE_RECIPIENT" ]; then
+    CURRENT_STAGE="encrypt"
+    ENCRYPTED_FILE="${BACKUP_FILE}.age"
+    age -r "$AGE_RECIPIENT" -o "$ENCRYPTED_FILE" "$BACKUP_FILE"
+    chmod 600 "$ENCRYPTED_FILE"
+    head -c 21 "$ENCRYPTED_FILE" | grep -q '^age-encryption.org/v1' \
+      || die "age did not produce a valid header"
+    encrypted_size="$(stat -c%s "$ENCRYPTED_FILE")"
+    encrypted_checksum="$(sha256sum "$ENCRYPTED_FILE" | awk '{print $1}')"
+    encrypted_file="$ENCRYPTED_FILE"
+    log "encrypted ${name}.age (${encrypted_size} bytes)"
+  fi
+
   CURRENT_STAGE="offsite copy"
   offsite="none"
-  if [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
-    command -v rclone >/dev/null || die "BACKUP_RCLONE_REMOTE is set but rclone is not installed"
-    rclone copy "$BACKUP_FILE" "$BACKUP_RCLONE_REMOTE"
-    offsite="rclone:${BACKUP_RCLONE_REMOTE}"
+  if [ -n "$OFFSITE_REMOTE" ]; then
+    [ -n "$encrypted_file" ] || die "refusing to upload an unencrypted dump"
+    remote_root="${OFFSITE_REMOTE%/}"
+    archive_name="$(basename "$ENCRYPTED_FILE")"
+    remote_path="${remote_root}/daily/${year}/${month}/${day}/${archive_name}"
+    rclone copyto "$ENCRYPTED_FILE" "$remote_path"
+    offsite="rclone:${remote_path}"
+    if [ "$day" = "01" ]; then
+      rclone copyto "$ENCRYPTED_FILE" \
+        "${remote_root}/monthly/${year}/${month}/${archive_name}"
+    fi
+    if [ "$month" = "01" ] && [ "$day" = "01" ]; then
+      rclone copyto "$ENCRYPTED_FILE" \
+        "${remote_root}/yearly/${year}/${archive_name}"
+    fi
   elif [ -n "${BACKUP_OFFSITE_RSYNC:-}" ]; then
     command -v rsync >/dev/null || die "BACKUP_OFFSITE_RSYNC is set but rsync is not installed"
-    rsync -az --partial "$BACKUP_FILE" "$BACKUP_OFFSITE_RSYNC"
+    rsync -az --partial "${encrypted_file:-$BACKUP_FILE}" "$BACKUP_OFFSITE_RSYNC"
     offsite="rsync:${BACKUP_OFFSITE_RSYNC}"
   fi
 
   CURRENT_STAGE="record"
-  finish_backup "$size" "$checksum" "$offsite" "$games" "$profiles"
+  finish_backup "$size" "$checksum" "$offsite" "$games" "$profiles" \
+    "$encrypted_size" "$encrypted_checksum" "$encrypted_file"
 
   CURRENT_STAGE="retention"
-  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'chillichess-*.dump' \
+  find "$BACKUP_DIR" -maxdepth 1 -type f \
+    \( -name 'chillichess-*.dump' -o -name 'chillichess-*.dump.age' \) \
     -mtime +"$RETENTION_DAYS" -delete
 
   log "backup ok: $name (${size} bytes, games=${games}, profiles=${profiles}, offsite=${offsite})"
