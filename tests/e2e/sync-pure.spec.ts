@@ -7,6 +7,11 @@ import { paginationItems } from '../../src/lib/sync/pagination'
 import { newestGames } from '../../src/lib/sync/games'
 import { resolveSyncOrigin } from '../../src/lib/sync/origin'
 import {
+  buildSyncReturnUrl,
+  normalizeSyncReturnTo,
+  SYNC_RETURN_TO,
+} from '../../src/lib/sync/return-to'
+import {
   chesscomFieldHasCode,
   createChesscomVerificationCode,
   fetchChesscomGames,
@@ -97,6 +102,27 @@ test.describe('sync public origin', () => {
   })
 })
 
+test.describe('sync return address', () => {
+  test('only the standalone screen and the profile sync tab are allowed', () => {
+    expect(normalizeSyncReturnTo(SYNC_RETURN_TO.profileTab)).toBe(SYNC_RETURN_TO.profileTab)
+    expect(normalizeSyncReturnTo(SYNC_RETURN_TO.page)).toBe(SYNC_RETURN_TO.page)
+    expect(normalizeSyncReturnTo('https://evil.example/steal')).toBe(SYNC_RETURN_TO.page)
+    expect(normalizeSyncReturnTo('//evil.example')).toBe(SYNC_RETURN_TO.page)
+    expect(normalizeSyncReturnTo('/profile/Bardia.m.a')).toBe(SYNC_RETURN_TO.page)
+    expect(normalizeSyncReturnTo(undefined)).toBe(SYNC_RETURN_TO.page)
+  })
+
+  test('keeps the profile tab when the callback adds its result', () => {
+    expect(
+      buildSyncReturnUrl('https://chillichess.ir', SYNC_RETURN_TO.profileTab, {
+        linked: 'lichess',
+        account: 'alice',
+      })
+    ).toBe(
+      'https://chillichess.ir/?tab=profile&panel=sync&linked=lichess&account=alice'
+    )
+  })
+})
 
 test.describe('chess.com ownership code', () => {
   test('generates six readable characters behind a recognisable prefix', () => {

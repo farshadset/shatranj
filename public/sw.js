@@ -13,9 +13,11 @@
 //    flaked, so the page crashed with dead chunk URLs. HTML is network-first;
 //    the shell cache only ever holds the newest successful document as the
 //    offline fallback, refreshed on every visit.
-// 3. cache-first is reserved for content-pinned assets: build-hashed chunks,
-//    fonts, piece art, the engine wasm. Those never change under the same
-//    URL, so a hit is always correct.
+// 3. stale-while-revalidate is for the engine and its sounds: the reader gets
+//    the copy already downloaded while the next version is fetched in the
+//    background. These URLs are not build-hashed, so cache-first would pin an
+//    old engine forever; network-first would make every board wait for a
+//    download it already has.
 
 const VERSION = 'chilli-v3'
 const SHELL_CACHE = `${VERSION}-shell`
@@ -38,6 +40,8 @@ const CACHEABLE_PREFIXES = [
   '/chess/pieces/',
   '/bot-faces/',
 ]
+
+const REVALIDATING_PREFIXES = ['/engine/', '/sounds/']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -103,6 +107,29 @@ self.addEventListener('fetch', (event) => {
             .then((hit) => hit || caches.match('/offline'))
             .then((hit) => hit || Response.error())
         )
+    )
+    return
+  }
+
+  const revalidating = REVALIDATING_PREFIXES.some((prefix) =>
+    url.pathname.startsWith(prefix)
+  )
+
+  if (revalidating) {
+    event.respondWith(
+      caches.open(ASSET_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          const network = fetch(request)
+            .then((response) => {
+              if (response.ok) {
+                cache.put(request, response.clone()).catch(() => {})
+              }
+              return response
+            })
+            .catch(() => cached || Response.error())
+          return cached || network
+        })
+      )
     )
     return
   }

@@ -23,6 +23,7 @@ import { requireSyncPlan, resolveViewer, type Viewer } from '@/lib/plans/entitle
 import { toPersianDigits } from '@/lib/news/format'
 import { resolveSyncOrigin } from '@/lib/sync/origin'
 import { createPkceAttempt, savePkceAttempt } from '@/lib/sync/oauth-state'
+import { normalizeSyncReturnTo, type SyncReturnTo } from '@/lib/sync/return-to'
 import {
   assertChesscomUsername,
   chesscomFieldHasCode,
@@ -189,6 +190,7 @@ interface SyncRequestBody {
   autoSync?: boolean
   mergeHistory?: boolean
   clientId?: string
+  returnTo?: string
 }
 
 /**
@@ -218,7 +220,12 @@ export async function POST(request: Request): Promise<Response> {
       case 'lichess-authorize':
         requireSyncPlan(viewer)
         await assertCanAddLink(owner.username, 'lichess', viewer)
-        return startLichessAuthorize(request, owner.username, owner.kind)
+        return startLichessAuthorize(
+          request,
+          owner.username,
+          owner.kind,
+          normalizeSyncReturnTo(body.returnTo)
+        )
       case 'start-chesscom-verification':
         requireSyncPlan(viewer)
         await assertCanAddLink(owner.username, 'chesscom', viewer)
@@ -370,7 +377,8 @@ async function enqueueImport(
 function startLichessAuthorize(
   request: Request,
   ownerUsername: string,
-  ownerKind: string | undefined
+  ownerKind: string | undefined,
+  returnTo: SyncReturnTo
 ): Response {
   if (!isTokenEncryptionAvailable()) {
     return jsonResponse(
@@ -391,6 +399,7 @@ function startLichessAuthorize(
     state: attempt.state,
     ownerUsername,
     ownerKind: ownerKind ?? 'account',
+    returnTo,
   })
 
   return jsonResponse(

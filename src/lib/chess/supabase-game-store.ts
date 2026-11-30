@@ -626,17 +626,14 @@ export async function applyGameMove(input: MoveInput): Promise<GameRow> {
   // settled on a read path, and a resignation all land here.
   notifyRoomChanged(input.roomId)
 
-  // Queue analysis here rather than in finishGame.
-  //
-  // finishGame was the only place that queued, and it is reached by timeout,
-  // resignation and agreed draw. A game ending in checkmate does not go through it:
-  // checkmate arrives as a normal move whose write carries the finished status, so
-  // every ordinary game was being missed and only the three unusual endings were
-  // ever analysed. Placed here because this write is the one place every ending
-  // passes through.
+  // A finished game is measured only if someone reported it: the players' review is
+  // built in the browser, and queueReportedGame is one indexed count that finds the
+  // rare room with a report. Queuing every ending here was the expensive path — a
+  // full engine pass on games nobody had questioned — and checkmate, the most common
+  // ending, arrives through this write rather than through finishGame.
   if (input.status && input.status !== 'active') {
-    const { queueAnalysis } = await import('@/lib/chess/anti-cheat/worker')
-    await queueAnalysis(input.roomId)
+    const { queueReportedGame } = await import('@/lib/chess/anti-cheat/reports')
+    await queueReportedGame(input.roomId)
   }
 
   return data as GameRow
@@ -715,19 +712,16 @@ export async function finishGame(input: {
   if (error) throw new GamePersistenceError(error.message)
   const finished = (data as GameRow | null) ?? null
 
-  // Queued here, after the result is committed, and deliberately not awaited into
-  // the caller's error path. Every route back into the client goes through this
-  // function, so it is the one place a finished game can be noticed; analysis is
-  // seconds of engine work and must never delay a player being told they won.
-  // The queue write is best effort and swallows its own failure, because a game
-  // that has already been won must not be turned into an error because the
-  // anti-cheat queue was unavailable.
+  // The anti-cheat pass is report-triggered, so a finished game costs no engine time
+  // until someone complains about it; queueReportedGame only queues a room that has a
+  // report, and swallows its own failure so the player being told they won is never
+  // behind analysis.
   if (finished) {
     // The opponent is waiting to be told they won, and the clock they were on has
     // just stopped. Nothing else will move until they notice.
     notifyRoomChanged(input.roomId)
-    const { queueAnalysis } = await import('@/lib/chess/anti-cheat/worker')
-    await queueAnalysis(input.roomId)
+    const { queueReportedGame } = await import('@/lib/chess/anti-cheat/reports')
+    await queueReportedGame(input.roomId)
   }
 
   return finished
@@ -1061,6 +1055,7 @@ export function gameRowToSnapshotParts(row: GameRow): {
   activeSince: number | null
   version: number
   rematchOffer: RoomSnapshot['rematchOffer']
+  rematchRoomId: RoomSnapshot['rematchRoomId']
   drawOffer: RoomSnapshot['drawOffer']
   drawDeclines: RoomSnapshot['drawDeclines']
   ratingWhiteDelta: RoomSnapshot['ratingWhiteDelta']
@@ -1084,6 +1079,7 @@ export function gameRowToSnapshotParts(row: GameRow): {
     activeSince: row.active_since ? new Date(row.active_since).getTime() : null,
     version: row.version,
     rematchOffer: (row.rematch_offer as RoomSnapshot['rematchOffer']) ?? undefined,
+    rematchRoomId: row.rematch_room_id ?? undefined,
     drawOffer: (row.draw_offer as RoomSnapshot['drawOffer']) ?? undefined,
     drawDeclines: (row.draw_declines as RoomSnapshot['drawDeclines']) ?? undefined,
     ratingWhiteDelta: row.rating_white_delta ?? null,

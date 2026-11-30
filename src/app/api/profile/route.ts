@@ -38,6 +38,7 @@ type ProfileAction =
   | 'search-users'
   | 'update-username'
   | 'update-presence'
+  | 'update-game-history-visibility'
   | 'change-password'
   | 'set-password'
   | 'friend-request'
@@ -70,6 +71,13 @@ function normalizeAction(action: string): ProfileAction | null {
     normalized === 'setPresence'
   ) {
     return 'update-presence'
+  }
+  if (
+    normalized === 'update-game-history-visibility' ||
+    normalized === 'updateGameHistoryVisibility' ||
+    normalized === 'setGameHistoryVisibility'
+  ) {
+    return 'update-game-history-visibility'
   }
   if (normalized === 'change-password' || normalized === 'changePassword') return 'change-password'
   if (normalized === 'set-password' || normalized === 'setPassword') return 'set-password'
@@ -117,6 +125,7 @@ function guardedActorField(
   if (action === 'friend-request' || action === 'game-invite-send') return 'fromUsername'
   if (
     action === 'update-presence' ||
+    action === 'update-game-history-visibility' ||
     action === 'change-password' ||
     action === 'set-password' ||
     action === 'friend-respond' ||
@@ -344,6 +353,18 @@ async function handlePost(
 
     if (action === 'update-presence') {
       const result = getUserStore().setPresenceVisibility({
+        username: (body.username as string | undefined) ?? '',
+        visibility: (body.visibility as string | undefined) ?? '',
+      })
+      const saveError = await saveProfileStore()
+      if (saveError) {
+        return saveError
+      }
+      return Response.json({ user: result }, { status: 200 })
+    }
+
+    if (action === 'update-game-history-visibility') {
+      const result = getUserStore().setGameHistoryVisibility({
         username: (body.username as string | undefined) ?? '',
         visibility: (body.visibility as string | undefined) ?? '',
       })

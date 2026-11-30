@@ -8,6 +8,7 @@ import {
 import { applyFreeMove, type FreeMove } from '@/lib/chess/free-moves'
 import { classifyByExpectedPoints, expectedWinChance, type MoveClass } from '@/lib/chess/anti-cheat/review'
 import { Chess, type Square } from 'chess.js'
+import { resolveViewer } from '@/lib/plans/entitlements'
 
 interface BestMoveBody {
   fen: string
@@ -135,8 +136,12 @@ export async function POST(request: Request): Promise<Response> {
        nothing at all, and the request that started it is left holding a half-finished
        engine. Eighteen is where the answers were still matching sixteen's on every
        position measured, so nothing is lost by stopping there. */
+    const viewer = await resolveViewer(request)
     const asked = Number.isFinite(body.depth) ? Number(body.depth) : 16
-    const depth = Math.max(1, Math.min(18, Math.round(asked)))
+    const depth = Math.max(
+      1,
+      Math.min(18, viewer.entitlements.maxKeyDepth, Math.round(asked))
+    )
 
     /* The answer is looked for before it is searched for. A position's answer does not
        change, and a reader who presses the key, turns it off and presses it again

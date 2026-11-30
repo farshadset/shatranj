@@ -49,6 +49,7 @@ export function GameSettingsPanel({
   boardDark,
   reviewDepth,
   onReviewDepthChange,
+  maxReviewDepth = 19,
   puzzleLevelSlot,
 }: {
   /** Whether the board turns to face whoever has the move. Wired by the personal
@@ -79,6 +80,8 @@ export function GameSettingsPanel({
   /** How deep the review of a finished game searches, as this browser asked last. */
   reviewDepth: ReviewDepth
   onReviewDepthChange: (depth: ReviewDepth) => void
+  /** The deepest step this reader's plan allows. Other steps are not offered. */
+  maxReviewDepth?: ReviewDepth
   /** The settings page's puzzle level row, drawn under the review depth. The room
    *  leaves it out: a puzzle preference is not part of the board's panel. */
   puzzleLevelSlot?: ReactNode
@@ -277,7 +280,7 @@ export function GameSettingsPanel({
           role="radiogroup"
           aria-label="دقت تحلیل بازی"
         >
-          {REVIEW_DEPTHS.map((step) => {
+          {REVIEW_DEPTHS.filter((step) => step.depth <= maxReviewDepth).map((step) => {
             const selected = reviewDepth === step.depth
             return (
               <label

@@ -40,6 +40,7 @@ import {
   hasAnsweredLevelQuestion,
 } from "@/components/profile/guest-level-prompt";
 import { GameHistoryPanel } from "@/components/profile/game-history-panel";
+import { SyncPage } from "@/components/sync/sync-page";
 import { ProfileAvatar } from "@/components/profile/profile-avatar";
 import {
   ProfileRatingCard,
@@ -50,7 +51,11 @@ import {
 import { toPersianDigits } from "@/lib/news/format";
 import { formatLobbyTimeControl } from "@/lib/chess/time-control";
 import type { LobbyGame, RoomSnapshot } from "@/lib/chess/types";
-import { PROFILE_USERNAME_STORAGE_KEY } from "@/lib/profile/constants";
+import {
+  PROFILE_USERNAME_STORAGE_KEY,
+  USERNAME_MAX_LENGTH,
+} from "@/lib/profile/constants";
+import { clearClientEntitlements } from "@/lib/plans/client-entitlements";
 import { fetchRatingKey } from "@/lib/profile/rating-key";
 import {
   clearAllStoredSessions,
@@ -78,13 +83,14 @@ interface NotificationItem {
 
 type HomePanel = "menu" | "friend-play";
 type ProfileMode = "login" | "register";
-type ProfilePanel = "overview" | "friends" | "games" | "notifications" | "password" | "account";
+type ProfilePanel = "overview" | "friends" | "games" | "sync" | "notifications" | "password" | "account";
 // The password form is a section inside the account panel, not a panel of its own,
 // so an address naming it has nothing to open.
 const PROFILE_PANELS: ProfilePanel[] = [
   "overview",
   "friends",
   "games",
+  "sync",
   "notifications",
   "account",
 ];
@@ -125,6 +131,8 @@ interface ApiResponse {
   hasPassword?: boolean;
   /** The signed-in account's own stance on who may see it online. */
   presenceVisibility?: "everyone" | "friends" | "nobody";
+  /** The signed-in account's stance on who may read its game history. */
+  gameHistoryVisibility?: "everyone" | "friends" | "nobody";
   notifications?: NotificationItem[];
   unreadCount?: number;
   invite?: { toUsername: string; inviteId: string };
@@ -754,6 +762,20 @@ async function parseJsonSafe(response: Response): Promise<ApiResponse> {
   } catch {
     return {};
   }
+}
+
+/**
+ * The sentence after the actor's name.
+ *
+ * The store builds each notification message as `actor + rest` and also sends
+ * the actor separately so the name can be a profile link. Dropping the prefix
+ * here keeps the name from appearing twice now that it is rendered as a button.
+ */
+function notificationBody(notification: NotificationItem): string {
+  const prefix = `${notification.actorUsername} `;
+  return notification.message.startsWith(prefix)
+    ? notification.message.slice(prefix.length)
+    : notification.message;
 }
 
 function formatNotificationTime(timestamp: number): string {
@@ -1802,6 +1824,12 @@ interface ProfileContentProps {
   onPresenceVisibilityChange: (
     visibility: "everyone" | "friends" | "nobody",
   ) => void;
+  /** This account's own stance on who may read its game history. */
+  gameHistoryVisibility: "everyone" | "friends" | "nobody";
+  /** Writes the game-history stance and echoes the stored value back. */
+  onGameHistoryVisibilityChange: (
+    visibility: "everyone" | "friends" | "nobody",
+  ) => void;
   /** True when a reCAPTCHA site key is configured for this build. */
   recaptchaEnabled: boolean;
 }
@@ -1832,6 +1860,8 @@ function AccountManagementPanel({
   onAvatarUploaded,
   presenceVisibility,
   onPresenceVisibilityChange,
+  gameHistoryVisibility,
+  onGameHistoryVisibilityChange,
   currentPassword,
   onCurrentPasswordChange,
   newPassword,
@@ -1852,6 +1882,10 @@ function AccountManagementPanel({
   onPresenceVisibilityChange: (
     visibility: "everyone" | "friends" | "nobody",
   ) => void;
+  gameHistoryVisibility: "everyone" | "friends" | "nobody";
+  onGameHistoryVisibilityChange: (
+    visibility: "everyone" | "friends" | "nobody",
+  ) => void;
   currentPassword: string;
   onCurrentPasswordChange: (value: string) => void;
   newPassword: string;
@@ -1869,12 +1903,13 @@ function AccountManagementPanel({
   const [isSaving, setIsSaving] = useState(false);
   /** One section open at a time, accordion-style: opening one closes the other. */
   const [openSection, setOpenSection] = useState<
-    "name" | "password" | "avatar" | "presence" | null
+    "name" | "password" | "avatar" | "presence" | "history" | null
   >(
     null,
   );
-  const toggleSection = (section: "name" | "password" | "avatar" | "presence") =>
-    setOpenSection((current) => (current === section ? null : section));
+  const toggleSection = (
+    section: "name" | "password" | "avatar" | "presence" | "history",
+  ) => setOpenSection((current) => (current === section ? null : section));
   /** The picked file and the square preview a resizer has already drawn from it. */
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const [pickedAvatar, setPickedAvatar] = useState<File | null>(null);
@@ -2112,6 +2147,7 @@ function AccountManagementPanel({
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           data-testid="profile-account-new-username-input"
+          maxLength={USERNAME_MAX_LENGTH}
           className="w-full rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2 text-right text-sm text-slate-100 outline-none transition placeholder:text-right focus:border-[#CBD5E1]"
           placeholder="نام کاربری جدید"
         />
@@ -2310,6 +2346,84 @@ function AccountManagementPanel({
       </div>
       ) : null}
 
+      {/* The games are a second, independent answer to "who may see this
+          account": presence is about the dot, this is about the record. */}
+      <button
+        type="button"
+        onClick={() => toggleSection("history")}
+        aria-expanded={openSection === "history"}
+        data-testid="profile-account-game-history"
+        className="flex w-full items-center gap-3 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-3 text-right text-[#f0f0f0] transition hover:border-[#CBD5E1] hover:bg-[#262626]"
+      >
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#2A2A2A] text-slate-300">
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
+            <g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7" />
+              <path d="M3 4v5h5" />
+              <path d="M12 7v5l3 2" />
+            </g>
+          </svg>
+        </span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+          تاریخچه بازی‌ها
+        </span>
+        <span className="shrink-0 text-xs text-slate-400">
+          {gameHistoryVisibility === "everyone"
+            ? "همه"
+            : gameHistoryVisibility === "friends"
+              ? "دوستان"
+              : "هیچکس"}
+        </span>
+      </button>
+
+      {openSection === "history" ? (
+        <div
+          className="space-y-2 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] p-3"
+          data-testid="profile-account-game-history-form"
+        >
+          {(
+            [
+              { value: "everyone", title: "همه", hint: "همه می‌توانند بازی‌هایت را ببینند." },
+              { value: "friends", title: "دوستان", hint: "فقط دوستانت می‌توانند بازی‌هایت را ببینند." },
+              { value: "nobody", title: "هیچکس", hint: "هیچ‌کس بازی‌هایت را نبیند." },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => onGameHistoryVisibilityChange(option.value)}
+              aria-pressed={gameHistoryVisibility === option.value}
+              data-testid={`profile-account-game-history-${option.value}`}
+              className={`flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-right transition ${
+                gameHistoryVisibility === option.value
+                  ? "border-sky-300 bg-sky-300/10"
+                  : "border-[#3A3A3A] bg-[#2A2A2A] hover:border-[#CBD5E1] hover:bg-[#262626]"
+              }`}
+            >
+              <span
+                className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border ${
+                  gameHistoryVisibility === option.value
+                    ? "border-sky-300"
+                    : "border-slate-500"
+                }`}
+              >
+                {gameHistoryVisibility === option.value ? (
+                  <span className="h-2 w-2 rounded-full bg-sky-300" />
+                ) : null}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-slate-100">
+                  {option.title}
+                </span>
+                <span className="mt-0.5 block text-xs text-slate-400">
+                  {option.hint}
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       <button
         type="button"
         onClick={() => toggleSection("password")}
@@ -2470,6 +2584,8 @@ function ProfileContent(props: ProfileContentProps) {
     onAvatarUploaded,
     presenceVisibility,
     onPresenceVisibilityChange,
+    gameHistoryVisibility,
+    onGameHistoryVisibilityChange,
     recaptchaEnabled,
   } = props;
 
@@ -2696,10 +2812,10 @@ function ProfileContent(props: ProfileContentProps) {
           </div>
         </div>
 
-        {/* Four profile tabs, drawn like the lobby's tabs: one full-width
+        {/* Five profile tabs, drawn like the lobby's tabs: one full-width
             rule with a heavy underline sitting on the active one. بازی‌ها is
             the game history, the chess.com-shaped table of every game read
-            for this account. */}
+            for this account; همگام‌سازی is the sync screen in the same pane. */}
         <div
           className="flex border-b border-[#3A3A3A]"
           role="tablist"
@@ -2714,8 +2830,8 @@ function ProfileContent(props: ProfileContentProps) {
             data-testid="profile-tab-overview"
             className={
               activePanel === "overview"
-                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white"
-                : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
+                ? "-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm border-sky-300 text-white"
+                : "-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm border-transparent text-slate-400 hover:text-slate-200"
             }
           >
             نمای کلی
@@ -2728,8 +2844,8 @@ function ProfileContent(props: ProfileContentProps) {
             data-testid="profile-tab-friends"
             className={
               activePanel === "friends"
-                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white"
-                : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
+                ? "-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm border-sky-300 text-white"
+                : "-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm border-transparent text-slate-400 hover:text-slate-200"
             }
           >
             دوستان
@@ -2742,11 +2858,25 @@ function ProfileContent(props: ProfileContentProps) {
             data-testid="profile-tab-games"
             className={
               activePanel === "games"
-                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white"
-                : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
+                ? "-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm border-sky-300 text-white"
+                : "-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm border-transparent text-slate-400 hover:text-slate-200"
             }
           >
             بازی‌ها
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activePanel === "sync"}
+            onClick={() => onPanelChange("sync")}
+            data-testid="profile-tab-sync"
+            className={
+              activePanel === "sync"
+                ? "-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm border-sky-300 text-white"
+                : "-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm border-transparent text-slate-400 hover:text-slate-200"
+            }
+          >
+            همگام‌سازی
           </button>
           <button
             type="button"
@@ -2756,8 +2886,8 @@ function ProfileContent(props: ProfileContentProps) {
             data-testid="profile-tab-notifications"
             className={
               activePanel === "notifications"
-                ? "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white"
-                : "-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200"
+                ? "-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm border-sky-300 text-white"
+                : "-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm border-transparent text-slate-400 hover:text-slate-200"
             }
           >
             نوتیف‌ها
@@ -2811,6 +2941,7 @@ function ProfileContent(props: ProfileContentProps) {
           className="profile-tab-pane"
         >
         {activePanel === "games" ? <GameHistoryPanel /> : null}
+        {activePanel === "sync" ? <SyncPage embedded /> : null}
         {activePanel === "friends" ? (
           <div className="space-y-3">
             <div className="flex items-center justify-between" />
@@ -3090,8 +3221,7 @@ function ProfileContent(props: ProfileContentProps) {
             ) : (
               <div className="space-y-2" data-testid="notifications-list">
                 {notifications.map((notification) => (
-                  <button
-                    type="button"
+                  <div
                     key={notification.id}
                     onClick={() => {
                       if (!notification.read) {
@@ -3100,17 +3230,39 @@ function ProfileContent(props: ProfileContentProps) {
                     }}
                     data-testid={`notification-item-${notification.id}`}
                     className={[
-                      "w-full rounded-xl border px-3 py-2 text-right transition",
+                      "w-full cursor-pointer rounded-xl border px-3 py-2 text-right transition",
                       notification.read
                         ? "border-[#3A3A3A] bg-[#2A2A2A] text-slate-300"
                         : "border-[#b3b3b3]/40 bg-[#3A3835] text-slate-100",
                     ].join(" ")}
                   >
-                    <p className="text-sm">{notification.message}</p>
+                    <p className="text-sm">
+                      {notification.actorUsername === "کاربر ناشناس" ? (
+                        <span className="font-semibold">
+                          {notification.actorUsername}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (!notification.read) {
+                              onMarkNotificationsRead([notification.id]);
+                            }
+                            onOpenUserProfile(notification.actorUsername);
+                          }}
+                          data-testid={`notification-profile-${notification.id}`}
+                          className="cursor-pointer font-semibold underline-offset-4 transition hover:text-white hover:underline"
+                        >
+                          {notification.actorUsername}
+                        </button>
+                      )}{" "}
+                      {notificationBody(notification)}
+                    </p>
                     <p className="mt-1 text-xs text-slate-400">
                       {formatNotificationTime(notification.createdAt)}
                     </p>
-                  </button>
+                  </div>
                 ))}
               </div>
              )}
@@ -3124,6 +3276,8 @@ function ProfileContent(props: ProfileContentProps) {
               onAvatarUploaded={onAvatarUploaded}
               presenceVisibility={presenceVisibility}
               onPresenceVisibilityChange={onPresenceVisibilityChange}
+              gameHistoryVisibility={gameHistoryVisibility}
+              onGameHistoryVisibilityChange={onGameHistoryVisibilityChange}
               currentPassword={currentPassword}
               onCurrentPasswordChange={onCurrentPasswordChange}
               newPassword={newPassword}
@@ -3183,6 +3337,7 @@ function ProfileContent(props: ProfileContentProps) {
           value={draftName}
           onChange={(event) => onDraftNameChange(event.target.value)}
           data-testid="profile-name-input"
+          maxLength={USERNAME_MAX_LENGTH}
           className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-sm text-slate-100 outline-none ring-sky-300/60 transition placeholder:text-slate-100/40 focus:ring-2"
           placeholder="username"
           dir="ltr"
@@ -3468,6 +3623,11 @@ export function HomeShell() {
   const [presenceVisibility, setPresenceVisibility] = useState<
     "everyone" | "friends" | "nobody"
   >("everyone");
+  // Who may read this account's games, stored beside presence but answered by
+  // the history route rather than the online dot.
+  const [gameHistoryVisibility, setGameHistoryVisibility] = useState<
+    "everyone" | "friends" | "nobody"
+  >("everyone");
   const [incomingRequests, setIncomingRequests] = useState<string[]>([]);
   const [outgoingRequests, setOutgoingRequests] = useState<string[]>([]);
   const [incomingRequestCount, setIncomingRequestCount] = useState(0);
@@ -3570,6 +3730,7 @@ export function HomeShell() {
   >(null);
 
   const clearAuthState = useCallback((message?: string) => {
+    clearClientEntitlements();
     localStorage.removeItem(PROFILE_USERNAME_STORAGE_KEY);
     clearAllStoredSessions();
     void fetch("/api/auth/session", { method: "DELETE" }).catch(() => {});
@@ -3579,6 +3740,7 @@ export function HomeShell() {
     setFriends([]);
     setJoinedAt(null);
     setPresenceVisibility("everyone");
+    setGameHistoryVisibility("everyone");
     setHasPassword(true);
     setIncomingRequests([]);
     setOutgoingRequests([]);
@@ -3646,6 +3808,13 @@ export function HomeShell() {
           payload.presenceVisibility === "nobody"
         ) {
           setPresenceVisibility(payload.presenceVisibility);
+        }
+        if (
+          payload.gameHistoryVisibility === "everyone" ||
+          payload.gameHistoryVisibility === "friends" ||
+          payload.gameHistoryVisibility === "nobody"
+        ) {
+          setGameHistoryVisibility(payload.gameHistoryVisibility);
         }
         return true;
       } catch {
@@ -3888,6 +4057,7 @@ export function HomeShell() {
           return;
         }
 
+        clearClientEntitlements();
         localStorage.setItem(PROFILE_USERNAME_STORAGE_KEY, username);
         setProfileName(username);
         setDraftName(username);
@@ -4127,6 +4297,56 @@ export function HomeShell() {
       }
     },
     [profileName],
+  );
+
+  /**
+   * Writes the game-history stance through the profile action dispatch and
+   * keeps the server's echo, the same way the presence row does.
+   */
+  const handleGameHistoryVisibilityChange = useCallback(
+    async (visibility: "everyone" | "friends" | "nobody") => {
+      const previous = gameHistoryVisibility;
+      setGameHistoryVisibility(visibility);
+      try {
+        const response = await fetch(
+          "/api/profile?action=update-game-history-visibility",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              username: profileName.trim(),
+              visibility,
+            }),
+          },
+        );
+        const payload = (await parseJsonSafe(response)) as {
+          user?: {
+            username: string;
+            gameHistoryVisibility?: "everyone" | "friends" | "nobody";
+          };
+          error?: { code?: string; message?: string };
+        };
+        if (!response.ok) {
+          showAppToast(
+            payload.error?.message ?? "ثبت وضعیت تاریخچه بازی‌ها انجام نشد.",
+          );
+          setGameHistoryVisibility(previous);
+          return;
+        }
+        if (
+          payload.user?.gameHistoryVisibility === "everyone" ||
+          payload.user?.gameHistoryVisibility === "friends" ||
+          payload.user?.gameHistoryVisibility === "nobody"
+        ) {
+          setGameHistoryVisibility(payload.user.gameHistoryVisibility);
+        }
+        showAppToast("وضعیت تاریخچه بازی‌ها به‌روزرسانی شد.");
+      } catch {
+        setGameHistoryVisibility(previous);
+        showAppToast("خطا در ثبت وضعیت تاریخچه بازی‌ها.");
+      }
+    },
+    [gameHistoryVisibility, profileName],
   );
 
   useEffect(() => {
@@ -4970,6 +5190,7 @@ export function HomeShell() {
       }
 
       const savedName = payload.user?.username ?? normalized;
+      clearClientEntitlements();
       localStorage.setItem(PROFILE_USERNAME_STORAGE_KEY, savedName);
       setProfileName(savedName);
       setDraftName(savedName);
@@ -5642,6 +5863,8 @@ export function HomeShell() {
               onAvatarUploaded={setAvatarVersion}
               presenceVisibility={presenceVisibility}
               onPresenceVisibilityChange={handlePresenceVisibilityChange}
+              gameHistoryVisibility={gameHistoryVisibility}
+              onGameHistoryVisibilityChange={handleGameHistoryVisibilityChange}
               recaptchaEnabled={recaptchaEnabled}
             />
           ) : null}

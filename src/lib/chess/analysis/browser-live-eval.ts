@@ -6,6 +6,7 @@ import type { StoredMove } from '../anti-cheat/types'
 import type { RoomSnapshot } from '../types'
 import {
   buildLiveEval,
+  LIVE_EVAL_DEPTH,
   type LiveEval,
   type LiveEvalProvider,
 } from './live-eval-core'
@@ -71,15 +72,16 @@ const provider: LiveEvalProvider = {
  * Judges one move in the browser.
  *
  * Throws when the browser's engine cannot be reached. For a bot game that is the
- * signal the room uses to ask the server instead; a human game has no server route
- * to fall back to, so that move's positions are left to the review and the next move
- * tries the browser again. The errors are the same `ChessApiError`s the server route
- * throws, so a caller that only wants to know whether an answer arrived can catch all
- * of them the same way.
+ * signal the room uses to ask the server instead; a human game asks the server to
+ * fill the review cache without showing the answer, and the next move tries the
+ * browser again. The errors are the same `ChessApiError`s the server route throws, so
+ * a caller that only wants to know whether an answer arrived can catch all of them
+ * the same way.
  */
 export function getLiveEvalBrowser(
   snapshot: RoomSnapshot,
-  ply?: number
+  ply?: number,
+  depth: number = LIVE_EVAL_DEPTH
 ): Promise<LiveEval> {
-  return buildLiveEval(gameFromSnapshot(snapshot), ply, provider)
+  return buildLiveEval(gameFromSnapshot(snapshot), ply, provider, depth)
 }

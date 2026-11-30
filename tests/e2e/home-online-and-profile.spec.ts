@@ -438,6 +438,62 @@ test.describe('Home actions and profile registration', () => {
       .toBe('1560')
   })
 
+  test('the profile keeps the sync screen in its own tab', async ({ page }) => {
+    const user = `synctab-${Date.now()}`
+    await registerUser(page, user)
+
+    let authorizeReturnTo: string | null = null
+    await page.route(/\/api\/sync$/, async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue()
+        return
+      }
+      const body = route.request().postDataJSON()
+      if (body.action === 'lichess-authorize') {
+        authorizeReturnTo = body.returnTo ?? null
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ authorizationUrl: 'https://lichess.org/oauth?state=test' }),
+        })
+        return
+      }
+      await route.continue()
+    })
+    await page.route('https://lichess.org/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>lichess</body></html>' })
+    )
+
+    await openProfile(page)
+
+    await expect(page.getByTestId('profile-tab-sync')).toBeVisible()
+    await page.getByTestId('profile-tab-sync').click()
+
+    await expect(page.getByTestId('profile-tab-sync')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('sync-page')).toBeVisible()
+    await expect(page.getByTestId('sync-provider-panel-lichess')).toBeVisible()
+    await expect(page.getByTestId('sync-provider-tab-chesscom')).toBeVisible()
+
+    // The embedded screen must not bring the standalone page's rail with it.
+    await expect(page.getByTestId('home-sidebar')).toHaveCount(1)
+
+    await page.getByTestId('sync-link-lichess-btn').click()
+    await expect.poll(() => authorizeReturnTo).toBe('/?tab=profile&panel=sync')
+    await page.waitForURL(/lichess\.org/)
+  })
+
+  test('a lichess return lands back on the profile sync tab', async ({ page }) => {
+    const user = `syncback-${Date.now()}`
+    await registerUser(page, user)
+
+    await page.goto('/?tab=profile&panel=sync&linked=lichess&account=test')
+
+    await expect(page.getByTestId('profile-tab-sync')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('sync-page')).toBeVisible()
+    await expect(page.getByTestId('app-toast-message')).toContainText('حساب lichess متصل شد')
+    await expect(page).toHaveURL(/\?tab=profile&panel=sync$/)
+  })
+
   test('online time control defaults to blitz 3+2 and persists last choice', async ({ page }) => {
     await page.goto('/')
     await page.evaluate(() => localStorage.clear())
@@ -1295,6 +1351,17 @@ test.describe('Home actions and profile registration', () => {
     // B sees notification from A and marks all read.
     await secondPage.getByTestId('profile-tab-notifications').click()
     await expect(secondPage.getByTestId('notifications-list')).toContainText('درخواست دوستی')
+
+    // The actor's name is a link into their profile, not just part of the text.
+    const actorLink = secondPage.locator('[data-testid^="notification-profile-"]').first()
+    await expect(actorLink).toHaveText(userA)
+    await actorLink.click()
+    await expect(secondPage).toHaveURL(new RegExp(`/profile/${userA}$`))
+    await expect(secondPage.getByTestId('profile-username-value')).toContainText(userA)
+    await secondPage.goBack()
+    await openProfile(secondPage)
+    await secondPage.getByTestId('profile-tab-notifications').click()
+
     await secondPage.getByTestId('notifications-mark-all-read').click()
     await expect(secondPage.getByTestId('notifications-unread-count')).toHaveCount(0)
 

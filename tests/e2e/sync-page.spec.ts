@@ -55,9 +55,9 @@ test('the help circle next to the heading explains what is and is not imported',
   await expect(button).toHaveAttribute('aria-expanded', 'true')
   await expect(help).toContainText('lichess')
   await expect(help).toContainText('chess.com')
-  await expect(help).toContainText('۳۰۰')
+  await expect(help).toContainText('تا سقف طرح شما')
   await expect(help).toContainText('Crazyhouse')
-  await expect(help).toContainText('دو ماه اخیر')
+  await expect(help).toContainText('کل تاریخچه')
 
   await page.keyboard.press('Escape')
   await expect(help).toHaveCount(0)
@@ -363,7 +363,7 @@ test('the daily catch-up and merge checkboxes are stored, and the refresh icon i
 
   await expect(checkbox).toBeChecked()
   await expect.poll(() => storedValue).toBe(true)
-  await expect.poll(() => backlogImport).toBe(2000)
+  await expect.poll(() => backlogImport).toBe(200)
   await expect(page.getByTestId('sync-import-job-chesscom')).toBeVisible()
 
   const autoHelp = page.getByTestId('sync-auto-sync-help')
@@ -404,7 +404,7 @@ test('a lichess link that needs reconnecting offers the button, not just the err
     localStorage.setItem('chess-sync-guest-owner', 'guest-reconnect1')
   })
 
-  let authorizeRequested = false
+  let authorizeReturnTo: string | null = null
 
   await page.route(/\/api\/sync(\?.*)?$/, async (route) => {
     if (route.request().method() === 'GET') {
@@ -450,7 +450,7 @@ test('a lichess link that needs reconnecting offers the button, not just the err
 
     const body = route.request().postDataJSON()
     if (body.action === 'lichess-authorize') {
-      authorizeRequested = true
+      authorizeReturnTo = body.returnTo ?? null
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -483,7 +483,7 @@ test('a lichess link that needs reconnecting offers the button, not just the err
 
   await reconnect.click()
 
-  await expect.poll(() => authorizeRequested).toBe(true)
+  await expect.poll(() => authorizeReturnTo).toBe('/sync')
   await page.waitForURL(/lichess\.org/)
 })
 
@@ -524,7 +524,7 @@ test('coming back from lichess reports it as the site toast, not a banner', asyn
   await page.goto('/sync?linked=lichess', { waitUntil: 'domcontentloaded' })
 
   await expect(page.getByTestId('app-toast-message')).toContainText(
-    'حساب lichess متصل شد؛ ۳۰۰ بازی اخیر در حال دریافت است.'
+    'حساب lichess متصل شد؛ بازی‌ها در حال دریافت است.'
   )
   await expect(page).toHaveURL(/\/sync$/)
 })

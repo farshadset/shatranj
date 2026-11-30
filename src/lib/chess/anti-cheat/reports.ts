@@ -10,8 +10,8 @@ import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
  * that was far too quick.
  *
  * What a report deliberately cannot do is accuse. Reporting increments a counter
- * on the reported player and nothing else; it never changes a verdict and is
- * never shown to the person reported.
+ * on the reported player and queues the game for the server's full re-measurement;
+ * it never changes a verdict by itself and is never shown to the person reported.
  */
 
 function admin() {
@@ -72,9 +72,53 @@ export async function submitReport(input: {
   if (!duplicate) {
     const { refundGameRating } = await import('./containment')
     refunded = await refundGameRating(input.roomId, `reported:${input.reason ?? 'unspecified'}`)
+
+    // The report is what buys the server's engine pass now: the players' review is
+    // built in the browser at no server cost, so only a game someone questioned is
+    // re-measured here. Best effort, because the report is already recorded and the
+    // rating already refunded; neither may fail because the queue was unavailable.
+    try {
+      const { data: game } = await admin()
+        .from('games')
+        .select('status')
+        .eq('room_id', input.roomId)
+        .maybeSingle()
+      // A report can arrive while the game is still running, and measuring a partial
+      // game would judge an unfinished one. The game's own finish path calls
+      // queueReportedGame, so a mid-game report is measured once the result exists.
+      if (game?.status && game.status !== 'active') {
+        const { queueAnalysis } = await import('./worker')
+        await queueAnalysis(input.roomId)
+      }
+    } catch (error) {
+      console.warn('[anti-cheat] could not queue the reported game', error)
+    }
   }
 
   return { recorded: true, duplicate, refunded }
+}
+
+/**
+ * Queues the full server-side analysis of a finished game if anyone reported it.
+ *
+ * The report route queues a game that was already over when it was reported. This is
+ * the other half: a game reported while it was still running is picked up here, when
+ * its result is committed. The check is one indexed count, and the engine only runs
+ * for rooms that have a report — the expensive pass stays report-triggered.
+ */
+export async function queueReportedGame(roomId: string): Promise<void> {
+  try {
+    const { count, error } = await admin()
+      .from('cheat_reports')
+      .select('id', { count: 'exact', head: true })
+      .eq('room_id', roomId)
+    if (error) throw new Error(error.message)
+    if (!count) return
+    const { queueAnalysis } = await import('./worker')
+    await queueAnalysis(roomId)
+  } catch (error) {
+    console.warn('[anti-cheat] could not queue a reported game', roomId, error)
+  }
 }
 
 /** How many reports a player has received, for an admin view. */

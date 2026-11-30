@@ -68,13 +68,13 @@ export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
  * rather than a page of its own.
  */
 export const SIDEBAR_FOOTER_ACTIONS: SidebarDestination[] = [
+  { id: 'settings', label: 'تنظیمات', tab: 'home', href: '/settings' },
   {
     id: 'notifications',
     label: 'نوتیف‌ها',
     tab: 'profile',
     panel: 'notifications',
   },
-  { id: 'settings', label: 'تنظیمات', tab: 'home', href: '/settings' },
   { id: 'support', label: 'پشتیبانی', tab: 'home', href: '/support' },
 ]
 
@@ -296,6 +296,12 @@ export function HomeSidebar({
                 row of their own: they are the bottom edge of the rail, and the profile
                 link above already separates the account from the rest. */}
             <div className="mb-1 flex items-center gap-1">
+              <div
+                className="flex min-w-0 flex-1 items-center gap-1"
+                data-testid="sidebar-footer-actions"
+              >
+                {footerActions}
+              </div>
               <button
                 type="button"
                 onClick={onLogout}
@@ -317,12 +323,6 @@ export function HomeSidebar({
                 </svg>
                 <span>خروج</span>
               </button>
-              <div
-                className="flex min-w-0 flex-1 items-center gap-1"
-                data-testid="sidebar-footer-actions"
-              >
-                {footerActions}
-              </div>
             </div>
           </>
         ) : (

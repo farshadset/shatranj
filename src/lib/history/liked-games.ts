@@ -1,5 +1,11 @@
 'use client'
 
+import {
+  GUEST_OWNER_PATTERN,
+  PROFILE_USERNAME_STORAGE_KEY,
+  isStoredUsername,
+  normalizeUsername,
+} from '@/lib/profile/constants'
 import type { HistorySource } from './types'
 
 /**
@@ -9,7 +15,6 @@ import type { HistorySource } from './types'
  */
 
 const GUEST_OWNER_STORAGE_KEY = 'chess-sync-guest-owner'
-const OWNER_STORAGE_KEY = 'chess-profile-name'
 const LIKED_GAMES_STORAGE_KEY = 'chess-liked-games'
 
 export interface LikedOwner {
@@ -19,13 +24,15 @@ export interface LikedOwner {
 
 /** The same owner key the sync screen keeps, so every view reads one history. */
 export function readLikedOwner(): LikedOwner | null {
-  const storedName = localStorage.getItem(OWNER_STORAGE_KEY)?.trim().toLowerCase() ?? ''
-  if (/^[a-z0-9_]{3,24}$/.test(storedName)) {
+  const storedName = normalizeUsername(
+    localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY) ?? '',
+  )
+  if (isStoredUsername(storedName)) {
     return { username: storedName, kind: 'account' }
   }
 
   let guest = localStorage.getItem(GUEST_OWNER_STORAGE_KEY)?.trim() ?? ''
-  if (!/^guest-[a-z0-9]{8,32}$/.test(guest)) return null
+  if (!GUEST_OWNER_PATTERN.test(guest)) return null
   return { username: guest, kind: 'guest' }
 }
 

@@ -101,10 +101,11 @@ function sanOf(fen: string, uci: string): string {
  */
 async function ensureAnswers(
   fens: string[],
-  provider: LiveEvalProvider
+  provider: LiveEvalProvider,
+  depth: number = LIVE_EVAL_DEPTH
 ): Promise<Map<string, EngineResult>> {
   const unique = [...new Set(fens)]
-  const answers = await provider.read(unique, LIVE_EVAL_DEPTH, LIVE_EVAL_WIDTH)
+  const answers = await provider.read(unique, depth, LIVE_EVAL_WIDTH)
   const missing = unique.filter((fen) => {
     const answer = answers.get(fen)
     return !answer || answer.topMoves.length < LIVE_EVAL_WIDTH
@@ -114,7 +115,7 @@ async function ensureAnswers(
 
   let searched: Array<EngineResult | null>
   try {
-    searched = await provider.search(missing, LIVE_EVAL_DEPTH, LIVE_EVAL_WIDTH)
+    searched = await provider.search(missing, depth, LIVE_EVAL_WIDTH)
   } catch (error: unknown) {
     throw new ChessApiError(
       503,
@@ -151,7 +152,8 @@ async function ensureAnswers(
 export async function buildLiveEval(
   game: Pick<GameForAnalysis, 'roomId' | 'startFen' | 'moves'>,
   ply: number | undefined,
-  provider: LiveEvalProvider
+  provider: LiveEvalProvider,
+  depth: number = LIVE_EVAL_DEPTH
 ): Promise<LiveEval> {
   if (game.moves.length === 0) {
     throw new ChessApiError(404, 'ROOM_NOT_ANALYSABLE', 'این بازی حرکتی برای ارزیابی ندارد.')
@@ -185,7 +187,8 @@ export async function buildLiveEval(
 
   const answers = await ensureAnswers(
     terminalCp === null ? [beforeFen, afterFen] : [beforeFen],
-    provider
+    provider,
+    depth
   )
   const before = answers.get(beforeFen)
   if (!before) {

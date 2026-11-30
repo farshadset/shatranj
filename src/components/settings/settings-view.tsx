@@ -13,6 +13,7 @@ import { useSpeechLanguages } from "@/lib/chess/speech-language";
 import { useBoardSkin } from "@/lib/chess/board-skin-preference";
 import { usePieceSkin } from "@/lib/chess/piece-skin-preference";
 import { useReviewDepth } from "@/hooks/use-review-depth";
+import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
 import { isSpeechRecognitionSupported } from "@/lib/chess/speech-recognition";
 import { isSpeechSynthesisSupported } from "@/lib/chess/speech-synthesis";
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from "@/lib/chess/board-skins";
@@ -51,7 +52,10 @@ export function SettingsView() {
   } = useSpeechLanguages();
   const { skinId: boardSkinId, setSkinId: setBoardSkinId } = useBoardSkin();
   const { skinId: pieceSkinId, setSkinId: setPieceSkinId } = usePieceSkin();
-  const { depth: reviewDepth, setDepth: setReviewDepth } = useReviewDepth();
+  const { entitlements } = usePlanEntitlements();
+  const maxReviewDepth = entitlements?.maxReviewDepth ?? 19;
+  const { depth: reviewDepth, setDepth: setReviewDepth } =
+    useReviewDepth(maxReviewDepth);
   const voiceSupported = useMemo(() => isSpeechRecognitionSupported(), []);
   const announceSupported = useMemo(() => isSpeechSynthesisSupported(), []);
   const activeBoardSkin =
@@ -136,6 +140,7 @@ export function SettingsView() {
             boardDark={activeBoardSkin.dark}
             reviewDepth={reviewDepth}
             onReviewDepthChange={setReviewDepth}
+            maxReviewDepth={maxReviewDepth}
             puzzleLevelSlot={
               <div
                 className="rounded-[4px] p-1.5"

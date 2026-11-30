@@ -47,6 +47,8 @@ interface FriendsOverviewResponse {
   joinedAt?: number
   /** Whether this reader may be told the account is online; null means not told. */
   presence?: boolean | null
+  /** Whether this reader may see the account's game history. */
+  canViewGames?: boolean
 }
 
 type FriendRelation = 'none' | 'friend' | 'incoming' | 'outgoing'
@@ -115,6 +117,8 @@ export function UserProfilePage({ target }: { target: string }) {
   const [friendsCount, setFriendsCount] = useState(0)
   /** What the account on screen allows its friends to see; the presence chip below. */
   const [targetOnline, setTargetOnline] = useState<boolean | null>(null)
+  /** Whether the account on screen lets this reader open its games. */
+  const [canViewGames, setCanViewGames] = useState(true)
   const [viewsCount, setViewsCount] = useState<number | null>(null)
   const [ratingCategories, setRatingCategories] = useState<RatingCategoryStat[]>([])
   const [isSendingFriendRequest, setIsSendingFriendRequest] = useState(false)
@@ -141,7 +145,9 @@ export function UserProfilePage({ target }: { target: string }) {
     setRatingCategories([])
     setViewsCount(null)
     setTargetOnline(null)
+    setCanViewGames(true)
     setTargetRelation('none')
+    setActivePanel('overview')
   }, [trimmedTarget, viewer])
 
   /**
@@ -208,6 +214,7 @@ export function UserProfilePage({ target }: { target: string }) {
         setJoinedAt(typeof overview.joinedAt === 'number' ? overview.joinedAt : null)
         setFriendsCount(Array.isArray(overview.friends) ? overview.friends.length : 0)
         setTargetOnline(typeof overview.presence === 'boolean' ? overview.presence : null)
+        setCanViewGames(overview.canViewGames !== false)
 
         // The visitor's stance with the account on screen, measured against the
         // account's own lists: being among its `friends` is the friendship; being
@@ -572,7 +579,7 @@ export function UserProfilePage({ target }: { target: string }) {
                   onClick={handleRemoveTargetFriend}
                   disabled={isResponding}
                   data-testid="profile-remove-friend"
-                  className={`${relationButtonClass} mt-3 w-[calc(100%_-_0.5rem)] bg-rose-800 hover:bg-rose-700 lg:mx-auto lg:w-[480px]`}
+                  className={`${relationButtonClass} mt-3 w-[calc(100%_-_0.5rem)] bg-[#2A2A2A] hover:bg-[#333333] lg:mx-auto lg:w-[480px]`}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
                     <path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z" fill="currentColor" />
@@ -632,20 +639,22 @@ export function UserProfilePage({ target }: { target: string }) {
           >
             نمای کلی
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activePanel === 'games'}
-            onClick={() => setActivePanel('games')}
-            data-testid="profile-tab-games"
-            className={
-              activePanel === 'games'
-                ? '-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white'
-                : '-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200'
-            }
-          >
-            بازی‌ها
-          </button>
+          {canViewGames ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activePanel === 'games'}
+              onClick={() => setActivePanel('games')}
+              data-testid="profile-tab-games"
+              className={
+                activePanel === 'games'
+                  ? '-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-sky-300 text-white'
+                  : '-mb-px flex-1 border-b-2 px-2 py-2 text-sm font-semibold transition border-transparent text-slate-400 hover:text-slate-200'
+              }
+            >
+              بازی‌ها
+            </button>
+          ) : null}
         </div>
 
         {activePanel === 'overview' ? (
@@ -668,14 +677,23 @@ export function UserProfilePage({ target }: { target: string }) {
                     )
                   })}
                 </div>
-                <div className="mt-2 space-y-2">
-                  <p className="text-sm font-semibold text-slate-200">اخیر</p>
-                  <GameHistoryPanel
-                    limit={25}
-                    compact
-                    ownerOverride={{ username: trimmedTarget.toLowerCase(), kind: 'account' }}
-                  />
-                </div>
+                {canViewGames ? (
+                  <div className="mt-2 space-y-2">
+                    <p className="text-sm font-semibold text-slate-200">اخیر</p>
+                    <GameHistoryPanel
+                      limit={25}
+                      compact
+                      ownerOverride={{ username: trimmedTarget.toLowerCase(), kind: 'account' }}
+                    />
+                  </div>
+                ) : (
+                  <p
+                    className="mt-2 text-xs text-slate-400"
+                    data-testid="profile-games-private"
+                  >
+                    تاریخچه بازی‌های این کاربر خصوصی است.
+                  </p>
+                )}
               </>
             ) : (
               <p className="text-xs text-slate-400" data-testid="profile-visit-loading">
@@ -685,7 +703,7 @@ export function UserProfilePage({ target }: { target: string }) {
           </div>
         ) : null}
 
-        {activePanel === 'games' ? (
+        {activePanel === 'games' && canViewGames ? (
           <div className="profile-tab-pane">
             <GameHistoryPanel
               ownerOverride={{ username: trimmedTarget.toLowerCase(), kind: 'account' }}

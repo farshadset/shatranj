@@ -10,6 +10,7 @@ import {
 } from "@/components/home/home-sidebar";
 import { MobileTabBar } from "@/components/home/mobile-tab-bar";
 import { PROFILE_USERNAME_STORAGE_KEY } from "@/lib/profile/constants";
+import { clearClientEntitlements } from "@/lib/plans/client-entitlements";
 import {
   clearAllStoredSessions,
   writeStoredSession,
@@ -120,6 +121,7 @@ export function PageRail({
       : SIDEBAR_DESTINATIONS.find((item) => item.id === activeDestinationId)?.tab ?? "";
 
   const signOut = useCallback(() => {
+    clearClientEntitlements();
     localStorage.removeItem(PROFILE_USERNAME_STORAGE_KEY);
     clearAllStoredSessions();
     setUsername(null);

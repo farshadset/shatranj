@@ -54,22 +54,32 @@ const LOAD_TIMEOUT_MS = 45_000
 /** One search's ceiling. A phone pays more per depth than the measured server does. */
 const SEARCH_TIMEOUT_MS = 30_000
 
+/**
+ * How long a failed load waits before another caller may try again.
+ *
+ * A site-entry warm-up can meet a tunnel that is still coming up; a search two
+ * seconds later should not be told the engine is gone for the session because of it.
+ * The wait is long enough that a dead network is not asked for 1.8MB on every press.
+ */
+const FAILURE_RETRY_MS = 30_000
+
 export type BrowserEngineStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 /**
  * One worker, for the whole tab.
  *
- * The state machine is small and deliberately so: attempted once, and after a
- * load failure never attempted again in this session. The failure modes behind
- * that are not ones a retry inside the same tab fixes — no wasm support, a
- * truncated worker script, a device that aborts the compile — and a feature that
- * silently restarts a 1.8MB download every search is worse than one that admits
- * it is out.
+ * The state machine is small and deliberately so: a load failure is remembered for
+ * a cooldown, not for the session. Some failures are permanent — no wasm support, a
+ * truncated worker script, a device that aborts the compile — but a warm-up can
+ * also meet a tunnel that is still coming up. Retrying on the next explicit
+ * warm-up, or after the cooldown, recovers the second without restarting 1.8MB on
+ * every search.
  */
 class EngineSession {
   private worker: Worker | null = null
   private loadPromise: Promise<Worker> | null = null
   private failed = false
+  private failedAt = 0
   /**
    * The listener for the search in flight, or null while idle.
    *
@@ -100,10 +110,30 @@ class EngineSession {
   /** Resolves with the running worker, or rejects with why it could not be one. */
   ensureWorker(): Promise<Worker> {
     if (this.failed) {
-      return Promise.reject(new Error('the browser engine failed earlier this session'))
+      if (Date.now() - this.failedAt < FAILURE_RETRY_MS) {
+        return Promise.reject(new Error('the browser engine failed recently'))
+      }
+      this.clearFailure()
     }
     this.loadPromise ??= this.startWorker()
     return this.loadPromise
+  }
+
+  /**
+   * Forgets a failed load so an explicit warm-up can try again.
+   *
+   * Only the warm-up uses this. A caller that has just been told the engine is out
+   * should get that answer, not start another download; a new game or a new visit is
+   * a new decision, and the cooldown in `ensureWorker` covers the rest.
+   */
+  prepareForPreload(): void {
+    if (this.failed) this.clearFailure()
+  }
+
+  private clearFailure(): void {
+    this.failed = false
+    this.failedAt = 0
+    this.loadPromise = null
   }
 
   private startWorker(): Promise<Worker> {
@@ -167,6 +197,7 @@ class EngineSession {
   private fail(error: unknown): Error {
     if (!this.failed) {
       this.failed = true
+      this.failedAt = Date.now()
       // Reported rather than swallowed: the fallback that follows is a network
       // request per search, and whoever comes next wants to know why it happened.
       console.warn('[browser-engine] the engine is unavailable, falling back to the server:', error)
@@ -293,6 +324,7 @@ export function suggestEngineMoveBrowser(
  * loses nothing when the answer is no.
  */
 export function preloadBrowserEngine(): Promise<boolean> {
+  session.prepareForPreload()
   return session.ensureWorker().then(
     () => true,
     () => false

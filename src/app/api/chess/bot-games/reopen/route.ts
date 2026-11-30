@@ -45,14 +45,10 @@ export async function POST(request: Request): Promise<Response> {
       )
     }
 
-    // Cast because the generated types predate this migration; regenerating them is
-    // part of applying it, and the call is the same either way.
-    const { data, error } = await (
-      admin.rpc as unknown as (
-        name: 'reopen_bot_game',
-        args: { p_room_id: string; p_client_id: string }
-      ) => Promise<{ data: boolean | null; error: { message: string } | null }>
-    )('reopen_bot_game', { p_room_id: roomId, p_client_id: clientId })
+    const { data, error } = await admin.rpc('reopen_bot_game', {
+      p_room_id: roomId,
+      p_client_id: clientId,
+    })
     if (error) {
       console.warn('[bot-games] could not reopen game', roomId, error.message)
       return jsonResponse(

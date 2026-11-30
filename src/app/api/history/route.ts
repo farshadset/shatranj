@@ -1,4 +1,7 @@
 import { asApiError, jsonResponse } from '@/lib/chess/http'
+import { playerSessionUsername } from '@/lib/auth/player-session-guard'
+import { hydrateProfileStore } from '@/lib/profile/persistence'
+import { getUserStore } from '@/lib/profile/user-store'
 import { resolveClientId, resolveOwnerFromQuery } from '@/lib/sync/owner'
 import { readHistory } from '@/lib/history/merge'
 import { resolveViewer } from '@/lib/plans/entitlements'
@@ -19,6 +22,25 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const params = new URL(request.url).searchParams
     const owner = resolveOwnerFromQuery(params)
+
+    if (owner.kind === 'account') {
+      const hydrationError = await hydrateProfileStore()
+      if (hydrationError) {
+        return hydrationError
+      }
+      const viewer = await playerSessionUsername(request)
+      if (!getUserStore().canViewGameHistory({ username: owner.username, viewer })) {
+        return jsonResponse(
+          {
+            error: {
+              code: 'GAME_HISTORY_PRIVATE',
+              message: 'تاریخچه بازی‌های این کاربر برای شما قابل مشاهده نیست.',
+            },
+          },
+          403
+        )
+      }
+    }
 
     const rawSource = params.get('source')
     const source =

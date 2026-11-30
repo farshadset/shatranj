@@ -5,6 +5,12 @@ import { Play } from 'lucide-react'
 import Link from 'next/link'
 import { getClientId } from '@/lib/chess/client'
 import { formatRelativeTime, toPersianDigits } from '@/lib/news/format'
+import {
+  GUEST_OWNER_PATTERN,
+  PROFILE_USERNAME_STORAGE_KEY,
+  isStoredUsername,
+  normalizeUsername,
+} from '@/lib/profile/constants'
 import { paginationItems } from '@/lib/sync/pagination'
 import type { HistoryEntry, HistorySource, HistoryTotals } from '@/lib/history/types'
 import type { SyncProvider } from '@/lib/sync/types'
@@ -23,7 +29,6 @@ import type { SyncProvider } from '@/lib/sync/types'
  */
 
 const GUEST_OWNER_STORAGE_KEY = 'chess-sync-guest-owner'
-const PROFILE_USERNAME_STORAGE_KEY = 'chess-profile-name'
 
 interface Owner {
   username: string
@@ -32,13 +37,15 @@ interface Owner {
 
 /** The same guest key the sync screen keeps, so both read one history. */
 function readOwner(): Owner | null {
-  const storedName = localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim().toLowerCase() ?? ''
-  if (/^[a-z0-9_]{3,24}$/.test(storedName)) {
+  const storedName = normalizeUsername(
+    localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY) ?? '',
+  )
+  if (isStoredUsername(storedName)) {
     return { username: storedName, kind: 'account' }
   }
 
   let guest = localStorage.getItem(GUEST_OWNER_STORAGE_KEY)?.trim() ?? ''
-  if (!/^guest-[a-z0-9]{8,32}$/.test(guest)) return null
+  if (!GUEST_OWNER_PATTERN.test(guest)) return null
   return { username: guest, kind: 'guest' }
 }
 

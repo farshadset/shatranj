@@ -1,12 +1,17 @@
 import { Chess } from 'chess.js'
 
+import type { PlayableGame } from '@/lib/history/game-loader'
 import { analysePositionsBrowser } from '../browser-engine'
 import { buildReview } from '../anti-cheat/review'
 import { analyseGameWith, type EngineResult } from '../anti-cheat/replay-core'
 import type { GameForAnalysis, StoredMove } from '../anti-cheat/types'
 import type { RoomSnapshot } from '../types'
 import type { GameAnalysis } from './types'
-import { buildWireAnalysis, type WireSeat } from './review-mapping'
+import {
+  buildWireAnalysis,
+  type ReviewOutcome,
+  type WireSeat,
+} from './review-mapping'
 import {
   readCachedBrowserAnswer,
   writeCachedBrowserAnswer,
@@ -21,6 +26,10 @@ import {
  * for. A human game's move list comes from the server's snapshot, which the page
  * fetched before calling this, so the client is not the authority on what was played;
  * the server's anti-cheat pass reads the stored game independently.
+ *
+ * Imported games take the same path. The page has already fetched the game from the
+ * history endpoint, which is the authority on what this reader may see; the browser
+ * only replays that record, so a review costs no server engine time.
  *
  * The caller falls back to the server route when the browser's engine cannot run. That
  * is not a degraded path with a different answer: the engine build and the depth are
@@ -82,18 +91,103 @@ function seatsFromSnapshot(snapshot: RoomSnapshot): {
 }
 
 /**
- * Builds the review of a finished game from the room snapshot.
+ * The seconds a PGN's TimeControl tag declares, read as the site's own minutes when
+ * short.
  *
- * Rejects when the browser's engine cannot answer, so the caller can fall back to the
- * server with one catch. A review with no engine is still a review of the timing, but
- * the page is better served by the server's answer in that case, because the server's
- * engine may be working even when this device's cannot.
+ * Kept in step with the history endpoint's copy: the browser review has to measure
+ * think time from the same clock the server would, or a game reviewed here and there
+ * would disagree about how long its moves took.
  */
-export async function buildBrowserReview(
-  snapshot: RoomSnapshot,
+function timeControlMsOf(control: string | null): number {
+  if (!control) return 0
+  const [base, increment] = control.split('+').map((part) => Number(part.trim()))
+  if (!Number.isFinite(base) || base <= 0) return 0
+  // A base above ninety can only be seconds: the site stores minutes, every PGN stores
+  // seconds, and no playable clock is longer than an hour and a half in minutes.
+  const baseSeconds = base > 90 ? base : base * 60
+  return baseSeconds * 1000
+}
+
+function historyGameForAnalysis(
+  game: PlayableGame,
+  gameKey: string,
+): GameForAnalysis {
+  const playedAt = game.header.date ? new Date(game.header.date) : new Date()
+  return {
+    roomId: gameKey,
+    startFen: game.startFen,
+    // The squares are left empty rather than guessed: the analyser replays the SAN
+    // list itself, and a replayed move knows its own squares better than a parse the
+    // loader never made.
+    moves: game.moves.map((move, index) => ({
+      ply: index + 1,
+      san: move.san,
+      fromSquare: '',
+      toSquare: '',
+      // A provider's PGN carries no per-move stamp, so every move borrows the game's
+      // own date; the analyser reads the clocks first and this socket is only a
+      // fallback.
+      createdAt: playedAt,
+      whiteTimeMs: move.whiteTimeMs ?? 0,
+      blackTimeMs: move.blackTimeMs ?? 0,
+    })),
+    whiteKey: null,
+    blackKey: null,
+    whiteName: game.header.white,
+    blackName: game.header.black,
+    opponentIsBot: false,
+    timeControlMs: timeControlMsOf(game.header.timeControl),
+    incrementMs: 0,
+  }
+}
+
+function seatsFromHistory(game: PlayableGame): {
+  white: WireSeat
+  black: WireSeat
+} {
+  return {
+    white: {
+      name: game.header.white,
+      playerId: null,
+      // An imported game has no site profile behind its seat, so the history endpoint
+      // has no rating to attach either; the header's Elo is the provider's, not ours.
+      rating: null,
+      isBot: false,
+      botRating: null,
+    },
+    black: {
+      name: game.header.black,
+      playerId: null,
+      rating: null,
+      isBot: false,
+      botRating: null,
+    },
+  }
+}
+
+function outcomeOfHistory(game: PlayableGame): ReviewOutcome {
+  // A provider's PGN is all there is: its result header decides the outcome, and the
+  // draw case is the one whose reason matters. The history endpoint says the same.
+  const result = game.header.result ?? ''
+  if (result === '1-0') return { status: 'checkmate', winner: 'white' }
+  if (result === '0-1') return { status: 'checkmate', winner: 'black' }
+  return { status: 'draw', winner: null }
+}
+
+/**
+ * Runs the browser engine over one game and shapes the answer like the server's.
+ *
+ * Shared by the room snapshot and the imported record so the two paths cannot drift:
+ * both measure every ply, build the same review and hand it to the same wire mapper.
+ */
+async function reviewInBrowser(input: {
+  game: GameForAnalysis
+  gameKey: string
+  outcome: ReviewOutcome
+  seats: { white: WireSeat; black: WireSeat }
   engineDepth: number
-): Promise<GameAnalysis> {
-  const game = gameFromSnapshot(snapshot)
+}): Promise<GameAnalysis> {
+  const { game, gameKey, outcome, seats, engineDepth } = input
 
   const analysis = await analyseGameWith(
     game,
@@ -147,11 +241,49 @@ export async function buildBrowserReview(
   }
 
   return buildWireAnalysis(
-    snapshot.roomId,
-    snapshot,
+    gameKey,
+    outcome,
     analysis,
     review,
     game.moves.length,
-    seatsFromSnapshot(snapshot)
+    seats
   )
+}
+
+/**
+ * Builds the review of a finished game from the room snapshot.
+ */
+export async function buildBrowserReview(
+  snapshot: RoomSnapshot,
+  engineDepth: number
+): Promise<GameAnalysis> {
+  return reviewInBrowser({
+    game: gameFromSnapshot(snapshot),
+    gameKey: snapshot.roomId,
+    outcome: snapshot,
+    seats: seatsFromSnapshot(snapshot),
+    engineDepth,
+  })
+}
+
+/**
+ * Builds the review of an imported game in the reader's browser.
+ *
+ * The game is the one the history endpoint returned for this reader, so the browser
+ * reviews a record the server has already authorised; only the engine work moves.
+ * Rejects on the same terms as `buildBrowserReview`, so the page can fall back to the
+ * server route.
+ */
+export async function buildBrowserHistoryReview(
+  game: PlayableGame,
+  gameKey: string,
+  engineDepth: number
+): Promise<GameAnalysis> {
+  return reviewInBrowser({
+    game: historyGameForAnalysis(game, gameKey),
+    gameKey,
+    outcome: outcomeOfHistory(game),
+    seats: seatsFromHistory(game),
+    engineDepth,
+  })
 }

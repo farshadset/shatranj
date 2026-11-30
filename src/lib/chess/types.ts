@@ -159,6 +159,14 @@ export interface RoomSnapshot {
     /** Server clock at the moment the offer was written. Absent on offers from before the ttl existed. */
     createdAtMs?: number
   }
+  /**
+   * The room a rematch moved this game into, once an offer was accepted.
+   *
+   * The finished room keeps this pointer so the player who offered — still
+   * polling the old room — can follow to the new game. It is absent on a room
+   * that was never rematched.
+   */
+  rematchRoomId?: string
   drawOffer?: {
     fromPlayerId: string
     fromPlayerName: string

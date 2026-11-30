@@ -16,25 +16,28 @@ import {
 } from './live-eval-core'
 
 /**
- * The server's side of a bot game's live evaluation.
+ * The server's side of a game's live evaluation.
  *
  * The judgement itself is shared with the browser, which runs it on the reader's own
- * worker for both bot and human games. This module is the server path: the route that
- * serves a bot game whose browser cannot run the engine. It refuses a human game,
- * whose live answers stay in the player's browser and whose review the server judges
- * from the stored game instead. What is server-only is where the game and the answers
- * come from: the live room overlay or the database, and the `engine_answers` table.
+ * worker for both bot and human games. This module is the server path: it serves a bot
+ * game's eval bar when the browser cannot run the engine, and it fills
+ * `engine_answers` for a human game without returning the answer to the page. A human
+ * game's live answers stay in the player's browser when it can run the engine; the
+ * server precompute is the fallback, and the cache the post-game review reads.
+ *
+ * What is server-only is where the game and the answers come from: the live room
+ * overlay or the database, and the `engine_answers` table.
  */
 
 export type { LiveEval } from './live-eval-core'
 
 /**
- * The bot game as the overlay holds it, shaped like the analyser's game read.
+ * The live game as the overlay holds it, shaped like the analyser's game read.
  *
  * Only a live, active room qualifies: once the game has ended the overlay is
  * gone and the database row is complete, so the stored read is the truth again.
  */
-function liveGameForBotEval(
+function liveGameForEval(
   roomId: string,
 ): { roomId: string; startFen: string; moves: StoredMove[] } | null {
   const live = getLiveRoom(roomId)
@@ -134,10 +137,47 @@ export async function getLiveBotEval(
   roomId: string,
   ply?: number,
 ): Promise<LiveEval> {
-  const game = liveGameForBotEval(roomId) ?? (await readGameForAnalysis(roomId))
+  const game = liveGameForEval(roomId) ?? (await readGameForAnalysis(roomId))
   if (!game) {
     throw new ChessApiError(404, 'ROOM_NOT_ANALYSABLE', 'این بازی حرکتی برای ارزیابی ندارد.')
   }
 
   return buildLiveEval(game, ply, provider)
+}
+
+/**
+ * Searches the positions of one live ply and writes them to `engine_answers`.
+ *
+ * This is the human-game path: the result is deliberately not returned to the caller.
+ * The point is the cache the post-game review reads, not a number a player could use
+ * while the game is still running. A browser that can run the engine does the same
+ * work locally; this exists for the devices that cannot, and for the review that may
+ * be opened from another browser after the game.
+ *
+ * Concurrent calls for the same room, ply and depth share one promise, because both
+ * players can reach the same position at almost the same moment.
+ */
+const precomputeInFlight = new Map<string, Promise<void>>()
+
+export function precomputeLiveEval(
+  roomId: string,
+  ply: number | undefined,
+  depth: number,
+): Promise<void> {
+  const key = `${roomId}:${ply ?? 'latest'}:${depth}`
+  const existing = precomputeInFlight.get(key)
+  if (existing) return existing
+
+  const run = (async () => {
+    const game = liveGameForEval(roomId) ?? (await readGameForAnalysis(roomId))
+    if (!game) {
+      throw new ChessApiError(404, 'ROOM_NOT_ANALYSABLE', 'این بازی حرکتی برای ارزیابی ندارد.')
+    }
+    await buildLiveEval(game, ply, provider, depth)
+  })().finally(() => {
+    precomputeInFlight.delete(key)
+  })
+
+  precomputeInFlight.set(key, run)
+  return run
 }

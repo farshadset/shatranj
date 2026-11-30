@@ -3,10 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { PROFILE_USERNAME_STORAGE_KEY } from '@/lib/profile/constants'
+import {
+  GUEST_OWNER_PATTERN,
+  PROFILE_USERNAME_STORAGE_KEY,
+  isStoredUsername,
+  normalizeUsername,
+} from '@/lib/profile/constants'
 import { toPersianDigits } from '@/lib/news/format'
 import { isLichessReconnectError } from '@/lib/sync/messages'
 import { paginationItems } from '@/lib/sync/pagination'
+import { SYNC_RETURN_TO } from '@/lib/sync/return-to'
 import type {
   ImportJob,
   ImportLimit,
@@ -24,11 +30,11 @@ import { showAppToast } from '@/components/ui/app-toast'
 /**
  * The sync screen: attach a chess.com or lichess profile, and bring its games in.
  *
- * A page of its own rather than another section of the home shell, for the reason the news
- * page is: this is somewhere to go, with its own address, and the round trip to lichess
- * for a login has to come back to a specific screen with a message on it. The layout is
- * the one the rest of the site uses — the same colours, the same card shapes, a way back to
- * the home screen — so this is not the one page in the app that navigates somewhere else.
+ * It is both a page of its own and a tab in the profile. The standalone address stays
+ * because the lichess round trip needs a screen to land on with a message, and the embedded
+ * form shares the same screen without the rail. The layout is the one the rest of the site
+ * uses — the same colours, the same card shapes, a way back to the home screen — so this is
+ * not the one page in the app that navigates somewhere else.
  */
 
 /**
@@ -53,13 +59,15 @@ function makeGuestKey(): string {
 }
 
 function readOwner(): Owner | null {
-  const storedName = localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim().toLowerCase() ?? ''
-  if (/^[a-z0-9_]{3,24}$/.test(storedName)) {
+  const storedName = normalizeUsername(
+    localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY) ?? '',
+  )
+  if (isStoredUsername(storedName)) {
     return { username: storedName, kind: 'account' }
   }
 
   let guest = localStorage.getItem(GUEST_OWNER_STORAGE_KEY)?.trim() ?? ''
-  if (!/^guest-[a-z0-9]{8,32}$/.test(guest)) {
+  if (!GUEST_OWNER_PATTERN.test(guest)) {
     guest = makeGuestKey()
     localStorage.setItem(GUEST_OWNER_STORAGE_KEY, guest)
   }
@@ -194,8 +202,13 @@ function useReturnToast(): void {
     }
 
     // Cleared rather than left in the address, so the message belongs to this visit and
-    // not to every one after it.
-    window.history.replaceState({}, '', window.location.pathname)
+    // not to every one after it. The tab and panel stay: an embedded return lands on the
+    // profile's sync tab and must not fall back to the overview.
+    const url = new URL(window.location.href)
+    for (const key of ['linked', 'provider', 'reason', 'account']) {
+      url.searchParams.delete(key)
+    }
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
 }
 
@@ -595,7 +608,7 @@ function LinkedAccountCard({
   )
 }
 
-export function SyncPage() {
+export function SyncPage({ embedded = false }: { embedded?: boolean }) {
   const [owner, setOwner] = useState<Owner | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
   const [chesscomName, setChesscomName] = useState('')
@@ -892,7 +905,10 @@ const links = overview?.links ?? []
     setBusyProvider('lichess')
     setError(null)
     try {
-      const payload = await postApi(owner, { action: 'lichess-authorize' })
+      const payload = await postApi(owner, {
+        action: 'lichess-authorize',
+        returnTo: embedded ? SYNC_RETURN_TO.profileTab : SYNC_RETURN_TO.page,
+      })
       const url = String(payload.authorizationUrl ?? '')
       if (!url) throw new Error('آدرس اتصال ساخته نشد.')
       window.location.href = url
@@ -984,13 +1000,30 @@ const links = overview?.links ?? []
   }
 
   return (
-    <main
-      className="flex min-h-screen flex-col bg-[#161616] text-slate-100 lg:flex-row"
+    <div
+      className={
+        embedded
+          ? 'text-slate-100'
+          : 'flex min-h-screen flex-col bg-[#161616] text-slate-100 lg:flex-row'
+      }
       data-testid="sync-page"
+      role={embedded ? undefined : 'main'}
     >
-      <PageRail activeDestinationId="sync" />
-      <div className="flex min-w-0 flex-1 flex-col bg-gradient-to-b from-[#242424] to-[#1B1B1B]">
-        <div className="flex w-full flex-1 flex-col gap-5 px-5 py-6 pb-28 sm:py-8">
+      {embedded ? null : <PageRail activeDestinationId="sync" />}
+      <div
+        className={
+          embedded
+            ? 'flex min-w-0 flex-1 flex-col'
+            : 'flex min-w-0 flex-1 flex-col bg-gradient-to-b from-[#242424] to-[#1B1B1B]'
+        }
+      >
+        <div
+          className={
+            embedded
+              ? 'flex w-full flex-1 flex-col gap-5 pt-1'
+              : 'flex w-full flex-1 flex-col gap-5 px-5 py-6 pb-28 sm:py-8'
+          }
+        >
           {error ? (
             <p className="rounded-lg bg-rose-500/10 px-4 py-3 text-center text-sm text-rose-200">
               {error}
@@ -1398,6 +1431,6 @@ const links = overview?.links ?? []
           onClose={() => setUpgradeReason(null)}
         />
       ) : null}
-    </main>
+    </div>
   )
 }

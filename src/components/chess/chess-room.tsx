@@ -22,6 +22,8 @@ import { WaitingPanel } from "@/components/chess/waiting-panel";
 import { useBoardSkin } from "@/lib/chess/board-skin-preference";
 import { usePieceSkin } from "@/lib/chess/piece-skin-preference";
 import { useReviewDepth } from "@/hooks/use-review-depth";
+import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
+import { clampReviewDepth } from "@/lib/chess/review-depth";
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from "@/lib/chess/board-skins";
 import { usePremovePreference } from "@/lib/chess/premove-preference";
 import { premoveTargets } from "@/lib/chess/premove-targets";
@@ -96,6 +98,7 @@ import {
   acceptRematch,
   declineRematch,
   withdrawRematch,
+  resolveRematchRoom,
   recordFeatureUsage,
   resign,
   abortFirstMove,
@@ -741,8 +744,16 @@ export function ChessRoom() {
   // about how this browser draws a game, and the pieces are part of that.
   const { skinId: pieceSkinId, setSkinId: setPieceSkinId } = usePieceSkin()
   // How deep the review of a finished game searches, read from and written to the
-  // same browser-wide preference the analysis page serves the review from.
-  const { depth: reviewDepth, setDepth: setReviewDepth } = useReviewDepth()
+  // same browser-wide preference the analysis page serves the review from. The plan
+  // ceiling comes from the server, but the live pass uses the free ceiling until that
+  // answer arrives so a slow lookup cannot spend a deeper search than the reader bought.
+  const { entitlements: planEntitlements } = usePlanEntitlements()
+  const planMaxReviewDepth = planEntitlements?.maxReviewDepth ?? 19
+  const { depth: reviewDepth, setDepth: setReviewDepth } = useReviewDepth(planMaxReviewDepth)
+  const liveReviewDepth = clampReviewDepth(
+    reviewDepth,
+    planEntitlements?.maxReviewDepth ?? 8,
+  )
   // The same scheme the board is being drawn with, resolved here so the piece previews
   // can sit on its real squares. Falls back rather than throwing: an id nothing matches
   // should still produce a panel, and the board below already has its own fallback.
@@ -976,6 +987,8 @@ export function ChessRoom() {
   const selfWithdrewRematchRef = useRef(false);
   /** The room the standing offer lives in, so a snapshot from another room cannot be misread. */
   const ownOfferRoomRef = useRef<string | null>(null);
+  /** The old room whose accepted rematch this page is already following. */
+  const followingRematchRef = useRef<string | null>(null);
   const [rematchError, setRematchError] = useState<string | null>(null);
   /**
    * This player's own anti-cheat warning for this room.
@@ -2070,6 +2083,7 @@ export function ChessRoom() {
       setError(null);
       setGameOverModalOpen(false);
       setRematchReceived(null);
+      setRematchOfferOpen(false);
       setOpponentLeftRoom(false);
       setReviewMoveIndex(null);
       setIsAutoPlaying(false);
@@ -2089,6 +2103,52 @@ export function ChessRoom() {
     },
     [clearSelection, connectEvents, persistSession, resolveSessionColor],
   );
+
+  /**
+   * Follows an accepted rematch out of the room that points at it.
+   *
+   * The accepting side gets the new room back from the accept call. The offering
+   * side does not: its next poll of the old room is refused because the session
+   * row has moved, and a reload of the old URL has the same problem. This is the
+   * one path that turns that refusal back into the game, using the token both
+   * seats kept across the move.
+   */
+  const followRematch = useCallback(
+    async (oldRoomId: string, nextSession: RoomSession): Promise<boolean> => {
+      if (!oldRoomId || !nextSession.token) return false;
+      if (followingRematchRef.current === oldRoomId) return false;
+      followingRematchRef.current = oldRoomId;
+      try {
+        const result = await resolveRematchRoom({
+          roomId: oldRoomId,
+          token: nextSession.token,
+        });
+        if (!result.roomId) return false;
+        const response = await fetchRoom(result.roomId, nextSession.token);
+        window.history.replaceState(
+          {},
+          "",
+          `/online?room=${response.snapshot.roomId}`,
+        );
+        enterGame(response.snapshot, nextSession);
+        return true;
+      } catch (error) {
+        console.warn("[rematch] could not follow the accepted rematch", error);
+        return false;
+      } finally {
+        followingRematchRef.current = null;
+      }
+    },
+    [enterGame],
+  );
+
+  useEffect(() => {
+    const oldRoomId = hydratedSnapshot?.roomId;
+    const nextRoomId = hydratedSnapshot?.rematchRoomId;
+    const currentSession = sessionRef.current;
+    if (!oldRoomId || !nextRoomId || !currentSession) return;
+    void followRematch(oldRoomId, currentSession);
+  }, [followRematch, hydratedSnapshot?.rematchRoomId, hydratedSnapshot?.roomId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2113,6 +2173,16 @@ export function ChessRoom() {
               parsed.session.token,
             );
             if (cancelled) return;
+            if (response.snapshot.rematchRoomId) {
+              const followed = await followRematch(
+                parsed.roomId,
+                parsed.session,
+              );
+              if (followed) {
+                bootstrapSettledRef.current = true;
+                return;
+              }
+            }
             bootstrapSettledRef.current = true;
             enterGame(response.snapshot, parsed.session);
             return;
@@ -2130,6 +2200,14 @@ export function ChessRoom() {
               }
               // The key will resolve meanwhile and re-run this: the same token is
               // offered the room again then, which is the retry this path wanted.
+              bootstrapSettledRef.current = true;
+              return;
+            }
+            const followed = await followRematch(
+              parsed.roomId,
+              parsed.session,
+            );
+            if (followed) {
               bootstrapSettledRef.current = true;
               return;
             }
@@ -2202,6 +2280,7 @@ export function ChessRoom() {
   }, [
     clearPersistedSession,
     enterGame,
+    followRematch,
     ratingKey,
     ratingKeyResolved,
     resolveAutoPlayerName,
@@ -2751,6 +2830,14 @@ export function ChessRoom() {
     const roomId = hydratedSnapshot?.roomId;
     if (!roomId || recoveringSeatRef.current) return;
     if (leftQueueRef.current === roomId) return;
+    // A rematch moves the session row, so the old room answers 401. Follow the
+    // pointer before treating that as a lost seat; a finished room with no
+    // pointer still owes nobody a seat.
+    const currentSession = sessionRef.current;
+    if (currentSession) {
+      const followed = await followRematch(roomId, currentSession);
+      if (followed) return;
+    }
     // A finished game owes nobody a seat, so there is nothing to take back: the room
     // on screen is a record now, and a reader reviewing it — or starting their next
     // game of their own accord some minutes later — must not be pushed out of it by a
@@ -2783,6 +2870,7 @@ export function ChessRoom() {
     }
   }, [
     enterGame,
+    followRematch,
     hydratedSnapshot,
     persistSession,
     ratingKey,
@@ -3401,6 +3489,10 @@ export function ChessRoom() {
    * a reload or a shared link into a bot game.
    */
   const isBotGame = botColor !== null;
+  // The bot bar stays at the depth that keeps a phone responsive; a deeper review
+  // searches whatever the bar did not cache. A human game has no visible bar, so its
+  // hidden cache uses the plan depth the review will actually ask for.
+  const liveEvalDepth = isBotGame ? Math.min(liveReviewDepth, 12) : liveReviewDepth;
 
   /**
    * The reading the bar shows: the evaluation of the position the pieces are in.
@@ -4070,8 +4162,9 @@ export function ChessRoom() {
    * bot, and the positions it searches are kept for the review that opens after the
    * game. The worker serialises the searches, so a game that moves faster than the
    * engine falls behind rather than overlapping; the review searches whatever is
-   * still missing when it opens. The server route remains the fallback for a bot game
-   * on a device that cannot run the engine. It asks about the ply the room just
+   * still missing when it opens. The server route is the fallback on a device that
+   * cannot run the engine: a bot game gets the number back for the bar, and a human
+   * game only fills the server's answer cache. It asks about the ply the room just
    * showed, not whichever ply is newest by the time the server reads: a reload can
    * miss older ones, but a bot reply must not turn the player's own move into an
    * ungraded one.
@@ -4102,22 +4195,41 @@ export function ChessRoom() {
         // The browser is asked first, because the engine is already on this device:
         // the answer arrives without a round trip, and the positions it searches are
         // kept for the review that opens after the game. A device that cannot run the
-        // engine falls back to the server for a bot game; a human game has no server
-        // route and leaves the gaps to its review.
+        // engine asks the server to fill the same cache: a bot game gets the number
+        // back for the bar, and a human game gets only the cache, because showing the
+        // engine's answer while the game is running would be an engine on the board.
         let body: LiveEval;
         try {
           const { getLiveEvalBrowser } = await import(
             "@/lib/chess/analysis/browser-live-eval"
           );
-          body = await getLiveEvalBrowser(room, requestedPly);
+          body = await getLiveEvalBrowser(room, requestedPly, liveEvalDepth);
         } catch (browserError) {
           if (!isBotGame) {
             console.info(
-              "[ChessRoom] browser live review unavailable; the review will search the gaps",
+              "[ChessRoom] browser live review unavailable; asking the server to precompute",
               browserError,
             );
-            if (liveEvalRequestRef.current === key) {
-              liveEvalRequestRef.current = null;
+            const response = await fetch(
+              `/api/chess/rooms/${roomId}/live-review`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  token,
+                  ply: requestedPly,
+                  depth: liveReviewDepth,
+                }),
+              },
+            );
+            if (!response.ok) {
+              console.warn("[ChessRoom] live review precompute refused", {
+                roomId,
+                status: response.status,
+              });
+              if (liveEvalRequestRef.current === key) {
+                liveEvalRequestRef.current = null;
+              }
             }
             return;
           }
@@ -4167,6 +4279,8 @@ export function ChessRoom() {
     hydratedSnapshot,
     isBotGame,
     isMakingMove,
+    liveEvalDepth,
+    liveReviewDepth,
     session?.color,
     session?.token,
   ]);
@@ -4201,7 +4315,7 @@ export function ChessRoom() {
           const { getLiveEvalBrowser } = await import(
             "@/lib/chess/analysis/browser-live-eval"
           );
-          body = await getLiveEvalBrowser(room, ply);
+          body = await getLiveEvalBrowser(room, ply, liveEvalDepth);
         } catch (browserError) {
           console.info(
             "[ChessRoom] browser review unavailable for reviewed ply, asking the server",
@@ -4237,6 +4351,7 @@ export function ChessRoom() {
     })();
   }, [
     isBotGame,
+    liveEvalDepth,
     reviewMoveIndex,
     reviewRoomId,
     reviewMoveCount,
@@ -5738,6 +5853,7 @@ export function ChessRoom() {
                   boardDark={activeBoardSkin.dark}
                   reviewDepth={reviewDepth}
                   onReviewDepthChange={setReviewDepth}
+                  maxReviewDepth={planEntitlements?.maxReviewDepth ?? 19}
                 />
               </div>
             ) : null}

@@ -1,5 +1,10 @@
 import { Chess } from 'chess.js'
-import { PROFILE_USERNAME_STORAGE_KEY } from '@/lib/profile/constants'
+import {
+  GUEST_OWNER_PATTERN,
+  PROFILE_USERNAME_STORAGE_KEY,
+  isStoredUsername,
+  normalizeUsername,
+} from '@/lib/profile/constants'
 import type { MoveHistoryEntry, PieceCode, PlayerColor } from '@/lib/chess/types'
 import type { PlayableGame } from '@/lib/history/game-loader'
 
@@ -26,12 +31,14 @@ const GUEST_OWNER_STORAGE_KEY = 'chess-sync-guest-owner'
  */
 export function readHistoryOwner(): HistoryOwner | null {
   if (typeof window === 'undefined') return null
-  const storedName = localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim().toLowerCase() ?? ''
-  if (/^[a-z0-9_]{3,24}$/.test(storedName)) {
+  const storedName = normalizeUsername(
+    localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY) ?? '',
+  )
+  if (isStoredUsername(storedName)) {
     return { username: storedName, kind: 'account' }
   }
   const guest = localStorage.getItem(GUEST_OWNER_STORAGE_KEY)?.trim() ?? ''
-  return /^guest-[a-z0-9]{8,32}$/.test(guest) ? { username: guest, kind: 'guest' } : null
+  return GUEST_OWNER_PATTERN.test(guest) ? { username: guest, kind: 'guest' } : null
 }
 
 /**

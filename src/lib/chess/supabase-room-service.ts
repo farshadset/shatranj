@@ -2008,6 +2008,35 @@ export class SupabaseRoomService {
   }
 
   /**
+   * Finds the rematch room a finished game points at for this token.
+   *
+   * This is the reload and expired-cache path. The old room's session cache can
+   * still answer for a few seconds after the rematch moved the row, so a client
+   * normally follows from the snapshot's pointer. Once that cache is cold the old
+   * room answers 401, and this lookup lets the browser recover the new room from
+   * the same token instead of treating a completed rematch as a lost seat.
+   */
+  async resolveRematchRoom(input: {
+    roomId: string;
+    token: string;
+  }): Promise<{ roomId: string } | null> {
+    const oldRoom = await readGame(input.roomId);
+    if (!oldRoom?.rematch_room_id) return null;
+    if (oldRoom.status === "active" || oldRoom.status === "waiting") return null;
+
+    const session = await readSessionByToken(input.token);
+    if (!session || session.room_id !== oldRoom.rematch_room_id) return null;
+    const wasSeated =
+      session.player_id === oldRoom.white_player_id ||
+      session.player_id === oldRoom.black_player_id;
+    if (!wasSeated) return null;
+
+    const nextRoom = await readGame(session.room_id);
+    if (!nextRoom) return null;
+    return { roomId: nextRoom.room_id };
+  }
+
+  /**
    * Records a report that the opponent used an engine.
    *
    * A report is never treated as evidence on its own. It is counted as a third
@@ -2465,6 +2494,27 @@ async function requireSession(
   const session = data as unknown as GameSessionRow;
   rememberSession(key, session);
   return session;
+}
+
+/**
+ * Finds a session by its token alone, without a room id.
+ *
+ * A rematch moves the session row to the new room, so the old room can no longer
+ * answer for it. This lookup is only used to follow that move: the caller checks
+ * that the token's current room is the one the old room points at before handing
+ * it back.
+ */
+async function readSessionByToken(token: string): Promise<GameSessionRow | null> {
+  if (!token) return null;
+  const admin = requireAdmin();
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const { data, error } = await admin
+    .from("game_sessions")
+    .select("*")
+    .eq("token_hash", tokenHash)
+    .limit(1);
+  if (error) return null;
+  return ((data ?? [])[0] as GameSessionRow | undefined) ?? null;
 }
 
 /**

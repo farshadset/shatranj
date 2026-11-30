@@ -1,4 +1,9 @@
 import { ChessApiError } from '@/lib/chess/http'
+import {
+  GUEST_OWNER_PATTERN,
+  isStoredUsername,
+  normalizeUsername,
+} from '@/lib/profile/constants'
 
 /**
  * Who a sync belongs to.
@@ -13,11 +18,6 @@ import { ChessApiError } from '@/lib/chess/http'
  * and the routes narrow every query to it rather than trusting a link id alone.
  */
 
-/** The same shape a username is stored under: lowercase, no spaces. */
-const USERNAME_PATTERN = /^[a-z0-9_]{3,24}$/
-/** What a generated guest key looks like, so a guest cannot pose as an account. */
-const GUEST_PATTERN = /^guest-[a-z0-9]{8,32}$/
-
 export interface SyncOwner {
   username: string
   kind: 'account' | 'guest'
@@ -26,23 +26,24 @@ export interface SyncOwner {
 /**
  * Reads the owner out of a request.
  *
- * Both halves are checked rather than trimmed: a guest key is generated here and an
- * account name is chosen there, so neither can be anything else. The kind is not taken on
- * trust either — an owner string that says `guest-` but claims to be an account is not a
+ * Both halves are checked: a guest key is generated here and an account name is
+ * chosen there, so neither can be anything else. The kind is not taken on trust
+ * either — an owner string that says `guest-` but claims to be an account is not a
  * shape this application ever produced.
  */
 export function resolveOwner(rawOwner: unknown, rawKind: unknown): SyncOwner {
-  const username = typeof rawOwner === 'string' ? rawOwner.trim().toLowerCase() : ''
+  const username =
+    typeof rawOwner === 'string' ? normalizeUsername(rawOwner) : ''
   const kind = rawKind === 'guest' ? 'guest' : 'account'
 
   if (kind === 'guest') {
-    if (!GUEST_PATTERN.test(username)) {
+    if (!GUEST_OWNER_PATTERN.test(username)) {
       throw new ChessApiError(400, 'INVALID_OWNER', 'شناسه مهمان معتبر نیست.')
     }
     return { username, kind }
   }
 
-  if (!USERNAME_PATTERN.test(username)) {
+  if (!isStoredUsername(username)) {
     throw new ChessApiError(400, 'INVALID_OWNER', 'نام کاربری معتبر نیست.')
   }
   return { username, kind }

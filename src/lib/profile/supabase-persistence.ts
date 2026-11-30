@@ -135,6 +135,11 @@ export async function readSnapshotFromSupabase(): Promise<UserStoreSnapshot | nu
         profile.presence_visibility === 'friends' || profile.presence_visibility === 'nobody'
           ? profile.presence_visibility
           : 'everyone',
+      gameHistoryVisibility:
+        profile.game_history_visibility === 'friends' ||
+        profile.game_history_visibility === 'nobody'
+          ? profile.game_history_visibility
+          : 'everyone',
       friends: [],
       incomingRequests: [],
       outgoingRequests: [],
@@ -321,6 +326,10 @@ export async function writeSnapshotToSupabase(
     presence_visibility:
       user.presenceVisibility === 'friends' || user.presenceVisibility === 'nobody'
         ? user.presenceVisibility
+        : 'everyone',
+    game_history_visibility:
+      user.gameHistoryVisibility === 'friends' || user.gameHistoryVisibility === 'nobody'
+        ? user.gameHistoryVisibility
         : 'everyone',
     created_at: toIso(user.createdAt) ?? new Date().toISOString(),
     last_active_at: toIso(user.lastActiveAt),

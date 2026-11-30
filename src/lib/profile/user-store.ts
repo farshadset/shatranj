@@ -1,5 +1,10 @@
 import { createHash } from "crypto";
-import { getProfanityReason, isProfaneUsername } from "./username-filter";
+import {
+  USERNAME_MAX_LENGTH,
+  USERNAME_MIN_LENGTH,
+  normalizeUsername,
+} from "./constants";
+import { usernameValidationMessage } from "./username";
 
 type FriendRelation = "none" | "friend" | "incoming" | "outgoing";
 type NotificationType =
@@ -41,6 +46,15 @@ const PRESENCE_VISIBILITIES: PresenceVisibility[] = [
   "nobody",
 ];
 
+/** The same three stances, applied to the games on the profile. */
+export type GameHistoryVisibility = "everyone" | "friends" | "nobody";
+
+const GAME_HISTORY_VISIBILITIES: GameHistoryVisibility[] = [
+  "everyone",
+  "friends",
+  "nobody",
+];
+
 interface RegisteredUser {
   username: string;
   passwordHash: string;
@@ -48,6 +62,8 @@ interface RegisteredUser {
   lastActiveAt: number | null;
   /** Whom the online dot on this account's profile is allowed to shine for. */
   presenceVisibility: PresenceVisibility;
+  /** Whom the games on this account's profile are allowed to be read by. */
+  gameHistoryVisibility: GameHistoryVisibility;
   friends: string[];
   incomingRequests: string[];
   outgoingRequests: string[];
@@ -120,6 +136,10 @@ export class UserStore {
         PRESENCE_VISIBILITIES.indexOf(user.presenceVisibility) >= 0
           ? user.presenceVisibility
           : "everyone",
+      gameHistoryVisibility:
+        GAME_HISTORY_VISIBILITIES.indexOf(user.gameHistoryVisibility) >= 0
+          ? user.gameHistoryVisibility
+          : "everyone",
       friends: [...user.friends],
       incomingRequests: [...user.incomingRequests],
       outgoingRequests: [...user.outgoingRequests],
@@ -165,7 +185,7 @@ export class UserStore {
       ) {
         return;
       }
-      const normalized = this.normalizeUsername(record.normalizedUsername);
+      const normalized = normalizeUsername(record.normalizedUsername);
       if (!normalized) {
         return;
       }
@@ -173,10 +193,6 @@ export class UserStore {
       this.ensureSocialState(cloned);
       this.usersByName.set(normalized, cloned);
     });
-  }
-
-  private normalizeUsername(username: string): string {
-    return username.trim().toLowerCase();
   }
 
   private hashPassword(password: string): string {
@@ -194,6 +210,13 @@ export class UserStore {
       ) < 0
     ) {
       user.presenceVisibility = "everyone";
+    }
+    if (
+      GAME_HISTORY_VISIBILITIES.indexOf(
+        user.gameHistoryVisibility as GameHistoryVisibility,
+      ) < 0
+    ) {
+      user.gameHistoryVisibility = "everyone";
     }
     if (!Array.isArray(user.friends)) {
       user.friends = [];
@@ -331,7 +354,7 @@ export class UserStore {
   ): boolean | null {
     if (
       viewerNormalized !== null &&
-      viewerNormalized === this.normalizeUsername(user.username)
+      viewerNormalized === normalizeUsername(user.username)
     ) {
       return true;
     }
@@ -434,8 +457,11 @@ export class UserStore {
   }
 
   private isUsernameAvailable(username: string): boolean {
-    const normalized = this.normalizeUsername(username);
-    return normalized.length >= 3 && !this.usersByName.has(normalized);
+    const normalized = normalizeUsername(username);
+    return (
+      normalized.length >= USERNAME_MIN_LENGTH &&
+      !this.usersByName.has(normalized)
+    );
   }
 
   /**
@@ -453,25 +479,30 @@ export class UserStore {
   suggestUsernames(username: string, count = 3): string[] {
     const base = username.trim();
     const suggestions: string[] = [];
+    const withSuffix = (suffix: string) =>
+      `${base.slice(0, USERNAME_MAX_LENGTH - suffix.length)}${suffix}`;
     const attempts = [
-      `${base}_pro`,
-      `${base}_chess`,
+      withSuffix("_pro"),
+      withSuffix("_chess"),
       ...Array.from(
         { length: count * 10 },
-        () => `${base}${Math.floor(Math.random() * 900) + 10}`,
+        () => withSuffix(String(Math.floor(Math.random() * 900) + 10)),
       ),
     ];
     for (const candidate of attempts) {
       if (suggestions.length >= count) {
         break;
       }
-      if (!this.isUsernameAvailable(candidate)) {
+      if (
+        usernameValidationMessage(candidate) !== null ||
+        !this.isUsernameAvailable(candidate)
+      ) {
         continue;
       }
       const duplicate = suggestions.some(
         (existing) =>
-          this.normalizeUsername(existing) ===
-          this.normalizeUsername(candidate),
+          normalizeUsername(existing) ===
+          normalizeUsername(candidate),
       );
       if (duplicate) {
         continue;
@@ -486,15 +517,9 @@ export class UserStore {
     suggestions: string[];
   } {
     const username = input.username.trim();
-    if (username.length < 3) {
-      throw new ProfileApiError(
-        400,
-        "INVALID_USERNAME",
-        "نام کاربری باید حداقل ۳ کاراکتر باشد.",
-      );
-    }
-    if (isProfaneUsername(username)) {
-      throw new ProfileApiError(400, "INVALID_USERNAME", getProfanityReason());
+    const validationMessage = usernameValidationMessage(username);
+    if (validationMessage) {
+      throw new ProfileApiError(400, "INVALID_USERNAME", validationMessage);
     }
     const available = this.isUsernameAvailable(username);
     return {
@@ -512,15 +537,9 @@ export class UserStore {
     const password = input.password;
     const confirmPassword = input.confirmPassword;
 
-    if (username.length < 3) {
-      throw new ProfileApiError(
-        400,
-        "INVALID_USERNAME",
-        "نام کاربری باید حداقل ۳ کاراکتر باشد.",
-      );
-    }
-    if (isProfaneUsername(username)) {
-      throw new ProfileApiError(400, "INVALID_USERNAME", getProfanityReason());
+    const validationMessage = usernameValidationMessage(username);
+    if (validationMessage) {
+      throw new ProfileApiError(400, "INVALID_USERNAME", validationMessage);
     }
     if (password.length < 6) {
       throw new ProfileApiError(
@@ -537,7 +556,7 @@ export class UserStore {
       );
     }
 
-    const normalized = this.normalizeUsername(username);
+    const normalized = normalizeUsername(username);
     if (this.usersByName.has(normalized)) {
       throw new ProfileApiError(
         409,
@@ -553,6 +572,7 @@ export class UserStore {
       createdAt: Date.now(),
       lastActiveAt: Date.now(),
       presenceVisibility: "everyone",
+      gameHistoryVisibility: "everyone",
       friends: [],
       incomingRequests: [],
       outgoingRequests: [],
@@ -571,18 +591,12 @@ export class UserStore {
    */
   createOAuthUser(input: { username: string }): { username: string } {
     const username = input.username.trim();
-    if (username.length < 3) {
-      throw new ProfileApiError(
-        400,
-        "INVALID_USERNAME",
-        "نام کاربری باید حداقل ۳ کاراکتر باشد.",
-      );
-    }
-    if (isProfaneUsername(username)) {
-      throw new ProfileApiError(400, "INVALID_USERNAME", getProfanityReason());
+    const validationMessage = usernameValidationMessage(username);
+    if (validationMessage) {
+      throw new ProfileApiError(400, "INVALID_USERNAME", validationMessage);
     }
 
-    const normalized = this.normalizeUsername(username);
+    const normalized = normalizeUsername(username);
     if (this.usersByName.has(normalized)) {
       throw new ProfileApiError(
         409,
@@ -597,6 +611,7 @@ export class UserStore {
       createdAt: Date.now(),
       lastActiveAt: Date.now(),
       presenceVisibility: "everyone",
+      gameHistoryVisibility: "everyone",
       friends: [],
       incomingRequests: [],
       outgoingRequests: [],
@@ -626,7 +641,7 @@ export class UserStore {
       );
     }
 
-    const normalized = this.normalizeUsername(username);
+    const normalized = normalizeUsername(username);
     const user = this.usersByName.get(normalized);
     if (!user) {
       throw new ProfileApiError(
@@ -662,19 +677,16 @@ export class UserStore {
         "نام کاربری فعلی الزامی است.",
       );
     }
-    if (newUsername.length < 3) {
-      throw new ProfileApiError(
-        400,
-        "INVALID_USERNAME",
-        "نام کاربری جدید باید حداقل ۳ کاراکتر باشد.",
-      );
-    }
-    if (isProfaneUsername(newUsername)) {
-      throw new ProfileApiError(400, "INVALID_USERNAME", getProfanityReason());
+    const normalizedCurrent = normalizeUsername(currentUsername);
+    const normalizedNext = normalizeUsername(newUsername);
+
+    if (normalizedCurrent !== normalizedNext) {
+      const validationMessage = usernameValidationMessage(newUsername);
+      if (validationMessage) {
+        throw new ProfileApiError(400, "INVALID_USERNAME", validationMessage);
+      }
     }
 
-    const normalizedCurrent = this.normalizeUsername(currentUsername);
-    const normalizedNext = this.normalizeUsername(newUsername);
     const user = this.getUserByNormalizedUsername(normalizedCurrent);
 
     if (normalizedCurrent === normalizedNext) {
@@ -760,7 +772,7 @@ export class UserStore {
       );
     }
 
-    const normalized = this.normalizeUsername(username);
+    const normalized = normalizeUsername(username);
     const user = this.getUserByNormalizedUsername(normalized);
     this.markUserActive(user);
 
@@ -818,7 +830,7 @@ export class UserStore {
       );
     }
 
-    const normalized = this.normalizeUsername(username);
+    const normalized = normalizeUsername(username);
     const user = this.getUserByNormalizedUsername(normalized);
     if (user.passwordHash) {
       throw new ProfileApiError(
@@ -864,13 +876,96 @@ export class UserStore {
       );
     }
 
-    const normalized = this.normalizeUsername(username);
+    const normalized = normalizeUsername(username);
     const user = this.getUserByNormalizedUsername(normalized);
     this.markUserActive(user);
     user.presenceVisibility = input.visibility as PresenceVisibility;
     this.usersByName.set(normalized, user);
 
     return { username: user.username, presenceVisibility: user.presenceVisibility };
+  }
+
+  /**
+   * Sets who may read the account's game history, and echoes the stance back.
+   *
+   * This is a separate switch from presence on purpose: a player can be happy to
+   * be seen online and still want the games themselves private, and the two
+   * settings are read by different surfaces.
+   */
+  setGameHistoryVisibility(input: {
+    username: string;
+    visibility: string;
+  }): { username: string; gameHistoryVisibility: GameHistoryVisibility } {
+    const username = input.username.trim();
+    if (!username) {
+      throw new ProfileApiError(
+        400,
+        "INVALID_USERNAME",
+        "نام کاربری الزامی است.",
+      );
+    }
+    if (
+      GAME_HISTORY_VISIBILITIES.indexOf(
+        input.visibility as GameHistoryVisibility,
+      ) < 0
+    ) {
+      throw new ProfileApiError(
+        400,
+        "INVALID_VISIBILITY",
+        "مقدار وضعیت تاریخچه بازی‌ها نامعتبر است.",
+      );
+    }
+
+    const normalized = normalizeUsername(username);
+    const user = this.getUserByNormalizedUsername(normalized);
+    this.markUserActive(user);
+    user.gameHistoryVisibility = input.visibility as GameHistoryVisibility;
+    this.usersByName.set(normalized, user);
+
+    return {
+      username: user.username,
+      gameHistoryVisibility: user.gameHistoryVisibility,
+    };
+  }
+
+  /**
+   * Whether this reader may see the account's games.
+   *
+   * `viewer` is undefined when the account is reading its own overview, and null
+   * when the request has no signed-in identity. A guest has no account stance to
+   * consult and keeps the old behaviour; for an account, the three values are
+   * the whole rule.
+   */
+  canViewGameHistory(input: {
+    username: string;
+    viewer?: string | null;
+  }): boolean {
+    const normalized = normalizeUsername(input.username);
+    if (!normalized) {
+      return false;
+    }
+    const user = this.usersByName.get(normalized);
+    if (!user) {
+      // Nothing is stored for this name, so there is no private history to leak.
+      return true;
+    }
+    this.ensureSocialState(user);
+
+    if (input.viewer === undefined) {
+      return true;
+    }
+    const viewer =
+      input.viewer === null ? "" : normalizeUsername(input.viewer);
+    if (viewer && viewer === normalized) {
+      return true;
+    }
+    if (user.gameHistoryVisibility === "everyone") {
+      return true;
+    }
+    if (user.gameHistoryVisibility === "friends") {
+      return viewer !== "" && user.friends.includes(viewer);
+    }
+    return false;
   }
 
   getFriendsOverview(input: {
@@ -897,6 +992,10 @@ export class UserStore {
     /** This account's own stance on who may see it online, so the settings
      *  panel shows what is stored rather than what it last wrote. */
     presenceVisibility: PresenceVisibility;
+    /** This account's stance on who may read its game history. */
+    gameHistoryVisibility: GameHistoryVisibility;
+    /** Whether the reader of this overview may see the account's games. */
+    canViewGames: boolean;
     /**
      * Whether this account has a password to change. A Google-created profile
      * carries an empty hash, so its row says "set a password" rather than
@@ -906,7 +1005,7 @@ export class UserStore {
     /** Whether the reader may be told the target is online; null means not told. */
     presence: boolean | null;
   } {
-    const normalized = this.normalizeUsername(input.username);
+    const normalized = normalizeUsername(input.username);
     if (!normalized) {
       throw new ProfileApiError(
         400,
@@ -917,7 +1016,7 @@ export class UserStore {
 
     const user = this.getUserByNormalizedUsername(normalized);
     const viewerNormalized =
-      input.viewer !== undefined ? this.normalizeUsername(input.viewer) : null;
+      input.viewer !== undefined ? normalizeUsername(input.viewer) : null;
     if (input.touch === false) {
       // A visit is activity for the visitor. Marking the account being read
       // would make opening a profile light its owner up as online.
@@ -949,6 +1048,11 @@ export class UserStore {
       incomingCount: incomingRequests.length,
       joinedAt: user.createdAt,
       presenceVisibility: user.presenceVisibility,
+      gameHistoryVisibility: user.gameHistoryVisibility,
+      canViewGames: this.canViewGameHistory({
+        username: user.username,
+        viewer: input.viewer,
+      }),
       hasPassword: user.passwordHash.length > 0,
       presence: this.presenceFor(user, viewerNormalized),
     };
@@ -957,7 +1061,7 @@ export class UserStore {
   searchUsers(input: { username: string; query: string }): {
     users: Array<{ username: string; relation: FriendRelation }>;
   } {
-    const normalized = this.normalizeUsername(input.username);
+    const normalized = normalizeUsername(input.username);
     const query = input.query.trim().toLowerCase();
     if (!normalized) {
       throw new ProfileApiError(
@@ -1002,8 +1106,8 @@ export class UserStore {
   sendFriendRequest(input: { fromUsername: string; toUsername: string }): {
     toUsername: string;
   } {
-    const fromNormalized = this.normalizeUsername(input.fromUsername);
-    const toNormalized = this.normalizeUsername(input.toUsername);
+    const fromNormalized = normalizeUsername(input.fromUsername);
+    const toNormalized = normalizeUsername(input.toUsername);
 
     if (!fromNormalized || !toNormalized) {
       throw new ProfileApiError(
@@ -1060,8 +1164,8 @@ export class UserStore {
     fromUsername: string;
     action: "accept" | "reject";
   }): { fromUsername: string; action: "accept" | "reject" } {
-    const usernameNormalized = this.normalizeUsername(input.username);
-    const fromNormalized = this.normalizeUsername(input.fromUsername);
+    const usernameNormalized = normalizeUsername(input.username);
+    const fromNormalized = normalizeUsername(input.fromUsername);
     const action = input.action;
 
     if (!usernameNormalized || !fromNormalized) {
@@ -1116,8 +1220,8 @@ export class UserStore {
   cancelOutgoingRequest(input: { username: string; toUsername: string }): {
     toUsername: string;
   } {
-    const usernameNormalized = this.normalizeUsername(input.username);
-    const targetNormalized = this.normalizeUsername(input.toUsername);
+    const usernameNormalized = normalizeUsername(input.username);
+    const targetNormalized = normalizeUsername(input.toUsername);
 
     if (!usernameNormalized || !targetNormalized) {
       throw new ProfileApiError(
@@ -1156,8 +1260,8 @@ export class UserStore {
   removeFriend(input: { username: string; friendUsername: string }): {
     friendUsername: string;
   } {
-    const usernameNormalized = this.normalizeUsername(input.username);
-    const friendNormalized = this.normalizeUsername(input.friendUsername);
+    const usernameNormalized = normalizeUsername(input.username);
+    const friendNormalized = normalizeUsername(input.friendUsername);
 
     if (!usernameNormalized || !friendNormalized) {
       throw new ProfileApiError(
@@ -1199,7 +1303,7 @@ export class UserStore {
     unreadCount: number;
     notifications: NotificationView[];
   } {
-    const normalized = this.normalizeUsername(input.username);
+    const normalized = normalizeUsername(input.username);
     if (!normalized) {
       throw new ProfileApiError(
         400,
@@ -1228,7 +1332,7 @@ export class UserStore {
     username: string;
     notificationIds?: string[];
   }): { unreadCount: number } {
-    const normalized = this.normalizeUsername(input.username);
+    const normalized = normalizeUsername(input.username);
     if (!normalized) {
       throw new ProfileApiError(
         400,
@@ -1261,8 +1365,8 @@ export class UserStore {
     timeControlMinutes: number;
     incrementSeconds: number;
   }): { toUsername: string; inviteId: string } {
-    const fromNormalized = this.normalizeUsername(input.fromUsername);
-    const toNormalized = this.normalizeUsername(input.toUsername);
+    const fromNormalized = normalizeUsername(input.fromUsername);
+    const toNormalized = normalizeUsername(input.toUsername);
     // Room ids are lowercase hex from randomUUID, so uppercasing here would store
     // an id that never resolves to a room when the invite is accepted.
     const roomId = input.roomId.trim().toLowerCase();
@@ -1365,7 +1469,7 @@ export class UserStore {
     inviteId: string;
     action: "accept" | "reject";
   }): { inviteId: string; action: "accept" | "reject" } {
-    const normalized = this.normalizeUsername(input.username);
+    const normalized = normalizeUsername(input.username);
     const inviteId = input.inviteId.trim();
     const action = input.action;
 

@@ -1,8 +1,9 @@
 import { ChessApiError } from '@/lib/chess/api-error'
 import { asApiError } from '@/lib/chess/http'
-import { consumePkceAttempt } from '@/lib/sync/oauth-state'
+import { consumePkceAttempt, peekPkceReturnTo } from '@/lib/sync/oauth-state'
 import { resolveOwner } from '@/lib/sync/owner'
 import { resolveSyncOrigin } from '@/lib/sync/origin'
+import { buildSyncReturnUrl, type SyncReturnTo } from '@/lib/sync/return-to'
 import { exchangeLichessCode, fetchLichessAccount } from '@/lib/sync/providers/lichess'
 import { invalidateMergedRatingGames } from '@/lib/sync/merged-ratings'
 import { recomputeMergedRatings } from '@/lib/sync/rating-merge'
@@ -24,12 +25,12 @@ import { resolveViewer } from '@/lib/plans/entitlements'
 export const dynamic = 'force-dynamic'
 
 /** The screen the reader lands on, with the reason spelled out in the address. */
-function backToSync(origin: string, params: Record<string, string>): Response {
-  const url = new URL('/sync', origin)
-  for (const [key, value] of Object.entries(params)) {
-    url.searchParams.set(key, value)
-  }
-  return Response.redirect(url.toString(), 302)
+function backToSync(
+  origin: string,
+  returnTo: SyncReturnTo,
+  params: Record<string, string>
+): Response {
+  return Response.redirect(buildSyncReturnUrl(origin, returnTo, params), 302)
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -38,20 +39,26 @@ export async function GET(request: Request): Promise<Response> {
   const code = url.searchParams.get('code')
   const state = url.searchParams.get('state') ?? ''
   const providerError = url.searchParams.get('error')
+  let returnTo = peekPkceReturnTo()
 
   // A denial arrives with no code at all, and the reader did nothing wrong by clicking
   // "cancel", so it goes back with a sentence rather than a failure.
   if (providerError) {
-    return backToSync(origin, { linked: 'denied', provider: 'lichess' })
+    return backToSync(origin, returnTo, { linked: 'denied', provider: 'lichess' })
   }
   if (!code) {
-    return backToSync(origin, { linked: 'failed', reason: 'NO_CODE', provider: 'lichess' })
+    return backToSync(origin, returnTo, {
+      linked: 'failed',
+      reason: 'NO_CODE',
+      provider: 'lichess',
+    })
   }
 
   try {
     // The attempt cookie carries who started it, which is how this callback knows which
     // local account the link belongs to without either value appearing in the URL.
     const attempt = consumePkceAttempt(state)
+    returnTo = attempt.returnTo
     const owner = resolveOwner(attempt.ownerUsername, attempt.ownerKind)
     const viewer = await resolveViewer(request, {
       username: owner.kind === 'account' ? owner.username : null,
@@ -104,11 +111,15 @@ export async function GET(request: Request): Promise<Response> {
       )
     }
 
-    return backToSync(origin, { linked: 'lichess', account: account.username })
+    return backToSync(origin, returnTo, { linked: 'lichess', account: account.username })
   } catch (error) {
     const apiError = asApiError(error)
     console.warn('[sync/lichess] callback failed', apiError.code, apiError.message)
-    return backToSync(origin, { linked: 'failed', reason: apiError.code, provider: 'lichess' })
+    return backToSync(origin, returnTo, {
+      linked: 'failed',
+      reason: apiError.code,
+      provider: 'lichess',
+    })
   }
 }
 

@@ -229,13 +229,6 @@ function quotaMessage(
   )} ${what} دارد.`
 }
 
-interface ConsumeResult {
-  allowed: boolean
-  used: number
-  max_allowed: number
-  reset_at: string | null
-}
-
 interface ConsumeQuotaResult {
   used: number
   limit: number
@@ -263,17 +256,7 @@ export async function consumeQuota(
     return { used: 0, limit, resetAt: null }
   }
 
-  const { data, error } = await (
-    admin.rpc as unknown as (
-      name: 'consume_daily_usage',
-      args: {
-        p_identity: string
-        p_feature: string
-        p_limit: number
-        p_event_id: string | null
-      }
-    ) => Promise<{ data: ConsumeResult[] | null; error: { message: string } | null }>
-  )('consume_daily_usage', {
+  const { data, error } = await admin.rpc('consume_daily_usage', {
     p_identity: viewer.identity,
     p_feature: feature,
     p_limit: limit,

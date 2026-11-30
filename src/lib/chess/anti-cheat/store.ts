@@ -139,6 +139,18 @@ export async function readGameForAnalysis(roomId: string) {
 
 /** Adds a room to the analysis queue, ignoring a duplicate enqueue. */
 export async function enqueueAnalysis(roomId: string): Promise<void> {
+  // A bot game is not judged: the opponent is an engine, not a person, so there is no
+  // matchmaking to protect and a full engine pass per game would be spent for nothing.
+  // Read rather than passed in because every caller queues after the game row exists,
+  // and the row is the one place the flag is already decided.
+  const { data: game, error: gameError } = await admin()
+    .from('games')
+    .select('opponent_is_bot')
+    .eq('room_id', roomId)
+    .maybeSingle()
+  if (gameError) throw new Error(gameError.message)
+  if (game?.opponent_is_bot) return
+
   const { error } = await admin()
     .from('game_analysis_queue')
     .upsert(

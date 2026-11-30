@@ -15,7 +15,11 @@ import {
   getUserStore,
   type UserStore,
 } from '@/lib/profile/user-store'
-import { isProfaneUsername } from '@/lib/profile/username-filter'
+import {
+  USERNAME_MAX_LENGTH,
+  USERNAME_MIN_LENGTH,
+} from '@/lib/profile/constants'
+import { usernameValidationMessage } from '@/lib/profile/username'
 
 /**
  * Links a Google identity to a profile row.
@@ -123,25 +127,30 @@ function deriveBaseUsername(identity: GoogleIdentity): string {
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, '_')
     .replace(/^_+|_+$/g, '')
-    .slice(0, 20)
+    .slice(0, USERNAME_MAX_LENGTH - 4)
     .replace(/_+$/g, '')
 
-  if (sanitized.length >= 3 && !isProfaneUsername(sanitized)) {
+  if (
+    sanitized.length >= USERNAME_MIN_LENGTH &&
+    !usernameValidationMessage(sanitized)
+  ) {
     return sanitized
   }
 
   const digits = identity.subject.replace(/[^0-9]/g, '').slice(-6)
   const suffix = digits || randomBytes(3).toString('hex')
-  return `player${suffix}`.slice(0, 24)
+  return `player${suffix}`.slice(0, USERNAME_MAX_LENGTH)
 }
 
 function createOAuthUsername(store: UserStore, identity: GoogleIdentity): string {
   const base = deriveBaseUsername(identity)
   const candidates = [base]
   for (let index = 2; index <= 20; index += 1) {
-    candidates.push(`${base.slice(0, 21)}_${index}`)
+    candidates.push(`${base.slice(0, USERNAME_MAX_LENGTH - 3)}_${index}`)
   }
-  candidates.push(`${base.slice(0, 18)}_${randomBytes(3).toString('hex')}`)
+  candidates.push(
+    `${base.slice(0, USERNAME_MAX_LENGTH - 7)}_${randomBytes(3).toString('hex')}`,
+  )
 
   for (const candidate of candidates) {
     try {

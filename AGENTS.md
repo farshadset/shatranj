@@ -207,11 +207,11 @@ npm run snapshot -- "message"   # snapshot with a message
 Run it at the end of any session that changed files, and before starting anything
 risky. It only ever adds; ignored files (`.env*.local`, `/engine`) stay out.
 
-**Build is currently broken on files unrelated to any change**: the test files under
-`src/components/__tests__` and the anti-cheat `*.probe.ts` entry points, plus stale
-generated types for `white_deviation` / `black_deviation`. `tsc --noEmit` and
-`next lint` are the checks that currently pass. Do not read a failing `npm run build`
-as something you broke.
+**Build passes now.** `npm run build` completed on 2026-11-28. The old note about
+`src/components/__tests__` was stale: `tsconfig.json` excludes that directory, so
+neither `next build` nor `tsc --noEmit` typechecks those tests. `tsc --noEmit` and
+`next lint` pass (lint reports pre-existing warnings). A failing build is a change,
+not the baseline.
 
 ## Conventions
 

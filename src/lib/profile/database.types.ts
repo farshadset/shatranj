@@ -215,6 +215,7 @@ export type Database = {
           created_at: string
           id: string
           last_active_at: string | null
+          game_history_visibility: string | null
           games_played: number
           normalized_username: string
           password_hash: string | null
@@ -227,6 +228,7 @@ export type Database = {
         Insert: {
           auth_user_id?: string | null
           created_at?: string
+          game_history_visibility?: string | null
           id?: string
           last_active_at?: string | null
           normalized_username: string
@@ -240,6 +242,7 @@ export type Database = {
         Update: {
           auth_user_id?: string | null
           created_at?: string
+          game_history_visibility?: string | null
           games_played?: number
           id?: string
           last_active_at?: string | null
@@ -464,6 +467,7 @@ export type Database = {
           rating_black_delta: number | null
           rating_white_delta: number | null
           rematch_offer: Json | null
+          rematch_room_id: string | null
           room_id: string
           spectator_count: number
           start_fen: string
@@ -502,6 +506,7 @@ export type Database = {
           rating_black_delta?: number
           rating_white_delta?: number
           rematch_offer?: Json | null
+          rematch_room_id?: string | null
           room_id: string
           spectator_count?: number
           start_fen?: string
@@ -540,6 +545,7 @@ export type Database = {
           last_move?: Json | null
           pgn?: string
           rematch_offer?: Json | null
+          rematch_room_id?: string | null
           room_id?: string
           spectator_count?: number
           start_fen?: string
@@ -1353,6 +1359,24 @@ export type Database = {
         Args: { p_retain_days?: number; p_batch_size?: number }
         Returns: number
       }
+      consume_daily_usage: {
+        Args: {
+          p_identity: string
+          p_feature: string
+          p_limit: number
+          p_event_id?: string | null
+        }
+        Returns: {
+          allowed: boolean
+          used: number
+          max_allowed: number
+          reset_at: string | null
+        }[]
+      }
+      prune_daily_usage: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       close_stale_games: {
         Args: { p_abandoned_after?: string; p_batch_limit?: number }
         Returns: {
@@ -1374,6 +1398,14 @@ export type Database = {
       close_previous_bot_games: {
         Args: { p_client_id: string; p_except_room_id?: string | null }
         Returns: number
+      }
+      close_idle_bot_games: {
+        Args: { p_idle_after?: string; p_batch_limit?: number }
+        Returns: number
+      }
+      reopen_bot_game: {
+        Args: { p_room_id: string; p_client_id: string }
+        Returns: boolean
       }
       first_move_seconds: {
         Args: { p_time_control_ms: number }
@@ -1434,6 +1466,10 @@ export type Database = {
       }
       increment_reports_received: {
         Args: { p_player_key: string }
+        Returns: undefined
+      }
+      increment_feature_usage: {
+        Args: { p_feature: string }
         Returns: undefined
       }
       create_game_with_start_fen: {

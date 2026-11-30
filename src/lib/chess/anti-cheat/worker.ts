@@ -126,6 +126,12 @@ export async function analyseRoom(roomId: string): Promise<AnalysisOutcome> {
       await completeQueuedAnalysis(roomId)
       return { roomId, analysed: false, warned: [], reason: 'Game had no moves to analyse.' }
     }
+    // Rows queued before bot games were excluded still get drained, but without the
+    // engine pass: there is no opponent to judge and the work would be wasted.
+    if (game.opponentIsBot) {
+      await completeQueuedAnalysis(roomId)
+      return { roomId, analysed: false, warned: [], reason: 'Bot game; not judged.' }
+    }
 
     const analysis: GameAnalysis = await analyseGame(game, {
       engineDepth: settings.engineDepth,

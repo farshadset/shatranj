@@ -62,6 +62,11 @@ export async function GET(request: Request): Promise<Response> {
       username: owner.kind === 'account' ? owner.username : null,
       clientId: params.get('clientId'),
     })
+    // The click's event id, so a browser review that already spent the quota and then
+    // fell back to this route is one use rather than two. A direct call without one is
+    // still spent, once, exactly as before.
+    const rawEventId = (params.get('eventId') ?? '').trim()
+    const eventId = rawEventId.length > 0 && rawEventId.length <= 80 ? rawEventId : null
 
     const source = params.get('source')
     if (!source || !SOURCES.includes(source as HistorySource)) {
@@ -129,6 +134,10 @@ export async function GET(request: Request): Promise<Response> {
         )
       }
       const reviewDepth = effectiveReviewDepth(planDepth, plies)
+      // Every click spends one, stored review or not: the page is the unit the plan
+      // sells, not the engine pass. A browser review that already spent it under this
+      // event id makes this call free instead of a second charge.
+      await consumeQuota(viewer, 'analysis', { eventId })
       const { analysis, cached } = await getGameAnalysisCached(gameId, {
         snapshot: {
           status: row.status,
@@ -137,7 +146,6 @@ export async function GET(request: Request): Promise<Response> {
           drawReason: row.draw_reason,
         },
         engineDepth: reviewDepth,
-        beforeCompute: () => consumeQuota(viewer, 'analysis'),
       })
       return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
     }
@@ -176,10 +184,12 @@ export async function GET(request: Request): Promise<Response> {
           ? { status: 'checkmate', winner: 'black' as const }
           : { status: 'draw', winner: null }
 
+    // Same rule as the site branch: the page opening is the use, whether this review
+    // is already stored or is about to be computed.
+    await consumeQuota(viewer, 'analysis', { eventId })
     const { analysis, cached } = await getGameAnalysisCached(reviewKey, {
       snapshot: outcome,
       engineDepth: reviewDepth,
-      beforeCompute: () => consumeQuota(viewer, 'analysis'),
       game: {
         roomId: reviewKey,
         startFen: game.startFen,

@@ -4,6 +4,7 @@ import { AppToast } from '@/components/ui/app-toast'
 import { PwaClient } from '@/components/pwa/pwa-client'
 import { SoundEffectsInstaller } from '@/components/sound/sound-effects-installer'
 import { TelemetryClient } from '@/components/telemetry/telemetry-client'
+import { WarmupClient } from '@/components/warmup/warmup-client'
 import './globals.css'
 
 /**
@@ -102,6 +103,10 @@ export default function RootLayout({
             Board sounds arrive from polls and timers, which browsers do not count as
             a gesture of their own. */}
         <SoundEffectsInstaller />
+        {/* Warms the plan, the routes a visitor is likely to open and the browser
+            engine, after the page has loaded and only when the connection can afford
+            it. Mounted once so every entry point gets the same head start. */}
+        <WarmupClient />
       </body>
     </html>
   )

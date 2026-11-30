@@ -1,6 +1,11 @@
 import { cookies } from 'next/headers'
 import { createHash, randomBytes } from 'node:crypto'
 import { ChessApiError } from '@/lib/chess/http'
+import {
+  normalizeSyncReturnTo,
+  SYNC_RETURN_TO,
+  type SyncReturnTo,
+} from '@/lib/sync/return-to'
 
 /**
  * Carrying one OAuth attempt across the trip to lichess and back.
@@ -51,6 +56,7 @@ export function savePkceAttempt(attempt: {
   state: string
   ownerUsername: string
   ownerKind: string
+  returnTo: string
 }): void {
   const jar = cookies()
   const options = {
@@ -62,7 +68,15 @@ export function savePkceAttempt(attempt: {
   }
   jar.set(STATE_COOKIE, attempt.state, options)
   jar.set(VERIFIER_COOKIE, attempt.verifier, options)
-  jar.set(OWNER_COOKIE, JSON.stringify([attempt.ownerUsername, attempt.ownerKind]), options)
+  jar.set(
+    OWNER_COOKIE,
+    JSON.stringify([
+      attempt.ownerUsername,
+      attempt.ownerKind,
+      normalizeSyncReturnTo(attempt.returnTo),
+    ]),
+    options
+  )
 }
 
 export interface PendingAttempt {
@@ -70,6 +84,22 @@ export interface PendingAttempt {
   verifier: string
   ownerUsername: string
   ownerKind: string
+  returnTo: SyncReturnTo
+}
+
+/** The return address without spending the attempt, for a provider-side denial. */
+export function peekPkceReturnTo(): SyncReturnTo {
+  const raw = cookies().get(OWNER_COOKIE)?.value
+  if (!raw) return SYNC_RETURN_TO.page
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (Array.isArray(parsed) && parsed.length >= 3) {
+      return normalizeSyncReturnTo(parsed[2])
+    }
+  } catch {
+    // Falls through to the standalone screen below.
+  }
+  return SYNC_RETURN_TO.page
 }
 
 /**
@@ -115,15 +145,17 @@ export function consumePkceAttempt(receivedState: string): PendingAttempt {
   // reader in the same place an expired attempt would.
   let ownerUsername = ''
   let ownerKind = ''
+  let returnTo: SyncReturnTo = SYNC_RETURN_TO.page
   try {
     const parsed = JSON.parse(owner) as unknown
-    if (Array.isArray(parsed) && parsed.length === 2) {
+    if (Array.isArray(parsed) && parsed.length >= 2) {
       ownerUsername = String(parsed[0] ?? '')
       ownerKind = String(parsed[1] ?? '')
+      returnTo = normalizeSyncReturnTo(parsed[2])
     }
   } catch {
     // Falls through to the empty values below.
   }
 
-  return { state, verifier, ownerUsername, ownerKind }
+  return { state, verifier, ownerUsername, ownerKind, returnTo }
 }

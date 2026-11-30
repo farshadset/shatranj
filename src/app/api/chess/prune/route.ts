@@ -79,12 +79,9 @@ export async function GET(request: Request): Promise<Response> {
   // This is the other half of that rule: after half an hour with no authenticated
   // poll, the game is paused rather than left `active` forever. The ladder still
   // offers it back, and reopening resumes the same room.
-  const idleBotResult = await (
-    admin.rpc as unknown as (
-      name: 'close_idle_bot_games',
-      args: { p_idle_after: string }
-    ) => Promise<{ data: number | null; error: { message: string } | null }>
-  )('close_idle_bot_games', { p_idle_after: '30 minutes' })
+  const idleBotResult = await admin.rpc('close_idle_bot_games', {
+    p_idle_after: '30 minutes',
+  })
   if (idleBotResult.error) {
     console.warn(
       '[prune] close_idle_bot_games failed; the rest of the sweep continues:',
@@ -120,11 +117,7 @@ export async function GET(request: Request): Promise<Response> {
     console.warn('[prune] client_events backlog remains; the next sweep continues it')
   }
 
-  const dailyPrune = await (
-    admin.rpc as unknown as (
-      name: 'prune_daily_usage'
-    ) => Promise<{ error: { message: string } | null }>
-  )('prune_daily_usage')
+  const dailyPrune = await admin.rpc('prune_daily_usage')
   if (dailyPrune.error) {
     console.warn('[prune] daily_usage retention failed:', dailyPrune.error.message)
   }

@@ -13,6 +13,7 @@ import { GameSettingsPanel } from '@/components/chess/game-settings-panel'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
 import { useReviewDepth } from '@/hooks/use-review-depth'
+import { usePlanEntitlements } from '@/hooks/use-plan-entitlements'
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from '@/lib/chess/board-skins'
 import { usePremovePreference } from '@/lib/chess/premove-preference'
 import { useVoicePreference } from '@/lib/chess/voice-preference'
@@ -286,7 +287,10 @@ export function PersonalChessRoom({
   const { skinId: pieceSkinId, setSkinId: setPieceSkinId } = usePieceSkin()
   const { enabled: boardRotationEnabled, setEnabled: setBoardRotationEnabled } =
     useBoardRotationPreference()
-  const { depth: reviewDepth, setDepth: setReviewDepth } = useReviewDepth()
+  const { entitlements: planEntitlements } = usePlanEntitlements()
+  const maxReviewDepth = planEntitlements?.maxReviewDepth ?? 19
+  const { depth: reviewDepth, setDepth: setReviewDepth } =
+    useReviewDepth(maxReviewDepth)
   const activeBoardSkin =
     BOARD_SKINS.find((skin) => skin.id === boardSkinId) ??
     BOARD_SKINS.find((skin) => skin.id === DEFAULT_BOARD_SKIN_ID) ??
@@ -1046,6 +1050,7 @@ const resetGame = () => {
                 boardDark={activeBoardSkin.dark}
                 reviewDepth={reviewDepth}
                 onReviewDepthChange={setReviewDepth}
+                maxReviewDepth={maxReviewDepth}
               />
             ) : (
               <MoveList

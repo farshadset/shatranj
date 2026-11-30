@@ -117,13 +117,15 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
     const requestedDepth = normalizeReviewDepth(request.nextUrl.searchParams.get('depth'))
     const planDepth = clampReviewDepth(requestedDepth, viewer.entitlements.maxReviewDepth)
     const reviewDepth = effectiveReviewDepth(planDepth, snapshot.moves?.length ?? 0)
-    // One read, not two: the service says whether the review was already stored, so
-    // this route no longer asks the same question before asking it again. The quota is
-    // spent inside the miss path, so reopening a stored review costs nothing.
+    const rawEventId = (request.nextUrl.searchParams.get('eventId') ?? '').trim()
+    const eventId = rawEventId.length > 0 && rawEventId.length <= 80 ? rawEventId : null
+    // Every click spends one, stored review or not: the page is the unit the plan
+    // sells, not the engine pass. A browser review that already spent it under this
+    // event id makes this call free instead of a second charge.
+    await consumeQuota(viewer, 'analysis', { eventId })
     const { analysis, cached } = await getGameAnalysisCached(roomId, {
       snapshot,
       engineDepth: reviewDepth,
-      beforeCompute: () => consumeQuota(viewer, 'analysis'),
     })
 
     return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
