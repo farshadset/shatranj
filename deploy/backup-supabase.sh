@@ -15,21 +15,24 @@ set -Eeuo pipefail
 
 ROOT="${CHILLICHESS_ROOT:-/opt/chillichess}"
 ENV_FILE="${BACKUP_ENV_FILE:-$ROOT/.env.backup}"
-PG_IMAGE="${BACKUP_PG_IMAGE:-postgres:17-alpine}"
-BACKUP_DIR="${BACKUP_DIR:-$ROOT/backups}"
-RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
-RESTORE_DAY="${BACKUP_RESTORE_TEST_DAY:-1}"
-LOCK_FILE="${BACKUP_LOCK_FILE:-/var/lock/chillichess-backup.lock}"
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 die() { log "error: $*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root"
 [ -r "$ENV_FILE" ] || die "missing $ENV_FILE (copy deploy/arvan/env.backup.example and fill it)"
+# Read the operator's settings before applying defaults: setting PG_IMAGE and
+# BACKUP_DIR above this line silently ignored BACKUP_PG_IMAGE and BACKUP_DIR.
 # shellcheck disable=SC1090
 set -a
 . "$ENV_FILE"
 set +a
+
+PG_IMAGE="${BACKUP_PG_IMAGE:-postgres:17-alpine}"
+BACKUP_DIR="${BACKUP_DIR:-$ROOT/backups}"
+RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
+RESTORE_DAY="${BACKUP_RESTORE_TEST_DAY:-1}"
+LOCK_FILE="${BACKUP_LOCK_FILE:-/var/lock/chillichess-backup.lock}"
 
 : "${SUPABASE_DB_URL:?SUPABASE_DB_URL is not set in $ENV_FILE}"
 command -v docker >/dev/null || die "docker is not installed"

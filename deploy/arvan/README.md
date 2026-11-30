@@ -214,9 +214,26 @@ ssh root@<IP> 'bash /opt/chillichess/deploy/arvan/install-backup.sh'
 ```
 
 `env.backup` عمداً جدا از `.env.production` است تا رمز دیتابیس وارد کانتینر وب نشود.
-از connection string **Session pooler** استفاده کن اگر سرور IPv6 ندارد؛ رمز را
-URL-encode کن. `pg_dump` با ایمیج `postgres:17-alpine` اجرا می‌شود، پس نسخهٔ کلاینت
-روی هاست مهم نیست.
+از connection string **Session pooler** استفاده کن اگر سرور IPv6 ندارد؛ برای نقش
+سفارشی نام کاربری `backup_role.<project-ref>` است و رمز را URL-encode کن.
+`pg_dump` با ایمیج `postgres:17-alpine` اجرا می‌شود، پس نسخهٔ کلاینت روی هاست مهم
+نیست. Docker Hub از آروان ۴۰۳ می‌دهد؛ آینهٔ آروان را در `BACKUP_PG_IMAGE` بگذار:
+`docker.arvancloud.ir/library/postgres:17-alpine`.
+
+نقش بکاپ را یک‌بار با SQL زیر بساز (به‌جای استفاده از رمز `postgres`). `bypassrls`
+لازم است چون `pg_dump` باید همهٔ ردیف‌های `public` را ببیند، نه فقط ردیف‌هایی که
+سیاست‌های RLS اجازه می‌دهند:
+
+```sql
+create role backup_role login password '<password>' bypassrls;
+grant connect on database postgres to backup_role;
+grant usage on schema public to backup_role;
+grant select on all tables in schema public to backup_role;
+grant select on all sequences in schema public to backup_role;
+grant insert, update on public.backup_runs to backup_role;
+alter default privileges in schema public grant select on tables to backup_role;
+alter default privileges in schema public grant select on sequences to backup_role;
+```
 
 ### پنل مدیر
 

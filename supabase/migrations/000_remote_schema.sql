@@ -23,11 +23,12 @@ create sequence if not exists public.puzzle_attempts_id_seq;
 -- ===== enums (1) =====
 create type review_label as enum ('no_assistance', 'assistance_found', 'insufficient', 'not_reviewed');
 
--- ===== tables (44) =====
+-- ===== tables (45) =====
 create table if not exists public.account_links (id uuid not null default gen_random_uuid(), provider text not null, owner_username text not null, owner_kind text not null default 'account'::text, external_id text, external_username text not null, display_name text, avatar_url text, country text, title text, joined_at timestamp with time zone, verified boolean not null default false, verification_method text not null default 'username_only'::text, ratings jsonb not null default '{}'::jsonb, stats jsonb not null default '{}'::jsonb, token_ciphertext text, token_created_at timestamp with time zone, last_synced_at timestamp with time zone, last_imported_at timestamp with time zone, last_sync_error text, imported_game_count integer not null default 0, created_at timestamp with time zone not null default now(), updated_at timestamp with time zone not null default now(), auto_sync boolean not null default false, merge_history boolean not null default false);
 create table if not exists public.admin_credentials (id boolean not null default true, password_hash text not null, updated_at timestamp with time zone not null default now());
 create table if not exists public.admin_passkeys (id uuid not null default gen_random_uuid(), credential_id text not null, public_key bytea not null, counter bigint not null default 0, device_name text, transports text[], attestation_type text, aaguid text, created_at timestamp with time zone not null default now(), last_used_at timestamp with time zone);
 create table if not exists public.anti_cheat_settings (id boolean not null default true, armed boolean not null default false, min_agreeing_signals integer not null default 3, min_games_flagged integer not null default 5, min_baseline_samples integer not null default 5, warning_cooldown_days integer not null default 30, min_plies integer not null default 16, skip_opening_plies integer not null default 8, engine_depth integer not null default 8, updated_at timestamp with time zone not null default now());
+create table if not exists public.backup_runs (id uuid not null default gen_random_uuid(), kind text not null, status text not null default 'requested'::text, requested_at timestamp with time zone not null default now(), started_at timestamp with time zone, finished_at timestamp with time zone, duration_ms integer, size_bytes bigint, checksum_sha256 text, file_path text, offsite text, error text, details jsonb not null default '{}'::jsonb, source_run_id uuid);
 create table if not exists public.bot_stars (client_id text not null, bot_tier_id text not null, stars smallint not null, accuracy numeric(5,2), room_id text not null, updated_at timestamp with time zone not null default now());
 create table if not exists public.cheat_reports (id bigint generated always as identity not null, room_id text not null, reporter_key text not null, reported_key text not null, reason text, created_at timestamp with time zone not null default now());
 create table if not exists public.cheating_warnings (id text not null, player_key text not null, room_id text not null, acknowledged boolean not null default false, created_at timestamp with time zone not null default now());
@@ -79,11 +80,12 @@ create or replace view public.confirmed_clean_games as
    FROM game_strength_analyses
   WHERE review_label = 'no_assistance'::review_label;;
 
--- ===== constraints (118) =====
+-- ===== constraints (122) =====
 alter table public.account_links add constraint account_links_pkey PRIMARY KEY (id);
 alter table public.admin_credentials add constraint admin_credentials_pkey PRIMARY KEY (id);
 alter table public.admin_passkeys add constraint admin_passkeys_pkey PRIMARY KEY (id);
 alter table public.anti_cheat_settings add constraint anti_cheat_settings_pkey PRIMARY KEY (id);
+alter table public.backup_runs add constraint backup_runs_pkey PRIMARY KEY (id);
 alter table public.bot_stars add constraint bot_stars_pkey PRIMARY KEY (client_id, bot_tier_id);
 alter table public.cheat_reports add constraint cheat_reports_pkey PRIMARY KEY (id);
 alter table public.cheating_warnings add constraint cheating_warnings_pkey PRIMARY KEY (id);
@@ -137,6 +139,8 @@ alter table public.account_links add constraint account_links_provider_check CHE
 alter table public.account_links add constraint account_links_verification_method_check CHECK ((verification_method = ANY (ARRAY['oauth'::text, 'username_only'::text, 'profile_token'::text])));
 alter table public.admin_credentials add constraint admin_credentials_singleton CHECK (id);
 alter table public.anti_cheat_settings add constraint anti_cheat_settings_id_check CHECK (id);
+alter table public.backup_runs add constraint backup_runs_kind_check CHECK ((kind = ANY (ARRAY['backup'::text, 'restore_test'::text])));
+alter table public.backup_runs add constraint backup_runs_status_check CHECK ((status = ANY (ARRAY['requested'::text, 'running'::text, 'succeeded'::text, 'failed'::text])));
 alter table public.bot_stars add constraint bot_stars_accuracy_check CHECK (((accuracy >= (0)::numeric) AND (accuracy <= (100)::numeric)));
 alter table public.bot_stars add constraint bot_stars_stars_check CHECK (((stars >= 1) AND (stars <= 3)));
 alter table public.client_events add constraint client_events_kind_check CHECK ((kind = ANY (ARRAY['error'::text, 'frustration'::text, 'network'::text])));
@@ -174,6 +178,7 @@ alter table public.sync_import_jobs add constraint sync_import_jobs_skipped_chec
 alter table public.sync_import_jobs add constraint sync_import_jobs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'done'::text, 'error'::text])));
 alter table public.sync_import_jobs add constraint sync_import_jobs_stored_check CHECK ((stored >= 0));
 alter table public.sync_link_history add constraint sync_link_history_provider_check CHECK ((provider = ANY (ARRAY['lichess'::text, 'chesscom'::text])));
+alter table public.backup_runs add constraint backup_runs_source_run_id_fkey FOREIGN KEY (source_run_id) REFERENCES backup_runs(id) ON DELETE SET NULL;
 alter table public.cheat_reports add constraint cheat_reports_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
 alter table public.cheating_warnings add constraint cheating_warnings_room_id_fkey FOREIGN KEY (room_id) REFERENCES games(room_id) ON DELETE CASCADE;
 alter table public.friendships add constraint friendships_addressee_id_fkey FOREIGN KEY (addressee_id) REFERENCES profiles(id) ON DELETE CASCADE;
@@ -199,8 +204,10 @@ alter table public.puzzle_progress add constraint puzzle_progress_profile_id_fke
 alter table public.puzzle_progress add constraint puzzle_progress_puzzle_id_fkey FOREIGN KEY (puzzle_id) REFERENCES puzzles(id) ON DELETE CASCADE;
 alter table public.sync_import_jobs add constraint sync_import_jobs_link_id_fkey FOREIGN KEY (link_id) REFERENCES account_links(id) ON DELETE CASCADE;
 
--- ===== indexes (57) =====
+-- ===== indexes (59) =====
 CREATE INDEX account_links_auto_sync_due_idx ON public.account_links USING btree (last_imported_at) WHERE auto_sync;
+CREATE INDEX backup_runs_kind_requested_at_idx ON public.backup_runs USING btree (kind, requested_at DESC);
+CREATE UNIQUE INDEX backup_runs_one_active_idx ON public.backup_runs USING btree (kind) WHERE (status = ANY (ARRAY['requested'::text, 'running'::text]));
 CREATE INDEX cheat_reports_reported_idx ON public.cheat_reports USING btree (reported_key, created_at DESC);
 CREATE INDEX cheating_warnings_player_room_idx ON public.cheating_warnings USING btree (player_key, room_id);
 CREATE UNIQUE INDEX cheating_warnings_player_room_unique ON public.cheating_warnings USING btree (player_key, room_id);
@@ -2365,6 +2372,72 @@ begin
 end;
 $function$
 ;
+CREATE OR REPLACE FUNCTION public.reopen_bot_game(p_room_id text, p_client_id text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+begin
+  if p_room_id is null or p_room_id = '' or p_client_id is null or p_client_id = '' then
+    return false;
+  end if;
+
+  perform 1
+     from public.games g
+    where g.room_id = p_room_id
+      and coalesce(g.opponent_is_bot, false)
+      and g.status = 'draw'
+      and g.draw_reason = 'aborted: idle bot game'
+      and exists (
+        select 1
+          from public.game_sessions s
+         where s.room_id = g.room_id
+           and s.client_id = p_client_id
+           and s.color = 'white'
+      )
+     for update;
+
+  if not found then
+    return false;
+  end if;
+
+  update public.games
+     set status = 'active',
+         winner = null,
+         draw_reason = null,
+         ended_at = null,
+         updated_at = now()
+   where room_id = p_room_id;
+
+  -- Reopening is the first sign of life after the pause. Without this the sweep
+  -- still sees the same stale session and can pause the game again before the
+  -- room's first poll refreshes it.
+  update public.game_sessions
+     set last_seen_at = now()
+   where room_id = p_room_id
+     and client_id = p_client_id;
+
+  -- One live bot game per browser, the same rule choosing a new opponent follows.
+  -- Resuming an older game is still choosing which game to play, and leaving the
+  -- other one active would put two tables in the ladder's list with no way to tell
+  -- which one a "continue" meant.
+  update public.games g
+     set status = 'draw',
+         winner = null,
+         draw_reason = coalesce(g.draw_reason, 'aborted: replaced by a new bot game'),
+         updated_at = now()
+    from public.game_sessions s
+   where s.room_id = g.room_id
+     and s.client_id = p_client_id
+     and coalesce(g.opponent_is_bot, false)
+     and g.status = 'active'
+     and g.room_id <> p_room_id;
+
+  return true;
+end;
+$function$
+;
 CREATE OR REPLACE FUNCTION public.replace_profile_graph(p_users jsonb)
  RETURNS void
  LANGUAGE plpgsql
@@ -2453,72 +2526,6 @@ begin
     from jsonb_array_elements(coalesce(v_user -> 'notifications', '[]'::jsonb)) n
     where exists (select 1 from public.profiles p where p.id = v_id);
   end loop;
-end;
-$function$
-;
-CREATE OR REPLACE FUNCTION public.reopen_bot_game(p_room_id text, p_client_id text)
- RETURNS boolean
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-begin
-  if p_room_id is null or p_room_id = '' or p_client_id is null or p_client_id = '' then
-    return false;
-  end if;
-
-  perform 1
-     from public.games g
-    where g.room_id = p_room_id
-      and coalesce(g.opponent_is_bot, false)
-      and g.status = 'draw'
-      and g.draw_reason = 'aborted: idle bot game'
-      and exists (
-        select 1
-          from public.game_sessions s
-         where s.room_id = g.room_id
-           and s.client_id = p_client_id
-           and s.color = 'white'
-      )
-     for update;
-
-  if not found then
-    return false;
-  end if;
-
-  update public.games
-     set status = 'active',
-         winner = null,
-         draw_reason = null,
-         ended_at = null,
-         updated_at = now()
-   where room_id = p_room_id;
-
-  -- Reopening is the first sign of life after the pause. Without this the sweep
-  -- still sees the same stale session and can pause the game again before the
-  -- room's first poll refreshes it.
-  update public.game_sessions
-     set last_seen_at = now()
-   where room_id = p_room_id
-     and client_id = p_client_id;
-
-  -- One live bot game per browser, the same rule choosing a new opponent follows.
-  -- Resuming an older game is still choosing which game to play, and leaving the
-  -- other one active would put two tables in the ladder's list with no way to tell
-  -- which one a "continue" meant.
-  update public.games g
-     set status = 'draw',
-         winner = null,
-         draw_reason = coalesce(g.draw_reason, 'aborted: replaced by a new bot game'),
-         updated_at = now()
-    from public.game_sessions s
-   where s.room_id = g.room_id
-     and s.client_id = p_client_id
-     and coalesce(g.opponent_is_bot, false)
-     and g.status = 'active'
-     and g.room_id <> p_room_id;
-
-  return true;
 end;
 $function$
 ;
@@ -3030,11 +3037,12 @@ $function$
 CREATE TRIGGER game_moves_count AFTER INSERT ON public.game_moves FOR EACH ROW EXECUTE FUNCTION games_count_moves();
 CREATE TRIGGER games_mark_ended BEFORE INSERT OR UPDATE OF status ON public.games FOR EACH ROW EXECUTE FUNCTION mark_game_ended();
 
--- ===== rls (44) =====
+-- ===== rls (45) =====
 alter table account_links enable row level security;
 alter table admin_credentials enable row level security;
 alter table admin_passkeys enable row level security;
 alter table anti_cheat_settings enable row level security;
+alter table backup_runs enable row level security;
 alter table bot_stars enable row level security;
 alter table cheat_reports enable row level security;
 alter table cheating_warnings enable row level security;
@@ -3083,7 +3091,7 @@ alter table sync_link_history enable row level security;
 grant usage on schema public to postgres, anon, authenticated, service_role;
 create schema if not exists graphql_public;
 
--- ===== table_grants (272) =====
+-- ===== table_grants (279) =====
 grant DELETE on table public.account_links to service_role;
 grant INSERT on table public.account_links to service_role;
 grant REFERENCES on table public.account_links to anon, authenticated, service_role;
@@ -3112,6 +3120,13 @@ grant SELECT on table public.anti_cheat_settings to service_role;
 grant TRIGGER on table public.anti_cheat_settings to service_role;
 grant TRUNCATE on table public.anti_cheat_settings to service_role;
 grant UPDATE on table public.anti_cheat_settings to service_role;
+grant DELETE on table public.backup_runs to service_role;
+grant INSERT on table public.backup_runs to service_role;
+grant REFERENCES on table public.backup_runs to service_role;
+grant SELECT on table public.backup_runs to service_role;
+grant TRIGGER on table public.backup_runs to service_role;
+grant TRUNCATE on table public.backup_runs to service_role;
+grant UPDATE on table public.backup_runs to service_role;
 grant DELETE on table public.bot_stars to service_role;
 grant INSERT on table public.bot_stars to service_role;
 grant REFERENCES on table public.bot_stars to service_role;
@@ -3532,10 +3547,10 @@ revoke all on function public.record_puzzle_attempt(p_profile_id uuid, p_puzzle_
 grant execute on function public.record_puzzle_attempt(p_profile_id uuid, p_puzzle_id text, p_solved boolean, p_elapsed_ms integer, p_hint_used boolean) to service_role;
 grant execute on function public.record_puzzle_attempt(p_profile_id uuid, p_puzzle_id text, p_solved boolean, p_elapsed_ms integer, p_hint_used boolean) to anon;
 grant execute on function public.record_puzzle_attempt(p_profile_id uuid, p_puzzle_id text, p_solved boolean, p_elapsed_ms integer, p_hint_used boolean) to authenticated;
-revoke all on function public.replace_profile_graph(p_users jsonb) from public;
-grant execute on function public.replace_profile_graph(p_users jsonb) to service_role;
 revoke all on function public.reopen_bot_game(p_room_id text, p_client_id text) from public;
 grant execute on function public.reopen_bot_game(p_room_id text, p_client_id text) to service_role;
+revoke all on function public.replace_profile_graph(p_users jsonb) from public;
+grant execute on function public.replace_profile_graph(p_users jsonb) to service_role;
 revoke all on function public.resolve_game_session(p_room_id text, p_token text) from public;
 grant execute on function public.resolve_game_session(p_room_id text, p_token text) to service_role;
 revoke all on function public.rls_auto_enable() from public;
