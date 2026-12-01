@@ -1,0 +1,98 @@
+import type { Json } from '@/lib/profile/database.types'
+import type { PaidPlanId, PlanPrice } from '@/lib/plans/prices'
+
+export const CAPACITY_LIMIT_METRICS = [
+  'profiles',
+  'daily_analyses',
+  'daily_keys',
+  'daily_games',
+  'daily_puzzles',
+  'active_games',
+  'queue_depth',
+  'engine_seconds',
+  'online_sessions',
+] as const
+
+export type CapacityLimitMetric = (typeof CAPACITY_LIMIT_METRICS)[number]
+
+export type ScaleMetric =
+  | 'profiles'
+  | 'bronze_profiles'
+  | 'silver_profiles'
+  | 'gold_profiles'
+  | 'paid_profiles'
+  | 'daily_analyses'
+  | 'daily_keys'
+  | 'daily_games'
+  | 'daily_puzzles'
+  | 'active_games'
+  | 'queue_depth'
+  | 'engine_seconds'
+  | 'online_sessions'
+
+export type CapacityUsage = Partial<Record<ScaleMetric, number>>
+
+export type CapacityLimit = {
+  metric: CapacityLimitMetric
+  label: string
+  limitValue: number
+  warningPercent: number
+  criticalPercent: number
+  updatedAt: string
+}
+
+export type PlanPriceChangeStatus = 'pending' | 'approved' | 'rejected'
+
+export type PlanPriceChange = {
+  id: string
+  planId: PaidPlanId
+  monthlyToman: number
+  yearlyToman: number
+  discountPercent: number
+  discountNote: string | null
+  discountEndsAt: string | null
+  note: string | null
+  status: PlanPriceChangeStatus
+  proposedAt: string
+  decidedAt: string | null
+}
+
+export type ArvanCostSource = 'manual' | 'api'
+export type ArvanCostStatus = 'pending' | 'approved' | 'rejected'
+
+export type ArvanCostSnapshot = {
+  id: string
+  capturedAt: string
+  source: ArvanCostSource
+  planName: string
+  monthlyToman: number
+  status: ArvanCostStatus
+  note: string | null
+  details: Json
+  approvedAt: string | null
+}
+
+export type ScaleSeriesPoint = {
+  day: string
+  games: number
+  analyses: number
+  keys: number
+  puzzles: number
+  engineSeconds: number
+}
+
+export type ScaleData = {
+  planPrices: Record<PaidPlanId, PlanPrice>
+  planChanges: PlanPriceChange[]
+  arvanCurrent: ArvanCostSnapshot | null
+  arvanPending: ArvanCostSnapshot[]
+  arvanHistory: ArvanCostSnapshot[]
+  limits: CapacityLimit[]
+  usage: CapacityUsage
+  series: ScaleSeriesPoint[]
+  revenuePotentialToman: number
+  paidProfiles: number
+  arvanApiConfigured: boolean
+  arvanRegion: string
+  arvanPlanName: string
+}

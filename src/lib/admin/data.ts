@@ -23,7 +23,7 @@ export class AdminDataUnavailableError extends Error {
   }
 }
 
-function requireClient(): NonNullable<ReturnType<typeof getSupabaseAdmin>> {
+export function requireClient(): NonNullable<ReturnType<typeof getSupabaseAdmin>> {
   if (!isAdminConfigured()) {
     throw new AdminDataUnavailableError('ADMIN_PASSWORD تنظیم نشده است.')
   }

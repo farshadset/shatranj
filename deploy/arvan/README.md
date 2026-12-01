@@ -114,6 +114,11 @@ ssh root@<IP> 'chmod 600 /opt/chillichess/.env.production'
 `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`، `CRON_SECRET`، `ADMIN_PASSWORD`،
 `ACCOUNT_SYNC_SECRET` و:
 
+برای `/admin/scale` سه متغیر اختیاری هم هست: `ARVAN_API_KEY` (ماشین‌یوزر فقط‌خواندنی
+IaaS)، `ARVAN_REGION` (پیش‌فرض `ir-northwest1`) و `ARVAN_PLAN_NAME` (پیش‌فرض
+`eco-small4`). بدون کلید هم ثبت دستی قیمت سرور کار می‌کند؛ کلید فقط برای دریافت خودکار
+قیمت از API آروان است و هرگز نباید `NEXT_PUBLIC` شود.
+
 ```env
 # حالت الف (build روی سرور)
 WEB_MEM_LIMIT=2800m
@@ -335,3 +340,21 @@ nginx روی ۴۴۳ همان سایت را می‌دهد. فقط:
 
 برای `Full (strict)` می‌توانی از `SSL/TLS → Origin Server` یک Origin Certificate بگیری و
 جای `/etc/chillichess/certs/origin.{crt,key}` بگذاری.
+
+
+---
+
+## ۱۲) پنل مقیاس و قیمت
+
+`/admin/scale` هزینهٔ ماهانهٔ سرور، درآمد بالقوه، حاشیه، قیمت پلن‌ها، آستانه‌های ظرفیت و
+راهنمای ارتقا را نشان می‌دهد.
+
+- قیمت پلن‌ها در `plan_prices` است و تغییر آن ابتدا «پیشنهاد» می‌شود؛ تا ادمین تأیید
+  نکند، صفحهٔ عمومی `/pricing` همان قیمت تأییدشده را می‌خواند.
+- هزینهٔ سرور را می‌توان دستی ثبت کرد یا با `ARVAN_API_KEY` از endpoint منطقه‌ای
+  `https://ecc.<region>.arvanapis.ir/v3/flavors` گرفت. هر دو حالت ابتدا `pending` هستند و
+  بعد از تأیید مبنای حاشیهٔ سود می‌شوند.
+- یوزر بکاپ موقت (`chillichess-backup-v2`) فقط دسترسی S3 دارد و برای قیمت IaaS کار
+  نمی‌کند؛ باید یک ماشین‌یوزر جدا و فقط‌خواندنی ساخت.
+- آستانه‌ها فقط هشدار می‌دهند؛ هیچ تغییر خودکار پلن یا خاموش‌کردن سرویسی وجود ندارد.
+- مهاجرت `20261201100000_scale_pricing.sql` باید قبل از استفاده در محیط مقصد اعمال شود.

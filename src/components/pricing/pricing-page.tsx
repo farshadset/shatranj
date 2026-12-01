@@ -7,11 +7,19 @@ import Link from "next/link";
 import { PageRail } from "@/components/home/page-rail";
 import { showAppToast } from "@/components/ui/app-toast";
 import { toPersianDigits } from "@/lib/news/format";
+import {
+  DEFAULT_PLAN_PRICES,
+  effectiveToman,
+  isDiscountActive,
+  type PaidPlanId,
+  type PlanPrice,
+} from "@/lib/plans/prices";
 
 type BillingPeriod = "monthly" | "yearly";
 
 interface PricingPlan {
   id: string;
+  planId: PaidPlanId;
   name: string;
   tagline: [string, string];
   monthly: number;
@@ -24,6 +32,7 @@ interface PricingPlan {
 const PLANS: PricingPlan[] = [
   {
     id: "paid-1",
+    planId: "bronze",
     name: "برنزی",
     tagline: ["برای بازیکنانی که", "در حال پیشرفت‌اند"],
     monthly: 99000,
@@ -39,6 +48,7 @@ const PLANS: PricingPlan[] = [
   },
   {
     id: "paid-2",
+    planId: "silver",
     name: "نقره‌ای",
     tagline: ["برای بازیکنان جدی", "و تمرین منظم"],
     monthly: 199000,
@@ -56,6 +66,7 @@ const PLANS: PricingPlan[] = [
   },
   {
     id: "paid-3",
+    planId: "gold",
     name: "طلایی",
     tagline: ["برای حرفه‌ای‌ها", "و تمرین فشرده"],
     monthly: 299000,
@@ -84,7 +95,11 @@ function formatToman(value: number): string {
   return toPersianDigits(value.toLocaleString("en-US")).replace(/,/g, "٬");
 }
 
-export function PricingPage() {
+export function PricingPage({
+  prices = DEFAULT_PLAN_PRICES,
+}: {
+  prices?: Record<PaidPlanId, PlanPrice>;
+}) {
   const [period, setPeriod] = useState<BillingPeriod>("monthly");
   const isYearly = period === "yearly";
 
@@ -243,7 +258,15 @@ export function PricingPage() {
             aria-label="طرح‌های قیمت"
           >
             {PLANS.map((plan) => {
-              const price = isYearly ? plan.yearly : plan.monthly;
+              const storedPrice = prices[plan.planId];
+              const discountActive = isDiscountActive(storedPrice);
+              const discountPercent = discountActive
+                ? storedPrice.discountPercent
+                : 0;
+              const basePrice = isYearly
+                ? storedPrice.yearlyToman
+                : storedPrice.monthlyToman;
+              const price = effectiveToman(basePrice, discountPercent);
 
               return (
                 <article
@@ -275,6 +298,11 @@ export function PricingPage() {
                   </h2>
 
                   <p className="mb-[15px] flex flex-wrap items-baseline gap-[7px]">
+                    {discountPercent > 0 ? (
+                      <span className="text-[15px] text-[#898a91] line-through">
+                        {formatToman(basePrice)}
+                      </span>
+                    ) : null}
                     <strong className="text-[clamp(34px,3.2vw,47px)] font-[650] leading-[1.2] tracking-[-1.7px] text-[#f5f5f6] max-[900px]:text-[43px]">
                       {formatToman(price)}
                     </strong>
@@ -282,6 +310,13 @@ export function PricingPage() {
                       تومان / ماه
                     </span>
                   </p>
+
+                  {discountPercent > 0 ? (
+                    <p className="mb-3 text-[12px] font-semibold text-[#f3c34f]">
+                      {toPersianDigits(String(discountPercent))}٪ تخفیف
+                      {storedPrice.discountNote ? ` · ${storedPrice.discountNote}` : ""}
+                    </p>
+                  ) : null}
 
                   <p className="mb-[19px] min-h-[47px] text-[15px] leading-[1.55] text-[#b9b9bf]">
                     {plan.tagline[0]}{" "}

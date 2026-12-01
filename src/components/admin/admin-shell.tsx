@@ -18,6 +18,7 @@ const SECTIONS = [
   { href: '/admin/anti-cheat', id: 'anti-cheat', label: 'ضدتقلب' },
   { href: '/admin/chat', id: 'chat', label: 'گفتگوها' },
   { href: '/admin/news', id: 'news', label: 'اخبار' },
+  { href: '/admin/scale', id: 'scale', label: 'مقیاس' },
   { href: '/admin/backups', id: 'backups', label: 'بکاپ' },
   { href: '/admin/settings', id: 'settings', label: 'تنظیمات' },
 ] as const

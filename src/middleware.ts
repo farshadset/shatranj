@@ -37,6 +37,7 @@ const ADMIN_ONLY = [
   { prefix: '/api/admin/anti-cheat', api: true },
   { prefix: '/api/admin/chat', api: true },
   { prefix: '/api/admin/news', api: true },
+  { prefix: '/api/admin/scale', api: true },
   { prefix: '/api/admin/deepseek', api: true },
   { prefix: '/api/admin/password', api: true },
   // Registration is signed-in-only; signing in with a passkey is not, and stays out of
@@ -50,6 +51,7 @@ const ADMIN_ONLY = [
   { prefix: '/admin/anti-cheat', api: false },
   { prefix: '/admin/chat', api: false },
   { prefix: '/admin/news', api: false },
+  { prefix: '/admin/scale', api: false },
   { prefix: '/admin/settings', api: false },
 ]
 
@@ -98,6 +100,8 @@ export const config = {
   matcher: [
     '/admin/news',
     '/admin/news/:path*',
+    '/admin/scale',
+    '/admin/scale/:path*',
     '/admin/games',
     '/admin/games/:path*',
     '/admin/sessions',
@@ -119,6 +123,7 @@ export const config = {
     '/api/admin/anti-cheat/:path*',
     '/api/admin/chat/:path*',
     '/api/admin/news/:path*',
+    '/api/admin/scale/:path*',
     '/api/admin/deepseek/:path*',
     '/api/admin/password/:path*',
     '/api/admin/webauthn/register/:path*',
