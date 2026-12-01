@@ -15,6 +15,7 @@ import {
   isDiscountActive,
   mergePlanPrices,
   planPriceFromRow,
+  planPricesFromRows,
   type PlanPrice,
 } from '@/lib/plans/prices'
 
@@ -69,11 +70,27 @@ test.describe('scale pricing maths', () => {
     expect(planPriceFromRow({ plan_id: 'bronze', monthly_toman: 0, yearly_toman: 1 })).toBeNull()
   })
 
-  test('missing rows fall back to the checked-in prices', () => {
+  test('the admin merge fills missing rows from the checked-in prices', () => {
     const merged = mergePlanPrices([{ ...DEFAULT_PLAN_PRICES.gold, monthlyToman: 350_000 }])
     expect(merged.gold.monthlyToman).toBe(350_000)
     expect(merged.bronze).toEqual(DEFAULT_PLAN_PRICES.bronze)
     expect(merged.silver).toEqual(DEFAULT_PLAN_PRICES.silver)
+  })
+
+  test('public pricing refuses an incomplete set instead of falling back', () => {
+    const bronze = { plan_id: 'bronze', monthly_toman: 99_000, yearly_toman: 79_000 }
+    const silver = { plan_id: 'silver', monthly_toman: 199_000, yearly_toman: 159_000 }
+    const gold = { plan_id: 'gold', monthly_toman: 299_000, yearly_toman: 239_000 }
+
+    expect(planPricesFromRows([bronze, silver])).toBeNull()
+    expect(
+      planPricesFromRows([
+        bronze,
+        silver,
+        { plan_id: 'gold', monthly_toman: 0, yearly_toman: 239_000 },
+      ]),
+    ).toBeNull()
+    expect(planPricesFromRows([bronze, silver, gold])?.gold.monthlyToman).toBe(299_000)
   })
 
   test('the price delta is relative to the current price and undefined at zero', () => {

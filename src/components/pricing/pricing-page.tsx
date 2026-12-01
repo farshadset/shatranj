@@ -8,7 +8,6 @@ import { PageRail } from "@/components/home/page-rail";
 import { showAppToast } from "@/components/ui/app-toast";
 import { toPersianDigits } from "@/lib/news/format";
 import {
-  DEFAULT_PLAN_PRICES,
   effectiveToman,
   isDiscountActive,
   type PaidPlanId,
@@ -22,8 +21,6 @@ interface PricingPlan {
   planId: PaidPlanId;
   name: string;
   tagline: [string, string];
-  monthly: number;
-  yearly: number;
   cta: string;
   featured?: boolean;
   features: string[];
@@ -35,8 +32,6 @@ const PLANS: PricingPlan[] = [
     planId: "bronze",
     name: "برنزی",
     tagline: ["برای بازیکنانی که", "در حال پیشرفت‌اند"],
-    monthly: 99000,
-    yearly: 79000,
     cta: "انتخاب برنزی",
     features: [
       "تحلیل تا عمق ۱۲",
@@ -51,8 +46,6 @@ const PLANS: PricingPlan[] = [
     planId: "silver",
     name: "نقره‌ای",
     tagline: ["برای بازیکنان جدی", "و تمرین منظم"],
-    monthly: 199000,
-    yearly: 159000,
     cta: "انتخاب نقره‌ای",
     featured: true,
     features: [
@@ -69,8 +62,6 @@ const PLANS: PricingPlan[] = [
     planId: "gold",
     name: "طلایی",
     tagline: ["برای حرفه‌ای‌ها", "و تمرین فشرده"],
-    monthly: 299000,
-    yearly: 239000,
     cta: "انتخاب طلایی",
     features: [
       "تحلیل تا عمق ۱۹",
@@ -96,12 +87,13 @@ function formatToman(value: number): string {
 }
 
 export function PricingPage({
-  prices = DEFAULT_PLAN_PRICES,
+  prices,
 }: {
-  prices?: Record<PaidPlanId, PlanPrice>;
+  prices: Record<PaidPlanId, PlanPrice> | null;
 }) {
   const [period, setPeriod] = useState<BillingPeriod>("monthly");
   const isYearly = period === "yearly";
+  const pricesAvailable = prices !== null;
 
   const handlePaidPlan = () => {
     showAppToast(
@@ -214,6 +206,17 @@ export function PricingPage({
               ۲۰٪ تخفیف روی پلن‌های سالانه | زمان محدود
             </p>
 
+            {!pricesAvailable ? (
+              <div
+                role="alert"
+                className="mx-auto mt-6 max-w-xl rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-center text-xs leading-6 text-amber-100"
+                data-testid="pricing-unavailable"
+              >
+                قیمت‌ها در حال حاضر در دسترس نیستند؛ برای جلوگیری از نمایش قیمت نادرست،
+                نمایش قیمت و انتخاب پلن موقتاً غیرفعال است.
+              </div>
+            ) : null}
+
             <div
               className="mt-6 inline-flex items-center rounded-full border border-white/10 bg-[#17181b] p-1"
               role="group"
@@ -258,15 +261,21 @@ export function PricingPage({
             aria-label="طرح‌های قیمت"
           >
             {PLANS.map((plan) => {
-              const storedPrice = prices[plan.planId];
-              const discountActive = isDiscountActive(storedPrice);
-              const discountPercent = discountActive
+              const storedPrice = prices?.[plan.planId] ?? null;
+              const discountActive = storedPrice
+                ? isDiscountActive(storedPrice)
+                : false;
+              const discountPercent = storedPrice && discountActive
                 ? storedPrice.discountPercent
                 : 0;
-              const basePrice = isYearly
-                ? storedPrice.yearlyToman
-                : storedPrice.monthlyToman;
-              const price = effectiveToman(basePrice, discountPercent);
+              const basePrice = storedPrice
+                ? isYearly
+                  ? storedPrice.yearlyToman
+                  : storedPrice.monthlyToman
+                : 0;
+              const price = storedPrice
+                ? effectiveToman(basePrice, discountPercent)
+                : null;
 
               return (
                 <article
@@ -298,20 +307,28 @@ export function PricingPage({
                   </h2>
 
                   <p className="mb-[15px] flex flex-wrap items-baseline gap-[7px]">
-                    {discountPercent > 0 ? (
+                    {storedPrice && discountPercent > 0 ? (
                       <span className="text-[15px] text-[#898a91] line-through">
                         {formatToman(basePrice)}
                       </span>
                     ) : null}
-                    <strong className="text-[clamp(34px,3.2vw,47px)] font-[650] leading-[1.2] tracking-[-1.7px] text-[#f5f5f6] max-[900px]:text-[43px]">
-                      {formatToman(price)}
-                    </strong>
-                    <span className="text-[14px] text-[#898a91]">
-                      تومان / ماه
-                    </span>
+                    {price === null ? (
+                      <span className="text-[24px] font-[650] leading-[1.3] text-[#a7a8ae]">
+                        قیمت در دسترس نیست
+                      </span>
+                    ) : (
+                      <>
+                        <strong className="text-[clamp(34px,3.2vw,47px)] font-[650] leading-[1.2] tracking-[-1.7px] text-[#f5f5f6] max-[900px]:text-[43px]">
+                          {formatToman(price)}
+                        </strong>
+                        <span className="text-[14px] text-[#898a91]">
+                          تومان / ماه
+                        </span>
+                      </>
+                    )}
                   </p>
 
-                  {discountPercent > 0 ? (
+                  {storedPrice && discountPercent > 0 ? (
                     <p className="mb-3 text-[12px] font-semibold text-[#f3c34f]">
                       {toPersianDigits(String(discountPercent))}٪ تخفیف
                       {storedPrice.discountNote ? ` · ${storedPrice.discountNote}` : ""}
@@ -327,15 +344,16 @@ export function PricingPage({
                   <button
                     type="button"
                     onClick={handlePaidPlan}
+                    disabled={!storedPrice}
                     data-testid={`pricing-cta-${plan.id}`}
                     className={[
-                      "flex min-h-[48px] w-full items-center justify-center rounded-[13px] px-4 text-[14px] font-semibold transition hover:-translate-y-0.5 hover:brightness-[1.12]",
+                      "flex min-h-[48px] w-full items-center justify-center rounded-[13px] px-4 text-[14px] font-semibold transition hover:-translate-y-0.5 hover:brightness-[1.12] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:brightness-100",
                       plan.featured
                         ? "border border-[#ffda5a] bg-[linear-gradient(110deg,#ffcb32,#ffad05)] text-[#17130a] shadow-[0_6px_22px_rgba(245,173,25,0.188),inset_0_1px_rgba(255,255,255,0.533)]"
                         : "border border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_5px_15px_rgba(0,0,0,0.2)]",
                     ].join(" ")}
                   >
-                    {plan.cta}
+                    {storedPrice ? plan.cta : "قیمت در دسترس نیست"}
                   </button>
 
                   <div className="mb-[18px] mt-[25px] flex items-center gap-3 text-[11px] font-normal leading-[1.2] tracking-[2px] text-[#85868d]">

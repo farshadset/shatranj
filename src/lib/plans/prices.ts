@@ -88,6 +88,19 @@ export function planPriceFromRow(row: {
   }
 }
 
+export function planPricesFromRows(
+  rows: unknown[],
+): Record<PaidPlanId, PlanPrice> | null {
+  const prices: Partial<Record<PaidPlanId, PlanPrice>> = {}
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const price = planPriceFromRow(row as Record<string, unknown>)
+    if (price) prices[price.planId] = price
+  }
+  if (PAID_PLAN_IDS.some((planId) => !prices[planId])) return null
+  return prices as Record<PaidPlanId, PlanPrice>
+}
+
 export function mergePlanPrices(
   rows: PlanPrice[],
 ): Record<PaidPlanId, PlanPrice> {
