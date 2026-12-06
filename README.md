@@ -1,116 +1,89 @@
 # Realtime Chess Arena
 
-A high-performance full-stack realtime chess web app with:
+A realtime chess web app: one Next.js application on top of Supabase Postgres.
 
-- **Next.js frontend** (UI and pages)
-- **Go backend** (realtime chess API + SSE)
+- **App**: Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS
+- **Data**: Supabase Postgres for rooms, games, profiles, ratings, clubs and classroom
+- **Chess**: client-side rules in `src/lib/chess`, Maia for the bot opponent
+- **Hosting**: ArvanCloud (`193.176.243.70`) behind nginx
 
 ## Features
 
-- Realtime room-based multiplayer using Server-Sent Events (SSE)
-- Create / join game rooms with shareable links
-- Legal move validation and game-state engine (checkmate, draw, timeout, resignation)
-- Built-in chess clocks with configurable base time + increment
-- Live move list, last-move highlight, and player status panels
-- Responsive board UX with clean dark theme
+- Realtime room-based multiplayer with shareable links
+- Legal move validation and game-state handling (checkmate, draw, timeout, resignation)
+- Chess clocks with configurable base time and increment
+- Live move list, last-move highlight and player status panels
+- Responsive board UX with a dark theme
+- Bot games (Maia), puzzles, analysis, classrooms and clubs
 
 ## Tech Stack
 
 - **Frontend**: Next.js 14, React 18, TypeScript, Tailwind CSS
-- **Backend**: Go 1.22+ (`go-server/`) using `github.com/notnil/chess`
-- **Realtime transport**: SSE (`text/event-stream`)
-- **Process manager**: PM2 (two processes: web + api)
-- **Reverse proxy**: Nginx
+- **Backend**: Next.js route handlers under `src/app/api`, Supabase Postgres
+- **Realtime**: room events and polling through the same Next.js server
+- **Deployment**: Docker images built on the laptop and run on Arvan; see
+  [`deploy/arvan/README.md`](deploy/arvan/README.md) and `AGENTS.md`
 
 ## Quick Start (local)
-
-Install JS dependencies:
 
 ```bash
 npm install
 ```
 
-Fetch the Maia model and the ONNX Runtime (see [Maia bot](#maia-bot) — without
-these the app runs but the bot never moves):
+The bot assets are optional for everything except bot games (see [Maia bot](#maia-bot)):
 
 ```bash
 npm run model:quantize   # builds public/models/maia3-int8.onnx; needs Python
 npm run assets:fetch
 ```
 
-Run frontend:
+Start Supabase locally (this also points `.env.local` at it), then run the app:
 
 ```bash
+npm run db:local
 npm run dev
 ```
 
-Run Go API in another terminal:
+App: `http://localhost:3001`
+Supabase local API: `http://127.0.0.1:54321` (see `SUPABASE_LOCAL.md`).
+
+Run the E2E suite only against that local stack:
 
 ```bash
-npm run go:run
+npm test
 ```
 
-Frontend: `http://localhost:3000`  
-Go API: `http://localhost:4000`
+The guard in `scripts/guard-local-database.sh` refuses to run it against the hosted project.
 
 ## Environment
 
-Copy template:
-
 ```bash
-cp .env.example .env.production.local
+cp .env.example .env.local
 ```
 
-Important vars:
+The important keys are `SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`,
+`SUPABASE_DB_URL`, `AUTH_SESSION_SECRET` and, for the admin panel,
+`ADMIN_PASSWORD`. Never commit `.env.local` or `.env.local.hosted`.
+
+## API Surface
+
+The HTTP API is the Next.js route handlers under `src/app/api` (chess rooms,
+profile, news, clubs, classroom, admin). `GET /api/health` reports runtime
+health. There is no separate Go service.
+
+## Deployment
+
+Production runs only on Arvan. Build the web and gateway images on the laptop,
+ship the images, and let the server load and run them:
 
 ```bash
-PORT=3000
-NEXT_PUBLIC_CHESS_API_BASE_URL=https://api.your-domain.ir
-
-GO_CHESS_PORT=4000
-CHESS_STORE_MODE=memory
-CHESS_ROOM_STORE_MAX_ROOMS=500
-CHESS_ROOM_STORE_TTL_MS=21600000
+deploy/arvan/build-image.sh --local
+CHESS_STACK=arvan deploy/up.sh
 ```
 
-## API Surface (Go backend)
-
-- `POST /api/chess/rooms` — create room
-- `GET /api/chess/rooms/:roomId` — get latest snapshot
-- `POST /api/chess/rooms/:roomId/join` — join as player or spectator
-- `POST /api/chess/rooms/:roomId/move` — submit move
-- `POST /api/chess/rooms/:roomId/resign` — resign game
-- `GET /api/chess/rooms/:roomId/events` — subscribe to realtime events (SSE)
-- `GET /api/health` — health and runtime details
-
-## Deployment (ParsPack Startup)
-
-Ready deployment artifacts:
-
-- `ecosystem.config.cjs`
-- `deployment/parspack/nginx-realtime-chess.conf`
-- `deployment/parspack/DEPLOYMENT.md`
-- `deployment/parspack/bootstrap.sh` (one-command Ubuntu bootstrap)
-- `deployment/parspack/docker-bundle.sh` (build/export Docker offline bundle)
-- `docker-compose.yml` + `docker/*` (web/api/gateway containers)
-
-For your current testing target (around 10 concurrent users), this architecture is suitable on a modest VPS.
-
-## Docker offline bundle (for Iran-access VPS)
-
-When your server cannot access international registries, build/export Docker images on your local machine:
-
-```bash
-bash deployment/parspack/docker-bundle.sh
-```
-
-This creates `docker-dist.tar.gz`. Upload to server and run:
-
-```bash
-tar -xzf docker-dist.tar.gz
-cd docker-dist
-bash run-on-server.sh
-```
+See [`deploy/arvan/README.md`](deploy/arvan/README.md) for the full procedure.
+The Go API and PM2 process manager are gone; production does not run a tunnel.
 
 ## Maia bot
 

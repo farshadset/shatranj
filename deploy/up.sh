@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Build and (re)start the site on this machine.
 #
-#   deploy/up.sh                     build, start, wait until healthy (Cloudflare tunnel)
-#   deploy/up.sh --no-tunnel         everything except cloudflared (local check)
-#   CHESS_STACK=arvan deploy/up.sh   the ArvanCloud stack: nginx on :80 instead of the tunnel
+#   deploy/up.sh                     local check: web + cron, no gateway
+#   CHESS_STACK=arvan deploy/up.sh   the ArvanCloud stack: nginx gateway on :80/:443
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -75,9 +74,9 @@ if [ -z "$web_image" ]; then
     || fail "public/models and public/ort are missing (the bot's weights are not in git)"
 fi
 
-stack="${CHESS_STACK:-tunnel}"
+stack="${CHESS_STACK:-local}"
 compose=(--project-directory . -f docker-compose.yml)
-services=(web cron cloudflared)
+services=(web cron)
 gateway_image=""
 if [ "$stack" = "arvan" ]; then
   # Arvan terminates the visitor's TLS, so there is no tunnel here; the gateway still
@@ -87,25 +86,22 @@ if [ "$stack" = "arvan" ]; then
   gateway_image="${GATEWAY_IMAGE:-$(value GATEWAY_IMAGE)}"
   gateway_image="${gateway_image:-chillichess-gateway:local}"
   export GATEWAY_IMAGE="$gateway_image"
-elif [ "${1:-}" = "--no-tunnel" ]; then
+elif [ "${1:-}" = "--no-tunnel" ] || [ "$stack" = "local" ]; then
   services=(web cron)
 else
-  masked="$(value TUNNEL_TOKEN)"
-  has_token=$([ -n "$masked" ] && [ "$masked" != "REPLACE_ME" ] && echo 1 || echo 0)
-  has_creds=$([ -f deploy/cloudflared/config.yml ] && ls deploy/cloudflared/*-credentials.json >/dev/null 2>&1 && echo 1 || echo 0)
-  [ "$has_token$has_creds" != "00" ] || fail "neither TUNNEL_TOKEN nor deploy/cloudflared/{config.yml,*-credentials.json} is set"
+  fail "unknown CHESS_STACK '$stack' (use local or arvan)"
 fi
 
 # nginx in the Arvan stack mounts the host's certificate directory, and compose would
 # happily start a gateway that cannot read it: nginx exits at once and `unless-stopped`
 # restarts it forever. Found doing exactly that on a laptop for nine days. Fail before
-# anything starts; a local check is the tunnel-less stack.
+# anything starts; a local check is the local stack.
 if [ "$stack" = "arvan" ]; then
   if [ -z "$web_image" ]; then
     fail "CHESS_STACK=arvan requires WEB_IMAGE in .env.production. The Arvan server must never build: build on the laptop with deploy/arvan/build-image.sh --local, ship both images, and set WEB_IMAGE=chillichess-web:local."
   fi
   if [ ! -f /etc/chillichess/certs/origin.crt ] || [ ! -f /etc/chillichess/certs/origin.key ]; then
-    fail "CHESS_STACK=arvan needs /etc/chillichess/certs/origin.{crt,key}. That is the Arvan server's stack; for a local check run: deploy/up.sh --no-tunnel"
+    fail "CHESS_STACK=arvan needs /etc/chillichess/certs/origin.{crt,key}. That is the Arvan server's stack; for a local check run: deploy/up.sh"
   fi
   # The gateway image carries the precompressed bot/runtime/engine files. It is
   # built on the laptop and pushed or loaded; this server must never build it.
@@ -127,7 +123,6 @@ if [ -n "$web_image" ] && [ "$stack" = "arvan" ]; then
   remember_running_web_image || echo "warning: could not tag a rollback image" >&2
   docker compose --env-file .env.production "${compose[@]}" up -d "${services[@]}"
 else
-  # Interpolation needs TUNNEL_TOKEN to exist even when cloudflared is not started.
   docker compose --env-file .env.production "${compose[@]}" up -d --build "${services[@]}"
 fi
 

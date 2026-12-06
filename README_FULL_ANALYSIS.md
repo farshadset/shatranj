@@ -22,25 +22,18 @@
 
 ### فناوری‌ها
 - فرانت‌اند: Next.js 14, React 18, TypeScript, Tailwind CSS
-- بک‌اند: Go 1.22+ (پوشه `go-server/`) با کتابخانه `github.com/notnil/chess`
-- ارتباط بلادرنگ: SSE (`text/event-stream`)
-- مدیریت فرآیند: PM2 (دو پردازه: web + api)
-- پراکسی معکوس: Nginx
+- بک‌اند: Next.js route handlers (`src/app/api`) روی Supabase Postgres
+- موتور شطرنج: `src/lib/chess` در کلاینت و Maia برای ربات
+- ارتباط بلادرنگ: رویدادهای اتاق و polling از همان سرور Next.js
+- استقرار: Docker روی آروان‌کلاد؛ بدون Go API، بدون PM2 و بدون تانل در production
 
-### APIهای بک‌اند Go
-| متد | مسیر | توضیح |
-|------|------|-------|
-| POST | `/api/chess/rooms` | ایجاد اتاق |
-| GET | `/api/chess/rooms/:roomId` | دریافت آخرین وضعیت اتاق |
-| POST | `/api/chess/rooms/:roomId/join` | پیوستن به عنوان بازیکن یا تماشاگر |
-| POST | `/api/chess/rooms/:roomId/move` | ارسال حرکت |
-| POST | `/api/chess/rooms/:roomId/resign` | تسلیم شدن |
-| GET | `/api/chess/rooms/:roomId/events` | آبونمان رویدادهای بلادرنگ (SSE) |
-| GET | `/api/health` | سلامت و جزئیات اجرا |
+### API
+مسیرها زیر `src/app/api` هستند (اتاق‌های شطرنج، پروفایل، خبر، باشگاه‌ها، کلاس درس، ادمین).
+`GET /api/health` سلامت اجرا را برمی‌گرداند. سرویس Go جداگانه‌ای وجود ندارد.
 
-### استقرار روی پارس‌پک (یا VPS دلخواه)
-- فایل‌های آماده: `ecosystem.config.cjs`, `deployment/parspack/nginx-realtime-chess.conf`, `DEPLOYMENT.md`, `bootstrap.sh`
-- بسته آفلاین داکر: `docker-bundle.sh` برای ساخت و انتقال در محیط‌های بدون دسترسی به رجیستری بین‌المللی
+### استقرار
+- راهنما: `deploy/arvan/README.md` و `AGENTS.md`
+- تصاویر web و gateway روی لپ‌تاپ ساخته و روی آروان اجرا می‌شوند (`CHESS_STACK=arvan deploy/up.sh`).
 
 ---
 

@@ -4458,11 +4458,55 @@ export function HomeShell({
    * rather than the browser's guest id.
    */
   const openLevelPrompt = useCallback(async () => {
-    if (isAuthenticated && !ratingKey) {
-      await ensureRatingKey();
+    if (isAuthenticated) {
+      const key = ratingKey ?? (await ensureRatingKey());
+      if (!key) {
+        // The prompt seeds the answer against whoever it is given. Without the
+        // account's key it would seed the browser's guest id and the account would
+        // still start at the default rating, so the question is not asked at all
+        // rather than asked against the wrong player.
+        showAppToast("شناسهٔ حساب دریافت نشد. دوباره تلاش کنید.");
+        return;
+      }
     }
     setIsLevelPromptOpen(true);
   }, [ensureRatingKey, isAuthenticated, ratingKey]);
+
+  /**
+   * Reads the rating summary now and says whether the account has any rated games.
+   *
+   * The mount-time read can still be in flight when a player who just logged in
+   * presses a clock. Waiting for it here is what keeps the first game of a
+   * zero-game account from skipping the strength question; `null` means the read
+   * failed, and an established player is not interrogated on a missing answer.
+   */
+  const fetchRatingSummaryNow = useCallback(async (): Promise<boolean | null> => {
+    const username = profileName.trim();
+    if (!isAuthenticated || !username) return null;
+    try {
+      const response = await fetch(
+        `/api/profile/rating?username=${encodeURIComponent(username)}`,
+      );
+      if (!response.ok) return null;
+      const payload = await response.json();
+      if (payload?.ratingKey) {
+        setRatingKey(payload.ratingKey);
+      }
+      setProfileViewCount(Number(payload?.views) || 0);
+      const categories = Array.isArray(payload?.categories)
+        ? payload.categories.filter((entry: { category?: unknown }) =>
+            RATING_CATEGORY_IDS.includes(entry?.category as RatingCategory),
+          )
+        : [];
+      setRatingCategories(categories);
+      setRatingSummaryLoaded(true);
+      return categories.some(
+        (entry: RatingCategoryStat) => entry.gamesPlayed > 0,
+      );
+    } catch {
+      return null;
+    }
+  }, [isAuthenticated, profileName]);
 
   const handleUsernameChanged = useCallback(
     (newName: string) => {
@@ -4818,16 +4862,29 @@ export function HomeShell({
    * answered, and the signed-in account that has registered but has yet to play
    * a rated game — an account age says nothing about who is behind it, so the
    * latter rests on the games the ratings fetch says it played, never on how
-   * long ago the row was made. The fetch has to have answered before the
-   * question can include an account: an empty list is also what a failed read
-   * leaves, and interrogating an established player on a missing response would
-   * be the wrong kind of eagerness.
+   * long ago the row was made.
+   *
+   * A summary that has not arrived yet is read now rather than treated as
+   * "established": a login can carry a zero-game account to a clock before the
+   * mount-time read answers, and starting the game there would skip the one
+   * question that player is owed. A failed read still errs on the side of not
+   * interrogating somebody who may have played for months.
    */
-  const needsStrengthQuestion =
-    (!isAuthenticated && !hasAnsweredLevelQuestion()) ||
-    (isAuthenticated &&
-      ratingSummaryLoaded &&
-      !ratingCategories.some((stat) => stat.gamesPlayed > 0));
+  const shouldAskStrengthQuestion = useCallback(async (): Promise<boolean> => {
+    if (!isAuthenticated) {
+      return !hasAnsweredLevelQuestion();
+    }
+    if (ratingSummaryLoaded) {
+      return !ratingCategories.some((stat) => stat.gamesPlayed > 0);
+    }
+    const hasGames = await fetchRatingSummaryNow();
+    return hasGames === null ? false : !hasGames;
+  }, [
+    fetchRatingSummaryNow,
+    isAuthenticated,
+    ratingCategories,
+    ratingSummaryLoaded,
+  ]);
 
   /**
    * Starts a quick match at the remembered time control.
@@ -4836,7 +4893,7 @@ export function HomeShell({
    * player last picked there rather than the tile they pressed on the desktop lobby.
    */
   const handleStartOnline = async () => {
-    if (needsStrengthQuestion) {
+    if (await shouldAskStrengthQuestion()) {
       setPendingTimeControlId(null);
       await openLevelPrompt();
       return;
@@ -4859,7 +4916,7 @@ export function HomeShell({
    */
   const handleStartOnlineAtTimeControl = async (optionId: string) => {
     setPendingTimeControlId(optionId);
-    if (needsStrengthQuestion) {
+    if (await shouldAskStrengthQuestion()) {
       await openLevelPrompt();
       return;
     }
@@ -4895,7 +4952,7 @@ export function HomeShell({
    */
   const handleStartLobbyGame = async (minutes: number, increment: number) => {
     setPendingLobbyTimeControl({ minutes, increment });
-    if (needsStrengthQuestion) {
+    if (await shouldAskStrengthQuestion()) {
       await openLevelPrompt();
       return;
     }
@@ -4916,7 +4973,7 @@ export function HomeShell({
    */
   const handleStartCorrespondenceGame = async (minutes: number) => {
     setPendingLobbyTimeControl({ minutes, increment: 0, correspondence: true });
-    if (needsStrengthQuestion) {
+    if (await shouldAskStrengthQuestion()) {
       await openLevelPrompt();
       return;
     }

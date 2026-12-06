@@ -1,9 +1,9 @@
 # The ArvanCloud stack.
 #
-# The same `web` image as the laptop/Hetzner stack, with nginx in front. The domain is
-# DNS-only in Cloudflare: visitors connect to this machine directly, and nginx terminates
-# TLS with the Let's Encrypt pair mounted below. There is no Cloudflare proxy or CDN in
-# the request path.
+# The same `web` image as the local stack, with nginx in front. The domain is DNS-only
+# in Cloudflare: visitors connect to this machine directly, and nginx terminates TLS
+# with the Let's Encrypt pair mounted below. There is no Cloudflare proxy or CDN in the
+# request path.
 #
 #   cp deploy/arvan/env.production.example .env.production   # fill it in once
 #   WEB_IMAGE=chillichess-web:local GATEWAY_IMAGE=chillichess-gateway:local \

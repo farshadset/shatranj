@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Typecheck and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run lint
+
+  pure-tests:
+    name: Pure tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx playwright test --config playwright.pure.config.ts
+
+  e2e-smoke:
+    name: E2E smoke (local Supabase)
+    # The full suite is long and needs bot assets; this is the part that proves the
+    # app, the database and the browser plumbing still fit together. Run it on demand.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+
+      - name: Start Supabase
+        run: npx supabase start
+
+      - name: Apply migrations
+        run: npx supabase db reset
+
+      - name: Point .env.local at the local stack
+        run: |
+          touch .env.local
+          bash scripts/use-local-supabase.sh on
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run smoke specs
+        run: |
+          npx playwright test \
+            tests/e2e/matchmaking-claim-seated-white.spec.ts \
+            tests/e2e/mobile-tab-bar.spec.ts \
+            tests/e2e/rtl-direction.spec.ts

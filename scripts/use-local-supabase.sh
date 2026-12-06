@@ -43,6 +43,11 @@ case "${1:-}" in
     # succeed but every cookie-guarded write (clubs, discounts) returns NO_SESSION.
     secret="$(sed -n 's/^AUTH_SESSION_SECRET=//p' "$ENV_FILE" 2>/dev/null | head -1)"
     [ -n "$secret" ] || secret="$(openssl rand -hex 32)"
+    # The admin panel is closed when this is unset. A local-only value keeps the
+    # panel and its tests usable without copying the hosted password onto the
+    # laptop; once generated it survives every on/off switch.
+    admin="$(sed -n 's/^ADMIN_PASSWORD=//p' "$ENV_FILE" 2>/dev/null | head -1)"
+    [ -n "$admin" ] || admin="$(openssl rand -hex 16)"
     {
       echo "SUPABASE_URL=$url"
       echo "NEXT_PUBLIC_SUPABASE_URL=$url"
@@ -50,6 +55,7 @@ case "${1:-}" in
       echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$(local_keys | sed -n 's/^PUBLISHABLE_KEY=//p')"
       echo "SUPABASE_DB_URL=$db"
       echo "AUTH_SESSION_SECRET=$secret"
+      echo "ADMIN_PASSWORD=$admin"
     } > "$ENV_FILE"
     echo "switched to the local stack at $url"
     echo "hosted values kept in $BACKUP"

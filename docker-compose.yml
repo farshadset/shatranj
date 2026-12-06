@@ -1,12 +1,8 @@
-# One compose file for every machine that serves the site. The laptop and the Hetzner
-# server run exactly this; the only thing that differs between them is `.env.production`,
-# whose TUNNEL_TOKEN names which Cloudflare tunnel this machine is the connector for.
+# The local verification stack: the web app and the cron sidecar. The only published
+# port is bound to 127.0.0.1. Production uses deploy/arvan/docker-compose.yml.
 #
 #   cp deploy/env.production.example .env.production   # fill it in
 #   deploy/up.sh                                        # build and start
-#
-# Nothing here opens a port to the internet. `cloudflared` dials out to Cloudflare, and
-# the only published port is bound to 127.0.0.1 for local checks.
 name: chillichess
 
 services:
@@ -31,31 +27,6 @@ services:
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
     mem_limit: 1536m
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    logging:
-      driver: json-file
-      options: { max-size: "10m", max-file: "3" }
-
-  cloudflared:
-    image: cloudflare/cloudflared:2026.10.7
-    container_name: chillichess-tunnel
-    restart: unless-stopped
-    # Two ways to run, both with the same command:
-    #  - dashboard-managed: TUNNEL_TOKEN set in .env.production is all cloudflared needs
-    #  - locally-managed: ./deploy/cloudflared/{config.yml,*-credentials.json} mounted at
-    #    /etc/cloudflared, which is a default config lookup path, and an empty TUNNEL_TOKEN
-    command: tunnel --no-autoupdate run
-    environment:
-      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
-      # QUIC is blocked or throttled on some networks; http2 is the same tunnel over
-      # TCP/443-style traffic and is the safer default on a home connection.
-      TUNNEL_TRANSPORT_PROTOCOL: ${TUNNEL_TRANSPORT_PROTOCOL:-auto}
-    volumes:
-      - ./deploy/cloudflared:/etc/cloudflared:ro
-    depends_on:
-      web:
-        condition: service_healthy
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     logging:
