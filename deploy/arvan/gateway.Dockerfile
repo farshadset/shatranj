@@ -21,10 +21,13 @@ COPY public/ort/ ./ort/
 COPY public/engine/ ./engine/
 
 # A missing weight would otherwise produce an image that starts cleanly and a bot
-# that never moves.
+# that never moves. A stale .gz left in the checkout is dropped before compressing:
+# gzip_static prefers the compressed copy, so it would keep serving an old model
+# under a 30-day cache long after the weights changed.
 RUN test -f models/maia3.onnx \
     && test -f ort/ort-wasm-simd-threaded.wasm \
     && test -f engine/stockfish-19-lite-single.wasm \
+    && find . -name '*.gz' -delete \
     && find . -type f -exec gzip -9 -k {} \;
 
 FROM nginx:1.27-alpine
