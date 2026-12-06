@@ -12,6 +12,7 @@ import {
   normalizeReviewDepth,
 } from '@/lib/chess/review-depth'
 import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
+import { TaskLimitError } from '@/lib/server/task-limiter'
 
 // A review costs a full engine pass over the game, which is seconds of work. Next
 // would otherwise cache the response on its own terms and serve it from disk after
@@ -131,7 +132,7 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
 
     return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
   } catch (error: unknown) {
-    if (error instanceof EngineBusyError) {
+    if (error instanceof EngineBusyError || error instanceof TaskLimitError) {
       return jsonResponse(
         {
           error: {

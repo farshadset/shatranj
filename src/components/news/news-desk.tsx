@@ -78,10 +78,18 @@ interface DeskResponse {
 }
 
 /**
- * One answer from the backfill endpoint: the batch it just stored, and how much of the
- * six-month walk it is still holding back. The desk keeps answering "yes, go on" while
- * `remaining` is above zero.
+ * One answer from the backfill endpoint: the batch it just stored, how much of this
+ * piece it is still holding back, and the FIDE cursor for the next call. The desk keeps
+ * going while either `remaining` or `fideHasMore` says there is more.
  */
+interface BackfillSourceResponse {
+  id: string;
+  label: string;
+  items: number;
+  error: string | null;
+  status: number | null;
+}
+
 interface BackfillOutcomeResponse {
   collected: number;
   processed: number;
@@ -89,11 +97,16 @@ interface BackfillOutcomeResponse {
   retried: number;
   remaining: number;
   rateLimited: boolean;
+  sources: BackfillSourceResponse[];
+  nextFidePage: number;
+  fideHasMore: boolean;
+  skipped: number;
 }
 
 const PAGE_SIZES = [24, 48, 96] as const;
 const SELECT_ALL_PAGE_SIZE = 96;
 const BACKFILL_WAIT_MS = 20000;
+const BACKFILL_MAX_WAITS = 6;
 const SEARCH_DEBOUNCE_MS = 300;
 
 const STATUS_TABS: ReadonlyArray<{ id: DeskStatus; label: string }> = [
@@ -132,7 +145,9 @@ export function NewsDesk() {
     running: boolean;
     completed: number;
     remaining: number;
+    skipped: number;
     done: boolean;
+    sources: BackfillSourceResponse[];
   } | null>(null);
 
   /** The newest request wins; a slow earlier one must not overwrite a newer answer. */
@@ -213,6 +228,7 @@ export function NewsDesk() {
   }, [load]);
 
   const deepseek = useDeepSeekRewrite(load);
+  const bridge = deepseek.bridge;
 
   // A row can fall off the end after a publish shrinks the filtered list; walk back to
   // the last page that still has rows rather than showing an empty screen over a pager
@@ -497,14 +513,35 @@ export function NewsDesk() {
    * the desk from re-rendering a grid of cards it is only half-deciding about.
    */
   const runBackfill = useCallback(async () => {
-    setScrape({ running: true, completed: 0, remaining: 0, done: false });
+    setScrape({
+      running: true,
+      completed: 0,
+      remaining: 0,
+      skipped: 0,
+      done: false,
+      sources: [],
+    });
     let completed = 0;
+    let skipped = 0;
+    let fideStartPage = 1;
+    let rateLimitWaits = 0;
 
     for (;;) {
+      const previousPage = fideStartPage;
       try {
-        const response = await fetch("/api/admin/news/backfill", {
-          method: "POST",
-        });
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (bridge?.token) headers["X-DeepSeek-Token"] = bridge.token;
+        const response = await fetch(
+          bridge ? `${bridge.url}/backfill` : "/api/admin/news/backfill",
+          {
+            method: "POST",
+            cache: "no-store",
+            headers,
+            body: JSON.stringify({ fideStartPage }),
+          },
+        );
         if (!response.ok) {
           const payload = (await response.json().catch(() => null)) as {
             error?: { message?: string };
@@ -513,28 +550,75 @@ export function NewsDesk() {
         }
         const payload = (await response.json()) as BackfillOutcomeResponse;
         completed += payload.processed;
+        skipped += payload.skipped ?? 0;
+        fideStartPage = payload.nextFidePage ?? fideStartPage;
         setScrape({
           running: true,
           completed,
           remaining: payload.remaining,
+          skipped,
           done: false,
+          sources: payload.sources,
         });
 
         if (payload.processed === 0 && payload.remaining > 0) {
           if (payload.rateLimited) {
             // A wholesale refusal clears on its own; waiting here is cheaper than a
-            // message that ends the walk.
+            // message that ends the walk. A permanent refusal must not spin forever.
+            if (rateLimitWaits >= BACKFILL_MAX_WAITS) {
+              setScrape((current) => ({
+                running: false,
+                completed,
+                remaining: payload.remaining,
+                skipped,
+                done: true,
+                sources: payload.sources ?? current?.sources ?? [],
+              }));
+              break;
+            }
+            rateLimitWaits += 1;
             await new Promise((resolve) => setTimeout(resolve, BACKFILL_WAIT_MS));
             continue;
           }
+          setScrape((current) => ({
+            running: false,
+            completed,
+            remaining: payload.remaining,
+            skipped,
+            done: true,
+            sources: payload.sources ?? current?.sources ?? [],
+          }));
           break;
         }
-        if (payload.remaining <= 0) {
-          setScrape({ running: false, completed, remaining: 0, done: true });
+        rateLimitWaits = 0;
+        if (payload.remaining <= 0 && !payload.fideHasMore) {
+          setScrape((current) => ({
+            running: false,
+            completed,
+            remaining: 0,
+            skipped,
+            done: true,
+            sources: payload.sources ?? current?.sources ?? [],
+          }));
           break;
+        }
+        if (
+          payload.processed === 0 &&
+          payload.remaining <= 0 &&
+          payload.fideHasMore &&
+          fideStartPage === previousPage
+        ) {
+          throw new Error("آرشیو فیده جلو نرفت؛ دوباره تلاش کن.");
         }
       } catch (cause) {
-        setScrape({ running: false, completed, remaining: 0, done: false });
+        setScrape((current) => ({
+          running: false,
+          completed,
+          remaining: 0,
+          skipped,
+          done: false,
+          sources: current?.sources ?? [],
+        }));
         await load();
         setError(
           cause instanceof Error ? cause.message : "اسکرپ اخبار انجام نشد.",
@@ -544,7 +628,7 @@ export function NewsDesk() {
     }
 
     await load();
-  }, [load]);
+  }, [load, bridge]);
 
   if (state === "loading" && !data) {
     return (
@@ -599,6 +683,12 @@ export function NewsDesk() {
           >
             {scrape?.running ? "در حال جمع‌آوری…" : "اسکرپ ۶ ماه اخیر"}
           </button>
+          <span
+            className="text-[10px] text-slate-500"
+            data-testid="news-desk-scrape-target"
+          >
+            {bridge ? "اجرا روی لپ‌تاپ" : "اجرا روی سرور"}
+          </span>
           {scrape?.running ? (
             <span
               className="text-xs text-amber-300"
@@ -618,10 +708,39 @@ export function NewsDesk() {
               {/* The walk that stored nothing is a success, not a failure: it found the
                   archives already held. Said plainly, so a stored month is not mistaken
                   for a lost one. */}
-              {scrape.completed > 0
-                ? `تمام شد — ${persianNumber(scrape.completed)} خبر به پیش‌نویس‌ها اضافه شد`
-                : "چیز تازه‌ای نبود — خبرهای ۶ ماه اخیر قبلاً ذخیره شده‌اند."}
+              {scrape.remaining > 0
+                ? `متوقف شد — ${persianNumber(scrape.completed)} خبر اضافه شد و ${persianNumber(scrape.remaining)} مانده${scrape.skipped > 0 ? `؛ ${persianNumber(scrape.skipped)} مورد ترجمه نشد` : ""}؛ دوباره تلاش کن.`
+                : scrape.completed > 0
+                  ? `تمام شد — ${persianNumber(scrape.completed)} خبر به پیش‌نویس‌ها اضافه شد${scrape.skipped > 0 ? `؛ ${persianNumber(scrape.skipped)} مورد ترجمه نشد و ذخیره نشد` : ""}`
+                  : scrape.skipped > 0
+                    ? `${persianNumber(scrape.skipped)} مورد ترجمه نشد و ذخیره نشد؛ خبر تازهٔ دیگری نبود.`
+                    : scrape.sources.some((entry) => entry.error)
+                      ? "چیزی ذخیره نشد؛ بعضی منابع پاسخ ندادند — وضعیت هر منبع را ببین."
+                      : "چیز تازه‌ای نبود — خبرهای ۶ ماه اخیر قبلاً ذخیره شده‌اند."}
             </span>
+          ) : null}
+          {scrape && scrape.sources.length > 0 ? (
+            <div
+              className="flex w-full flex-wrap items-center gap-1.5"
+              data-testid="news-desk-scrape-sources"
+            >
+              {scrape.sources.map((entry) => (
+                <span
+                  key={entry.id}
+                  title={entry.error ?? undefined}
+                  data-testid={`news-desk-scrape-source-${entry.id}`}
+                  className={[
+                    "rounded-full border px-2 py-0.5 text-[10px] font-bold",
+                    entry.error
+                      ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                      : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+                  ].join(" ")}
+                >
+                  {entry.label}:{" "}
+                  {entry.error ?? `${persianNumber(entry.items)} مورد`}
+                </span>
+              ))}
+            </div>
           ) : null}
         </div>
         <p className="text-xs leading-5 text-slate-500">

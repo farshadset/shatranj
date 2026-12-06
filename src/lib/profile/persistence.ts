@@ -1,4 +1,5 @@
 import { getUserStore, type UserStoreSnapshot } from '@/lib/profile/user-store'
+import { normalizeUsername } from '@/lib/profile/constants'
 import {
   readSnapshotFromFile,
   writeSnapshotToFile,
@@ -6,6 +7,7 @@ import {
 } from '@/lib/profile/file-persistence'
 import {
   readSnapshotFromSupabase,
+  readUserSnapshotFromSupabase,
   writeSnapshotToSupabase,
   isSupabasePersistenceAvailable,
 } from '@/lib/profile/supabase-persistence'
@@ -33,6 +35,27 @@ let inFlightHydration: Promise<Response | null> | null = null
 let storeQueue: Promise<unknown> = Promise.resolve()
 
 /**
+ * Bumped whenever the in-memory graph changes, so a per-user read that spent a
+ * database round trip outside the lock can tell that a write landed while it was
+ * waiting. Without this, a read that started before a friend request was accepted
+ * could merge its older snapshot after the write and undo it in memory.
+ */
+let profileStoreEpoch = 0
+
+/**
+ * Runs a profile mutation with exclusive access to the store.
+ *
+ * The epoch is bumped on both sides of the lock: a read only has to know that a
+ * write was in flight or has completed since it started, not which one it was.
+ */
+export function withProfileStoreWrite<T>(task: () => Promise<T>): Promise<T> {
+  profileStoreEpoch += 1
+  return withProfileStoreLock(task).finally(() => {
+    profileStoreEpoch += 1
+  })
+}
+
+/**
  * Runs a profile read-modify-write cycle with exclusive access to the store.
  *
  * The store keeps the whole user graph in memory, so a request hydrates it from
@@ -40,8 +63,9 @@ let storeQueue: Promise<unknown> = Promise.resolve()
  * overlapping that cycle both read the same pre-change state, and whichever saves
  * last discards the other's mutation. That is why accepting a friend request could
  * appear to do nothing: the accept was saved, then overwritten by a request that
- * had hydrated before it. Serialising the cycle makes each write build on the
- * previous one, at the cost of one profile request at a time.
+ * had hydrated before it. Serialising the write cycle makes each write build on the
+ * previous one. Per-user reads no longer hold this lock for their database round
+ * trip; `withProfileUserRead` fetches outside it and only takes it to apply.
  */
 export function withProfileStoreLock<T>(task: () => Promise<T>): Promise<T> {
   const run = storeQueue.then(task, task)
@@ -55,12 +79,22 @@ export function withProfileStoreLock<T>(task: () => Promise<T>): Promise<T> {
 }
 
 async function runHydration(): Promise<Response | null> {
+  profileStoreEpoch += 1
+  try {
+    return await runHydrationUnlocked()
+  } finally {
+    profileStoreEpoch += 1
+  }
+}
+
+async function runHydrationUnlocked(): Promise<Response | null> {
   if (isSupabasePersistenceAvailable()) {
     try {
       const snapshot = await readSnapshotFromSupabase()
       if (snapshot) {
         getUserStore().importSnapshot(snapshot)
         rememberBaseline(snapshot)
+        graphComplete = true
         return null
       }
     } catch {
@@ -77,6 +111,7 @@ async function runHydration(): Promise<Response | null> {
       if (snapshot) {
         getUserStore().importSnapshot(snapshot)
         rememberBaseline(snapshot)
+        graphComplete = true
         return null
       }
     } catch {
@@ -103,6 +138,7 @@ async function runHydration(): Promise<Response | null> {
     const snapshot = (await response.json()) as UserStoreSnapshot
     getUserStore().importSnapshot(snapshot)
     rememberBaseline(snapshot)
+    graphComplete = true
     return null
   } catch {
     if (isProduction()) {
@@ -126,6 +162,51 @@ async function runHydration(): Promise<Response | null> {
 const HYDRATION_TTL_MS = 750
 
 let hydratedAt = 0
+
+/**
+ * Whether the store currently holds a complete read of the graph.
+ *
+ * A per-user read is only safe after this is true: it patches one account's
+ * relationships and joins other profiles for display, so those joined profiles
+ * have empty social lists. If they were written back before a full read they
+ * would take real friendships and notifications with them.
+ */
+let graphComplete = false
+
+interface HydratedUserParts {
+  at: number
+  social: boolean
+  notifications: boolean
+}
+
+/**
+ * When this process last read each account on its own, and which of the parts a
+ * friends or notifications poll needs were covered. The full hydration TTL covers
+ * everyone; this map lets a poll for another account proceed without turning into
+ * a full-table read.
+ *
+ * The parts matter: a friends read does not load notifications, so it must not
+ * make a notifications poll within the TTL skip its own database read.
+ */
+const hydratedUsersAt = new Map<string, HydratedUserParts>()
+
+function userPartsAreFresh(
+  entry: HydratedUserParts | undefined,
+  now: number,
+  includeSocial: boolean | undefined,
+  includeNotifications: boolean | undefined,
+): boolean {
+  if (!entry || now - entry.at >= HYDRATION_TTL_MS) {
+    return false
+  }
+  if (includeSocial && !entry.social) {
+    return false
+  }
+  if (includeNotifications && !entry.notifications) {
+    return false
+  }
+  return Boolean(includeSocial || includeNotifications)
+}
 
 /**
  * A fingerprint per user of the graph as this process last read it.
@@ -183,7 +264,7 @@ function changedSinceHydration(snapshot: UserStoreSnapshot): Set<string> | null 
  * اگر خطایی رخ دهد یک Response برمی‌گرداند که باید مستقیم به کلاینت داده شود.
  */
 export async function hydrateProfileStore(): Promise<Response | null> {
-  if (hydratedAt > 0 && Date.now() - hydratedAt < HYDRATION_TTL_MS) {
+  if (graphComplete && hydratedAt > 0 && Date.now() - hydratedAt < HYDRATION_TTL_MS) {
     return null
   }
   if (!inFlightHydration) {
@@ -199,6 +280,223 @@ export async function hydrateProfileStore(): Promise<Response | null> {
 }
 
 /**
+ * Reads one account and merges it into the store.
+ *
+ * The first request still performs one complete read, because a partial graph
+ * cannot safely be written back (see `graphComplete`). After that, friends and
+ * notifications polls only touch the rows they display instead of scanning every
+ * profile, friendship, invite and notification.
+ */
+export async function hydrateProfileUser(input: {
+  username: string
+  includeSocial?: boolean
+  includeNotifications?: boolean
+}): Promise<Response | null> {
+  const normalized = normalizeUsername(input.username)
+  if (!normalized) {
+    return null
+  }
+
+  if (!graphComplete) {
+    const fullHydration = await hydrateProfileStore()
+    if (fullHydration) {
+      return fullHydration
+    }
+    if (!graphComplete) {
+      return null
+    }
+  }
+
+  const now = Date.now()
+  if (hydratedAt > 0 && now - hydratedAt < HYDRATION_TTL_MS) {
+    return null
+  }
+  if (userPartsAreFresh(hydratedUsersAt.get(normalized), now, input.includeSocial, input.includeNotifications)) {
+    return null
+  }
+
+  if (!isSupabasePersistenceAvailable()) {
+    return hydrateProfileStore()
+  }
+
+  try {
+    const store = getUserStore()
+    const result = await readUserSnapshotFromSupabase({
+      username: normalized,
+      includeSocial: input.includeSocial,
+      includeNotifications: input.includeNotifications,
+      resolveUsernameByProfileId: (profileId) => store.getUsernameByProfileId(profileId),
+    })
+    if (!result) {
+      return hydrateProfileStore()
+    }
+
+    rememberHydratedUser(normalized, input)
+
+    if (!result.found) {
+      return Response.json(
+        { error: { code: 'USER_NOT_FOUND', message: 'کاربر موردنظر پیدا نشد.' } },
+        { status: 404 }
+      )
+    }
+
+    getUserStore().mergeSnapshot(result.snapshot, {
+      replaceSocialFor: input.includeSocial ? new Set([normalized]) : undefined,
+      replaceNotificationsFor: input.includeNotifications ? new Set([normalized]) : undefined,
+    })
+    return null
+  } catch {
+    if (isProduction()) {
+      return persistenceError('PERSISTENCE_READ_FAILED', 'اتصال به دیتابیس ساپابیس انجام نشد.')
+    }
+    return null
+  }
+}
+
+export interface ProfileUserReadInput {
+  username: string
+  includeSocial?: boolean
+  includeNotifications?: boolean
+}
+
+interface PreparedProfileUserRead {
+  epoch: number
+  found: boolean
+  snapshot: UserStoreSnapshot
+  replaceSocialFor?: string
+  replaceNotificationsFor?: string
+}
+
+function rememberHydratedUser(
+  normalized: string,
+  input: { includeSocial?: boolean; includeNotifications?: boolean },
+): void {
+  const now = Date.now()
+  const previous = hydratedUsersAt.get(normalized)
+  const freshPrevious =
+    previous && now - previous.at < HYDRATION_TTL_MS ? previous : undefined
+  hydratedUsersAt.set(normalized, {
+    at: now,
+    social: Boolean(input.includeSocial) || Boolean(freshPrevious?.social),
+    notifications:
+      Boolean(input.includeNotifications) || Boolean(freshPrevious?.notifications),
+  })
+  if (hydratedUsersAt.size <= 2048) {
+    return
+  }
+  const cutoff = now - HYDRATION_TTL_MS
+  for (const [name, entry] of hydratedUsersAt) {
+    if (entry.at < cutoff) {
+      hydratedUsersAt.delete(name)
+    }
+  }
+}
+
+/**
+ * Reads one account without holding the global store lock for the round trip.
+ *
+ * The friends and notifications polls are the profile path's hot path. Keeping the
+ * network read inside the lock made every poll wait behind the previous one, so the
+ * whole process could serve roughly one profile read per database round trip even
+ * though the store itself lives in memory.
+ *
+ * The read is fetched first, then applied under the lock only if no write landed in
+ * between. A stale patch is discarded rather than merged: the live store already has
+ * the newer write, and the next poll will read the same account again.
+ */
+export async function withProfileUserRead<T>(
+  input: ProfileUserReadInput,
+  read: () => T,
+): Promise<T | Response> {
+  const normalized = normalizeUsername(input.username)
+  const fallback = () =>
+    withProfileStoreLock(async () => {
+      const hydrationError = await hydrateProfileUser(input)
+      if (hydrationError) {
+        return hydrationError
+      }
+      return read()
+    })
+
+  // A partial graph cannot be read before the first complete hydration: the joined
+  // profiles carry empty social lists that would be unsafe to write back.
+  if (!normalized || !graphComplete) {
+    return fallback()
+  }
+
+  const now = Date.now()
+  if (hydratedAt > 0 && now - hydratedAt < HYDRATION_TTL_MS) {
+    return read()
+  }
+  if (
+    userPartsAreFresh(
+      hydratedUsersAt.get(normalized),
+      now,
+      input.includeSocial,
+      input.includeNotifications,
+    )
+  ) {
+    return read()
+  }
+  if (!isSupabasePersistenceAvailable()) {
+    return fallback()
+  }
+
+  const epoch = profileStoreEpoch
+  let result: Awaited<ReturnType<typeof readUserSnapshotFromSupabase>>
+  try {
+    const store = getUserStore()
+    result = await readUserSnapshotFromSupabase({
+      username: normalized,
+      includeSocial: input.includeSocial,
+      includeNotifications: input.includeNotifications,
+      resolveUsernameByProfileId: (profileId) => store.getUsernameByProfileId(profileId),
+    })
+  } catch {
+    if (isProduction()) {
+      return persistenceError('PERSISTENCE_READ_FAILED', 'اتصال به دیتابیس ساپابیس انجام نشد.')
+    }
+    return read()
+  }
+
+  if (!result) {
+    return fallback()
+  }
+
+  const prepared: PreparedProfileUserRead = {
+    epoch,
+    found: result.found,
+    snapshot: result.snapshot,
+    replaceSocialFor: input.includeSocial ? normalized : undefined,
+    replaceNotificationsFor: input.includeNotifications ? normalized : undefined,
+  }
+
+  return withProfileStoreLock(async () => {
+    if (prepared.epoch !== profileStoreEpoch) {
+      return read()
+    }
+
+    rememberHydratedUser(normalized, input)
+    if (!prepared.found) {
+      return Response.json(
+        { error: { code: 'USER_NOT_FOUND', message: 'کاربر موردنظر پیدا نشد.' } },
+        { status: 404 },
+      )
+    }
+
+    getUserStore().mergeSnapshot(prepared.snapshot, {
+      replaceSocialFor: prepared.replaceSocialFor
+        ? new Set([prepared.replaceSocialFor])
+        : undefined,
+      replaceNotificationsFor: prepared.replaceNotificationsFor
+        ? new Set([prepared.replaceNotificationsFor])
+        : undefined,
+    })
+    return read()
+  })
+}
+
+/**
  * کل گراف کاربران را در منبع پایدار ذخیره می‌کند.
  * اگر ذخیره انجام نشود یک Response برمی‌گرداند؛ نادیده گرفتن آن باعث
  * پاک شدن بی‌سروصدای داده‌ها می‌شود، پس باید همیشه بررسی شود.
@@ -210,6 +508,15 @@ export async function hydrateProfileStore(): Promise<Response | null> {
  * local file or a single PUT.
  */
 export async function saveProfileStore(): Promise<Response | null> {
+  profileStoreEpoch += 1
+  try {
+    return await saveProfileStoreUnlocked()
+  } finally {
+    profileStoreEpoch += 1
+  }
+}
+
+async function saveProfileStoreUnlocked(): Promise<Response | null> {
   const snapshot = getUserStore().exportSnapshot()
   // The in-memory store is now the freshest view of the world, so the next request
   // must not overwrite it with a read that started before this write landed.

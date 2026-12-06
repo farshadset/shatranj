@@ -5,8 +5,10 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { PageRail } from "@/components/home/page-rail";
+import { PublicDiscountCodes } from "@/components/pricing/public-discount-codes";
 import { showAppToast } from "@/components/ui/app-toast";
 import { toPersianDigits } from "@/lib/news/format";
+import type { PublicDiscountCode } from "@/lib/discounts/types";
 import {
   effectiveToman,
   isDiscountActive,
@@ -88,8 +90,10 @@ function formatToman(value: number): string {
 
 export function PricingPage({
   prices,
+  discountCodes,
 }: {
   prices: Record<PaidPlanId, PlanPrice> | null;
+  discountCodes: PublicDiscountCode[];
 }) {
   const [period, setPeriod] = useState<BillingPeriod>("monthly");
   const isYearly = period === "yearly";
@@ -255,6 +259,8 @@ export function PricingPage({
               </button>
             </div>
           </header>
+
+          <PublicDiscountCodes codes={discountCodes} period={period} />
 
           <section
             className="mx-auto mt-10 grid w-full max-w-[520px] gap-[18px] min-[900px]:max-w-[1110px] min-[900px]:grid-cols-3 min-[900px]:items-stretch min-[900px]:gap-[22px]"

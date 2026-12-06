@@ -38,6 +38,8 @@ const ADMIN_ONLY = [
   { prefix: '/api/admin/chat', api: true },
   { prefix: '/api/admin/news', api: true },
   { prefix: '/api/admin/scale', api: true },
+  { prefix: '/api/admin/discounts', api: true },
+  { prefix: '/api/admin/clubs', api: true },
   { prefix: '/api/admin/deepseek', api: true },
   { prefix: '/api/admin/password', api: true },
   // Registration is signed-in-only; signing in with a passkey is not, and stays out of
@@ -52,6 +54,8 @@ const ADMIN_ONLY = [
   { prefix: '/admin/chat', api: false },
   { prefix: '/admin/news', api: false },
   { prefix: '/admin/scale', api: false },
+  { prefix: '/admin/discounts', api: false },
+  { prefix: '/admin/clubs', api: false },
   { prefix: '/admin/settings', api: false },
 ]
 
@@ -102,6 +106,10 @@ export const config = {
     '/admin/news/:path*',
     '/admin/scale',
     '/admin/scale/:path*',
+    '/admin/discounts',
+    '/admin/discounts/:path*',
+    '/admin/clubs',
+    '/admin/clubs/:path*',
     '/admin/games',
     '/admin/games/:path*',
     '/admin/sessions',
@@ -124,6 +132,8 @@ export const config = {
     '/api/admin/chat/:path*',
     '/api/admin/news/:path*',
     '/api/admin/scale/:path*',
+    '/api/admin/discounts/:path*',
+    '/api/admin/clubs/:path*',
     '/api/admin/deepseek/:path*',
     '/api/admin/password/:path*',
     '/api/admin/webauthn/register/:path*',

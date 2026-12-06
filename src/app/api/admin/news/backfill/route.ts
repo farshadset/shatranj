@@ -16,7 +16,7 @@ import { invalidateNewsFeed } from "@/lib/news/aggregator";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export async function POST(): Promise<Response> {
+export async function POST(request: Request): Promise<Response> {
   if (!(await isAdminApiRequest())) {
     return jsonResponse(
       { error: { code: "UNAUTHORISED", message: "دسترسی مجاز نیست." } },
@@ -25,7 +25,15 @@ export async function POST(): Promise<Response> {
   }
 
   try {
-    const outcome = await backfillNewsBatch();
+    const body = (await request.json().catch(() => null)) as {
+      fideStartPage?: unknown;
+    } | null;
+    const outcome = await backfillNewsBatch({
+      fideStartPage:
+        typeof body?.fideStartPage === "number"
+          ? body.fideStartPage
+          : undefined,
+    });
     if (outcome.stored > 0 || outcome.retried > 0) {
       // The reader's feed is built from a ten-minute snapshot, and fresh drafts that do
       // not clear it leave publishes sitting behind publish choices already made.

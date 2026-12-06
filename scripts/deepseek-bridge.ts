@@ -1,11 +1,15 @@
 /**
- * The laptop half of the DeepSeek rewrite.
+ * The laptop half of the news desk.
  *
- * The live site cannot reach the administrator's Chrome: the browser and its DeepSeek
- * login live on the laptop, while the site lives on Arvan. This bridge is the one thing
- * that spans the two. It listens on loopback only, accepts requests from the live admin
- * page, drives the debug Chrome, and writes the rewrite to the hosted database. The
- * server never gets a browser and never gets the service key.
+ * The live site cannot reach the administrator's Chrome, the feeds the laptop's VPN can
+ * reach, or the laptop's network. The browser, its DeepSeek login and the service key live
+ * on the laptop, while the site lives on Arvan. This bridge is the one thing that spans
+ * the two. It listens on loopback only, accepts requests from the live admin page, drives
+ * the debug Chrome for rewrites, and runs one news-backfill batch for scraping. The server
+ * never gets a browser and never gets the service key.
+ *
+ * `POST /backfill` takes `{ fideStartPage }` and returns the same outcome as the hosted
+ * route; it requires the bridge token even from a browser, because it writes rows.
  *
  * Run with: npm run deepseek:bridge
  */
@@ -161,6 +165,7 @@ async function main(): Promise<void> {
     startRewriteJob,
     undoNewsRewrite,
   } = await import('../src/lib/news/deepseek/job')
+  const { backfillNewsBatch } = await import('../src/lib/news/backfill-batch')
 
   const server = createServer(async (req, res) => {
     try {
@@ -201,6 +206,28 @@ async function main(): Promise<void> {
 
       if (url.pathname === '/launch' && req.method === 'POST') {
         json(res, 200, await launchDeepSeekChrome())
+        return
+      }
+
+      if (url.pathname === '/backfill' && req.method === 'POST') {
+        // Unlike the rewrite controls, this one can write articles. Require the token
+        // even when the request comes from a browser, so a form on another local page
+        // cannot start a scrape with no header and no preflight.
+        if (!tokenMatches(req, token)) {
+          json(res, 401, {
+            error: { code: 'UNAUTHORISED', message: 'bridge token is missing or wrong' },
+          })
+          return
+        }
+        const body = await readJson(req)
+        const rawPage = body.fideStartPage
+        const outcome = await backfillNewsBatch({
+          fideStartPage: typeof rawPage === 'number' ? rawPage : undefined,
+        })
+        console.log(
+          `[deepseek-bridge] backfill to page ${outcome.nextFidePage}: +${outcome.stored} stored, ${outcome.remaining} remaining`,
+        )
+        json(res, 200, outcome)
         return
       }
 

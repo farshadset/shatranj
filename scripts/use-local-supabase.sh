@@ -39,12 +39,17 @@ case "${1:-}" in
     [ -f "$BACKUP" ] || cp "$ENV_FILE" "$BACKUP"
     url="$(npx supabase status -o env 2>/dev/null | sed -n 's/^API_URL="\(.*\)"$/\1/p')"
     db="$(npx supabase status -o env 2>/dev/null | sed -n 's/^DB_URL="\(.*\)"$/\1/p')"
+    # The player-session cookie is signed with this secret. Without it, local logins
+    # succeed but every cookie-guarded write (clubs, discounts) returns NO_SESSION.
+    secret="$(sed -n 's/^AUTH_SESSION_SECRET=//p' "$ENV_FILE" 2>/dev/null | head -1)"
+    [ -n "$secret" ] || secret="$(openssl rand -hex 32)"
     {
       echo "SUPABASE_URL=$url"
       echo "NEXT_PUBLIC_SUPABASE_URL=$url"
       echo "SUPABASE_SERVICE_ROLE_KEY=$(local_keys | sed -n 's/^SERVICE_ROLE_KEY=//p')"
       echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$(local_keys | sed -n 's/^PUBLISHABLE_KEY=//p')"
       echo "SUPABASE_DB_URL=$db"
+      echo "AUTH_SESSION_SECRET=$secret"
     } > "$ENV_FILE"
     echo "switched to the local stack at $url"
     echo "hosted values kept in $BACKUP"

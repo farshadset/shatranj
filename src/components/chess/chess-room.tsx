@@ -54,6 +54,10 @@ import { BotWinModal, type BotWinStarStatus } from "./bot-win-modal";
 import { GameOverModal } from "./game-over-modal";
 import { EvaluationBar } from "@/components/analysis/evaluation-bar";
 import type { LiveEval } from "@/lib/chess/analysis/live-eval-core";
+import {
+  browserEngineUnavailable,
+  markBrowserEngineUnavailable,
+} from "@/lib/chess/engine-capability";
 import { MoveList } from "./move-list";
 import { RoomLikeShare } from "./room-like-share";
 import { PlayerStrip, PlayerStripResult } from "./player-strip";
@@ -611,6 +615,16 @@ const ROOM_GONE_MESSAGE =
   "این اتاق دیگر وجود ندارد. جستجو را دوباره از «بازی‌ها» شروع کن.";
 
 /**
+ * The shared room is somebody else's game by the time this browser arrived.
+ *
+ * A third seat cannot be retried into existence — the room stays full — so the red
+ * banner the failed join left behind was a dead end. This says what happened and
+ * points at the one action that works: a fresh game, started from the live page.
+ */
+const ROOM_FULL_MESSAGE =
+  "این بازی پر شده و صندلی خالی ندارد. می‌توانی همین حالا بازی تازه‌ای شروع کنی.";
+
+/**
  * Failures this page cannot get out of, and what to do about each.
  *
  * Most of them are worth a line on the page and a retry button: a dropped connection
@@ -748,6 +762,7 @@ export function ChessRoom() {
   // ceiling comes from the server, but the live pass uses the free ceiling until that
   // answer arrives so a slow lookup cannot spend a deeper search than the reader bought.
   const { entitlements: planEntitlements } = usePlanEntitlements()
+  const isFreePlan = (planEntitlements?.plan ?? "free") === "free"
   const planMaxReviewDepth = planEntitlements?.maxReviewDepth ?? 19
   const { depth: reviewDepth, setDepth: setReviewDepth } = useReviewDepth(planMaxReviewDepth)
   const liveReviewDepth = clampReviewDepth(
@@ -909,6 +924,7 @@ export function ChessRoom() {
   const [reviewMoveIndex, setReviewMoveIndex] = useState<number | null>(null);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [liveEval, setLiveEval] = useState<LiveEval | null>(null);
+  const [browserEngineReady, setBrowserEngineReady] = useState(false);
   const liveEvalRequestRef = useRef<string | null>(null);
   /**
    * The engine's evaluation of every position this game has shown, keyed by the
@@ -2264,6 +2280,15 @@ export function ChessRoom() {
             window.location.assign("/");
             return;
           }
+          // A full room is a race this link lost, not a failure to report: retrying
+          // would find the same two players. The stale seat goes so a reload reads
+          // the live page instead of asking for the third chair again.
+          if ((cause as { code?: unknown } | null)?.code === "ROOM_FULL") {
+            if (roomIdFromQuery) clearPersistedSession(roomIdFromQuery);
+            bootstrapSettledRef.current = true;
+            setError(ROOM_FULL_MESSAGE);
+            return;
+          }
           reportError(cause, "Could not start online game.");
         }
       } finally {
@@ -2911,6 +2936,12 @@ export function ChessRoom() {
     setIsWaitingPanelDismissed(true);
     const current = snapshot;
     if (!current || current.status !== "waiting") return;
+    // A room with no matchmaking ticket is not a queue: it is an advertisement in a
+    // lobby or a link sent to a friend. Closing the panel over it is the player
+    // asking for the board back, not withdrawing the game, and deleting the row
+    // would take the advertised game down or leave the friend with a dead link.
+    // Only a real search ticket is handed back here.
+    if (searchStateRef.current.expiresAt === null) return;
     // Flagged before the cancel, not after: a poll that was already in flight when
     // the row was deleted comes back 404 at the same moment the cancel resolves,
     // and without the flag it would paint the room-gone banner over a queue this
@@ -3495,6 +3526,18 @@ export function ChessRoom() {
   const liveEvalDepth = isBotGame ? Math.min(liveReviewDepth, 12) : liveReviewDepth;
 
   /**
+   * Whether the bar has a right to exist for this reader.
+   *
+   * A free reader whose browser could not start the engine gets no live bar at all
+   * rather than a server-backed one. The post-game review is the free plan's engine
+   * answer, and it is a single depth-8 pass; a live bar that asks the server after
+   * every move turns the same game into dozens of engine searches on a device that
+   * already told us it cannot help. A paid plan keeps the old fallback, because the
+   * server work is part of what was bought.
+   */
+  const showLiveEval = isBotGame && (!isFreePlan || browserEngineReady);
+
+  /**
    * The reading the bar shows: the evaluation of the position the pieces are in.
    *
    * The index is the number of plies applied to the board — the reviewed move count
@@ -3503,7 +3546,7 @@ export function ChessRoom() {
    * position cannot leave its number over a newer one.
    */
   const displayedEvaluationCp = useMemo(() => {
-    if (!isBotGame || !hydratedSnapshot) return null;
+    if (!showLiveEval || !hydratedSnapshot) return null;
     const index =
       reviewMoveIndex === null ? hydratedSnapshot.moves.length : reviewMoveIndex;
     if (
@@ -3528,7 +3571,7 @@ export function ChessRoom() {
       return liveEval.evaluationCp;
     }
     return null;
-  }, [isBotGame, hydratedSnapshot, reviewMoveIndex, liveEval, evalByPly]);
+  }, [showLiveEval, hydratedSnapshot, reviewMoveIndex, liveEval, evalByPly]);
 
   /**
    * Who the leave guard is for: a seated player inside a real-time game that is
@@ -3773,7 +3816,7 @@ export function ChessRoom() {
     // the old room is handed back rather than left behind in the queue. Without
     // this, two people who opened the page minutes apart were both shown "no
     // opponent found" forever, each waiting for the other to press the button
-    // during the same fifteen seconds. The search stops when the reader closes the
+    // during the same minute. The search stops when the reader closes the
     // panel — that is what closing means — and a renewal that failed leaves the
     // panel in its failed state rather than spinning on.
     const timer = window.setTimeout(() => {
@@ -4140,14 +4183,26 @@ export function ChessRoom() {
     const status = hydratedSnapshot?.status;
     if (!status || status === "waiting") return;
     if (!isBotGame && !session?.color) return;
+    if (isFreePlan && browserEngineUnavailable()) {
+      setBrowserEngineReady(false);
+      return;
+    }
+    let cancelled = false;
     void import("@/lib/chess/browser-engine")
       .then(({ preloadBrowserEngine }) => preloadBrowserEngine())
+      .then((ready) => {
+        if (!cancelled) setBrowserEngineReady(ready);
+      })
       .catch(() => {
         // A device that cannot run the engine falls back to the server on the first
         // bot move, and a human game's review searches the gaps when it opens.
         // Nothing here is worth telling the reader about.
+        if (!cancelled) setBrowserEngineReady(false);
       });
-  }, [hydratedSnapshot?.status, isBotGame, session?.color]);
+    return () => {
+      cancelled = true;
+    };
+  }, [hydratedSnapshot?.status, isBotGame, isFreePlan, session?.color]);
 
   /**
    * The live evaluation of a game, one move at a time.
@@ -4179,6 +4234,7 @@ export function ChessRoom() {
     // has no review to open, and running an engine in their browser is work nobody
     // asked for.
     if (!isBotGame && !session?.color) return;
+    if (isBotGame && !showLiveEval) return;
     // The optimistic board already carries the player's move before the server has
     // written it. Asking now would grade a ply the database cannot answer for, so the
     // request waits for the round trip and then names the move it saw land.
@@ -4233,6 +4289,18 @@ export function ChessRoom() {
             }
             return;
           }
+          if (isFreePlan) {
+            console.info(
+              "[ChessRoom] browser live review unavailable; hiding the bot bar for the free plan",
+              browserError,
+            );
+            markBrowserEngineUnavailable();
+            setBrowserEngineReady(false);
+            if (liveEvalRequestRef.current === key) {
+              liveEvalRequestRef.current = null;
+            }
+            return;
+          }
           console.info(
             "[ChessRoom] browser live review unavailable, asking the server",
             browserError,
@@ -4278,11 +4346,13 @@ export function ChessRoom() {
   }, [
     hydratedSnapshot,
     isBotGame,
+    isFreePlan,
     isMakingMove,
     liveEvalDepth,
     liveReviewDepth,
     session?.color,
     session?.token,
+    showLiveEval,
   ]);
 
   const reviewRoomId = hydratedSnapshot?.roomId ?? null;
@@ -4299,6 +4369,7 @@ export function ChessRoom() {
    */
   useEffect(() => {
     if (!isBotGame || reviewMoveIndex === null || !reviewRoomId) return;
+    if (isFreePlan && !browserEngineReady) return;
     const room = hydratedSnapshot;
     const token = session?.token;
     if (!room || !token || reviewMoveCount === 0) return;
@@ -4317,6 +4388,15 @@ export function ChessRoom() {
           );
           body = await getLiveEvalBrowser(room, ply, liveEvalDepth);
         } catch (browserError) {
+          if (isFreePlan) {
+            console.info(
+              "[ChessRoom] browser review unavailable for reviewed ply; leaving the free bar empty",
+              browserError,
+            );
+            markBrowserEngineUnavailable();
+            setBrowserEngineReady(false);
+            return;
+          }
           console.info(
             "[ChessRoom] browser review unavailable for reviewed ply, asking the server",
             browserError,
@@ -4351,6 +4431,8 @@ export function ChessRoom() {
     })();
   }, [
     isBotGame,
+    isFreePlan,
+    browserEngineReady,
     liveEvalDepth,
     reviewMoveIndex,
     reviewRoomId,
@@ -5046,6 +5128,21 @@ export function ChessRoom() {
                 برگشت به بازی‌ها
               </a>
             </div>
+          ) : error === ROOM_FULL_MESSAGE ? (
+            /* A full room is somebody else's game that arrived first. It is not a
+               failure to retry, so it borrows the calm shape and the one real door. */
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] bg-[#2F2C29] px-4 py-3 text-sm text-[#e6e3de] ring-1 ring-inset ring-[#3f3b38]"
+              data-testid="room-full"
+            >
+              <span>{ROOM_FULL_MESSAGE}</span>
+              <a
+                href="/online"
+                className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78]"
+              >
+                شروع بازی تازه
+              </a>
+            </div>
           ) : (
             <p
               className="rounded-[4px] bg-[#b91b1b]/40 px-4 py-3 text-sm text-red-100"
@@ -5205,7 +5302,7 @@ export function ChessRoom() {
                     }
                   />
                 </div>
-                {isBotGame ? (
+                {showLiveEval ? (
                   <EvaluationBar
                     cp={displayedEvaluationCp}
                     showNeutralWhenUnknown={false}

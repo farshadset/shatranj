@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useVisiblePoll } from '@/hooks/use-visible-poll'
 import {
   GUEST_OWNER_PATTERN,
   PROFILE_USERNAME_STORAGE_KEY,
@@ -319,11 +320,38 @@ function ChesscomVerificationGuide({ code }: { code: string }) {
           <button
             type="button"
             onClick={() => {
-              if (!navigator.clipboard) return
+              const fallbackCopy = () => {
+                const area = document.createElement('textarea')
+                area.value = code
+                area.setAttribute('readonly', '')
+                area.style.position = 'fixed'
+                area.style.top = '-1000px'
+                document.body.appendChild(area)
+                area.select()
+                let copied = false
+                try {
+                  copied = document.execCommand('copy')
+                } catch {
+                  copied = false
+                } finally {
+                  document.body.removeChild(area)
+                }
+                if (copied) {
+                  setCopied(true)
+                  return
+                }
+                showAppToast('کپی کد ممکن نشد؛ کد را دستی انتخاب کنید.', 'error')
+              }
+              if (!navigator.clipboard) {
+                fallbackCopy()
+                return
+              }
+              // A refused clipboard is a control that must still say something:
+              // silently returning is a dead click to the reader and to telemetry.
               void navigator.clipboard
                 .writeText(code)
                 .then(() => setCopied(true))
-                .catch(() => setCopied(false))
+                .catch(fallbackCopy)
             }}
             data-testid="sync-chesscom-copy-code"
             className="rounded-lg border border-cyan-400/50 px-3 py-2 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/10"
@@ -749,13 +777,14 @@ export function SyncPage({ embedded = false }: { embedded?: boolean }) {
     void readJobs(owner, false)
   }, [owner, readJobs])
 
-  useEffect(() => {
-    if (!owner || activeJobs.length === 0) return
-    const timer = window.setInterval(() => {
-      void readJobs(owner, true)
-    }, 5000)
-    return () => window.clearInterval(timer)
-  }, [owner, activeJobs.length, readJobs])
+  // The job runs on the server whether or not its card is on screen; a hidden tab
+  // does not need to hear about progress on every interval, and the return read
+  // catches it up in one request.
+  useVisiblePoll(
+    () => (owner ? readJobs(owner, true) : Promise.resolve()),
+    5000,
+    { enabled: Boolean(owner && activeJobs.length > 0) },
+  )
 
   /** Switches which provider's history is on screen, from the first page. */
   const handleSelectProvider = useCallback(

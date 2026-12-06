@@ -335,6 +335,37 @@ export async function findClientWaitingRoomIds(clientId: string): Promise<string
 }
 
 /**
+ * The quick-match tickets this client still owns.
+ *
+ * A ticket room is a row the queue may seat a stranger into, and only that kind of
+ * room is withdrawn when the same client asks to be matched again: lobby and
+ * private rooms are advertisements or invitations the player made on purpose, and
+ * deleting them because a search started would be the server deciding something
+ * nobody asked it to decide.
+ *
+ * Expired tickets are included. They are no longer claimable, but they are still
+ * this client's stale rows, and leaving them behind is what let one browser own a
+ * trail of ghost rooms.
+ */
+export async function findClientQueueRoomIds(clientId: string): Promise<string[]> {
+  const admin = requireAdmin()
+  const { data, error } = await admin
+    .from('game_sessions')
+    .select('room_id, games!inner(status, matchmaking_open)')
+    .eq('client_id', clientId)
+    .eq('color', 'white')
+    .eq('games.status', 'waiting')
+    .eq('games.matchmaking_open', true)
+  if (error) {
+    // Fail closed: an unreadable list is not permission to open another ticket
+    // next to rows this client may still own.
+    throw new GamePersistenceError(error.message)
+  }
+  const rows = (data ?? []) as Array<{ room_id: string }>
+  return [...new Set(rows.map((row) => row.room_id))]
+}
+
+/**
  * The waiting games this client has published to the lobby.
  *
  * Narrower than `findClientWaitingRoomIds` on purpose. A client can also be sitting in

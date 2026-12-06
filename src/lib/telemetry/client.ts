@@ -284,13 +284,20 @@ function installInteractions(): void {
         const requests = requestsInFlight
         const mutations = lastMutationCount
         const elementMutations = { count: 0 }
+        // A <summary> toggles the `open` attribute on its parent <details>, which
+        // is one mutation the clicked element's own subtree never sees. Observing
+        // the details keeps a native accordion from looking like a dead click.
+        const observeRoot =
+          element.tagName === 'SUMMARY' && element.parentElement instanceof HTMLDetailsElement
+            ? element.parentElement
+            : element
         const localObserver =
           typeof MutationObserver === 'function'
             ? new MutationObserver((records) => {
                 elementMutations.count += records.length
               })
             : null
-        localObserver?.observe(element, {
+        localObserver?.observe(observeRoot, {
           subtree: true,
           childList: true,
           attributes: true,
@@ -301,6 +308,21 @@ function installInteractions(): void {
           try {
             localObserver?.disconnect()
             if (window.location.pathname !== path) return
+            // The control removed itself (a dismissed banner, a collapsed panel):
+            // that is the click working, not a dead one.
+            if (!element.isConnected) return
+            // An anchor to another document is a navigation already in flight. On
+            // a slow connection the next page can take longer than this window,
+            // and calling that a dead click blames the button for the network.
+            if (element instanceof HTMLAnchorElement) {
+              try {
+                if (new URL(element.href, window.location.href).pathname !== window.location.pathname) {
+                  return
+                }
+              } catch {
+                // An unparsable href is not evidence either way; keep the signal.
+              }
+            }
             const pageChanged = lastMutationCount - mutations > 5
             if (pageChanged || elementMutations.count > 0) return
             if (requestsInFlight !== requests) return
@@ -354,7 +376,11 @@ function installFetchObserver(): void {
       (error) => {
         settle()
         const name = error && typeof error === 'object' ? (error as { name?: string }).name : ''
-        if (path && path !== ENDPOINT && name !== 'AbortError') {
+        // While the browser itself says it is offline, a failed background read
+        // is the expected state, not a server problem worth storing for a month.
+        const offline =
+          typeof navigator !== 'undefined' && navigator.onLine === false
+        if (path && path !== ENDPOINT && name !== 'AbortError' && !offline) {
           reportClientEvent({
             kind: 'network',
             name: 'network-error',
@@ -371,7 +397,16 @@ function installFetchObserver(): void {
 function installErrorHandlers(): void {
   window.addEventListener('error', (event) => {
     const value = event.error ?? event.message
-    reportClientError(value, { name: 'window-error' })
+    // "Script error." is what a cross-origin script without CORS leaves behind;
+    // the file and position are the only clue that survives, so they travel too.
+    reportClientError(value, {
+      name: 'window-error',
+      detail: {
+        filename: event.filename || undefined,
+        line: event.lineno || undefined,
+        column: event.colno || undefined,
+      },
+    })
   })
   window.addEventListener('unhandledrejection', (event) => {
     reportClientError(event.reason, { name: 'unhandled-rejection' })

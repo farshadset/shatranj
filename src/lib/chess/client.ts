@@ -1390,19 +1390,25 @@ export async function resolveRematchRoom(input: {
  *     path again, and `roomSignalsAvailable()` decides which client is in which
  *     case, so a client that never had a WebSocket is unaffected by this choice;
  *   - the knock rate is tracked, and a channel that stops knocking is treated as
- *     absent and hands the client back to the tight interval.
+ *     absent and hands the client back to the degraded interval.
  */
 const SIGNALLED_POLL_MS = 3_000
 
 /**
  * The same net for a client with no doorbell at all.
  *
- * Without the signal there is nothing to wait for, so this interval is the entire
- * cost of noticing a turn and it has to stay tight. It is decided per client:
- * whether the room is signalled is known in the browser, and one client without a
- * WebSocket should not decide how carefully the other one polls.
+ * Without the signal every turn is noticed by this poll alone, but the old 300ms
+ * interval cost 3.3 requests a second per player. When the doorbell fails for
+ * everyone at once — a gateway restart, a dropped upstream — that turned into a
+ * synchronized retry spiral against the same room endpoint and the database.
+ * A degraded client now starts at 1.5 seconds, doubles after each consecutive
+ * failure up to 12 seconds, and adds ±25% jitter so clients that lost the
+ * channel together do not come back together. A successful poll or any doorbell
+ * answer resets it to the low end.
  */
-const UNSIGNALLED_POLL_MS = 300
+const UNSIGNALLED_POLL_MIN_MS = 1_500
+const UNSIGNALLED_POLL_MAX_MS = 12_000
+const UNSIGNALLED_POLL_JITTER = 0.25
 
 /**
  * The shortest gap between two knock-triggered polls.
@@ -1430,6 +1436,19 @@ const KNOCK_MIN_INTERVAL_MS = 250
 const QUIET_POLL_MAX_MS = 60_000
 
 /**
+ * The safety net under a room that is still waiting for an opponent.
+ *
+ * The doorbell is the event that matters here: the server rings it when someone
+ * claims the seat, so a match is still noticed immediately. The poll below it only
+ * proves the waiting row still exists. At three seconds a thousand people searching
+ * were 333 snapshot reads a second against the hosted database — a free plan's
+ * egress and connection budget spent on a room where nothing can change until a
+ * stranger arrives. Fifteen seconds keeps that safety net useful without making
+ * the search itself the cost.
+ */
+const WAITING_POLL_MS = 15_000
+
+/**
  * How long the held doorbell request may go without any answer at all.
  *
  * The endpoint holds a request for fifteen seconds and answers `{changed:false}`
@@ -1439,7 +1458,7 @@ const QUIET_POLL_MAX_MS = 60_000
  * number that decides when the client stops believing in it and polls tightly
  * until the next answer comes. It must exceed the server's hold with room for a
  * slow network, because a false trip here costs nothing but one aborted request,
- * while a late trip costs the tight interval's worth of delay on every move
+ * while a late trip costs the degraded interval's worth of delay on every move
  * until detection.
  */
 const CHANNEL_WATCHDOG_MS = 20_000
@@ -1516,11 +1535,21 @@ export function subscribeToRoom(input: {
   let currentVersion = input.version
   // The doorbell now comes from this origin, so it is there by construction. The
   // loop below notices when it stops answering — the watchdog demotes the poll
-  // to the tight interval until an answer arrives again — and the poll is the
+  // to the degraded interval until an answer arrives again — and the poll is the
   // safety net either way.
   const hasChannel = true
   let channelHealthy = hasChannel
   let lastKnockAt = 0
+  /**
+   * The degraded poll interval, before jitter.
+   *
+   * Kept separate from `delayMs` because a 304 and a quiet correspondence room
+   * both stretch `delayMs` for reasons that have nothing to do with the channel
+   * being down. Growing this only on failed polls, and resetting it on any
+   * answered poll or doorbell answer, is what keeps one bad minute from pinning
+   * the client at the slow end after the network is back.
+   */
+  let unsignalledDelayMs = UNSIGNALLED_POLL_MIN_MS
 
   // Connection quality comes free from the poll itself. Every request was going out
   // anyway, so timing it costs nothing and there is no ping of its own to schedule
@@ -1552,10 +1581,29 @@ export function subscribeToRoom(input: {
    * The interval the next poll should use.
    *
    * Recomputed per poll rather than captured, so a knock that stops arriving costs
-   * one interval before the client notices and tightens up again on its own.
+   * one interval before the client notices and tightens up again on its own. The
+   * jitter is only on the degraded path: the healthy 3-second net is a deliberate
+   * product choice, not a retry queue, and spreading it would buy nothing.
    */
+  const degradedIntervalMs = (): number => {
+    const base = Math.min(
+      UNSIGNALLED_POLL_MAX_MS,
+      Math.max(UNSIGNALLED_POLL_MIN_MS, unsignalledDelayMs)
+    )
+    const spread = 1 + (Math.random() * 2 - 1) * UNSIGNALLED_POLL_JITTER
+    return Math.round(base * spread)
+  }
+  const growUnsignalledDelay = (): void => {
+    unsignalledDelayMs = Math.min(
+      UNSIGNALLED_POLL_MAX_MS,
+      Math.round(unsignalledDelayMs * 2)
+    )
+  }
+  const resetUnsignalledDelay = (): void => {
+    unsignalledDelayMs = UNSIGNALLED_POLL_MIN_MS
+  }
   const intervalMs = (): number =>
-    channelHealthy ? SIGNALLED_POLL_MS : UNSIGNALLED_POLL_MS
+    channelHealthy ? SIGNALLED_POLL_MS : degradedIntervalMs()
   let delayMs = input.version === 0 ? 2_000 : intervalMs()
   let timer: number | null = null
   // Tracked from the last snapshot the server sent. A 304 carries no body, so this
@@ -1628,12 +1676,16 @@ export function subscribeToRoom(input: {
     if (response.status === 304) {
       // Nothing changed.
       //
+      // A 304 is still an answered poll, so a client that was backing off because
+      // the network was dropping requests starts again from the low end.
+      resetUnsignalledDelay()
+      //
       // Backing off is only safe for a room that is quiet by construction. In a
       // live game the quiet period is exactly the stretch before the opponent's next
       // move, so escalating here did not avoid wasted requests so much as delay the
       // moment they mattered. A healthy channel relaxes to the safety net because a
       // knock is what should arrive; one that has gone quiet cannot, and falls back
-      // to the tight interval.
+      // to the degraded interval.
       //
       // A correspondence game is the exception, and it is not a small one. The same
       // reasoning says a quiet stretch there means the game is working: the opponent
@@ -1644,7 +1696,9 @@ export function subscribeToRoom(input: {
         ? Math.min(QUIET_POLL_MAX_MS, Math.max(SIGNALLED_POLL_MS, delayMs * 2))
         : lastStatus === 'active'
           ? intervalMs()
-          : Math.min(4_000, Math.round(delayMs * 1.5))
+          : lastStatus === 'waiting'
+            ? WAITING_POLL_MS
+            : Math.min(4_000, Math.round(delayMs * 1.5))
       return true
     }
 
@@ -1657,14 +1711,21 @@ export function subscribeToRoom(input: {
       // same 404 every three seconds, and the red line with it.
       if (response.status === 401 || response.status === 403 || response.status === 404)
         return false
-      delayMs = 3_000
+      if (!channelHealthy) growUnsignalledDelay()
+      delayMs = intervalMs()
       return true
     }
 
     currentVersion = Number((payload.snapshot as unknown as { version?: number }).version ?? currentVersion)
     lastStatus = payload.snapshot.status
     quietByNature = isCorrespondenceTimeControlMs(payload.snapshot.timeControlMs)
-    delayMs = payload.snapshot.status === 'active' ? intervalMs() : 3_000
+    resetUnsignalledDelay()
+    delayMs =
+      payload.snapshot.status === 'active'
+        ? intervalMs()
+        : payload.snapshot.status === 'waiting'
+          ? WAITING_POLL_MS
+          : 3_000
     input.onSnapshot(payload.snapshot)
     return true
   }
@@ -1683,8 +1744,12 @@ export function subscribeToRoom(input: {
     try {
       keepGoing = await requestSnapshot()
     } catch {
-      // A dropped connection is normal on mobile networks; retry quietly.
-      delayMs = 3_000
+      // A dropped connection is normal on mobile networks; retry quietly. While
+      // the doorbell is down each consecutive failure doubles this wait, so a
+      // whole room full of clients hitting the same outage is not also hitting
+      // the server every 1.5 seconds.
+      if (!channelHealthy) growUnsignalledDelay()
+      delayMs = intervalMs()
     } finally {
       inFlight = false
     }
@@ -1723,7 +1788,10 @@ export function subscribeToRoom(input: {
   const pollNow = (source: 'knock' | 'refresh' | 'watchdog' = 'knock'): void => {
     if (cancelled) return
     const now = Date.now()
-    if (source === 'knock') channelHealthy = true
+    if (source === 'knock') {
+      channelHealthy = true
+      resetUnsignalledDelay()
+    }
     if (now - lastKnockAt < KNOCK_MIN_INTERVAL_MS) return
     lastKnockAt = now
     if (timer !== null) {
@@ -1751,10 +1819,39 @@ export function subscribeToRoom(input: {
    */
   let signalsClosed = false
   let signalsAbort: AbortController | null = null
+  let wakeHidden: (() => void) | null = null
+  const hidden = (): boolean =>
+    typeof document !== 'undefined' && document.visibilityState === 'hidden'
+  const onVisibilityChange = (): void => {
+    if (signalsClosed) return
+    if (hidden()) {
+      signalsAbort?.abort()
+      return
+    }
+    wakeHidden?.()
+    wakeHidden = null
+    pollNow('refresh')
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
+
   const listenForChanges = async (): Promise<void> => {
     let failures = 0
     let reconnectReported = false
     while (!signalsClosed) {
+      // A hidden tab keeps the ordinary poll — the seat's liveness is read from
+      // it — but not the held doorbell: that is a socket parked in the proxy for
+      // as long as a backgrounded room stays open. Folding it here and reopening
+      // it on return means a hidden game costs one short poll, and the refresh
+      // the visibility handler fires covers everything written while it was away.
+      if (hidden()) {
+        await new Promise<void>((resolve) => {
+          wakeHidden = resolve
+        })
+        if (signalsClosed) return
+        continue
+      }
       const controller = new AbortController()
       signalsAbort = controller
       let changed = false
@@ -1764,13 +1861,14 @@ export function subscribeToRoom(input: {
       // that holds the request without forwarding it, a network that drops the
       // connection without the browser noticing — nothing reports an error, so the
       // held request just never answers. Firing aborts it and demotes the channel,
-      // which is what puts the poll back on the tight interval it would have had
+      // which is what puts the poll on the degraded interval it would have had
       // with no channel at all, and forces one poll now rather than waiting out
       // the relaxed interval first.
       let watchdog: number | null = window.setTimeout(() => {
         watchdog = null
         if (cancelled || quietByNature) return
         channelHealthy = false
+        resetUnsignalledDelay()
         controller.abort()
         pollNow('watchdog')
       }, CHANNEL_WATCHDOG_MS)
@@ -1797,12 +1895,17 @@ export function subscribeToRoom(input: {
           // endpoint has to say is that nothing happened, and a knock never
           // comes to carry the news.
           channelHealthy = true
+          resetUnsignalledDelay()
         }
       } catch {
         // Aborted or dropped. Both fall through to the backoff below.
       }
       if (watchdog !== null) window.clearTimeout(watchdog)
       if (signalsClosed) return
+      // The abort that got us here was the tab hiding, not a channel failure:
+      // folding the doorbell is expected, so it must not count toward the
+      // reconnect report or the backoff either.
+      if (hidden()) continue
       if (changed) {
         pollNow()
       } else if (!answered) {
@@ -1840,7 +1943,7 @@ export function subscribeToRoom(input: {
    * A correspondence game is the exception, and it is not a small one. Its held
    * requests answer `{changed:false}` on the same fifteen-second hold as
    * everyone's, so only a genuinely dead channel ever trips the watchdog — but
-   * tripping it there would put the game on a 300ms poll for the entire week it
+   * tripping it there would put the game on the degraded poll for the entire week it
    * is allowed to take, for an event that cannot happen more than once in days.
    * The price of not judging it is that a dead channel there is noticed by the
    * next poll rather than by the watchdog, which is the right trade for a room
@@ -1850,6 +1953,11 @@ export function subscribeToRoom(input: {
     cancelled = true
     signalsClosed = true
     signalsAbort?.abort()
+    wakeHidden?.()
+    wakeHidden = null
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
     if (timer !== null) {
       window.clearTimeout(timer)
       timer = null

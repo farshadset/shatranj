@@ -32,6 +32,7 @@ import {
   type SidebarDestination,
 } from "@/components/home/home-sidebar";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
+import { useVisiblePoll } from "@/hooks/use-visible-poll";
 import { MobileTabBar } from "@/components/home/mobile-tab-bar";
 import { FoldPanel } from "@/components/ui/fold-panel";
 import type { FooterTab } from "@/components/home/footer-items";
@@ -59,6 +60,7 @@ import { clearClientEntitlements } from "@/lib/plans/client-entitlements";
 import { fetchRatingKey } from "@/lib/profile/rating-key";
 import {
   clearAllStoredSessions,
+  readStoredSession,
   writeStoredSession,
 } from "@/lib/chess/session-storage";
 
@@ -79,6 +81,8 @@ interface NotificationItem {
   message: string;
   createdAt: number;
   read: boolean;
+  /** Present on discount notifications, which are stored outside the profile JSON. */
+  code?: string;
 }
 
 type HomePanel = "menu" | "friend-play";
@@ -609,43 +613,50 @@ function LobbyGameList({
         <ul className="space-y-2">
           {games.map((game) => (
             <li key={game.roomId}>
-              {/* The creator's own game is shown but not joinable, rather than hidden.
-                  Hiding it would leave a player who opened a game unable to see that
-                  it is still out there waiting for somebody. */}
+              {/* The creator's own game is shown rather than hidden: it is still out
+                  there waiting for somebody, and the row is the way back into the
+                  room that advertises it. The button opens the creator's own seat;
+                  it does not try to take the second one. */}
               {game.isOwn ? (
                 <div
                   data-testid={`${testIdPrefix}-own-${game.roomId}`}
                   className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#3A7D78]/40 bg-[#3A7D78]/5 px-4 py-3"
                 >
-                  <span className="text-sm font-semibold text-[#bfe0dc]">
-                    {game.playerName || "مهمان"}
-                    <span className="ms-2 text-xs font-normal text-[#b9b5ae]">
-                      بازی شما
+                  <button
+                    type="button"
+                    onClick={() => onJoin(game.roomId)}
+                    data-testid={`${testIdPrefix}-open-${game.roomId}`}
+                    title="رفتن به اتاق این بازی"
+                    className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-lg text-right transition hover:text-white"
+                  >
+                    <span className="truncate text-sm font-semibold text-[#bfe0dc]">
+                      {game.playerName || "مهمان"}
+                      <span className="ms-2 text-xs font-normal text-[#b9b5ae]">
+                        بازی شما
+                      </span>
                     </span>
-                  </span>
-                  <span className="flex items-center gap-3">
-                    <span className="text-base font-bold text-[#E8E2D4]">
+                    <span className="shrink-0 text-base font-bold text-[#E8E2D4]">
                       {formatLobbyTimeControl(
                         game.timeControlMs,
                         game.incrementMs,
                       )}
                     </span>
-                    {/* The withdraw lives on the row it withdraws rather than somewhere
-                        else in the panel, because a player looking at this row is looking
-                        at the thing the control acts on. */}
-                    <button
-                      type="button"
-                      onClick={() => onCancel(game.roomId)}
-                      disabled={cancellingRoomId !== null}
-                      data-testid={`${testIdPrefix}-cancel-${game.roomId}`}
-                      title="این درخواست از لابی برداشته شود"
-                      className="rounded-lg border border-[#3c484a] px-2.5 py-1 text-xs font-semibold text-[#d6d3ce] transition hover:border-rose-400/60 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {cancellingRoomId === game.roomId
-                        ? "در حال لغو..."
-                        : "لغو درخواست"}
-                    </button>
-                  </span>
+                  </button>
+                  {/* The withdraw lives on the row it withdraws rather than somewhere
+                      else in the panel, because a player looking at this row is looking
+                      at the thing the control acts on. */}
+                  <button
+                    type="button"
+                    onClick={() => onCancel(game.roomId)}
+                    disabled={cancellingRoomId !== null}
+                    data-testid={`${testIdPrefix}-cancel-${game.roomId}`}
+                    title="این درخواست از لابی برداشته شود"
+                    className="shrink-0 rounded-lg border border-[#3c484a] px-2.5 py-1 text-xs font-semibold text-[#d6d3ce] transition hover:border-rose-400/60 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {cancellingRoomId === game.roomId
+                      ? "در حال لغو..."
+                      : "لغو درخواست"}
+                  </button>
                 </div>
               ) : (
                 <button
@@ -761,6 +772,25 @@ async function parseJsonSafe(response: Response): Promise<ApiResponse> {
     return (await response.json()) as ApiResponse;
   } catch {
     return {};
+  }
+}
+
+/**
+ * Whether the profile backend can take writes right now.
+ *
+ * Asked at mount and asked again at submit when the first answer has not landed
+ * (or landed on a transient failure). The form used to be refused for the whole
+ * page lifetime if that one mount-time request lost a race: a reader who typed
+ * and submitted ahead of it was told storage was unavailable while the server
+ * was healthy, and the retry that would have worked was never offered.
+ */
+async function profileStorageIsReady(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/profile?action=health");
+    const payload = await parseJsonSafe(response);
+    return response.ok && payload.status === "ok";
+  } catch {
+    return false;
   }
 }
 
@@ -910,6 +940,9 @@ function HomeContent({
 }) {
   const [customMinutes, setCustomMinutes] = useState(5);
   const [customIncrement, setCustomIncrement] = useState(3);
+  const [friendPlayTab, setFriendPlayTab] = useState<"online" | "offline">(
+    "online",
+  );
 
   /**
    * The tile whose start request is in the air, by its own id.
@@ -1011,6 +1044,92 @@ function HomeContent({
     onCancelLobbyGame(roomId);
   };
   if (homePanel === "friend-play") {
+    const visibleFriends = friendPresence.filter((friend) =>
+      friendPlayTab === "online" ? friend.online : !friend.online,
+    );
+
+    const renderFriendList = () => {
+      if (friendPresence.length === 0) {
+        return (
+          <div
+            className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-6 text-center"
+            data-testid="friend-play-empty"
+          >
+            <p className="text-sm font-semibold text-slate-100">
+              هنوز دوستی نداری
+            </p>
+            <p className="mt-1 text-xs leading-6 text-[#b3b3b3]">
+              می‌خوای دوستت رو اضافه کنی؟
+            </p>
+            <button
+              type="button"
+              onClick={onOpenFriends}
+              data-testid="friend-play-empty-cta"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]"
+            >
+              <UserPlus className="h-5 w-5 shrink-0" />
+              افزودن دوست
+            </button>
+          </div>
+        );
+      }
+
+      if (visibleFriends.length === 0) {
+        return (
+          <p
+            className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-3 text-xs text-slate-400"
+            data-testid="friend-play-tab-empty"
+          >
+            {friendPlayTab === "online"
+              ? "هیچ دوستی آنلاین نیست."
+              : "هیچ دوستی آفلاین نیست."}
+          </p>
+        );
+      }
+
+      return (
+        <div className="space-y-2" data-testid="friend-play-list">
+          {visibleFriends.map((friend) => (
+            <div
+              key={friend.username}
+              data-testid={`friend-play-row-${friend.username}`}
+              className="flex items-center justify-between rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2"
+            >
+              <p className="text-sm font-semibold text-slate-100">
+                {friend.username}
+              </p>
+              <div className="inline-flex items-center gap-2 text-xs">
+                <span
+                  data-testid={`friend-play-status-dot-${friend.username}`}
+                  className={[
+                    "h-2 w-2 rounded-full",
+                    friend.online ? "bg-[#80B84B]" : "bg-[#4A5758]",
+                  ].join(" ")}
+                />
+                <span
+                  className={
+                    friend.online ? "text-slate-400" : "text-slate-500"
+                  }
+                >
+                  {friend.online ? "آنلاین" : "آفلاین"}
+                </span>
+                {friend.online ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenInviteModal(friend.username)}
+                    data-testid={`friend-play-start-${friend.username}`}
+                    className="rounded-md bg-emerald-500 px-2.5 py-1 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
+                  >
+                    بازی
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    };
+
     return (
       <section
         className="w-full space-y-5 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none"
@@ -1032,118 +1151,111 @@ function HomeContent({
         <p className="text-xs text-slate-400">
           وضعیت آنلاین دوستانت را اینجا می‌بینی.
         </p>
-        <div className="space-y-2">
-          <p className="text-xs text-slate-200">درخواست‌های بازی دریافتی</p>
-          {incomingGameInvites.length === 0 ? (
-            <p
-              className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-3 text-xs text-slate-400"
-              data-testid="friend-play-invite-empty"
-            >
-              فعلاً درخواست بازی جدیدی نداری.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {incomingGameInvites.map((invite) => (
-                <div
-                  key={invite.id}
-                  className="space-y-2 rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2"
-                  data-testid={`friend-play-invite-row-${invite.id}`}
-                >
-                  <p className="text-xs text-slate-100">
-                    <span className="font-semibold text-slate-200">
-                      {invite.fromUsername}
-                    </span>{" "}
-                    شما را به بازی{" "}
-                    <span className="font-semibold text-slate-200">
-                      {invite.timeControlMinutes}+{invite.incrementSeconds}
-                    </span>{" "}
-                    دعوت کرده است.
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onRespondGameInvite(invite, "accept")}
-                      disabled={isInviteActionLoading}
-                      data-testid={`friend-play-invite-accept-${invite.id}`}
-                      className="rounded-md bg-emerald-500 px-2.5 py-1 text-xs font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      قبول
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRespondGameInvite(invite, "reject")}
-                      disabled={isInviteActionLoading}
-                      data-testid={`friend-play-invite-reject-${invite.id}`}
-                      className="rounded-md bg-rose-500 px-2.5 py-1 text-xs font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      رد
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+        <div
+          className="flex border-b border-[#3A3A3A]"
+          role="tablist"
+          aria-label="وضعیت دوستان"
+        >
+          {(
+            [
+              { id: "online", label: "آنلاین" },
+              { id: "offline", label: "آفلاین" },
+            ] as const
+          ).map((entry) => {
+            const selected = friendPlayTab === entry.id;
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                role="tab"
+                id={`friend-play-tab-${entry.id}`}
+                aria-selected={selected}
+                aria-controls={`friend-play-panel-${entry.id}`}
+                data-testid={`friend-play-tab-${entry.id}`}
+                onClick={() => setFriendPlayTab(entry.id)}
+                className={[
+                  "-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm",
+                  selected
+                    ? "border-sky-300 text-white"
+                    : "border-transparent text-slate-400 hover:text-slate-200",
+                ].join(" ")}
+              >
+                {entry.label}
+              </button>
+            );
+          })}
         </div>
-        {friendPresence.length === 0 ? (
+        {friendPlayTab === "online" ? (
           <div
-            className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-6 text-center"
-            data-testid="friend-play-empty"
+            id="friend-play-panel-online"
+            role="tabpanel"
+            aria-labelledby="friend-play-tab-online"
+            className="space-y-5"
           >
-            <p className="text-sm font-semibold text-slate-100">
-              هنوز دوستی نداری
-            </p>
-            <p className="mt-1 text-xs leading-6 text-[#b3b3b3]">
-              می‌خوای دوستت رو اضافه کنی؟
-            </p>
-            <button
-              type="button"
-              onClick={onOpenFriends}
-              data-testid="friend-play-empty-cta"
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]"
-            >
-              <UserPlus className="h-5 w-5 shrink-0" />
-              افزودن دوست
-            </button>
+            <div className="space-y-2">
+              <p className="text-xs text-slate-200">
+                درخواست‌های بازی دریافتی
+              </p>
+              {incomingGameInvites.length === 0 ? (
+                <p
+                  className="rounded-lg border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-3 text-xs text-slate-400"
+                  data-testid="friend-play-invite-empty"
+                >
+                  فعلاً درخواست بازی جدیدی نداری.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {incomingGameInvites.map((invite) => (
+                    <div
+                      key={invite.id}
+                      className="space-y-2 rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2"
+                      data-testid={`friend-play-invite-row-${invite.id}`}
+                    >
+                      <p className="text-xs text-slate-100">
+                        <span className="font-semibold text-slate-200">
+                          {invite.fromUsername}
+                        </span>{" "}
+                        شما را به بازی{" "}
+                        <span className="font-semibold text-slate-200">
+                          {invite.timeControlMinutes}+{invite.incrementSeconds}
+                        </span>{" "}
+                        دعوت کرده است.
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onRespondGameInvite(invite, "accept")}
+                          disabled={isInviteActionLoading}
+                          data-testid={`friend-play-invite-accept-${invite.id}`}
+                          className="rounded-md bg-emerald-500 px-2.5 py-1 text-xs font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          قبول
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRespondGameInvite(invite, "reject")}
+                          disabled={isInviteActionLoading}
+                          data-testid={`friend-play-invite-reject-${invite.id}`}
+                          className="rounded-md bg-rose-500 px-2.5 py-1 text-xs font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          رد
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            {renderFriendList()}
           </div>
         ) : (
-          <div className="space-y-2" data-testid="friend-play-list">
-            {friendPresence.map((friend) => (
-              <div
-                key={friend.username}
-                data-testid={`friend-play-row-${friend.username}`}
-                className="flex items-center justify-between rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2"
-              >
-                <p className="text-sm font-semibold text-slate-100">
-                  {friend.username}
-                </p>
-                <div className="inline-flex items-center gap-2 text-xs">
-                  <span
-                    data-testid={`friend-play-status-dot-${friend.username}`}
-                    className={[
-                      "h-2 w-2 rounded-full",
-                      friend.online ? "bg-[#80B84B]" : "bg-[#4A5758]",
-                    ].join(" ")}
-                  />
-                  <span
-                    className={
-                      friend.online ? "text-slate-400" : "text-slate-500"
-                    }
-                  >
-                    {friend.online ? "آنلاین" : "آفلاین"}
-                  </span>
-                  {friend.online ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenInviteModal(friend.username)}
-                      data-testid={`friend-play-start-${friend.username}`}
-                      className="rounded-md bg-emerald-500 px-2.5 py-1 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
-                    >
-                      بازی
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            ))}
+          <div
+            id="friend-play-panel-offline"
+            role="tabpanel"
+            aria-labelledby="friend-play-tab-offline"
+            className="space-y-5"
+          >
+            {renderFriendList()}
           </div>
         )}
       </section>
@@ -1798,6 +1910,8 @@ interface ProfileContentProps {
   onMarkNotificationsRead: (notificationIds?: string[]) => void;
   onLogout: () => void;
   onPlayAsGuest: () => void;
+  /** Leaves the profile for the play section without a page load. */
+  onGoToPlay: () => void;
   isStartingOnline: boolean;
   friendsLoading: boolean;
   /** When the signed-in account joined, epoch ms; null while it is not known. */
@@ -2573,6 +2687,7 @@ function ProfileContent(props: ProfileContentProps) {
     onMarkNotificationsRead,
     onLogout,
     onPlayAsGuest,
+    onGoToPlay,
     isStartingOnline,
     friendsLoading,
     joinedAt,
@@ -2928,7 +3043,7 @@ function ProfileContent(props: ProfileContentProps) {
 
         <div className="space-y-2">
           <p className="text-sm font-semibold text-slate-200">اخیر</p>
-          <GameHistoryPanel limit={25} compact />
+          <GameHistoryPanel limit={25} compact onGoToPlay={onGoToPlay} />
         </div>
 
         {/* Three password fields sitting under the fold pushed the panel's
@@ -2940,7 +3055,7 @@ function ProfileContent(props: ProfileContentProps) {
         <div
           className="profile-tab-pane"
         >
-        {activePanel === "games" ? <GameHistoryPanel /> : null}
+        {activePanel === "games" ? <GameHistoryPanel onGoToPlay={onGoToPlay} /> : null}
         {activePanel === "sync" ? <SyncPage embedded /> : null}
         {activePanel === "friends" ? (
           <div className="space-y-3">
@@ -3237,7 +3352,7 @@ function ProfileContent(props: ProfileContentProps) {
                     ].join(" ")}
                   >
                     <p className="text-sm">
-                      {notification.actorUsername === "کاربر ناشناس" ? (
+                      {notification.type === "discount_code" ? null : notification.actorUsername === "کاربر ناشناس" ? (
                         <span className="font-semibold">
                           {notification.actorUsername}
                         </span>
@@ -3259,6 +3374,37 @@ function ProfileContent(props: ProfileContentProps) {
                       )}{" "}
                       {notificationBody(notification)}
                     </p>
+                    {notification.code ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <code
+                          dir="ltr"
+                          className="rounded-md border border-[#b3b3b3]/30 bg-[#1f1f1f] px-2 py-1 font-mono text-xs text-[#f3c34f]"
+                        >
+                          {notification.code}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={async (event) => {
+                            event.stopPropagation();
+                            if (!notification.read) {
+                              onMarkNotificationsRead([notification.id]);
+                            }
+                            try {
+                              await navigator.clipboard.writeText(
+                                notification.code ?? "",
+                              );
+                              showAppToast(`کد ${notification.code} کپی شد.`);
+                            } catch {
+                              showAppToast("مرورگر اجازهٔ کپی نداد.");
+                            }
+                          }}
+                          data-testid={`notification-copy-${notification.id}`}
+                          className="rounded-md border border-[#3A3A3A] bg-[#2A2A2A] px-2 py-1 text-xs text-slate-200 transition hover:border-[#4d4d4d] hover:bg-[#3A3835]"
+                        >
+                          کپی کد
+                        </button>
+                      </div>
+                    ) : null}
                     <p className="mt-1 text-xs text-slate-400">
                       {formatNotificationTime(notification.createdAt)}
                     </p>
@@ -3544,20 +3690,45 @@ const GOOGLE_AUTH_ERROR_MESSAGES: Record<string, string> = {
   google_failed: "ورود با گوگل انجام نشد. دوباره تلاش کنید.",
 };
 
-export function HomeShell() {
+export function HomeShell({
+  initialDestinationId,
+  initialAuthMode,
+}: {
+  /**
+   * The section a route of its own opens, for the pages that are a section of this
+   * shell rather than a tab of it. `/login` and `/signup` are the two: their path
+   * already names the form, so the state is seeded from it on the first render and
+   * the mount effect leaves the query alone.
+   */
+  initialDestinationId?: string;
+  /** The form an auth route opens on. Only meaningful with the profile section. */
+  initialAuthMode?: ProfileMode;
+} = {}) {
   const router = useRouter();
   const isDesktop = useIsDesktop();
   const { isConfigured: recaptchaEnabled, execute: executeRecaptcha } =
     useRecaptcha();
-  const [activeTab, setActiveTab] = useState<FooterTab>("home");
+  const initialDestination =
+    initialDestinationId !== undefined
+      ? [...SIDEBAR_DESTINATIONS, ...SIDEBAR_FOOTER_ACTIONS].find(
+          (item) => item.id === initialDestinationId,
+        )
+      : undefined;
+  const [activeTab, setActiveTab] = useState<FooterTab>(
+    initialDestination?.tab ?? "home",
+  );
   // Which sidebar row is highlighted. Kept rather than derived from `activeTab` and
   // `activePanel`, because those two do not identify a destination on their own: the
   // profile section is reached by two of the rows and they differ only by panel.
   const [activeSidebarDestinationId, setActiveSidebarDestinationId] = useState(
-    SIDEBAR_DESTINATIONS[0].id,
+    initialDestination?.id ?? SIDEBAR_DESTINATIONS[0].id,
   );
-  const [profileMode, setProfileMode] = useState<ProfileMode>("login");
-  const [activePanel, setActivePanel] = useState<ProfilePanel>("overview");
+  const [profileMode, setProfileMode] = useState<ProfileMode>(
+    initialAuthMode ?? "login",
+  );
+  const [activePanel, setActivePanel] = useState<ProfilePanel>(
+    initialDestination?.panel ?? "overview",
+  );
   const [homePanel, setHomePanel] = useState<HomePanel>("menu");
   const [profileName, setProfileName] = useState("");
   // Permanent per-account Elo key. Null for guests, who are keyed by their browser.
@@ -3840,7 +4011,12 @@ export function HomeShell() {
         );
         const payload = await parseJsonSafe(response);
         if (!response.ok) {
-          if (payload.error?.code === "USER_NOT_FOUND") {
+          // The notifications route answers 401 only when there is no player
+          // session behind the stored username. Left alone, a tab whose session
+          // expired keeps asking with that stale name — the old three-second
+          // poll did exactly that for as long as the tab stayed open. Clearing
+          // the local account is both the honest answer and what stops it.
+          if (response.status === 401 || payload.error?.code === "USER_NOT_FOUND") {
             clearAuthState("برای ادامه دوباره وارد حساب کاربری شوید.");
             return false;
           }
@@ -3934,6 +4110,14 @@ export function HomeShell() {
    * changes by arriving here afresh.
    */
   useEffect(() => {
+    // `/login` and `/signup` are pages of their own: their path already names the
+    // form, and the state was seeded from that before the first paint. Reading the
+    // query here would let a stale `?tab=` from a copied link pull the reader off
+    // the form the route promised.
+    if (initialDestinationId !== undefined) {
+      return;
+    }
+
     const params = new URLSearchParams(window.location.search);
     const tab = params.get("tab");
     const panel = params.get("panel");
@@ -3993,7 +4177,7 @@ export function HomeShell() {
       setPassword("");
       setConfirmPassword("");
     }
-  }, []);
+  }, [initialDestinationId]);
 
   useEffect(() => {
     const stored =
@@ -4005,6 +4189,24 @@ export function HomeShell() {
     setDraftName(stored);
     setIsAuthenticated(true);
   }, []);
+
+  /**
+   * An account that is already signed in has nothing to do on an auth form.
+   *
+   * `/login` and `/signup` are for arriving, so a signed-in visitor is sent to the
+   * profile tab — what signing in opens anyway. The check is by path rather than by
+   * the `auth` query: the same form is also a panel of the home page, and a signed-in
+   * reader is allowed to be there.
+   */
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+    const path = window.location.pathname.replace(/\/+$/, "");
+    if (path === "/login" || path === "/signup") {
+      router.replace("/?tab=profile");
+    }
+  }, [isAuthenticated, router]);
 
   /**
    * The tail of a Google sign-in.
@@ -4237,8 +4439,30 @@ export function HomeShell() {
     const username = profileName.trim();
     if (!username) return null;
     if (ratingKey) return ratingKey;
-    return fetchRatingKey(username);
+    const fetched = await fetchRatingKey(username);
+    if (fetched) {
+      // Keep the state in step: the strength prompt reads its key from state, so
+      // a key fetched only for this room write would still seed the answer as a
+      // guest if the prompt opened before the summary read had landed.
+      setRatingKey(fetched);
+    }
+    return fetched;
   }, [isAuthenticated, profileName, ratingKey]);
+
+  /**
+   * Opens the strength question once the answer has somewhere to land.
+   *
+   * A freshly registered account can reach the first clock before the rating
+   * summary read has returned the key, and the prompt seeds whichever player it
+   * is given. Asking for the key first is what makes that seed the account's
+   * rather than the browser's guest id.
+   */
+  const openLevelPrompt = useCallback(async () => {
+    if (isAuthenticated && !ratingKey) {
+      await ensureRatingKey();
+    }
+    setIsLevelPromptOpen(true);
+  }, [ensureRatingKey, isAuthenticated, ratingKey]);
 
   const handleUsernameChanged = useCallback(
     (newName: string) => {
@@ -4352,21 +4576,11 @@ export function HomeShell() {
   useEffect(() => {
     let cancelled = false;
 
-    const checkStorage = async () => {
-      try {
-        const response = await fetch("/api/profile?action=health");
-        const payload = await parseJsonSafe(response);
-        if (!cancelled) {
-          setStorageReady(response.ok && payload.status === "ok");
-        }
-      } catch {
-        if (!cancelled) {
-          setStorageReady(false);
-        }
+    void profileStorageIsReady().then((ready) => {
+      if (!cancelled) {
+        setStorageReady(ready);
       }
-    };
-
-    void checkStorage();
+    });
 
     return () => {
       cancelled = true;
@@ -4393,18 +4607,20 @@ export function HomeShell() {
     void loadNotifications(profileName, true);
   }, [isAuthenticated, loadFriendsOverview, loadNotifications, profileName]);
 
-  useEffect(() => {
-    if (!isAuthenticated || !profileName.trim()) {
-      return;
-    }
-
-    const interval = setInterval(() => {
-      void loadFriendsOverview(profileName, true);
-      void loadNotifications(profileName, true);
-    }, 3000);
-
-    return () => clearInterval(interval);
-  }, [isAuthenticated, loadFriendsOverview, loadNotifications, profileName]);
+  // The reads that used to run every three seconds, now every ten and only while
+  // the tab is on screen. Ten keeps an invite or a friend request prompt without
+  // the old rate; the effect above fills the panel on mount, and the return to
+  // the tab is where a hidden spell is paid for rather than every interval during
+  // it.
+  useVisiblePoll(
+    () =>
+      Promise.all([
+        loadFriendsOverview(profileName, true),
+        loadNotifications(profileName, true),
+      ]),
+    10_000,
+    { enabled: isAuthenticated && Boolean(profileName.trim()) },
+  );
 
   useEffect(() => {
     if (
@@ -4515,11 +4731,15 @@ export function HomeShell() {
    * Not a quick match: this room is published rather than queued, so it is entered by
    * somebody who picks it out of the list instead of being seated automatically.
    *
-   * Stays on this page rather than entering the room. The creator is already on the
-   * white seat and their own row is not joinable, so leaving them in front of an
-   * empty board would only make them come back here to watch the list; the lobby tab
-   * shows the game they opened, which is the useful thing to look at while somebody
-   * joins. The row only stays that long, though: it is withdrawn after
+   * The creator goes straight into the room and waits at the board. Staying on the
+   * list used to mean the advertiser never saw the black seat fill: the claim starts
+   * the clock and the opening window in the room they were no longer looking at, and
+   * by the time the row disappeared they had no URL to follow it to. The room page is
+   * the only place that watches for that arrival. Closing its waiting panel hides the
+   * panel without withdrawing the advertisement, and the own row stays in the lobby
+   * as a way back.
+   *
+   * The row only stays that long, though: it is withdrawn after
    * `LOBBY_REQUEST_TTL_SECONDS` — or, for a correspondence game, a window scaled to
    * the length of the game — because a request nobody answers in three minutes is not
    * the same thing as a request nobody answers in a fortnight.
@@ -4544,32 +4764,16 @@ export function HomeShell() {
         correspondence,
         ratingKey: await ensureRatingKey(),
       });
-      // Stored so a reload does not lose the seat: the room is the creator's, and
-      // the room page is where they go if they ever want to watch it rather than
-      // wait in the list.
+      // Stored so a reload does not lose the seat, and so the own lobby row can
+      // take the creator back to the room it advertises.
       writeStoredSession({
         roomId: response.snapshot.roomId,
         session: response.session,
       });
       setIsCustomGameOpen(false);
-      if (correspondence) {
-        // The game is already in the pool waiting for an opponent, so a quiet
-        // confirmation is what the click earns. Decision comes later — pairing
-        // happens at the moment the opponent accepts — and this result is a
-        // waiting-for-opponent state, not a game in progress.
-        showAppToast(
-          "درخواست شما به لابی اضافه شد و در انتظار تأیید حریفه.",
-        );
-      } else {
-        setLobbyTab("lobby");
-        // The click's answer: the user lands on the lobby tab and the row is at the
-        // top of it, but a confirmation says out loud that the advert posted rather
-        // than leaving them to spot their own name in the list.
-        showAppToast("بازی شما به لابی اضافه شد.");
-      }
-      // Read straight away so the new game is on screen without waiting out the
-      // refresh interval.
-      await refreshLobbyGames();
+      // The room page is where the arrival of an opponent is announced; the lobby
+      // list cannot see the row turn active because it only lists waiting games.
+      router.push(`/online?room=${response.snapshot.roomId}`);
     } catch (error: unknown) {
       const message =
         error instanceof Error ? error.message : "ساخت بازی لابی ممکن نشد.";
@@ -4634,7 +4838,7 @@ export function HomeShell() {
   const handleStartOnline = async () => {
     if (needsStrengthQuestion) {
       setPendingTimeControlId(null);
-      setIsLevelPromptOpen(true);
+      await openLevelPrompt();
       return;
     }
     await startOnlineGame();
@@ -4656,7 +4860,7 @@ export function HomeShell() {
   const handleStartOnlineAtTimeControl = async (optionId: string) => {
     setPendingTimeControlId(optionId);
     if (needsStrengthQuestion) {
-      setIsLevelPromptOpen(true);
+      await openLevelPrompt();
       return;
     }
     await startOnlineGame(optionId);
@@ -4668,21 +4872,17 @@ export function HomeShell() {
    * Gated on the tab because the list is a polling read of other people's waiting
    * games: refreshing while the quick tab is open would ask for data nobody on this
    * screen can use. The merged list carries the day-long rows too, so the same
-   * five-second interval serves every row on it.
+   * five-second interval serves every row on it — while the document is visible;
+   * the list is not a clock, so a hidden tab goes quiet and reads once on return.
    */
-  useEffect(() => {
-    if (
-      !isDesktop ||
-      activeTab !== "home" ||
-      homePanel !== "menu" ||
-      lobbyTab === "quick"
-    ) {
-      return;
-    }
-    void refreshLobbyGames();
-    const timer = setInterval(() => void refreshLobbyGames(), LOBBY_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [activeTab, homePanel, isDesktop, lobbyTab, refreshLobbyGames]);
+  useVisiblePoll(() => refreshLobbyGames(), LOBBY_REFRESH_MS, {
+    enabled:
+      isDesktop &&
+      activeTab === "home" &&
+      homePanel === "menu" &&
+      lobbyTab !== "quick",
+    runOnStart: true,
+  });
 
   /**
    * Opens a game the creator chose the clock for, and lists it in the lobby so
@@ -4696,7 +4896,7 @@ export function HomeShell() {
   const handleStartLobbyGame = async (minutes: number, increment: number) => {
     setPendingLobbyTimeControl({ minutes, increment });
     if (needsStrengthQuestion) {
-      setIsLevelPromptOpen(true);
+      await openLevelPrompt();
       return;
     }
     await startLobbyGame({ minutes, increment });
@@ -4717,7 +4917,7 @@ export function HomeShell() {
   const handleStartCorrespondenceGame = async (minutes: number) => {
     setPendingLobbyTimeControl({ minutes, increment: 0, correspondence: true });
     if (needsStrengthQuestion) {
-      setIsLevelPromptOpen(true);
+      await openLevelPrompt();
       return;
     }
     await startLobbyGame({ minutes, increment: 0 }, true);
@@ -4731,17 +4931,24 @@ export function HomeShell() {
    * refuses and the message says so rather than silently opening the room as a
    * spectator.
    *
-   * A creator cannot join their own game. The row does not offer it and the seat
-   * attempt would refuse it anyway, so this is belt and braces against a click that
-   * arrives from a stale render. Both lists are searched because the check is about
-   * the seat rather than about which tab the click was made on.
+   * A creator cannot join their own game as the opponent, but their own row is the
+   * way back to it: the seat token is the one this browser stored when it made the
+   * room, so the click re-enters the room instead of trying to take the black seat.
+   * Without that token the room page would fall through to its join path and seat
+   * the creator against themselves, so a browser that lost the token is told so
+   * rather than sent there.
    */
   const handleJoinLobbyGame = async (roomId: string) => {
     const isOwn = lobbyGames.find((game) => game.roomId === roomId)?.isOwn;
     if (isOwn) {
-      showAppToast(
-        "این بازی را خودتان ساخته‌اید و نمی‌توانید به بازی خودتان بپیوندید.",
-      );
+      if (!readStoredSession(roomId)) {
+        showAppToast(
+          "نشست این بازی در این مرورگر پیدا نشد. صفحه را تازه کن تا دوباره در دسترس باشد.",
+        );
+        void refreshVisibleLobbyGames();
+        return;
+      }
+      router.push(`/online?room=${roomId}`);
       return;
     }
     setJoiningLobbyRoomId(roomId);
@@ -4831,6 +5038,11 @@ export function HomeShell() {
    * Idle players never pay for it, and the click itself still works without this.
    */
   const warmBotModel = useCallback(() => {
+    // The ladder page is its own route, and the button that opens it is a
+    // `router.push` rather than a prefetched Link. Pointing at the button is the
+    // same signal as pointing at a Link, so the page is already in flight by the
+    // time the click lands and the click does not look dead on a slow connection.
+    router.prefetch("/bot");
     // Imported here rather than at the top of the file on purpose: a static import
     // would pull the engine and the chess client into the home page's initial bundle,
     // costing every visitor ~19KB to serve a hint that most of them never act on.
@@ -4839,7 +5051,7 @@ export function HomeShell() {
       .catch(() => {
         // Nothing to do. The model loads on demand if the game needs it.
       });
-  }, []);
+  }, [router]);
 
   /**
    * Opens the bot opponent page, where the ladder is.
@@ -5126,12 +5338,6 @@ export function HomeShell() {
   }, []);
 
   const handleSubmitAuth = async () => {
-    if (!storageReady) {
-      showAppToast(
-        "ذخیره‌سازی پایدار حساب کاربری روی سرور فعال نیست. لطفاً به ادمین اطلاع دهید.",
-      );
-      return;
-    }
     const normalized = draftName.trim();
     if (normalized.length < 3) {
       showAppToast("نام اکانت باید حداقل ۳ کاراکتر باشد.");
@@ -5149,6 +5355,21 @@ export function HomeShell() {
     setIsSubmitting(true);
     dismissAppToast();
     try {
+      // The mount-time health answer can still be in flight when someone submits
+      // at once. Ask again here rather than refusing a backend that is up; the
+      // form stays enabled while the answer to the first ask was a transient miss.
+      let ready = storageReady;
+      if (!ready) {
+        ready = await profileStorageIsReady();
+        setStorageReady(ready);
+      }
+      if (!ready) {
+        showAppToast(
+          "ذخیره‌سازی پایدار حساب کاربری روی سرور فعال نیست. لطفاً به ادمین اطلاع دهید.",
+        );
+        return;
+      }
+
       let captchaToken: string | null = null;
       if (recaptchaEnabled) {
         captchaToken = await executeRecaptcha(
@@ -5196,10 +5417,25 @@ export function HomeShell() {
       setDraftName(savedName);
       setIsGuestMode(false);
       setIsAuthenticated(true);
+      if (profileMode === "register") {
+        // A just-made account has no rated games by construction. Saying so now
+        // closes the window where a click on a clock started a game before the
+        // summary read answered, which skipped the strength question the first
+        // game is supposed to ask.
+        setRatingCategories([]);
+        setRatingSummaryLoaded(true);
+      }
       setHasPassword(true);
       setActiveTab("profile");
       setPassword("");
       setConfirmPassword("");
+      // The form is gone once the account is in: leaving `auth=login` in the
+      // address would make a refresh reopen a form that has already been answered.
+      const address = new URL(window.location.href);
+      if (address.searchParams.has("auth")) {
+        address.searchParams.delete("auth");
+        window.history.replaceState(null, "", address);
+      }
       setFriendSearchQuery("");
       setFriendSearchResults([]);
       await loadFriendsOverview(savedName, true);
@@ -5515,6 +5751,28 @@ export function HomeShell() {
         router.push(destination.href);
         return;
       }
+
+      // `/login` and `/signup` are pages of their own: their path names the section,
+      // so a `?tab=` written on top of it would be the address of a different page.
+      // Choosing the profile stays on the form the path already names; choosing
+      // anything else leaves for the home page that owns that section.
+      const path = window.location.pathname.replace(/\/+$/, "");
+      if (path === "/login" || path === "/signup") {
+        if (destination.tab === "profile" && !destination.panel) {
+          setActiveSidebarDestinationId(destination.id);
+          setActiveTab("profile");
+          setActivePanel("overview");
+          return;
+        }
+        const query = new URLSearchParams();
+        query.set("tab", destination.id);
+        if (destination.panel) {
+          query.set("panel", destination.panel);
+        }
+        router.replace(`/?${query.toString()}`);
+        return;
+      }
+
       setActiveSidebarDestinationId(destination.id);
       setActiveTab(destination.tab);
       if (destination.tab !== "home") {
@@ -5590,6 +5848,28 @@ export function HomeShell() {
     setPassword("");
     setConfirmPassword("");
     dismissAppToast();
+
+    // The address has to agree with the form under it, or a refresh (or a link
+    // copied out of the bar) comes back to the other form. The two dedicated
+    // routes own the mode in their path; the home page's profile panel owns it in
+    // `auth`.
+    const path = window.location.pathname.replace(/\/+$/, "");
+    if (path === "/login" || path === "/signup") {
+      const target = mode === "register" ? "/signup" : "/login";
+      if (path !== target) {
+        window.history.replaceState(
+          null,
+          "",
+          `${target}${window.location.hash}`,
+        );
+      }
+      return;
+    }
+    const address = new URL(window.location.href);
+    if (address.searchParams.get("tab") === "profile") {
+      address.searchParams.set("auth", mode);
+      window.history.replaceState(null, "", address);
+    }
   }, []);
 
   const handleProfilePanelChange = useCallback((panel: ProfilePanel) => {
@@ -5606,6 +5886,10 @@ export function HomeShell() {
     } catch {}
   }, []);
 
+  const onlineFriendsCount = friendPresence.filter(
+    (friend) => friend.online,
+  ).length;
+
   const handleLogout = () => {
     clearAuthState("با موفقیت از حساب کاربری خارج شدید.");
     setProfileMode("login");
@@ -5614,6 +5898,13 @@ export function HomeShell() {
     setCurrentPassword("");
     setNewPassword("");
     setConfirmNewPassword("");
+    // The form under the address is the login form again, so an `auth=register`
+    // left over from before the session must not survive the sign-out.
+    const address = new URL(window.location.href);
+    if (address.searchParams.has("auth")) {
+      address.searchParams.delete("auth");
+      window.history.replaceState(null, "", address);
+    }
   };
 
   return (
@@ -5658,16 +5949,14 @@ export function HomeShell() {
       <div className="hidden lg:contents">
         <HomeSidebar
           activeDestinationId={activeSidebarDestinationId}
-          friendsBadge={incomingRequestCount}
+          friendsOnlineCount={onlineFriendsCount}
           notificationUnreadCount={notificationUnreadCount}
           isAuthenticated={isAuthenticated}
           username={profileName}
           onOpenAuthForm={(mode) => {
-            handleProfileModeChange(mode);
-            goToDestination(
-              SIDEBAR_DESTINATIONS.find((item) => item.id === "profile") ??
-                SIDEBAR_DESTINATIONS[0],
-            );
+            // The mode is the path, not a query parameter: `/signup` and `/login`
+            // survive a refresh, can be linked to, and are what the buttons say.
+            router.push(mode === "register" ? "/signup" : "/login");
           }}
           onLogout={handleLogout}
           onSelect={goToDestination}
@@ -5850,6 +6139,14 @@ export function HomeShell() {
               onMarkNotificationsRead={handleMarkNotificationsRead}
               onLogout={handleLogout}
               onPlayAsGuest={handlePlayAsGuest}
+              onGoToPlay={() => {
+                const playDestination = SIDEBAR_DESTINATIONS.find(
+                  (destination) => destination.id === "game",
+                );
+                if (playDestination) {
+                  goToDestination(playDestination);
+                }
+              }}
               isStartingOnline={isStartingOnline}
               friendsLoading={friendsLoading}
               joinedAt={joinedAt}

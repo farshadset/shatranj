@@ -8,21 +8,28 @@
  *
  * So this does exactly one piece of the walk per call, and the piece is idempotent:
  *
- *   1. read every feed (FIDE paginated, bounded), collecting articles inside the window;
- *   2. subtract what the store already holds — this is what makes it resumable. The all
- *      of it that is left is sorted newest-first and the top `BATCH_SIZE` go through the
+ *   1. read every feed (FIDE a few pages from the caller's cursor), collecting articles
+ *      inside the window;
+ *   2. subtract what the store already holds — this is what makes it resumable. All of it
+ *      that is left is sorted newest-first and the top `BATCH_SIZE` go through the
  *      translator and into the store as drafts;
- *   3. report back how much is left. The desk keeps clicking the same endpoint until
- *      `remaining` is zero or the translator starts refusing, and no server state has to
- *      survive between the calls for any of it to work.
+ *   3. report how much of this piece is left and which FIDE page comes next. The desk
+ *      keeps answering until `remaining` is zero and `fideHasMore` is false, or the
+ *      translator starts refusing. The cursor lives in the caller, so no server state has
+ *      to survive between calls.
  *
  * Draft, always: `addArticles` stores `approved_at` null and nothing here touches it —
  * publication is the desk's decision, not the scraper's.
  */
 
 import { NEWS_SOURCES, type NewsSource } from "./sources";
-import { parseFeed, type FeedItem } from "./feed-parser";
-import { translateToPersian } from "./translator";
+import type { FeedItem } from "./feed-parser";
+import { fetchFeed } from "./feed-fetch";
+import { fetchSourceFeed } from "./source-feed";
+import {
+  translateToPersian,
+  translationEndpointIsRefusing,
+} from "./translator";
 import { getNewsStore } from "./store-provider";
 import { isAllowedImageUrl } from "./image-allowlist";
 
@@ -37,20 +44,32 @@ export const BACKFILL_DAYS = 180;
 export const BATCH_SIZE = 30;
 
 /**
- * The long-tail pages of FIDE's archive that one call may walk.
+ * How many pages of FIDE's archive one call may read.
  *
- * Six months of FIDE news runs to roughly thirty pages, so this sees the whole direction
- * of the walk on a first call and is the only per-call cost that grows with history. The
- * command-line script buys the depth with minutes of pacing; the desk buys it with a
- * second click.
+ * One page holds ten articles; three pages is one batch's worth and keeps a click cheap.
+ * Reading every page from the cursor to the cutoff on each call was the obvious shape,
+ * but FIDE starts timing out after a couple of dozen back-to-back requests, which turned
+ * the second batch of a walk into a minute of waiting for pages it had already seen. The
+ * cursor moves forward instead, so the archive is read once, a few pages per call.
  */
-export const FIDE_PAGE_LIMIT = 40;
+export const FIDE_PAGES_PER_CALL = 3;
 
 const REQUEST_GAP_MS = 300;
 const CUTOFF_MS = () => Date.now() - BACKFILL_DAYS * 24 * 60 * 60 * 1000;
 
 /** Longest an article's teaser is stored at, matching the aggregator. */
 const SUMMARY_MAX_CHARS = 320;
+
+export interface BackfillSourceReport {
+  id: string;
+  label: string;
+  /** Items the source returned, before the six-month window and deduplication. */
+  items: number;
+  /** Why the source contributed nothing, or null when it answered. */
+  error: string | null;
+  /** The HTTP status of the feed or API, when there was one. */
+  status: number | null;
+}
 
 export interface BackfillOutcome {
   /** Candidates the feeds produced inside the window, before deduplicating against the store. */
@@ -69,6 +88,14 @@ export interface BackfillOutcome {
    * asks again, and the store holds what it already holds.
    */
   rateLimited: boolean;
+  /** One row per source, including the ones that failed. */
+  sources: BackfillSourceReport[];
+  /** The FIDE page the next call should resume from. */
+  nextFidePage: number;
+  /** Whether the FIDE archive has pages left after the cursor, inside the window. */
+  fideHasMore: boolean;
+  /** In-window articles whose headline stayed English, and were left out of the store. */
+  skipped: number;
 }
 
 /**
@@ -88,11 +115,11 @@ interface Candidate {
   publishedAt: string | null;
 }
 
-const FEED_HEADERS = {
-  "User-Agent":
-    "Mozilla/5.0 (compatible; chillichess-news/1.0; +https://chillichess)",
-  Accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
-};
+/** One FIDE page and the keys a later call must have stored before it can move past it. */
+interface FidePage {
+  page: number;
+  keys: string[];
+}
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -108,57 +135,114 @@ function articleKey(title: string, link: string): string {
   return title.toLowerCase().replace(/[^a-z0-9؀-ۿ]+/g, "");
 }
 
-async function readFeed(url: string): Promise<FeedItem[]> {
-  try {
-    const response = await fetch(url, {
-      headers: FEED_HEADERS,
-      redirect: "follow",
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!response.ok) return [];
-    return parseFeed(await response.text());
-  } catch {
-    return [];
-  }
-}
-
 /**
- * The FIDE walk knows the store before it starts: a page whose every article is already
- * held ends the walk.
+ * The FIDE walk, starting at the page a previous call still owes work on.
  *
- * This is what makes the desk's button cheap the second time around. FIDE's archive is
- * chronological, so a fully-known page is a statement about everything behind it — the
- * months of articles the desk saw last week, which are stored and would otherwise be
- * re-read page by page on every visit for nothing. New stories only ever arrive near the
- * top, and the walk stops on the page after the newest unknown one.
+ * It must not stop merely because the first page is already stored. A batch has room for
+ * thirty articles, while six months of FIDE is several hundred, so "the newest page is
+ * known" says nothing about the pages behind it. The caller passes back the first page
+ * whose articles are not all stored, and that is what keeps the walk resumable without
+ * reading the whole archive again on every click.
  */
-async function readFideArchive(known: Set<string>): Promise<FeedItem[]> {
+async function readFideArchive(startPage: number): Promise<{
+  items: FeedItem[];
+  error: string | null;
+  status: number | null;
+  pages: FidePage[];
+  nextPage: number;
+  hasMore: boolean;
+}> {
   const items: FeedItem[] = [];
+  const pages: FidePage[] = [];
   const cutoff = CUTOFF_MS();
-  for (let page = 1; page <= FIDE_PAGE_LIMIT; page += 1) {
-    const pageItems = await readFeed(`https://www.fide.com/feed?paged=${page}`);
-    if (pageItems.length === 0) break;
-    items.push(...pageItems);
+  const lastPage = startPage + FIDE_PAGES_PER_CALL - 1;
+  let nextPage = startPage;
+  let cutoffReached = false;
 
-    const fullyKnown = pageItems.every((item) =>
-      known.has(articleKey(item.title, item.link)),
+  for (let page = startPage; page <= lastPage; page += 1) {
+    const result = await fetchFeed(
+      `https://www.fide.com/feed?paged=${page}`,
+      { timeoutMs: 15000 },
     );
-    if (fullyKnown) break;
+    if (result.error) {
+      return {
+        items,
+        error:
+          page === startPage ? result.error : `صفحهٔ ${page}: ${result.error}`,
+        status: result.status,
+        pages,
+        nextPage: page,
+        hasMore: false,
+      };
+    }
+
+    const pageItems = result.items;
+    if (pageItems.length === 0) {
+      nextPage = page;
+      break;
+    }
+
+    items.push(...pageItems);
+    pages.push({
+      page,
+      // Only the articles still inside the six-month window matter to the cursor. The
+      // cutoff page also carries older items, and waiting for those to be stored would
+      // keep the walk on that page forever.
+      keys: pageItems
+        .filter(
+          (item) =>
+            !item.publishedAt || Date.parse(item.publishedAt) >= cutoff,
+        )
+        .map((item) => articleKey(item.title, item.link)),
+    });
+    nextPage = page + 1;
 
     const oldest = pageItems
       .map((item) => item.publishedAt)
       .filter((value): value is string => Boolean(value))
       .sort()[0];
-    if (oldest && Date.parse(oldest) < cutoff) break;
+    if (oldest && Date.parse(oldest) < cutoff) {
+      cutoffReached = true;
+      break;
+    }
     await sleep(REQUEST_GAP_MS);
   }
-  return items;
+
+  return {
+    items,
+    error: null,
+    status: 200,
+    pages,
+    nextPage,
+    hasMore: !cutoffReached && pages.length === FIDE_PAGES_PER_CALL,
+  };
+}
+
+/** The first page with an article the store still does not hold. */
+function firstUnfinishedPage(
+  pages: FidePage[],
+  known: Set<string>,
+  fallback: number,
+): number {
+  for (const page of pages) {
+    if (!page.keys.every((key) => known.has(key))) return page.page;
+  }
+  return fallback;
 }
 
 /** Every article the feeds can still give, deduplicated and inside the window. */
-async function collectCandidates(known: Set<string>): Promise<Candidate[]> {
+async function collectCandidates(
+  fideStartPage: number,
+): Promise<{
+  candidates: Candidate[];
+  sources: BackfillSourceReport[];
+  fidePages: FidePage[];
+  fideNextPage: number;
+  fideHasMore: boolean;
+}> {
   const cutoff = CUTOFF_MS();
   const byKey = new Map<string, Candidate>();
+  const sources: BackfillSourceReport[] = [];
 
   const add = (source: NewsSource, item: FeedItem) => {
     if (item.publishedAt && Date.parse(item.publishedAt) < cutoff) return;
@@ -187,15 +271,49 @@ async function collectCandidates(known: Set<string>): Promise<Candidate[]> {
     });
   };
 
-  for (const source of NEWS_SOURCES) {
-    if (source.id === "fide") continue;
-    for (const item of await readFeed(source.feedUrl)) add(source, item);
-    await sleep(REQUEST_GAP_MS);
-  }
-  for (const item of await readFideArchive(known))
-    add(NEWS_SOURCE_BY_ID_OR_THROW, item);
+  // Independent publishers, read together: one blocked host must not add its timeout in
+  // front of every source that still works.
+  const nonFideSources = NEWS_SOURCES.filter((source) => source.id !== "fide");
+  const results = await Promise.all(
+    nonFideSources.map(async (source) => ({
+      source,
+      result: await fetchSourceFeed(source, { timeoutMs: 15000 }),
+    })),
+  );
 
-  return [...byKey.values()];
+  for (const { source, result } of results) {
+    sources.push({
+      id: source.id,
+      label: source.label,
+      items: result.items.length,
+      error: result.error,
+      status: result.status,
+    });
+    for (const item of result.items) add(source, item);
+  }
+
+  const fide = await readFideArchive(fideStartPage);
+  sources.push({
+    id: NEWS_SOURCE_BY_ID_OR_THROW.id,
+    label: NEWS_SOURCE_BY_ID_OR_THROW.label,
+    items: fide.items.length,
+    error: fide.error,
+    status: fide.status,
+  });
+  for (const item of fide.items) add(NEWS_SOURCE_BY_ID_OR_THROW, item);
+
+  const order = new Map(NEWS_SOURCES.map((source, index) => [source.id, index]));
+  sources.sort(
+    (left, right) => (order.get(left.id) ?? 99) - (order.get(right.id) ?? 99),
+  );
+
+  return {
+    candidates: [...byKey.values()],
+    sources,
+    fidePages: fide.pages,
+    fideNextPage: fide.nextPage,
+    fideHasMore: fide.hasMore,
+  };
 }
 
 // `NEWS_SOURCES` is ordered with FIDE in it; resolving it by id keeps the one special
@@ -211,12 +329,17 @@ function isPersian(text: string): boolean {
   return /[؀-ۿ]/.test(text);
 }
 
-export async function backfillNewsBatch(): Promise<BackfillOutcome> {
+export async function backfillNewsBatch(
+  options: { fideStartPage?: number } = {},
+): Promise<BackfillOutcome> {
+  const startPage =
+    Number.isFinite(options.fideStartPage) && (options.fideStartPage ?? 0) > 0
+      ? Math.floor(options.fideStartPage as number)
+      : 1;
   const store = getNewsStore();
-  // Known first, before the feeds: the walk above is the one that can shorten itself
-  // with the knowledge, and the store's answer does not depend on what the feeds return.
   const known = await store.getKnownKeys();
-  const candidates = await collectCandidates(known);
+  const { candidates, sources, fidePages, fideNextPage, fideHasMore } =
+    await collectCandidates(startPage);
 
   const fresh = candidates
     .filter((candidate) => !known.has(candidate.key))
@@ -255,6 +378,10 @@ export async function backfillNewsBatch(): Promise<BackfillOutcome> {
       retried: 0,
       remaining: 0,
       rateLimited: false,
+      sources,
+      nextFidePage: firstUnfinishedPage(fidePages, known, fideNextPage),
+      fideHasMore,
+      skipped: 0,
     };
   }
 
@@ -290,10 +417,15 @@ export async function backfillNewsBatch(): Promise<BackfillOutcome> {
   const retryRows = withTranslations(retries);
   const rows = [...batchRows, ...retryRows];
 
-  // A wholesale refusal reads as every row still English. Nothing reaches the store in
+  // A wholesale refusal reads as every new row still English. Nothing reaches the store in
   // that state — a headline nobody on this site reads is not a row worth writing — and
-  // the caller's wait-and-ask-again is what clears it.
-  if (rows.every((row) => !row.presentable)) {
+  // the caller's wait-and-ask-again is what clears it. The rate-limit check is part of the
+  // test: one permanently English headline also leaves every new row English, and waiting
+  // on that is waiting forever.
+  if (
+    batchRows.every((row) => !row.presentable) &&
+    (await translationEndpointIsRefusing())
+  ) {
     return {
       collected: candidates.length,
       processed: 0,
@@ -301,6 +433,10 @@ export async function backfillNewsBatch(): Promise<BackfillOutcome> {
       retried: 0,
       remaining: fresh.length,
       rateLimited: true,
+      sources,
+      nextFidePage: firstUnfinishedPage(fidePages, known, fideNextPage),
+      fideHasMore,
+      skipped: 0,
     };
   }
 
@@ -338,12 +474,26 @@ export async function backfillNewsBatch(): Promise<BackfillOutcome> {
       )
     : 0;
 
+  const knownAfter = new Set(known);
+  for (const row of newRows) knownAfter.add(row.key);
+
+  // A headline the translator keeps returning unchanged is not going to translate on the
+  // next click either. Treat it as attempted for the cursor, so one memorial notice cannot
+  // hold the archive at page twenty forever, and report it instead of storing English.
+  const skipped = batchRows.filter((row) => !row.presentable).length;
+  const settled = new Set(knownAfter);
+  for (const row of rows) settled.add(row.key);
+
   return {
     collected: candidates.length,
     processed: newRows.length + retried,
     stored,
     retried,
-    remaining: fresh.length - newRows.length,
+    remaining: Math.max(0, fresh.length - newRows.length - skipped),
     rateLimited: false,
+    sources,
+    nextFidePage: firstUnfinishedPage(fidePages, settled, fideNextPage),
+    fideHasMore,
+    skipped,
   };
 }

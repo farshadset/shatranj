@@ -56,8 +56,8 @@ const COPY: Record<
         <path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6" />
       </svg>
     ),
-    title: "در انتظار دوست",
-    body: "این اتاق منتظر دوسته. می‌تونی لینکش رو براش بفرستی.",
+    title: "در انتظار حریف",
+    body: "این اتاق منتظر حریفه. می‌تونی لینکش رو براش بفرستی.",
   },
   noOpponent: {
     icon: (
@@ -183,10 +183,10 @@ export function WaitingPanel({
             {copy.body}
           </p>
 
-          {/* Fifteen seconds is past the ten-second line where a spinner stops
-              being reassurance and starts being doubt, so this is a determinate bar
-              and it fills rather than drains: a bar that empties reads as a warning,
-              and the same wait shown as work completed reads as the system working. */}
+          {/* A minute is past the ten-second line where a spinner stops being
+              reassurance and starts being doubt, so this is a determinate bar and it
+              fills rather than drains: a bar that empties reads as a warning, and
+              the same wait shown as work completed reads as the system working. */}
           {isSearching ? (
             <div className="mt-5">
               <div
@@ -203,8 +203,9 @@ export function WaitingPanel({
                   style={{ width: `${searchProgress}%` }}
                 >
                   {/* A light passing over the filled part: the difference between a
-                      bar that is moving and a bar that has stopped, which at fifteen
-                      seconds is the difference between waiting and being stuck. */}
+                      bar that is moving and a bar that has stopped, which on a
+                      minute-long ticket is the difference between waiting and being
+                      stuck. */}
                   <span className="absolute inset-0 animate-search-sweep bg-gradient-to-l from-transparent via-white/30 to-transparent motion-reduce:hidden" />
                 </div>
               </div>

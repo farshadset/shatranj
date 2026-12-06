@@ -7,11 +7,13 @@ test('the sync screen is open to a visitor instead of the coming-soon notice', a
   await expect(page.getByTestId('sync-coming-soon')).toHaveCount(0)
 })
 
-test('the sync screen keeps the desktop rail, with its own row selected', async ({ page }) => {
+test('the sync screen keeps the desktop rail, with no row selected', async ({ page }) => {
   await page.goto('/sync', { waitUntil: 'domcontentloaded' })
 
   await expect(page.getByTestId('home-sidebar')).toBeVisible()
-  await expect(page.getByTestId('sidebar-item-sync')).toHaveAttribute('aria-current', 'page')
+  await expect(
+    page.locator('[data-testid="home-sidebar"] [aria-current="page"]'),
+  ).toHaveCount(0)
 
   const rail = await page.getByTestId('home-sidebar').boundingBox()
   const pageBox = await page.getByTestId('sync-page').boundingBox()

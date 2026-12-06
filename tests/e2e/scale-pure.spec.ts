@@ -6,6 +6,7 @@ import {
   capacityStateForLimit,
   priceDeltaPercent,
   scaleAdvice,
+  seriesForRange,
   worstCapacityState,
 } from '@/lib/admin/scale-format'
 import type { ArvanCostSnapshot, CapacityLimit } from '@/lib/admin/scale-types'
@@ -149,5 +150,43 @@ test.describe('scale capacity maths', () => {
     })
     expect(advice).toHaveLength(1)
     expect(advice[0]).toContain('بکاپ')
+  })
+})
+
+test.describe('scale series ranges', () => {
+  const points = Array.from({ length: 365 }, (_, index) => {
+    const date = new Date(Date.UTC(2025, 11, 2))
+    date.setUTCDate(date.getUTCDate() + index)
+    return {
+      day: date.toISOString().slice(0, 10),
+      games: index + 1,
+      analyses: 1,
+      keys: 1,
+      puzzles: 1,
+      engineSeconds: 60,
+    }
+  })
+
+  test('short ranges keep one bar per day', () => {
+    expect(seriesForRange(points, 7)).toHaveLength(7)
+    expect(seriesForRange(points, 14)).toHaveLength(14)
+    expect(seriesForRange(points, 30)).toHaveLength(30)
+    expect(seriesForRange(points, 14)[0].games).toBe(points[351].games)
+  })
+
+  test('90 days are grouped into weeks and a year into months without losing totals', () => {
+    const weekly = seriesForRange(points, 90)
+    expect(weekly).toHaveLength(13)
+    expect(weekly.reduce((sum, point) => sum + point.games, 0)).toBe(
+      points.slice(-90).reduce((sum, point) => sum + point.games, 0),
+    )
+
+    const monthly = seriesForRange(points, 365)
+    expect(monthly.length).toBeGreaterThanOrEqual(12)
+    expect(monthly.length).toBeLessThanOrEqual(13)
+    expect(monthly.reduce((sum, point) => sum + point.games, 0)).toBe(
+      points.reduce((sum, point) => sum + point.games, 0),
+    )
+    expect(monthly[0].label).toBeTruthy()
   })
 })

@@ -27,7 +27,9 @@
  */
 
 import { NEWS_SOURCES, type NewsSource } from '../src/lib/news/sources'
-import { parseFeed, type FeedItem } from '../src/lib/news/feed-parser'
+import type { FeedItem } from '../src/lib/news/feed-parser'
+import { fetchFeed } from '../src/lib/news/feed-fetch'
+import { fetchSourceFeed } from '../src/lib/news/source-feed'
 import { translateToPersian } from '../src/lib/news/translator'
 import { getNewsStore } from '../src/lib/news/store-provider'
 import { isAllowedImageUrl } from '../src/lib/news/image-allowlist'
@@ -119,31 +121,24 @@ function articleKey(title: string, link: string): string {
   return title.toLowerCase().replace(/[^a-z0-9؀-ۿ]+/g, '')
 }
 
-/** The headers the aggregator uses. Several publishers answer a bare request with a captcha. */
-const FEED_HEADERS = {
-  'User-Agent':
-    'Mozilla/5.0 (compatible; chillichess-news/1.0; +https://chillichess)',
-  Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
-}
-
-async function readFeed(url: string): Promise<FeedItem[]> {
-  try {
-    const response = await fetch(url, {
-      headers: FEED_HEADERS,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(20000),
-    })
-    if (!response.ok) return []
-    return parseFeed(await response.text())
-  } catch {
-    return []
+/**
+ * One page of FIDE's archive, and whether it is still inside the year.
+ *
+ * The same reader the desk uses, so a timeout is named rather than read as the end of the
+ * archive. A failed page ends the walk: the pages behind it are older, and they are not
+ * older than a page this process could not read.
+ */
+async function readFidePage(
+  page: number,
+): Promise<{ items: FeedItem[]; reached: boolean; error: string | null }> {
+  const result = await fetchFeed(`https://www.fide.com/feed?paged=${page}`, {
+    timeoutMs: 15000,
+  })
+  if (result.error) {
+    return { items: result.items, reached: true, error: result.error }
   }
-}
-
-/** One page of FIDE's archive, and whether it is still inside the year. */
-async function readFidePage(page: number): Promise<{ items: FeedItem[]; reached: boolean }> {
-  const items = await readFeed(`https://www.fide.com/feed?paged=${page}`)
-  if (items.length === 0) return { items, reached: true }
+  const items = result.items
+  if (items.length === 0) return { items, reached: true, error: null }
 
   const dates = items
     .map((item) => item.publishedAt)
@@ -153,7 +148,7 @@ async function readFidePage(page: number): Promise<{ items: FeedItem[]; reached:
   // would be older still and there is nothing to be gained by asking for it.
   const oldest = dates.sort()[0]
   const reached = oldest ? Date.parse(oldest) < CUTOFF_MS : false
-  return { items, reached }
+  return { items, reached, error: null }
 }
 
 /** Every article the feeds can still give, deduplicated and inside the year. */
@@ -189,15 +184,19 @@ async function collectCandidates(): Promise<Candidate[]> {
   for (const source of NEWS_SOURCES) {
     if (source.id === 'fide') continue
 
-    const items = await readFeed(source.feedUrl)
-    for (const item of items) add(source, item)
-    console.log(`  ${source.id.padEnd(11)} ${items.length} items`)
+    const result = await fetchSourceFeed(source, { timeoutMs: 15000 })
+    for (const item of result.items) add(source, item)
+    console.log(
+      `  ${source.id.padEnd(11)} ${result.items.length} items${
+        result.error ? ` (${result.error})` : ''
+      }`,
+    )
     await sleep(REQUEST_GAP_MS)
   }
 
   const fide = NEWS_SOURCES.find((source) => source.id === 'fide')!
   for (let page = 1; page <= FIDE_PAGE_LIMIT; page += 1) {
-    const { items, reached } = await readFidePage(page)
+    const { items, reached, error } = await readFidePage(page)
     for (const item of items) add(fide, item)
 
     if (page % 10 === 0) {
@@ -209,7 +208,9 @@ async function collectCandidates(): Promise<Candidate[]> {
       console.log(`  fide page ${String(page).padStart(3)}  (${byKey.size} total, oldest ${newestSoFar?.slice(0, 10) ?? '?'})`)
     }
     if (reached || items.length === 0) {
-      console.log(`  fide stopped at page ${page}`)
+      console.log(
+        `  fide stopped at page ${page}${error ? ` (${error})` : ''}`,
+      )
       break
     }
     await sleep(REQUEST_GAP_MS)

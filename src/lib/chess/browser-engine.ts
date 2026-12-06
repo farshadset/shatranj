@@ -21,6 +21,10 @@ import {
   type EngineMoveOptions,
   type EngineTransport,
 } from '@/lib/chess/anti-cheat/engine-protocol'
+import {
+  clearBrowserEngineUnavailable,
+  markBrowserEngineUnavailable,
+} from '@/lib/chess/engine-capability'
 
 /** Where the glue and its wasm live, copied there by `scripts/copy-engine.mjs`. */
 const ENGINE_BASE = '/engine'
@@ -157,6 +161,7 @@ class EngineSession {
 
       const ready = () => {
         clearTimeout(timer)
+        clearBrowserEngineUnavailable()
         this.worker = worker
         // Further message events are search output and are routed permanently
         // below, so the loading handler is replaced, not removed.
@@ -198,6 +203,7 @@ class EngineSession {
     if (!this.failed) {
       this.failed = true
       this.failedAt = Date.now()
+      markBrowserEngineUnavailable()
       // Reported rather than swallowed: the fallback that follows is a network
       // request per search, and whoever comes next wants to know why it happened.
       console.warn('[browser-engine] the engine is unavailable, falling back to the server:', error)

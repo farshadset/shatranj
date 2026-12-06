@@ -1,3 +1,5 @@
+'use client'
+
 /**
  * The home page's navigation, for wide viewports.
  *
@@ -47,11 +49,10 @@ export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
   { id: 'game', label: 'خانه', tab: 'home' },
   { id: 'puzzle', label: 'پازل', tab: 'puzzle' },
   { id: 'learn', label: 'آموزش', tab: 'home', href: '/learn' },
+  { id: 'classroom', label: 'کلاس درس', tab: 'home', href: '/classroom' },
+  { id: 'clubs', label: 'باشگاه', tab: 'home', href: '/clubs' },
   { id: 'news', label: 'اخبار', tab: 'news', href: '/news' },
   { id: 'profile', label: 'پروفایل', tab: 'profile' },
-  { id: 'friends', label: 'دوستان', tab: 'profile', panel: 'friends' },
-  { id: 'games', label: 'بازی‌های من', tab: 'profile', panel: 'games' },
-  { id: 'sync', label: 'همگام سازی', tab: 'home', href: '/sync' },
   { id: 'pricing', label: 'قیمت', tab: 'home', href: '/pricing' },
   // Last, and last on purpose: it is the one destination that is about the site rather
   // than about playing, so it belongs below everything a player came here to do.
@@ -59,16 +60,16 @@ export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
 ]
 
 /**
- * The three controls under the rail's bottom divider.
+ * The controls under the rail's bottom divider.
  *
- * Not in the list above because they are about the site rather than about where a
- * player is going, and because the list is drawn with a portrait icon and a full-width
- * row each — three more of those would read as three more sections. They sit beside
- * the sound toggle as chrome, and the notifications one opens the profile's own panel
- * rather than a page of its own.
+ * Not in the list above because the list is drawn with a portrait icon and a full-width
+ * row each — more of those would read as more sections. These share one icon-only row
+ * as chrome. Friends sits beside the bell because both are where a player checks what
+ * is waiting for them; it opens the profile's friends panel rather than a page.
  */
 export const SIDEBAR_FOOTER_ACTIONS: SidebarDestination[] = [
   { id: 'settings', label: 'تنظیمات', tab: 'home', href: '/settings' },
+  { id: 'friends', label: 'دوستان', tab: 'profile', panel: 'friends' },
   {
     id: 'notifications',
     label: 'نوتیف‌ها',
@@ -87,8 +88,9 @@ export const SIDEBAR_FOOTER_ACTIONS: SidebarDestination[] = [
  * view for the sake of two words.
  */
 import Link from 'next/link'
-import { Bell, Headphones, Settings as SettingsIcon } from 'lucide-react'
+import { Bell, Headphones, Settings as SettingsIcon, Users } from 'lucide-react'
 import { ProfileAvatar } from "@/components/profile/profile-avatar"
+import { fetchClubsDestinationHref } from '@/lib/clubs/client'
 
 export type AuthFormMode = 'login' | 'register'
 
@@ -113,10 +115,9 @@ const DRAWN_ICONS: Record<
   { src: string; canvasWidth: number; canvasHeight: number; drawnPx: number }
 > = {
   learn: { src: '/icons/nav/learn.png', canvasWidth: 806, canvasHeight: 1080, drawnPx: 514 },
+  classroom: { src: '/icons/nav/classroom.svg', canvasWidth: 64, canvasHeight: 64, drawnPx: 52 },
+  clubs: { src: '/icons/nav/clubs.svg', canvasWidth: 64, canvasHeight: 64, drawnPx: 54 },
   news: { src: '/icons/nav/news.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 352 },
-  sync: { src: '/icons/nav/sync.png', canvasWidth: 806, canvasHeight: 1080, drawnPx: 458 },
-  friends: { src: '/icons/nav/friends.png', canvasWidth: 806, canvasHeight: 1080, drawnPx: 473 },
-  games: { src: '/icons/nav/games.png', canvasWidth: 724, canvasHeight: 1080, drawnPx: 422 },
   profile: { src: '/icons/nav/profile.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 273 },
   puzzle: { src: '/icons/nav/puzzle.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 307 },
   game: { src: '/icons/nav/home.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 347 },
@@ -144,6 +145,7 @@ function DrawnIcon({ tab }: { tab: string }): JSX.Element {
 }
 
 const FOOTER_ICONS = {
+  friends: Users,
   notifications: Bell,
   settings: SettingsIcon,
   support: Headphones,
@@ -158,8 +160,10 @@ function FooterIcon({ id }: { id: string }): JSX.Element | null {
 export interface HomeSidebarProps {
   /** The destination currently open, matched by id. */
   activeDestinationId: string
-  /** Badges shown at the end of an item's row, such as pending friend requests. */
-  friendsBadge?: number
+  /** `glass` lets the page background show through the rail. */
+  variant?: 'default' | 'glass'
+  /** Friends currently online, for the friends control under the divider. */
+  friendsOnlineCount?: number
   /** Unread notifications, for the bell under the divider. Zero when not known. */
   notificationUnreadCount?: number
   /** Whether someone is signed in, which decides the block at the bottom of the rail. */
@@ -181,7 +185,8 @@ export interface HomeSidebarProps {
 
 export function HomeSidebar({
   activeDestinationId,
-  friendsBadge = 0,
+  variant = 'default',
+  friendsOnlineCount = 0,
   notificationUnreadCount = 0,
   isAuthenticated = false,
   username = '',
@@ -189,6 +194,7 @@ export function HomeSidebar({
   onLogout,
   onSelect,
 }: HomeSidebarProps) {
+  const glass = variant === 'glass'
   // No destination is admin-only any more. News used to be, which hid it from readers
   // as well as protecting it — and the thing that needed protecting is the desk, not
   // the stories. Publishing is a tick on the archive now, so the row is public and the
@@ -197,7 +203,12 @@ export function HomeSidebar({
 
   const footerActions = SIDEBAR_FOOTER_ACTIONS.map((action) => {
     const isActive = action.id === activeDestinationId
-    const badge = action.id === 'notifications' ? notificationUnreadCount : 0
+    const badge =
+      action.id === 'notifications'
+        ? notificationUnreadCount
+        : action.id === 'friends'
+          ? friendsOnlineCount
+          : 0
     return (
       <button
         key={action.id}
@@ -210,15 +221,26 @@ export function HomeSidebar({
         className={[
           'relative flex h-9 flex-1 items-center justify-center rounded-lg border transition',
           isActive
-            ? 'border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_3px_10px_rgba(0,0,0,0.2)]'
-            : 'border-transparent text-slate-400 hover:bg-[#232323] hover:text-slate-100',
+            ? glass
+              ? 'border-white/20 bg-white/[0.12] text-white shadow-[inset_0_1px_rgba(255,255,255,0.2),0_3px_10px_rgba(0,0,0,0.2)]'
+              : 'border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_3px_10px_rgba(0,0,0,0.2)]'
+            : glass
+              ? 'border-transparent text-slate-300 hover:bg-white/[0.08] hover:text-white'
+              : 'border-transparent text-slate-400 hover:bg-[#232323] hover:text-slate-100',
         ].join(' ')}
       >
         <FooterIcon id={action.id} />
         {badge > 0 ? (
           <span
-            data-testid="sidebar-notifications-badge"
-            className="absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-cyan-400 px-1 text-center text-[10px] font-bold leading-4 text-slate-950"
+            data-testid={
+              action.id === 'notifications'
+                ? 'sidebar-notifications-badge'
+                : 'sidebar-friends-footer-badge'
+            }
+            className={[
+              'absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full px-1 text-center text-[10px] font-bold leading-4 text-white',
+              action.id === 'friends' ? 'bg-blue-500' : 'bg-red-500',
+            ].join(' ')}
           >
             {badge > 99 ? '99+' : badge}
           </span>
@@ -231,24 +253,42 @@ export function HomeSidebar({
     <nav
       aria-label="ناوبری اصلی"
       data-testid="home-sidebar"
-      className="sticky top-0 flex h-screen w-60 shrink-0 flex-col gap-1 overflow-y-auto bg-[#141414] px-3 py-5"
+      className={[
+        'sticky top-0 z-20 flex h-screen w-60 shrink-0 flex-col gap-1 overflow-y-auto px-3 py-5',
+        glass
+          ? 'rounded-l-[28px] border-l border-white/10 bg-[linear-gradient(155deg,rgba(255,255,255,0.2)_0%,rgba(10,30,56,0.26)_45%,rgba(4,11,23,0.34)_100%)] shadow-[inset_1px_0_0_rgba(255,255,255,0.28),inset_0_1px_0_rgba(255,255,255,0.14),-24px_0_60px_rgba(2,8,18,0.3)] backdrop-blur-[26px] backdrop-saturate-[1.8] backdrop-brightness-[1.08]'
+          : 'bg-[#141414]',
+      ].join(' ')}
     >
       {destinations.map((destination) => {
         const isActive = destination.id === activeDestinationId
-        const badge = destination.id === 'friends' ? friendsBadge : 0
         return (
           <button
             key={destination.id}
             type="button"
-            onClick={() => onSelect(destination)}
+            onClick={async () => {
+              // A member's «باشگاه» opens their own club; everyone else gets the
+              // list. Asked on every tap rather than cached, because joining or
+              // leaving a club changes the answer while this rail stays mounted.
+              if (destination.id === 'clubs') {
+                const href = await fetchClubsDestinationHref()
+                onSelect(href === destination.href ? destination : { ...destination, href })
+                return
+              }
+              onSelect(destination)
+            }}
             aria-current={isActive ? 'page' : undefined}
             data-testid={`sidebar-item-${destination.id}`}
             className={[
                'flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-right text-sm font-bold transition',
 
                isActive
-                 ? 'border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_5px_15px_rgba(0,0,0,0.2)] hover:-translate-y-0.5 hover:brightness-[1.12]'
-                 : 'border-transparent text-slate-200 hover:bg-[#232323]',
+                 ? glass
+                   ? 'border-white/20 bg-white/[0.13] text-white shadow-[inset_0_1px_rgba(255,255,255,0.22),0_8px_20px_rgba(0,0,0,0.18)] hover:-translate-y-0.5 hover:bg-white/[0.17]'
+                   : 'border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_5px_15px_rgba(0,0,0,0.2)] hover:-translate-y-0.5 hover:brightness-[1.12]'
+                 : glass
+                   ? 'border-transparent text-slate-100 hover:bg-white/[0.08]'
+                   : 'border-transparent text-slate-200 hover:bg-[#232323]',
 
             ].join(' ')}
           >
@@ -256,17 +296,6 @@ export function HomeSidebar({
               <DrawnIcon tab={destination.id} />
             ) : null}
             <span className="flex-1">{destination.label}</span>
-            {badge > 0 ? (
-              <span
-                data-testid="sidebar-friends-badge"
-                className={[
-                  'rounded-full px-1.5 py-0.5 text-xs font-bold tabular-nums',
-                  isActive ? 'bg-[#0c0c0c] text-sky-300' : 'bg-cyan-400 text-slate-950',
-                ].join(' ')}
-              >
-                {badge}
-              </span>
-            ) : null}
           </button>
         )
       })}
@@ -274,7 +303,10 @@ export function HomeSidebar({
       {/* Sits at the bottom of the rail rather than under the last item: these are
           about who is using the page, not about where they are in it. */}
       <div
-        className="relative mt-auto pt-3 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-[#3A3A3A] before:to-transparent"
+        className={[
+          'relative mt-auto pt-3 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:to-transparent',
+          glass ? 'before:via-white/20' : 'before:via-[#3A3A3A]',
+        ].join(' ')}
         data-testid="sidebar-auth-block"
       >
         {isAuthenticated ? (
@@ -282,7 +314,10 @@ export function HomeSidebar({
             <Link
               href="/?tab=profile"
               data-testid="sidebar-auth-profile-link"
-              className="flex items-center justify-end gap-2 rounded-lg px-3 pb-2 transition hover:bg-[#232323]"
+              className={[
+                'flex items-center justify-end gap-2 rounded-lg px-3 pb-2 transition',
+                glass ? 'hover:bg-white/[0.08]' : 'hover:bg-[#232323]',
+              ].join(' ')}
             >
               <p
                 className="text-xs text-slate-400"
@@ -305,15 +340,22 @@ export function HomeSidebar({
               <button
                 type="button"
                 onClick={onLogout}
+                aria-label="خروج"
+                title="خروج"
                 data-testid="sidebar-logout-btn"
-                className="flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-right text-sm font-bold text-slate-200 transition hover:bg-[#232323]"
+                className={[
+                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-transparent transition',
+                  glass
+                    ? 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                    : 'text-slate-400 hover:bg-[#232323] hover:text-slate-100',
+                ].join(' ')}
               >
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.6"
+                  strokeWidth="1.7"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
@@ -321,7 +363,6 @@ export function HomeSidebar({
                 >
                   <path d="M14 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-2M18 15l3-3-3-3M21 12H9" />
                 </svg>
-                <span>خروج</span>
               </button>
             </div>
           </>
@@ -358,7 +399,12 @@ export function HomeSidebar({
               type="button"
               onClick={() => onOpenAuthForm('login')}
               data-testid="sidebar-login-btn"
-              className="mt-1 flex w-full items-center gap-3 rounded-xl border border-slate-700 px-3 py-3 text-right text-sm font-bold text-slate-200 transition hover:bg-[#232323]"
+              className={[
+                'mt-1 flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-right text-sm font-bold text-slate-200 transition',
+                glass
+                  ? 'border-white/15 bg-white/[0.04] hover:bg-white/[0.1]'
+                  : 'border-slate-700 hover:bg-[#232323]',
+              ].join(' ')}
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"

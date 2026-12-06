@@ -3,7 +3,7 @@ import { requireDataApi } from './data-api-guard'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { adminCookieHeader, signInAsAdmin } from './helpers/admin'
+import { adminCookieHeader, adminPassword, signInAsAdmin } from './helpers/admin'
 
 // The selected tile paints itself with the panel's custom palette (inline rgba of
 // #749bbf), not an emerald token the class regex used to match.
@@ -22,8 +22,16 @@ test.beforeAll(requireDataApi);
  */
 const answerLevelPromptIfShown = async (targetPage: Page) => {
   const prompt = targetPage.getByTestId('guest-level-prompt')
+  // The question can open a beat after the click — a signed-in player's answer
+  // waits for the account's rating key — so it is raced against the room rather
+  // than read once. An established account pays nothing when the room wins.
+  await Promise.race([
+    prompt.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => {}),
+    targetPage.waitForURL(/\/online\?room=/, { timeout: 5_000 }).catch(() => {}),
+  ])
   if (await prompt.isVisible().catch(() => false)) {
     await targetPage.getByTestId('guest-level-improver').click()
+    await prompt.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
   }
 }
 
@@ -351,6 +359,36 @@ test.describe('Home actions and profile registration', () => {
     roomIdOf(page)
   })
 
+  test('a registration sent before the storage answer still goes through', async ({
+    page,
+  }) => {
+    const user = `early-${String(Date.now()).slice(-8)}`
+    trackedProfiles.add(user)
+
+    // Hold the health answer the page asks for at mount. The form used to keep
+    // that one answer forever, so a reader who submitted inside this window was
+    // refused with the storage-unavailable toast while the backend was fine.
+    await page.route(/\/api\/profile\?action=health/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 6_000))
+      await route.continue()
+    })
+
+    await page.goto('/')
+    await page.evaluate(() => localStorage.clear())
+    await page.reload()
+    await navToTab(page, 'profile')
+    await page.getByTestId('profile-mode-register').click()
+    await page.getByTestId('profile-name-input').fill(user)
+    await page.getByTestId('profile-password-input').fill('secret123')
+    await page.getByTestId('profile-confirm-password-input').fill('secret123')
+    await page.getByTestId('profile-register-btn').click()
+
+    await expect(page.getByTestId('profile-username-value')).toContainText(user, {
+      timeout: 30_000,
+    })
+    await expect(page.getByText('ذخیره‌سازی پایدار حساب کاربری')).toHaveCount(0)
+  })
+
   test('a fresh account is asked the same question, and the answer is its rating', async ({
     page,
     context,
@@ -518,7 +556,9 @@ test.describe('Home actions and profile registration', () => {
   })
 
   test('online quick match pairs two players in the same room', async ({ page, context }) => {
-    const seed = Date.now()
+    // Eight digits keep the name inside USERNAME_MAX_LENGTH: the prefixes are
+    // 13 characters and the registration field silently truncates at 24.
+    const seed = String(Date.now()).slice(-8)
     const firstUser = `quickmatch-a-${seed}`
     const secondUser = `quickmatch-b-${seed}`
 
@@ -558,7 +598,7 @@ test.describe('Home actions and profile registration', () => {
     // Registration happens on the phone bar, which is the only place the tab
     // buttons exist; the first seat is then widened so its way out is the rail.
     await page.setViewportSize({ width: 390, height: 844 })
-    const seed = Date.now()
+    const seed = String(Date.now()).slice(-8)
     const firstUser = `leave-guard-a-${seed}`
     const secondUser = `leave-guard-b-${seed}`
     const url = supabaseEnv('SUPABASE_URL')
@@ -646,6 +686,13 @@ test.describe('Home actions and profile registration', () => {
       await target.getByTestId('chess-square-e7').click()
       await target.getByTestId('chess-square-e5').click()
     }
+    // The mover's next click is only legal once their client has applied the
+    // opponent's move; the database landing first is not the same moment.
+    await expect(blackSide.getByTestId('chess-square-e4')).toHaveAttribute(
+      'data-last-move',
+      'true',
+      { timeout: 15_000 },
+    )
     await blackMove(blackSide)
     await expectBoard('4p3/4P3')
 
@@ -839,7 +886,11 @@ test.describe('Home actions and profile registration', () => {
     // The desk is the guarded surface, and so is everything it can do.
     await page.goto('/admin/news')
     await expect(page).toHaveURL(/\/admin\?next=/)
-    await expect(page.getByTestId('admin-login-form')).toBeVisible()
+    // A configured desk asks for the password; an unconfigured one says so. Both
+    // are a closed door — what must never be on screen is the desk itself.
+    await expect(
+      page.getByTestId('admin-login-form').or(page.getByTestId('admin-not-configured')),
+    ).toBeVisible()
     for (const path of ['/api/admin/news', '/api/admin/news/backfill']) {
       const response = await request.get(path)
       expect(response.status(), `${path} must be refused`).toBe(401)
@@ -868,6 +919,7 @@ test.describe('Home actions and profile registration', () => {
   // the password are checked directly against the desk's API — the reader's own API is
   // deliberately open, so a locked-looking response there would prove nothing.
   test('the news cookie cannot be forged or stretched', async ({ page, request }) => {
+    test.skip(!adminPassword(), 'ADMIN_PASSWORD is not configured')
     const cookie = await adminCookieHeader(page)
     expect(cookie).not.toBe('chilli-admin=')
 
@@ -895,6 +947,7 @@ test.describe('Home actions and profile registration', () => {
   })
 
   test('a wrong password is refused and the right one opens the section', async ({ page }) => {
+    test.skip(!adminPassword(), 'ADMIN_PASSWORD is not configured')
     await page.goto('/admin')
     await page.getByTestId('admin-password-input').fill('definitely-not-the-password')
     await page.getByTestId('admin-login-submit').click()
@@ -919,6 +972,7 @@ test.describe('Home actions and profile registration', () => {
   // headed. It has to be a path on this site and nothing else, or the sign-in page becomes
   // a way of sending anyone anywhere they like wearing this site's name.
   test('signing in only ever returns to a path on this site', async ({ page }) => {
+    test.skip(!adminPassword(), 'ADMIN_PASSWORD is not configured')
     // Taken after the first navigation: the page starts on about:blank, which has no host
     // to compare against.
     await page.goto('/admin?next=https://evil.example.com/steal')
@@ -949,27 +1003,24 @@ test.describe('Home actions and profile registration', () => {
   // at a time: the bar is hidden from the `lg` breakpoint up, and the rail is hidden below
   // it. Checking one at the other's width waits for an element that is never rendered.
   test('news opens the news page from the phone bar and the desktop rail', async ({ page }) => {
-    // Signed in first, because both controls are the administrator's and are not drawn
-    // otherwise — which is what the test below the pair of them asserts.
-    await signInAsAdmin(page)
-
+    // The destination is drawn for everybody; the feed itself is still the
+    // administrator's, so a visitor lands on the «به زودی» screen. What this
+    // asserts is that both controls point at that page.
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/')
     await page.getByTestId('footer-tab-news').click()
     await expect(page).toHaveURL(/\/news$/)
-    await expect(page.getByTestId('news-page')).toBeVisible()
-    await expect(page.getByTestId('news-back-btn')).toBeVisible()
-
-    await page.getByTestId('news-back-btn').click()
-    await expect(page).toHaveURL((url) => new URL(url).pathname === '/')
+    await expect(page.getByTestId('news-coming-soon')).toBeVisible({ timeout: 30_000 })
 
     await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/')
     await page.getByTestId('sidebar-item-news').click()
     await expect(page).toHaveURL(/\/news$/)
-    await expect(page.getByTestId('news-page')).toBeVisible()
+    await expect(page.getByTestId('news-coming-soon')).toBeVisible({ timeout: 30_000 })
   })
 
   test('news shows the four publishers as filters', async ({ page, request }) => {
+    test.skip(!adminPassword(), 'ADMIN_PASSWORD is not configured')
     await signInAsAdmin(page)
 
     // Waiting on the feed having been read, which is also what puts a card on screen —
@@ -1003,6 +1054,7 @@ test.describe('Home actions and profile registration', () => {
   // is where the decision is made, and a page-level check would pass just as happily if
   // the work were being done twice behind the same markup.
   test('news is stored and an article already read is not fetched again', async ({ page, request }) => {
+    test.skip(!adminPassword(), 'ADMIN_PASSWORD is not configured')
     // The API is guarded as firmly as the page, so this needs a session of its own. It
     // borrows the cookie from a signed-in browser rather than building one, so there is
     // still only one way to be signed in.
@@ -1044,6 +1096,7 @@ test.describe('Home actions and profile registration', () => {
   // card: one draft published here, and unticked again on the way out, so the reader's
   // page is left exactly as the suite found it.
   test('a news card opens the story on this site, not on the publisher', async ({ page, request }) => {
+    test.skip(!adminPassword(), 'ADMIN_PASSWORD is not configured')
     await signInAsAdmin(page)
     const cookie = await adminCookieHeader(page)
     const auth = { headers: { cookie } }
@@ -1099,6 +1152,7 @@ test.describe('Home actions and profile registration', () => {
   // The image proxy fetches a URL it is handed, so it must not fetch anything that is not
   // a publisher's. An open proxy here would be a request forgery against the whole server.
   test('the news image proxy only serves the publishers it scrapes', async ({ page, request }) => {
+    test.skip(!adminPassword(), 'ADMIN_PASSWORD is not configured')
     const cookie = await adminCookieHeader(page)
     const auth = { headers: { cookie } }
 
@@ -1129,6 +1183,7 @@ test.describe('Home actions and profile registration', () => {
   // that rate-limits. The flag is the difference between "this was translated once" and
   // "this was translated again just now", which is the whole guarantee.
   test('a translated article is kept, not translated again', async ({ page, request }) => {
+    test.skip(!adminPassword(), 'ADMIN_PASSWORD is not configured')
     await signInAsAdmin(page)
     const cookie = await adminCookieHeader(page)
     const auth = { headers: { cookie } }
@@ -1194,7 +1249,7 @@ test.describe('Home actions and profile registration', () => {
   })
 
   test('friend play shows friends with online indicator', async ({ page, context }) => {
-    const seed = Date.now()
+    const seed = String(Date.now()).slice(-8)
     const userA = `friendplay-a-${seed}`
     const userB = `friendplay-b-${seed}`
 
@@ -1265,17 +1320,28 @@ test.describe('Home actions and profile registration', () => {
       incrementMs: number
       timeControlMs: number
       status: string
+      activeSince: number | null
     } | null
 
     expect(snapshot).not.toBeNull()
     expect(snapshot?.timeControlMs).toBe(600000)
     expect(snapshot?.incrementMs).toBe(2000)
     expect(snapshot?.status).toBe('active')
+    // Both clocks start together at `activeSince`; only the side to move has
+    // spent any of that time by the moment this reads. Comparing the two raw
+    // numbers would call a normal 9-second navigation gap a clock mismatch.
+    const elapsedMs =
+      typeof snapshot?.activeSince === 'number'
+        ? Math.max(0, Date.now() - snapshot.activeSince)
+        : 0
+    const floor = 600000 - elapsedMs - 2000
     expect(snapshot?.whiteTimeMs).toBeLessThanOrEqual(600000)
     expect(snapshot?.blackTimeMs).toBeLessThanOrEqual(600000)
-    expect(snapshot?.whiteTimeMs).toBeGreaterThan(590000)
-    expect(snapshot?.blackTimeMs).toBeGreaterThan(590000)
-    expect(Math.abs((snapshot?.whiteTimeMs ?? 0) - (snapshot?.blackTimeMs ?? 0))).toBeLessThan(2000)
+    expect(snapshot?.whiteTimeMs).toBeGreaterThanOrEqual(floor)
+    expect(snapshot?.blackTimeMs).toBeGreaterThanOrEqual(floor)
+    expect(Math.abs((snapshot?.whiteTimeMs ?? 0) - (snapshot?.blackTimeMs ?? 0))).toBeLessThanOrEqual(
+      elapsedMs + 2000,
+    )
 
     await secondContext.close()
   })
@@ -1387,8 +1453,9 @@ test.describe('Home actions and profile registration', () => {
     await expect(page.getByTestId('profile-login-btn')).toBeVisible()
 
     await navToTab(page, 'home')
-    await page.getByTestId('online-time-option-10-2').click()
-    await answerLevelPromptIfShown(page)
+    // The strength question starts the clock whose tile was pressed once it is
+    // answered, so one start is enough: pressing a second tile would target a
+    // page that is already navigating to the room.
     await startOnlinePlay(page)
     await expect(page.getByTestId('waiting-actions-panel')).toBeVisible()
 

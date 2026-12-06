@@ -210,3 +210,1210 @@ body {
     animation-duration: 1ms;
   }
 }
+
+/* Four club-page skins, switchable from the strip at the top: the original
+   glass theme stays the default, and each game skin gets its own palette,
+   shape language and motion. Every colour the page paints comes from tokens
+   declared here, so a theme swap only changes the data-club-theme attribute
+   instead of rendering a second copy of the markup. The courtyard wallpaper
+   stays underneath; each skin tints it and dresses the panels differently. */
+[data-club-theme="classic"] {
+  --club-ink: #f4e7c3;
+  --club-soft: #c3d5e8;
+  --club-muted: #9db4d0;
+  --club-kicker: #87b3ee;
+  --club-gold: #f0c96d;
+  --club-tint: transparent;
+  --club-panel-radius: 28px;
+  --club-panel-bg: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(10, 30, 56, 0.5) 45%,
+    rgba(4, 11, 23, 0.62) 100%
+  );
+  --club-panel-border: rgba(255, 255, 255, 0.15);
+  --club-panel-border-width: 1px;
+  --club-panel-inner-line: transparent;
+  --club-panel-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 24px 60px rgba(2, 8, 18, 0.45);
+  --club-card-bg: rgba(4, 15, 31, 0.45);
+  --club-card-border: rgba(255, 255, 255, 0.1);
+  --club-card-shadow: none;
+  --club-line: rgba(255, 255, 255, 0.1);
+  --club-row-hover-bg: rgba(255, 255, 255, 0.04);
+  --club-row-self-bg: rgba(226, 179, 74, 0.1);
+  --club-subtle-bg: rgba(255, 255, 255, 0.04);
+  --club-subtle-border: rgba(255, 255, 255, 0.1);
+  --club-title-bg: linear-gradient(180deg, #fff8d2 0%, #f4ce68 50%, #b97822 100%);
+  --club-title-shadow: rgba(73, 38, 0, 0.55);
+  --club-chip-bg: rgba(255, 255, 255, 0.07);
+  --club-chip-border: rgba(255, 255, 255, 0.15);
+  --club-chip-text: #f0c96d;
+  --club-avatar-bg: #0b2447;
+  --club-avatar-border: rgba(201, 162, 74, 0.3);
+  --club-avatar-text: #f0c96d;
+  --club-input-bg: rgba(4, 15, 31, 0.8);
+  --club-input-border: #1f3b60;
+  --club-input-text: #f4e7c3;
+  --club-input-placeholder: #55708f;
+  --club-focus: rgba(226, 179, 74, 0.7);
+  --club-btn-primary-bg: linear-gradient(180deg, #f3cf71, #c58b2b);
+  --club-btn-primary-border: transparent;
+  --club-btn-primary-text: #241504;
+  --club-btn-primary-shadow: 0 3px 0 #7a4c12;
+  --club-btn-secondary-bg: #08182d;
+  --club-btn-secondary-border: rgba(201, 162, 74, 0.35);
+  --club-btn-secondary-text: #f2dfae;
+  --club-btn-secondary-shadow: none;
+  --club-btn-danger-bg: rgba(42, 11, 18, 0.7);
+  --club-btn-danger-border: rgba(159, 18, 57, 0.6);
+  --club-btn-danger-text: #fda4af;
+  --club-btn-ghost-bg: transparent;
+  --club-btn-ghost-border: rgba(255, 255, 255, 0.15);
+  --club-btn-ghost-text: #9db4d0;
+  --club-toggle-off-bg: #0a1b33;
+  --club-toggle-on-bg: rgba(143, 176, 75, 0.7);
+  --club-toggle-border: rgba(85, 112, 143, 0.5);
+  --club-switch-bg: rgba(4, 15, 31, 0.72);
+  --club-switch-border: rgba(255, 255, 255, 0.15);
+  --club-switch-shadow: 0 16px 40px rgba(2, 8, 18, 0.35);
+  --club-switch-text: #cad9ea;
+  --club-switch-hover-bg: rgba(255, 255, 255, 0.07);
+  --club-switch-active-bg: linear-gradient(180deg, #f3cf71, #c58b2b);
+  --club-switch-active-border: rgba(244, 206, 104, 0.6);
+  --club-switch-active-text: #241504;
+  --club-badge-leader-bg: rgba(217, 164, 65, 0.15);
+  --club-badge-leader-border: rgba(217, 164, 65, 0.4);
+  --club-badge-leader-text: #f6d988;
+  --club-badge-officer-bg: rgba(61, 119, 201, 0.2);
+  --club-badge-officer-border: rgba(110, 168, 255, 0.3);
+  --club-badge-officer-text: #bcd7ff;
+  --club-badge-member-bg: rgba(255, 255, 255, 0.06);
+  --club-badge-member-border: rgba(255, 255, 255, 0.15);
+  --club-badge-member-text: #a9c3e3;
+  --club-status-on-bg: rgba(143, 176, 75, 0.1);
+  --club-status-on-border: rgba(143, 176, 75, 0.5);
+  --club-status-on-text: #c4e58a;
+  --club-status-off-bg: rgba(58, 38, 8, 0.7);
+  --club-status-off-border: rgba(217, 164, 65, 0.5);
+  --club-status-off-text: #f0c96d;
+  --club-error-bg: rgba(76, 5, 25, 0.5);
+  --club-error-border: rgba(251, 113, 133, 0.3);
+  --club-error-text: #ffe4e6;
+  --club-link-chip-bg: rgba(255, 255, 255, 0.07);
+  --club-link-chip-border: rgba(255, 255, 255, 0.15);
+  --club-link-chip-text: #f2dfae;
+  --club-emblem-ring-bg: rgba(8, 24, 45, 0.6);
+  --club-emblem-ring-border: rgba(244, 206, 104, 0.4);
+  --club-emblem-ring-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 34px rgba(245, 207, 106, 0.25);
+}
+
+[data-club-theme="royale"] {
+  --club-ink: #f8efd8;
+  --club-soft: #d6d0c4;
+  --club-muted: #a8a29a;
+  --club-kicker: #cfc9bd;
+  --club-gold: #ffd76a;
+  --club-panel-radius: 26px;
+  --club-tint: transparent;
+  --club-panel-bg: linear-gradient(180deg, rgba(18, 17, 15, 0.55), rgba(9, 9, 8, 0.68));
+  --club-glass-alpha: 0.13;
+  --club-glass-alpha-2: 0.26;
+  --club-glass-bright: 0;
+  --club-glass-dark: 0;
+  --club-glass-blur: 10px;
+  --club-glass-saturate: 1.22;
+  --club-glass-sheen: 0.095;
+  --club-panel-border: rgba(255, 207, 102, 0.85);
+  --club-panel-border-width: 2px;
+  --club-panel-inner-line: rgba(255, 215, 106, 0.18);
+  --club-panel-shadow:
+    inset 0 1px 0 rgba(255, 231, 158, 0.4),
+    inset 0 0 0 5px rgba(0, 0, 0, 0.35),
+    0 28px 70px rgba(0, 0, 0, 0.55);
+  --club-card-bg: linear-gradient(180deg, rgba(26, 24, 21, 0.5), rgba(14, 13, 11, 0.62));
+  --club-card-border: rgba(255, 207, 102, 0.26);
+  --club-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --club-line: rgba(255, 207, 102, 0.16);
+  --club-row-hover-bg: rgba(255, 255, 255, 0.05);
+  --club-row-self-bg: rgba(255, 207, 102, 0.12);
+  --club-subtle-bg: rgba(255, 255, 255, 0.05);
+  --club-subtle-border: rgba(255, 255, 255, 0.1);
+  --club-title-bg: linear-gradient(180deg, #fff8d2 0%, #ffd76a 46%, #cf8d1d 100%);
+  --club-title-shadow: rgba(46, 24, 0, 0.65);
+  --club-chip-bg: rgba(12, 11, 9, 0.55);
+  --club-chip-border: rgba(255, 215, 106, 0.35);
+  --club-chip-text: #ffe29a;
+  --club-avatar-bg: linear-gradient(160deg, #4a3a1c, #191510);
+  --club-avatar-border: rgba(255, 215, 106, 0.55);
+  --club-avatar-text: #ffe29a;
+  --club-input-bg: rgba(10, 9, 8, 0.6);
+  --club-input-border: rgba(255, 207, 102, 0.25);
+  --club-input-text: #f4ecd6;
+  --club-input-placeholder: rgba(214, 208, 196, 0.55);
+  --club-focus: rgba(255, 207, 102, 0.6);
+  --club-btn-primary-bg: linear-gradient(180deg, #ffe89e 0%, #ffc84d 44%, #dd941d 100%);
+  --club-btn-primary-border: #ffe9a8;
+  --club-btn-primary-text: #3a2100;
+  --club-btn-primary-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 4px 0 #8c5a0d,
+    0 12px 22px rgba(0, 0, 0, 0.45);
+  --club-btn-secondary-bg: linear-gradient(180deg, rgba(38, 34, 28, 0.92), rgba(18, 16, 13, 0.94));
+  --club-btn-secondary-border: rgba(255, 207, 102, 0.4);
+  --club-btn-secondary-text: #ffe6a6;
+  --club-btn-secondary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --club-btn-danger-bg: linear-gradient(180deg, rgba(116, 28, 44, 0.92), rgba(58, 10, 20, 0.94));
+  --club-btn-danger-border: rgba(255, 122, 142, 0.45);
+  --club-btn-danger-text: #ffb9c4;
+  --club-btn-ghost-bg: rgba(255, 255, 255, 0.04);
+  --club-btn-ghost-border: rgba(255, 255, 255, 0.16);
+  --club-btn-ghost-text: #d6d0c4;
+  --club-toggle-off-bg: rgba(14, 13, 11, 0.9);
+  --club-toggle-on-bg: linear-gradient(180deg, #74dd6f, #2f9e3f);
+  --club-toggle-border: rgba(255, 207, 102, 0.35);
+  --club-switch-bg: rgba(12, 11, 9, 0.75);
+  --club-switch-border: rgba(255, 215, 106, 0.35);
+  --club-switch-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 14px 34px rgba(0, 0, 0, 0.4);
+  --club-switch-text: #d6d0c4;
+  --club-switch-hover-bg: rgba(255, 255, 255, 0.07);
+  --club-switch-active-bg: linear-gradient(180deg, #ffe290, #eda92a);
+  --club-switch-active-border: #ffe9a8;
+  --club-switch-active-text: #331c00;
+  --club-badge-leader-bg: rgba(255, 207, 102, 0.16);
+  --club-badge-leader-border: rgba(255, 207, 102, 0.52);
+  --club-badge-leader-text: #ffe29a;
+  --club-badge-officer-bg: rgba(255, 255, 255, 0.07);
+  --club-badge-officer-border: rgba(255, 255, 255, 0.16);
+  --club-badge-officer-text: #e8e2d4;
+  --club-badge-member-bg: rgba(255, 255, 255, 0.07);
+  --club-badge-member-border: rgba(255, 255, 255, 0.16);
+  --club-badge-member-text: #cfc9bd;
+  --club-status-on-bg: rgba(94, 200, 110, 0.14);
+  --club-status-on-border: rgba(126, 220, 120, 0.45);
+  --club-status-on-text: #b9f2a8;
+  --club-status-off-bg: rgba(255, 190, 60, 0.12);
+  --club-status-off-border: rgba(255, 207, 102, 0.42);
+  --club-status-off-text: #ffe29a;
+  --club-error-bg: rgba(92, 12, 28, 0.6);
+  --club-error-border: rgba(255, 110, 132, 0.42);
+  --club-error-text: #ffc7d0;
+  --club-link-chip-bg: rgba(255, 255, 255, 0.07);
+  --club-link-chip-border: rgba(255, 255, 255, 0.16);
+  --club-link-chip-text: #ffe29a;
+  --club-emblem-ring-bg: rgba(18, 16, 13, 0.6);
+  --club-emblem-ring-border: rgba(255, 215, 106, 0.45);
+  --club-emblem-ring-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 38px rgba(255, 205, 100, 0.32);
+}
+
+[data-club-theme="coc"] {
+  --club-ink: #fceecb;
+  --club-soft: #e2d0a4;
+  --club-muted: #c0aa78;
+  --club-kicker: #f2c96a;
+  --club-gold: #ffcf5c;
+  --club-panel-radius: 12px;
+  --club-tint:
+    radial-gradient(1000px 560px at 50% -6%, rgba(150, 198, 70, 0.4), transparent 62%),
+    radial-gradient(800px 560px at 12% 78%, rgba(72, 118, 44, 0.35), transparent 60%),
+    linear-gradient(180deg, rgba(29, 48, 22, 0.76), rgba(16, 24, 12, 0.92));
+  --club-panel-bg:
+    repeating-linear-gradient(90deg, rgba(255, 214, 150, 0.045) 0 2px, transparent 2px 46px),
+    linear-gradient(180deg, #6b4726 0%, #53351b 10%, #3c2713 100%);
+  --club-panel-border: #c99a55;
+  --club-panel-border-width: 3px;
+  --club-panel-inner-line: rgba(255, 214, 150, 0.2);
+  --club-panel-shadow:
+    inset 0 2px 0 rgba(255, 230, 180, 0.28),
+    inset 0 0 0 6px rgba(34, 21, 10, 0.45),
+    0 28px 64px rgba(0, 0, 0, 0.6);
+  --club-card-bg: linear-gradient(180deg, rgba(47, 30, 15, 0.82), rgba(29, 18, 9, 0.88));
+  --club-card-border: rgba(255, 200, 110, 0.24);
+  --club-card-shadow: inset 0 1px 0 rgba(255, 220, 160, 0.12);
+  --club-line: rgba(255, 200, 110, 0.18);
+  --club-row-hover-bg: rgba(255, 220, 160, 0.06);
+  --club-row-self-bg: rgba(255, 200, 110, 0.14);
+  --club-subtle-bg: rgba(255, 220, 160, 0.06);
+  --club-subtle-border: rgba(255, 200, 110, 0.18);
+  --club-title-bg: linear-gradient(180deg, #fff6d0 0%, #ffd166 45%, #c98a22 100%);
+  --club-title-shadow: rgba(35, 20, 4, 0.65);
+  --club-chip-bg: rgba(255, 220, 160, 0.09);
+  --club-chip-border: rgba(255, 200, 110, 0.32);
+  --club-chip-text: #ffdf9a;
+  --club-avatar-bg: linear-gradient(160deg, #46632c, #26380f);
+  --club-avatar-border: rgba(255, 200, 110, 0.5);
+  --club-avatar-text: #ffe29a;
+  --club-input-bg: rgba(22, 13, 6, 0.75);
+  --club-input-border: rgba(255, 200, 110, 0.3);
+  --club-input-text: #f7e8c5;
+  --club-input-placeholder: rgba(220, 195, 150, 0.5);
+  --club-focus: rgba(255, 200, 110, 0.55);
+  --club-btn-primary-bg: linear-gradient(180deg, #b9f27c 0%, #67ca43 46%, #2f8f25 100%);
+  --club-btn-primary-border: #c9f59b;
+  --club-btn-primary-text: #10250a;
+  --club-btn-primary-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 4px 0 #1d5c18,
+    0 12px 22px rgba(0, 0, 0, 0.45);
+  --club-btn-secondary-bg: linear-gradient(180deg, rgba(74, 48, 23, 0.95), rgba(42, 26, 12, 0.96));
+  --club-btn-secondary-border: rgba(255, 200, 110, 0.36);
+  --club-btn-secondary-text: #ffe0a0;
+  --club-btn-secondary-shadow: inset 0 1px 0 rgba(255, 220, 160, 0.14);
+  --club-btn-danger-bg: linear-gradient(180deg, rgba(120, 34, 30, 0.92), rgba(58, 12, 10, 0.94));
+  --club-btn-danger-border: rgba(255, 130, 120, 0.45);
+  --club-btn-danger-text: #ffbdb4;
+  --club-btn-ghost-bg: rgba(255, 220, 160, 0.05);
+  --club-btn-ghost-border: rgba(255, 200, 110, 0.2);
+  --club-btn-ghost-text: #c7b083;
+  --club-toggle-off-bg: rgba(20, 12, 5, 0.9);
+  --club-toggle-on-bg: linear-gradient(180deg, #9ce06a, #4aa32e);
+  --club-toggle-border: rgba(255, 200, 110, 0.3);
+  --club-switch-bg: rgba(28, 18, 8, 0.88);
+  --club-switch-border: rgba(255, 200, 110, 0.32);
+  --club-switch-shadow:
+    inset 0 1px 0 rgba(255, 220, 160, 0.12),
+    0 14px 34px rgba(0, 0, 0, 0.4);
+  --club-switch-text: #dcc69a;
+  --club-switch-hover-bg: rgba(255, 220, 160, 0.08);
+  --club-switch-active-bg: linear-gradient(180deg, #9ce06a, #4aa32e);
+  --club-switch-active-border: #c9f59b;
+  --club-switch-active-text: #10250a;
+  --club-badge-leader-bg: rgba(255, 200, 110, 0.16);
+  --club-badge-leader-border: rgba(255, 200, 110, 0.5);
+  --club-badge-leader-text: #ffe29a;
+  --club-badge-officer-bg: rgba(120, 170, 255, 0.14);
+  --club-badge-officer-border: rgba(120, 170, 255, 0.4);
+  --club-badge-officer-text: #cfe0ff;
+  --club-badge-member-bg: rgba(255, 220, 160, 0.07);
+  --club-badge-member-border: rgba(255, 220, 160, 0.18);
+  --club-badge-member-text: #d4bd93;
+  --club-status-on-bg: rgba(120, 200, 80, 0.16);
+  --club-status-on-border: rgba(140, 220, 100, 0.45);
+  --club-status-on-text: #c6f2a4;
+  --club-status-off-bg: rgba(255, 190, 60, 0.14);
+  --club-status-off-border: rgba(255, 200, 110, 0.42);
+  --club-status-off-text: #ffdf9a;
+  --club-error-bg: rgba(100, 18, 16, 0.6);
+  --club-error-border: rgba(255, 120, 110, 0.42);
+  --club-error-text: #ffc2b9;
+  --club-link-chip-bg: rgba(255, 220, 160, 0.08);
+  --club-link-chip-border: rgba(255, 200, 110, 0.28);
+  --club-link-chip-text: #ffdf9a;
+  --club-emblem-ring-bg: rgba(38, 24, 11, 0.8);
+  --club-emblem-ring-border: rgba(255, 200, 110, 0.45);
+  --club-emblem-ring-shadow:
+    inset 0 1px 0 rgba(255, 220, 160, 0.18),
+    0 0 34px rgba(150, 200, 70, 0.25);
+}
+
+[data-club-theme="travian"] {
+  --club-ink: #43301a;
+  --club-soft: #5f4a2b;
+  --club-muted: #7c6339;
+  --club-kicker: #8a6a2f;
+  --club-gold: #8a5a12;
+  --club-panel-radius: 6px;
+  --club-tint:
+    radial-gradient(1100px 620px at 50% -8%, rgba(255, 240, 198, 0.5), transparent 65%),
+    linear-gradient(180deg, rgba(255, 242, 209, 0.18), rgba(184, 142, 78, 0.38));
+  --club-panel-bg:
+    radial-gradient(900px 380px at 50% 0%, rgba(255, 253, 244, 0.75), transparent 70%),
+    linear-gradient(180deg, rgba(247, 236, 205, 0.98), rgba(233, 216, 177, 0.99));
+  --club-panel-border: #a67c3d;
+  --club-panel-border-width: 2px;
+  --club-panel-inner-line: rgba(140, 100, 50, 0.3);
+  --club-panel-shadow:
+    inset 0 0 0 6px rgba(255, 251, 236, 0.6),
+    inset 0 0 0 7px rgba(166, 124, 61, 0.28),
+    0 24px 60px rgba(74, 50, 20, 0.35);
+  --club-card-bg: linear-gradient(180deg, rgba(255, 251, 238, 0.75), rgba(243, 231, 201, 0.82));
+  --club-card-border: rgba(150, 112, 58, 0.42);
+  --club-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --club-line: rgba(120, 88, 44, 0.25);
+  --club-row-hover-bg: rgba(120, 88, 44, 0.08);
+  --club-row-self-bg: rgba(180, 140, 70, 0.16);
+  --club-subtle-bg: rgba(255, 250, 235, 0.55);
+  --club-subtle-border: rgba(150, 112, 58, 0.32);
+  --club-title-bg: linear-gradient(180deg, #7d4b12 0%, #a9741f 55%, #5b390c 100%);
+  --club-title-shadow: rgba(255, 247, 222, 0.75);
+  --club-chip-bg: rgba(255, 250, 236, 0.72);
+  --club-chip-border: rgba(150, 112, 58, 0.45);
+  --club-chip-text: #5f4218;
+  --club-avatar-bg: linear-gradient(160deg, #c26a3c, #8a4522);
+  --club-avatar-border: rgba(120, 84, 38, 0.55);
+  --club-avatar-text: #fff1d6;
+  --club-input-bg: rgba(255, 251, 241, 0.9);
+  --club-input-border: rgba(150, 112, 58, 0.45);
+  --club-input-text: #43301a;
+  --club-input-placeholder: rgba(110, 88, 54, 0.55);
+  --club-focus: rgba(160, 112, 40, 0.65);
+  --club-btn-primary-bg: linear-gradient(180deg, #dcb573 0%, #b8853f 48%, #8a5e24 100%);
+  --club-btn-primary-border: #e8c98f;
+  --club-btn-primary-text: #fff8e6;
+  --club-btn-primary-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 3px 0 #5d3c12,
+    0 10px 20px rgba(90, 60, 20, 0.25);
+  --club-btn-secondary-bg: linear-gradient(180deg, #fffaf0, #efe0bb);
+  --club-btn-secondary-border: rgba(150, 112, 58, 0.55);
+  --club-btn-secondary-text: #66471c;
+  --club-btn-secondary-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 2px 0 rgba(120, 88, 44, 0.25);
+  --club-btn-danger-bg: linear-gradient(180deg, #b3443a, #7d2620);
+  --club-btn-danger-border: rgba(120, 36, 30, 0.8);
+  --club-btn-danger-text: #ffe3d9;
+  --club-btn-ghost-bg: rgba(255, 250, 236, 0.5);
+  --club-btn-ghost-border: rgba(150, 112, 58, 0.4);
+  --club-btn-ghost-text: #6b5228;
+  --club-toggle-off-bg: rgba(120, 88, 44, 0.25);
+  --club-toggle-on-bg: linear-gradient(180deg, #8fb457, #5d7f30);
+  --club-toggle-border: rgba(120, 88, 44, 0.45);
+  --club-switch-bg: rgba(255, 250, 236, 0.8);
+  --club-switch-border: rgba(150, 112, 58, 0.4);
+  --club-switch-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 12px 28px rgba(90, 60, 20, 0.25);
+  --club-switch-text: #5f4620;
+  --club-switch-hover-bg: rgba(150, 112, 58, 0.12);
+  --club-switch-active-bg: linear-gradient(180deg, #c99a55, #9a6a2c);
+  --club-switch-active-border: #6f4a17;
+  --club-switch-active-text: #fff8e6;
+  --club-badge-leader-bg: rgba(150, 112, 58, 0.2);
+  --club-badge-leader-border: rgba(140, 96, 34, 0.5);
+  --club-badge-leader-text: #6b4510;
+  --club-badge-officer-bg: rgba(70, 100, 150, 0.12);
+  --club-badge-officer-border: rgba(70, 100, 150, 0.35);
+  --club-badge-officer-text: #38557a;
+  --club-badge-member-bg: rgba(120, 88, 44, 0.1);
+  --club-badge-member-border: rgba(120, 88, 44, 0.28);
+  --club-badge-member-text: #6b5638;
+  --club-status-on-bg: rgba(90, 140, 50, 0.14);
+  --club-status-on-border: rgba(90, 140, 50, 0.38);
+  --club-status-on-text: #3c621f;
+  --club-status-off-bg: rgba(180, 120, 30, 0.14);
+  --club-status-off-border: rgba(160, 110, 30, 0.4);
+  --club-status-off-text: #7a4f0e;
+  --club-error-bg: rgba(180, 60, 60, 0.12);
+  --club-error-border: rgba(150, 60, 60, 0.4);
+  --club-error-text: #7d1f28;
+  --club-link-chip-bg: rgba(255, 250, 236, 0.72);
+  --club-link-chip-border: rgba(150, 112, 58, 0.42);
+  --club-link-chip-text: #6b4a1c;
+  --club-emblem-ring-bg: rgba(255, 250, 236, 0.75);
+  --club-emblem-ring-border: rgba(120, 84, 38, 0.5);
+  --club-emblem-ring-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 0 30px rgba(160, 120, 60, 0.25);
+}
+
+.club-theme-tint {
+  background: var(--club-tint);
+}
+
+.club-panel {
+  position: relative;
+  border: var(--club-panel-border-width, 1px) solid var(--club-panel-border);
+  border-radius: var(--club-panel-radius, 28px);
+  background: var(--club-panel-bg);
+  box-shadow: var(--club-panel-shadow);
+}
+
+.club-panel::after {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border: 1px solid var(--club-panel-inner-line);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.club-card {
+  border-color: var(--club-card-border);
+  background: var(--club-card-bg);
+  box-shadow: var(--club-card-shadow);
+}
+
+.club-stat {
+  border-color: var(--club-card-border);
+  background: var(--club-card-bg);
+  box-shadow: var(--club-card-shadow);
+}
+
+.club-stat:hover {
+  filter: brightness(1.06);
+}
+
+.club-subtle {
+  border-color: var(--club-subtle-border);
+  background: var(--club-subtle-bg);
+}
+
+.club-rule {
+  border-color: var(--club-line);
+}
+
+.club-divide > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--club-line);
+}
+
+.club-row:hover {
+  background: var(--club-row-hover-bg);
+}
+
+.club-row-self {
+  background: var(--club-row-self-bg);
+}
+
+.club-ink {
+  color: var(--club-ink);
+}
+
+.club-soft {
+  color: var(--club-soft);
+}
+
+.club-muted {
+  color: var(--club-muted);
+}
+
+.club-gold {
+  color: var(--club-gold);
+}
+
+.club-kicker {
+  color: var(--club-kicker);
+}
+
+.club-title {
+  background-image: var(--club-title-bg);
+  background-clip: text;
+  -webkit-background-clip: text;
+  filter: drop-shadow(0 3px 0 var(--club-title-shadow));
+}
+
+.club-chip {
+  border-color: var(--club-chip-border);
+  background: var(--club-chip-bg);
+  color: var(--club-chip-text);
+}
+
+.club-icon-chip {
+  border-color: var(--club-chip-border);
+  background: var(--club-chip-bg);
+  color: var(--club-gold);
+}
+
+.club-emblem-ring {
+  border-color: var(--club-emblem-ring-border);
+  background: var(--club-emblem-ring-bg);
+  box-shadow: var(--club-emblem-ring-shadow);
+}
+
+.club-emblem-stitched svg {
+  fill: rgba(226, 178, 79, 0.9);
+  stroke: #f6dc94;
+  stroke-width: 1.35;
+  stroke-linejoin: round;
+  stroke-dasharray: 2.2 1.5;
+  filter:
+    drop-shadow(0 1px 0 rgba(12, 20, 32, 0.55))
+    drop-shadow(0 2px 3px rgba(12, 20, 32, 0.45))
+    drop-shadow(0 -1px 0 rgba(255, 243, 196, 0.3));
+}
+
+.club-avatar {
+  border-color: var(--club-avatar-border);
+  background: var(--club-avatar-bg);
+  color: var(--club-avatar-text);
+}
+
+.club-btn-primary {
+  border: 1px solid var(--club-btn-primary-border);
+  background: var(--club-btn-primary-bg);
+  color: var(--club-btn-primary-text);
+  box-shadow: var(--club-btn-primary-shadow);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.club-btn-primary:hover {
+  filter: brightness(1.07);
+}
+
+.club-btn-primary:active {
+  transform: translateY(2px);
+}
+
+.club-btn-secondary {
+  border-color: var(--club-btn-secondary-border);
+  background: var(--club-btn-secondary-bg);
+  color: var(--club-btn-secondary-text);
+  box-shadow: var(--club-btn-secondary-shadow);
+}
+
+.club-btn-secondary:hover {
+  filter: brightness(1.1);
+}
+
+.club-btn-danger {
+  border-color: var(--club-btn-danger-border);
+  background: var(--club-btn-danger-bg);
+  color: var(--club-btn-danger-text);
+}
+
+.club-btn-danger:hover {
+  filter: brightness(1.12);
+}
+
+.club-btn-ghost {
+  border-color: var(--club-btn-ghost-border);
+  background: var(--club-btn-ghost-bg);
+  color: var(--club-btn-ghost-text);
+}
+
+.club-btn-ghost:hover {
+  border-color: var(--club-panel-border);
+  color: var(--club-gold);
+}
+
+.club-toggle {
+  border-color: var(--club-toggle-border);
+  background: var(--club-toggle-off-bg);
+}
+
+.club-toggle[aria-pressed="true"] {
+  background: var(--club-toggle-on-bg);
+}
+
+.club-toggle > span {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.club-input {
+  border-color: var(--club-input-border);
+  background: var(--club-input-bg);
+  color: var(--club-input-text);
+}
+
+.club-input::placeholder {
+  color: var(--club-input-placeholder);
+}
+
+.club-input:focus {
+  border-color: var(--club-focus);
+  box-shadow: 0 0 0 1px var(--club-focus);
+}
+
+.club-label {
+  color: var(--club-soft);
+}
+
+.club-badge-leader {
+  border-color: var(--club-badge-leader-border);
+  background: var(--club-badge-leader-bg);
+  color: var(--club-badge-leader-text);
+}
+
+.club-badge-officer {
+  border-color: var(--club-badge-officer-border);
+  background: var(--club-badge-officer-bg);
+  color: var(--club-badge-officer-text);
+}
+
+.club-badge-member {
+  border-color: var(--club-badge-member-border);
+  background: var(--club-badge-member-bg);
+  color: var(--club-badge-member-text);
+}
+
+.club-badge-flat {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+}
+
+.club-status-on {
+  border-color: var(--club-status-on-border);
+  background: var(--club-status-on-bg);
+  color: var(--club-status-on-text);
+}
+
+.club-status-off {
+  border-color: var(--club-status-off-border);
+  background: var(--club-status-off-bg);
+  color: var(--club-status-off-text);
+}
+
+.club-error {
+  border-color: var(--club-error-border);
+  background: var(--club-error-bg);
+  color: var(--club-error-text);
+}
+
+.club-link:hover {
+  color: var(--club-gold);
+  text-decoration: underline;
+}
+
+.club-link-chip {
+  border-color: var(--club-link-chip-border);
+  background: var(--club-link-chip-bg);
+  color: var(--club-link-chip-text);
+}
+
+.club-link-chip:hover {
+  border-color: var(--club-panel-border);
+  color: var(--club-ink);
+  filter: brightness(1.08);
+}
+
+.club-theme-switch {
+  border-color: var(--club-switch-border);
+  background: var(--club-switch-bg);
+  box-shadow: var(--club-switch-shadow);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.club-theme-option {
+  border-color: transparent;
+  color: var(--club-switch-text);
+}
+
+.club-theme-option:hover {
+  background: var(--club-switch-hover-bg);
+  color: var(--club-ink);
+}
+
+.club-theme-option[aria-pressed="true"] {
+  border-color: var(--club-switch-active-border);
+  background: var(--club-switch-active-bg);
+  color: var(--club-switch-active-text);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 2px 0 rgba(0, 0, 0, 0.25);
+}
+
+/* The original frosted-glass skin. Kept pixel-close to the pre-theme page:
+   blurred panel, quiet white borders and the gold-on-navy palette. */
+[data-club-theme="classic"] .club-panel {
+  backdrop-filter: blur(26px) saturate(1.6) brightness(1.05);
+  -webkit-backdrop-filter: blur(26px) saturate(1.6) brightness(1.05);
+}
+
+[data-club-theme="classic"] .club-stat {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: none;
+}
+
+[data-club-theme="classic"] .club-stat:hover {
+  background: rgba(255, 255, 255, 0.08);
+  filter: none;
+}
+
+[data-club-theme="classic"] .club-icon-chip {
+  border-color: rgba(201, 162, 74, 0.3);
+  background: rgba(58, 38, 8, 0.5);
+  color: #e2b34a;
+}
+
+[data-club-theme="classic"] .club-toggle[aria-pressed="true"] {
+  border-color: #8fb04b;
+}
+
+[data-club-theme="classic"] .club-btn-secondary:hover {
+  border-color: rgba(226, 179, 74, 0.7);
+  color: #fff;
+  filter: none;
+}
+
+[data-club-theme="classic"] .club-btn-danger:hover {
+  border-color: #e11d48;
+  color: #fecdd3;
+  filter: none;
+}
+
+/* Royale: arena plates, lifted trophy cards, pill controls and a golden
+   spotlight over the club crest. */
+[data-club-theme="royale"] .club-card,
+[data-club-theme="royale"] .club-stat {
+  border-radius: 18px;
+}
+
+[data-club-theme="royale"] .club-stat:hover {
+  transform: translateY(-3px);
+  filter: brightness(1.08);
+  box-shadow:
+    0 14px 30px rgba(0, 0, 0, 0.4),
+    0 0 0 1px rgba(255, 207, 102, 0.4);
+}
+
+[data-club-theme="royale"] .club-btn-primary,
+[data-club-theme="royale"] .club-btn-secondary,
+[data-club-theme="royale"] .club-btn-danger,
+[data-club-theme="royale"] .club-btn-ghost {
+  border-radius: 999px;
+}
+
+[data-club-theme="royale"] .club-btn-primary:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.1);
+}
+
+[data-club-theme="royale"] .club-btn-primary:active {
+  transform: translateY(2px);
+}
+
+[data-club-theme="royale"] .club-row {
+  margin: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+}
+
+[data-club-theme="royale"] .club-divide > :not([hidden]) ~ :not([hidden]) {
+  border-top-color: transparent;
+}
+
+[data-club-theme="royale"] .club-row:hover {
+  transform: translateX(-2px);
+  border-color: rgba(255, 207, 102, 0.32);
+}
+
+[data-club-theme="royale"] .club-row-self {
+  border-color: rgba(255, 207, 102, 0.4);
+}
+
+[data-club-theme="royale"] .club-badge,
+[data-club-theme="royale"] .club-theme-switch,
+[data-club-theme="royale"] .club-theme-option {
+  border-radius: 999px;
+}
+
+[data-club-theme="royale"] .club-input {
+  border-radius: 12px;
+}
+
+[data-club-theme="royale"] .club-title {
+  filter:
+    drop-shadow(0 3px 0 var(--club-title-shadow))
+    drop-shadow(0 0 18px rgba(255, 207, 102, 0.35));
+}
+
+[data-club-theme="royale"] .club-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 260px;
+  background: radial-gradient(
+    420px 200px at 50% 0%,
+    rgba(255, 207, 102, 0.16),
+    transparent 72%
+  );
+  pointer-events: none;
+}
+
+/* Clash of Clans: chunky wooden boards with corner rivets, square avatars,
+   hard-pressing buttons and a green marker on the hovered villager. */
+[data-club-theme="coc"] .club-card,
+[data-club-theme="coc"] .club-stat {
+  border-radius: 10px;
+}
+
+[data-club-theme="coc"] .club-btn-primary,
+[data-club-theme="coc"] .club-btn-secondary,
+[data-club-theme="coc"] .club-btn-danger,
+[data-club-theme="coc"] .club-btn-ghost {
+  border-radius: 8px;
+}
+
+[data-club-theme="coc"] .club-btn-primary:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+[data-club-theme="coc"] .club-btn-primary:active {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 1px 0 #1d5c18;
+}
+
+[data-club-theme="coc"] .club-row:hover {
+  box-shadow: inset -3px 0 0 rgba(143, 209, 79, 0.75);
+}
+
+[data-club-theme="coc"] .club-row-self {
+  box-shadow: inset -3px 0 0 rgba(143, 209, 79, 0.55);
+}
+
+[data-club-theme="coc"] .club-avatar {
+  border-radius: 6px;
+}
+
+[data-club-theme="coc"] .club-icon-chip,
+[data-club-theme="coc"] .club-badge {
+  border-radius: 4px;
+}
+
+[data-club-theme="coc"] .club-input {
+  border-radius: 6px;
+}
+
+[data-club-theme="coc"] .club-theme-switch {
+  border-radius: 10px;
+}
+
+[data-club-theme="coc"] .club-theme-option {
+  border-radius: 7px;
+}
+
+[data-club-theme="coc"] .club-title {
+  filter:
+    drop-shadow(0 4px 0 rgba(35, 20, 4, 0.75))
+    drop-shadow(0 10px 18px rgba(0, 0, 0, 0.4));
+}
+
+[data-club-theme="coc"] .club-panel::before {
+  content: '';
+  position: absolute;
+  inset: 10px;
+  border-radius: 4px;
+  background-image:
+    radial-gradient(circle, #e6bb76 0 3px, transparent 3.5px),
+    radial-gradient(circle, #e6bb76 0 3px, transparent 3.5px),
+    radial-gradient(circle, #e6bb76 0 3px, transparent 3.5px),
+    radial-gradient(circle, #e6bb76 0 3px, transparent 3.5px);
+  background-position: left top, right top, left bottom, right bottom;
+  background-size: 8px 8px;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+/* Travian: a stone tablet, thin double rules, square controls and no glow —
+   the classical, restrained counterpart to the two mobile games. */
+[data-club-theme="travian"] .club-card,
+[data-club-theme="travian"] .club-stat {
+  border-radius: 4px;
+}
+
+[data-club-theme="travian"] .club-stat {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.7),
+    inset 0 3px 0 rgba(166, 124, 61, 0.22);
+}
+
+[data-club-theme="travian"] .club-btn-primary,
+[data-club-theme="travian"] .club-btn-secondary,
+[data-club-theme="travian"] .club-btn-danger,
+[data-club-theme="travian"] .club-btn-ghost {
+  border-radius: 4px;
+}
+
+[data-club-theme="travian"] .club-btn-primary:hover,
+[data-club-theme="travian"] .club-btn-secondary:hover {
+  filter: brightness(1.05);
+}
+
+[data-club-theme="travian"] .club-icon-chip,
+[data-club-theme="travian"] .club-badge,
+[data-club-theme="travian"] .club-theme-option {
+  border-radius: 2px;
+}
+
+[data-club-theme="travian"] .club-input {
+  border-radius: 3px;
+}
+
+[data-club-theme="travian"] .club-theme-switch {
+  border-radius: 4px;
+}
+
+[data-club-theme="travian"] .club-title {
+  letter-spacing: 0.03em;
+}
+
+[data-club-theme="travian"] .club-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(166, 124, 61, 0.16),
+    transparent 7%,
+    transparent 93%,
+    rgba(166, 124, 61, 0.16)
+  );
+  pointer-events: none;
+}
+
+/* Interaction pieces introduced by the game skins: Royale's tabs, Clash of
+   Clans' clickable villager cards, Travian's filterable ledger and the themed
+   confirmation dialogs that replace window.confirm outside the classic skin. */
+.club-tabs {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  gap: 0.35rem;
+  margin-inline: auto;
+  padding: 0.35rem;
+  border: 1px solid var(--club-switch-border);
+  border-radius: 16px;
+  background: var(--club-switch-bg);
+  box-shadow: var(--club-switch-shadow);
+}
+
+.club-tab {
+  border-color: transparent;
+  color: var(--club-switch-text);
+}
+
+.club-tab:hover {
+  background: var(--club-switch-hover-bg);
+  color: var(--club-ink);
+}
+
+.club-tab[aria-selected="true"] {
+  border-color: var(--club-switch-active-border);
+  background: var(--club-switch-active-bg);
+  color: var(--club-switch-active-text);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 2px 0 rgba(0, 0, 0, 0.25);
+}
+
+[data-club-theme="royale"] .club-tabs,
+[data-club-theme="royale"] .club-tab {
+  border-radius: 999px;
+}
+
+[data-club-theme="royale"] .club-member-card {
+  border-radius: 16px;
+}
+
+[data-club-theme="royale"] .club-dialog {
+  border-radius: 22px;
+}
+
+[data-club-theme="coc"] .club-tabs {
+  border-radius: 10px;
+}
+
+[data-club-theme="coc"] .club-tab {
+  border-radius: 7px;
+}
+
+[data-club-theme="coc"] .club-member-card {
+  border-radius: 8px;
+}
+
+[data-club-theme="coc"] .club-dialog {
+  border-radius: 8px;
+}
+
+[data-club-theme="travian"] .club-tabs {
+  border-radius: 4px;
+}
+
+[data-club-theme="travian"] .club-tab {
+  border-radius: 2px;
+}
+
+[data-club-theme="travian"] .club-member-card {
+  border-radius: 4px;
+}
+
+[data-club-theme="travian"] .club-dialog {
+  border-radius: 4px;
+}
+
+.club-member-card {
+  border-color: var(--club-subtle-border);
+  background: var(--club-subtle-bg);
+}
+
+.club-member-card:hover {
+  border-color: var(--club-chip-border);
+  transform: translateY(-2px);
+}
+
+.club-member-card:active {
+  transform: translateY(0);
+}
+
+.club-sort-group {
+  border-color: var(--club-subtle-border);
+  background: var(--club-subtle-bg);
+}
+
+.club-sort {
+  color: var(--club-muted);
+}
+
+.club-sort:hover {
+  color: var(--club-ink);
+}
+
+.club-sort[aria-pressed="true"] {
+  background: var(--club-chip-bg);
+  color: var(--club-gold);
+}
+
+.club-table thead tr {
+  border-bottom: 1px solid var(--club-line);
+}
+
+.club-table tbody tr + tr {
+  border-top: 1px solid var(--club-line);
+}
+
+.club-dialog-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(2, 6, 16, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: club-dialog-fade 140ms ease-out;
+}
+
+.club-dialog {
+  width: min(430px, 100%);
+  border: var(--club-panel-border-width) solid var(--club-panel-border);
+  border-radius: calc(var(--club-panel-radius, 28px) * 0.65);
+  background: var(--club-panel-bg);
+  box-shadow: var(--club-panel-shadow);
+  padding: 1.25rem;
+  animation: club-dialog-pop 180ms cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+
+.club-dialog-title {
+  color: var(--club-gold);
+}
+
+.club-dialog-message {
+  color: var(--club-soft);
+  line-height: 1.9;
+}
+
+[data-club-theme="coc"] .club-dialog-layer {
+  animation-timing-function: cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+
+@keyframes club-dialog-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes club-dialog-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .club-dialog-layer,
+  .club-dialog {
+    animation: none;
+  }
+}
+
+/* Each skin enters with its own gesture: a quiet rise for the glass, an arena
+   zoom for Royale, a heavier drop for the village, a page-like lift for the
+   tablet. The animation names differ so a theme swap restarts them. */
+@keyframes club-enter-classic {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes club-enter-royale {
+  from {
+    opacity: 0;
+    transform: scale(0.975) translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes club-enter-coc {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(1.015);
+  }
+  60% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes club-enter-travian {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+[data-club-theme="classic"] .club-panel {
+  animation: club-enter-classic 240ms ease-out;
+}
+
+[data-club-theme="royale"] .club-panel {
+  animation: club-enter-royale 320ms cubic-bezier(0.2, 0.9, 0.2, 1);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, var(--club-glass-sheen, 0)) 0%, transparent 44%),
+    linear-gradient(rgba(255, 255, 255, var(--club-glass-bright, 0)), rgba(255, 255, 255, var(--club-glass-bright, 0))),
+    linear-gradient(rgba(0, 0, 0, var(--club-glass-dark, 0)), rgba(0, 0, 0, var(--club-glass-dark, 0))),
+    linear-gradient(180deg, rgba(18, 17, 15, var(--club-glass-alpha, 0.55)), rgba(9, 9, 8, var(--club-glass-alpha-2, 0.68)));
+  -webkit-backdrop-filter: blur(var(--club-glass-blur, 0px)) saturate(var(--club-glass-saturate, 1));
+  backdrop-filter: blur(var(--club-glass-blur, 0px)) saturate(var(--club-glass-saturate, 1));
+}
+
+[data-club-theme="coc"] .club-panel {
+  animation: club-enter-coc 340ms cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+
+[data-club-theme="travian"] .club-panel {
+  animation: club-enter-travian 280ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-club-theme] .club-panel {
+    animation: none;
+  }
+}

@@ -9,6 +9,11 @@ import {
   stableProfileId,
 } from '@/lib/profile/supabase-persistence'
 import { guardPlayerSession } from '@/lib/auth/player-session-guard'
+import {
+  TaskLimitError,
+  TaskLimiter,
+  taskLimiterEnvInt,
+} from '@/lib/server/task-limiter'
 
 /**
  * The avatar route: one deterministic object per account in the Supabase Storage
@@ -33,6 +38,16 @@ const BUCKET_NAME = 'profile-avatars'
 const MAX_IMAGE_BYTES = 512 * 1024
 const MAX_UPLOADS_PER_WINDOW = 5
 const UPLOAD_WINDOW_MS = 10 * 60 * 1000
+
+// The model runs on the pure-JS CPU backend, so one inference already occupies most
+// of a core. Queue at most one upload behind it and refuse the rest rather than
+// letting a burst of avatars starve the rest of the process.
+const avatarModerationLimiter = new TaskLimiter({
+  limit: taskLimiterEnvInt('AVATAR_MODERATION_CONCURRENCY', 1, 1, 2),
+  maxQueue: taskLimiterEnvInt('AVATAR_MODERATION_QUEUE', 1, 0, 4),
+  waitTimeoutMs: taskLimiterEnvInt('AVATAR_MODERATION_WAIT_MS', 5_000, 1_000, 30_000),
+  retryAfterSeconds: 5,
+})
 
 type ImageKind = { ext: 'webp' | 'jpg' | 'png'; contentType: string }
 
@@ -262,8 +277,19 @@ export async function POST(request: Request): Promise<Response> {
   // alternative is a filter that silently accepts whatever broke detection.
   let moderation: AvatarModerationResult
   try {
-    moderation = await moderateAvatarImage(bytes)
+    moderation = await avatarModerationLimiter.run(() => moderateAvatarImage(bytes))
   } catch (error) {
+    if (error instanceof TaskLimitError) {
+      return Response.json(
+        {
+          error: {
+            code: error.code,
+            message: 'بررسی تصویر در حال حاضر ظرفیت آزاد ندارد؛ کمی بعد دوباره تلاش کنید.',
+          },
+        },
+        { status: error.status, headers: { 'Retry-After': String(error.retryAfterSeconds) } }
+      )
+    }
     console.error(`[Avatar] moderation failed: ${String(error)}`)
     return Response.json(
       {

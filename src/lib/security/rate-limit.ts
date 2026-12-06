@@ -5,6 +5,7 @@ export type CredentialScope =
   | 'register'
   | 'change-password'
   | 'admin-login'
+  | 'discount-validate'
 
 interface ScopeLimits {
   perIp: number
@@ -39,6 +40,12 @@ const LIMITS: Record<CredentialScope, ScopeLimits> = {
     perIdentity: 0,
     windowMs: 60 * MINUTE,
     blockMs: 60 * MINUTE,
+  },
+  'discount-validate': {
+    perIp: 60,
+    perIdentity: 20,
+    windowMs: 15 * MINUTE,
+    blockMs: 15 * MINUTE,
   },
 }
 

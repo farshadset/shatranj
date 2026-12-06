@@ -4,11 +4,11 @@
 #   deploy/sync-to-server.sh user@host [remote-dir]
 #   CHESS_STACK=arvan deploy/sync-to-server.sh root@<ip>     # the ArvanCloud stack
 #
-# Builds happen on the server, not here: the laptop is arm64 and Hetzner is x86, and the
-# TensorFlow native binding the avatar filter uses is compiled per architecture, so an
-# image built here would not run there. `.env.production` is deliberately never copied:
-# each machine has its own, because TUNNEL_TOKEN differs per machine. Create it once on
-# the server (see deploy/env.production.example).
+# Builds never happen on the Arvan server: it is small, and a Next build there starves
+# the live site. Build and ship the images from the laptop first (AGENTS.md); this
+# script only keeps the checkout aligned and calls deploy/up.sh. `.env.production` is
+# deliberately never copied: each machine has its own, because TUNNEL_TOKEN differs per
+# machine. Create it once on the server (see deploy/env.production.example).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

@@ -20,6 +20,14 @@ import {
   type WireSeat,
 } from './review-mapping'
 import type { GameAnalysis } from './types'
+import { TaskLimiter, taskLimiterEnvInt } from '@/lib/server/task-limiter'
+
+const reviewLimiter = new TaskLimiter({
+  limit: taskLimiterEnvInt('GAME_REVIEW_CONCURRENCY', 2, 1, 4),
+  maxQueue: taskLimiterEnvInt('GAME_REVIEW_QUEUE', 4, 0, 16),
+  waitTimeoutMs: taskLimiterEnvInt('GAME_REVIEW_WAIT_MS', 30_000, 1_000, 120_000),
+  retryAfterSeconds: 15,
+})
 
 export type { ReviewOutcome } from './review-mapping'
 
@@ -141,8 +149,10 @@ export async function getGameAnalysisCached(
     if (stored) return { analysis: stored, cached: true }
   }
 
-  await options.beforeCompute?.()
-  const payload = await computeAnalysis(roomId, snapshot, identity.engineDepth, options.game)
+  const payload = await reviewLimiter.run(async () => {
+    await options.beforeCompute?.()
+    return computeAnalysis(roomId, snapshot, identity.engineDepth, options.game)
+  })
   await writeCachedReview(roomId, payload, identity)
   return { analysis: payload, cached: false }
 }

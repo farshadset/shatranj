@@ -1,4 +1,5 @@
 import { asApiError, jsonResponse } from '@/lib/chess/http'
+import { TaskLimitError } from '@/lib/server/task-limiter'
 import { getLinkedAccount } from '@/lib/sync/link-store'
 import { resolveClientId, resolveOwnerFromQuery } from '@/lib/sync/owner'
 import { loadGame } from '@/lib/history/game-loader'
@@ -33,6 +34,7 @@ import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
  *
  * `force-dynamic` because it reaches a provider, exactly as the game endpoint does.
  */
+export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
 const SOURCES: HistorySource[] = ['site', 'lichess', 'chesscom']
@@ -220,6 +222,18 @@ export async function GET(request: Request): Promise<Response> {
 
     return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
   } catch (error) {
+    if (error instanceof TaskLimitError) {
+      return jsonResponse(
+        {
+          error: {
+            code: error.code,
+            message: 'تحلیل‌های هم‌زمان به سقف ظرفیت سرور رسیده‌اند. چند لحظه بعد دوباره تلاش کنید.',
+          },
+        },
+        error.status,
+        { 'Retry-After': String(error.retryAfterSeconds) },
+      )
+    }
     const apiError = asApiError(error)
     return jsonResponse(
       {

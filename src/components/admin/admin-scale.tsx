@@ -7,15 +7,18 @@ import {
   capacityStateForLimit,
   priceDeltaPercent,
   scaleAdvice,
+  seriesForRange,
   worstCapacityState,
   type CapacityState,
 } from '@/lib/admin/scale-format'
-import type {
-  ArvanCostSnapshot,
-  CapacityLimit,
-  PlanPriceChange,
-  ScaleData,
-  ScaleSeriesPoint,
+import {
+  SCALE_SERIES_RANGES,
+  type ArvanCostSnapshot,
+  type CapacityLimit,
+  type PlanPriceChange,
+  type ScaleData,
+  type ScaleSeriesPoint,
+  type ScaleSeriesRange,
 } from '@/lib/admin/scale-types'
 import {
   effectiveToman,
@@ -60,6 +63,14 @@ const CAPACITY_CLASSES: Record<CapacityState, string> = {
   unset: 'border-slate-600/40 bg-slate-600/10 text-slate-300',
 }
 
+const SERIES_RANGE_LABELS: Record<ScaleSeriesRange, string> = {
+  7: '۷ روز',
+  14: '۱۴ روز',
+  30: '۳۰ روز',
+  90: '۹۰ روز',
+  365: '۱ سال',
+}
+
 type PlanDraft = {
   planId: PaidPlanId
   monthlyToman: string
@@ -86,6 +97,10 @@ function faDay(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return date.toLocaleDateString('fa-IR', { month: '2-digit', day: '2-digit' })
+}
+
+function seriesLabel(point: ScaleSeriesPoint): string {
+  return point.label ?? faDay(point.day)
 }
 
 function toLocalDateTimeInput(value: string | null): string {
@@ -177,7 +192,7 @@ function ChartCard({
                 <div
                   key={point.day}
                   className="flex h-full flex-1 items-end"
-                  title={`${faDay(point.day)}: ${faNumber(amount)}${unit ?? ''}`}
+                  title={`${seriesLabel(point)}: ${faNumber(amount)}${unit ?? ''}`}
                 >
                   <div
                     className="w-full rounded-t bg-cyan-400/70"
@@ -188,8 +203,8 @@ function ChartCard({
             })}
           </div>
           <div className="mt-2 flex justify-between text-[10px] text-slate-500">
-            <span>{faDay(points[0].day)}</span>
-            <span>{faDay(points[points.length - 1].day)}</span>
+            <span>{seriesLabel(points[0])}</span>
+            <span>{seriesLabel(points[points.length - 1])}</span>
           </div>
         </>
       )}
@@ -224,6 +239,19 @@ export function AdminScale({ data }: { data: ScaleData }) {
   const [limits, setLimits] = useState<CapacityLimit[]>(() =>
     data.limits.map((limit) => ({ ...limit })),
   )
+  const [seriesRange, setSeriesRange] = useState<ScaleSeriesRange>(14)
+
+  const chartPoints = seriesForRange(data.series, seriesRange)
+  const rangeLabel =
+    seriesRange === 365
+      ? 'نمای یک سال؛ برای خوانایی، ماهانه تجمیع شده است.'
+      : seriesRange === 90
+        ? 'نمای ۹۰ روز؛ برای خوانایی، هفتگی تجمیع شده است.'
+        : `${faNumber(seriesRange)} روز اخیر.`
+  const rangeDescription =
+    data.series.length < seriesRange
+      ? `${rangeLabel} فقط ${faNumber(data.series.length)} روز داده در دسترس است.`
+      : rangeLabel
 
   const capacityRows = limits.map((limit) => ({
     limit,
@@ -832,23 +860,48 @@ export function AdminScale({ data }: { data: ScaleData }) {
       </section>
 
       <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-        <div>
-          <h2 className="text-sm font-bold">ظرفیت و مصرف</h2>
-          <p className="mt-1 text-xs leading-6 text-slate-500">
-            ۱۴ روز اخیر. آستانه‌ها فقط هشدار می‌دهند؛ تغییر خودکار پلن یا خاموش‌کردن سرویس انجام
-            نمی‌شود.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold">ظرفیت و مصرف</h2>
+            <p className="mt-1 text-xs leading-6 text-slate-500">
+              {rangeDescription} آستانه‌ها فقط هشدار می‌دهند؛ تغییر خودکار پلن یا خاموش‌کردن
+              سرویس انجام نمی‌شود.
+            </p>
+          </div>
+          <div
+            className="hidden items-center gap-1 rounded-full border border-slate-700 bg-slate-950/60 p-1 lg:flex"
+            role="group"
+            aria-label="بازهٔ نمودار"
+          >
+            {SCALE_SERIES_RANGES.map((range) => (
+              <button
+                key={range}
+                type="button"
+                onClick={() => setSeriesRange(range)}
+                aria-pressed={seriesRange === range}
+                data-testid={`scale-range-${range}`}
+                className={[
+                  'rounded-full px-3 py-1.5 text-[11px] font-bold transition',
+                  seriesRange === range
+                    ? 'bg-cyan-400 text-slate-950'
+                    : 'text-slate-400 hover:text-slate-100',
+                ].join(' ')}
+              >
+                {SERIES_RANGE_LABELS[range]}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <ChartCard title="بازی‌ها" points={data.series} value={(point) => point.games} />
-          <ChartCard title="تحلیل‌ها" points={data.series} value={(point) => point.analyses} />
-          <ChartCard title="کلیدها" points={data.series} value={(point) => point.keys} />
-          <ChartCard title="پازل‌ها" points={data.series} value={(point) => point.puzzles} />
+          <ChartCard title="بازی‌ها" points={chartPoints} value={(point) => point.games} />
+          <ChartCard title="تحلیل‌ها" points={chartPoints} value={(point) => point.analyses} />
+          <ChartCard title="کلیدها" points={chartPoints} value={(point) => point.keys} />
+          <ChartCard title="پازل‌ها" points={chartPoints} value={(point) => point.puzzles} />
         </div>
         <ChartCard
           title="مصرف موتور (دقیقه)"
-          points={data.series}
+          points={chartPoints}
           value={(point) => Math.round(point.engineSeconds / 60)}
           unit=" دقیقه"
         />

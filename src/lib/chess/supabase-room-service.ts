@@ -14,6 +14,7 @@ import {
   closePreviousBotGames,
   createGame,
   findClientLobbyRoomIds,
+  findClientQueueRoomIds,
   findClientWaitingRoomIds,
   finishGame,
   gameRowToSnapshotParts,
@@ -133,7 +134,7 @@ function matchmakingTicketDeadline(): string {
  *
  * Long enough for somebody who is mid-game to finish it and then come and look, short
  * enough that a request nobody ever answers is not still listed tomorrow. The quick-match
- * ticket is fifteen seconds because that queue is answering itself — somebody is always
+ * ticket is a minute because that queue is answering itself — somebody is always
  * arriving — and this list is not, so the number is much longer and is still a number:
  * a lobby row with no deadline is a row that is still there next week.
  */
@@ -190,6 +191,22 @@ function correspondenceRequestDeadline(timeControlMs: number): string {
  */
 function lobbyRequestDeadline(): string {
   return new Date(Date.now() + LOBBY_REQUEST_TTL_SECONDS * 1000).toISOString();
+}
+
+interface QuickMatchInput {
+  name: string;
+  timeControlMs: number;
+  incrementMs: number;
+  matchAnyTimeControl: boolean;
+  excludeRoomId?: string;
+  abandonRoomId?: string;
+  clientId?: string;
+}
+
+interface QuickMatchResult {
+  snapshot: RoomSnapshot;
+  session: RoomSession;
+  matchedRoom: boolean;
 }
 
 export class SupabaseRoomService {
@@ -544,20 +561,19 @@ export class SupabaseRoomService {
    * Finds an open room that nobody else has claimed and seats the player in it.
    * The row lock inside the matching RPC is what makes two simultaneous seekers
    * land in different rooms instead of colliding on the same seat.
+   *
+   * Two requests from the same browser — two tabs, or a double-submitted click —
+   * are serialized here, around the whole match. They both read "this client owns
+   * no room" otherwise, and the SQL guards only narrow that race: one request can
+   * claim while the other sits between createRoom and joinGame, or both can open
+   * a ticket. The lock is keyed on the client and deliberately not taken inside
+   * createRoom, which this method calls, because that would deadlock.
    */
-  async quickMatch(input: {
-    name: string;
-    timeControlMs: number;
-    incrementMs: number;
-    matchAnyTimeControl: boolean;
-    excludeRoomId?: string;
-    abandonRoomId?: string;
-    clientId?: string;
-  }): Promise<{
-    snapshot: RoomSnapshot;
-    session: RoomSession;
-    matchedRoom: boolean;
-  }> {
+  async quickMatch(input: QuickMatchInput): Promise<QuickMatchResult> {
+    return withQuickMatchLock(input.clientId, () => this.runQuickMatch(input));
+  }
+
+  private async runQuickMatch(input: QuickMatchInput): Promise<QuickMatchResult> {
     const name = input.name.trim();
     if (name.length < 2) {
       throw new ChessApiError(
@@ -612,6 +628,22 @@ export class SupabaseRoomService {
         } catch {
           // Left standing, and still listed. Nothing else to do about it here.
         }
+      }
+    }
+
+    // A stale quick-match ticket is a ghost the moment this search starts: its
+    // owner is here instead of watching it, but the queue may still seat a
+    // stranger into it, and that stranger becomes an opponent nobody can see.
+    // Only ticket rooms are withdrawn — lobby rows and private invitations are
+    // not this request's to cancel.
+    //
+    // Checked rather than best effort: a ticket that cannot be withdrawn leaves
+    // exactly the ghost this sweep exists to remove, so the failure is surfaced
+    // instead of being followed by a second open room. A room that is no longer
+    // waiting answers false, which is the race already resolved correctly.
+    if (input.clientId) {
+      for (const roomId of await findClientQueueRoomIds(input.clientId)) {
+        await abandonWaitingRoom(roomId, input.clientId);
       }
     }
 
@@ -2750,6 +2782,58 @@ function remainingTicketMs(row: GameRow): number | null {
   const expiresAt = new Date(row.matchmaking_expires_at).getTime();
   if (Number.isNaN(expiresAt)) return null;
   return Math.max(0, expiresAt - Date.now());
+}
+
+const QUICK_MATCH_LOCKS_KEY = "__chillichessQuickMatchLocks";
+
+type QuickMatchLocks = Map<string, Promise<void>>;
+
+/**
+ * Per-client match locks, shared across Next's per-route bundles.
+ *
+ * The room service itself lives on `globalThis` for the same reason: a module-level
+ * map is re-created in every bundle, and two tabs served by two compilations of
+ * this file would take two different locks and race again. `connection-lag.ts`
+ * keeps its records the same way.
+ */
+function quickMatchLocks(): QuickMatchLocks {
+  const scope = globalThis as unknown as Record<string, unknown>;
+  const existing = scope[QUICK_MATCH_LOCKS_KEY] as QuickMatchLocks | undefined;
+  if (existing) return existing;
+  const created: QuickMatchLocks = new Map();
+  scope[QUICK_MATCH_LOCKS_KEY] = created;
+  return created;
+}
+
+/**
+ * Runs `match` after every earlier match for the same client has finished.
+ *
+ * A promise chain rather than a boolean, because a third request must wait for the
+ * second as well as the first. The map entry is removed only while this call is its
+ * tail, so a newer waiter's chain is never dropped from underneath it.
+ */
+async function withQuickMatchLock<T>(
+  clientId: string | undefined,
+  match: () => Promise<T>,
+): Promise<T> {
+  if (!clientId) return match();
+
+  const locks = quickMatchLocks();
+  const previous = locks.get(clientId) ?? Promise.resolve();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => held);
+  locks.set(clientId, tail);
+
+  await previous.catch(() => undefined);
+  try {
+    return await match();
+  } finally {
+    release();
+    if (locks.get(clientId) === tail) locks.delete(clientId);
+  }
 }
 
 /**

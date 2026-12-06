@@ -14,7 +14,8 @@
  */
 
 import { NEWS_SOURCES, type NewsSource } from "./sources";
-import { parseFeed, type FeedItem } from "./feed-parser";
+import type { FeedItem } from "./feed-parser";
+import { fetchSourceFeed } from "./source-feed";
 import { translateToPersian } from "./translator";
 import { getNewsStore } from "./store-provider";
 import { isAllowedImageUrl } from "./image-allowlist";
@@ -167,29 +168,15 @@ let snapshot: { result: NewsFeedResult; builtAt: number } | null = null;
 /**
  * One feed, read end to end.
  *
- * A feed that fails answers null instead of throwing, because the four are fetched together
- * and one publisher being down is not a reason to show the reader nothing.
+ * A feed that fails contributes no items and logs why, because the four are fetched
+ * together and one publisher being down is not a reason to show the reader nothing.
  */
 async function readSource(source: NewsSource): Promise<FeedItem[]> {
-  try {
-    const response = await fetch(source.feedUrl, {
-      headers: {
-        // Several of these publishers answer a request without one with a captcha page
-        // rather than a 403, so the header is not politeness: it is what gets the feed.
-        "User-Agent":
-          "Mozilla/5.0 (compatible; chillichess-news/1.0; +https://chillichess)",
-        Accept:
-          "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
-      },
-      redirect: "follow",
-      cache: "no-store",
-      signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
-    });
-    if (!response.ok) return [];
-    return parseFeed(await response.text());
-  } catch {
-    return [];
+  const result = await fetchSourceFeed(source, { timeoutMs: FEED_TIMEOUT_MS });
+  if (result.error) {
+    console.warn(`[news] ${source.label} feed: ${result.error}`);
   }
+  return result.items;
 }
 
 /**

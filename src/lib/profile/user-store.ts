@@ -5,6 +5,7 @@ import {
   normalizeUsername,
 } from "./constants";
 import { usernameValidationMessage } from "./username";
+import { stableProfileId } from "./profile-id";
 
 type FriendRelation = "none" | "friend" | "incoming" | "outgoing";
 type NotificationType =
@@ -113,6 +114,7 @@ class ProfileApiError extends Error {
 
 export class UserStore {
   private usersByName = new Map<string, RegisteredUser>();
+  private profileIdToUsername: Map<string, string> | null = null;
 
   private cloneNotifications(
     notifications: ProfileNotification[],
@@ -171,8 +173,20 @@ export class UserStore {
     return { users };
   }
 
+  getUsernameByProfileId(profileId: string): string | undefined {
+    if (!this.profileIdToUsername) {
+      const index = new Map<string, string>();
+      this.usersByName.forEach((user, normalizedUsername) => {
+        index.set(stableProfileId(normalizedUsername), user.username);
+      });
+      this.profileIdToUsername = index;
+    }
+    return this.profileIdToUsername.get(profileId);
+  }
+
   importSnapshot(snapshot: UserStoreSnapshot): void {
     this.usersByName.clear();
+    this.profileIdToUsername = null;
     if (!snapshot || !Array.isArray(snapshot.users)) {
       return;
     }
@@ -193,6 +207,102 @@ export class UserStore {
       this.ensureSocialState(cloned);
       this.usersByName.set(normalized, cloned);
     });
+  }
+
+  /**
+   * Merges a partial read into the live graph.
+   *
+   * A per-user read contains the target's social rows, but the profiles it joins
+   * for display names carry no social rows of their own. Applying those empty
+   * lists would erase friends and notifications for every related account, so the
+   * caller names the fields this patch actually read in full.
+   *
+   * Presence is deliberately not replaced. Reads mark a user active in memory but
+   * do not write `last_active_at`, so the durable timestamp is normally older than
+   * the one the live process holds; taking the newer value keeps the online dot
+   * (and the offline check before a game invite) truthful.
+   */
+  mergeSnapshot(
+    snapshot: UserStoreSnapshot,
+    options: {
+      replaceSocialFor?: ReadonlySet<string>;
+      replaceNotificationsFor?: ReadonlySet<string>;
+    } = {},
+  ): void {
+    if (!snapshot || !Array.isArray(snapshot.users)) {
+      return;
+    }
+
+    this.profileIdToUsername = null;
+
+    snapshot.users.forEach((record) => {
+      if (
+        !record ||
+        typeof record.normalizedUsername !== "string" ||
+        !record.user
+      ) {
+        return;
+      }
+      const normalized = normalizeUsername(record.normalizedUsername);
+      if (!normalized) {
+        return;
+      }
+
+      const incoming = this.cloneRegisteredUser(record.user);
+      this.ensureSocialState(incoming);
+      const existing = this.usersByName.get(normalized);
+      if (!existing) {
+        // A profile that only joined the read for its display name must not be
+        // inserted as a complete account: its social lists were not read, and a
+        // later save would treat that emptiness as authoritative. Only the target
+        // of an authoritative patch may be new.
+        const authoritative =
+          options.replaceSocialFor?.has(normalized) ||
+          options.replaceNotificationsFor?.has(normalized);
+        if (authoritative) {
+          this.usersByName.set(normalized, incoming);
+        }
+        return;
+      }
+
+      existing.username = incoming.username;
+      existing.passwordHash = incoming.passwordHash;
+      existing.createdAt = incoming.createdAt;
+      existing.presenceVisibility = incoming.presenceVisibility;
+      existing.gameHistoryVisibility = incoming.gameHistoryVisibility;
+      existing.lastActiveAt = this.newerLastActiveAt(
+        existing.lastActiveAt,
+        incoming.lastActiveAt,
+      );
+
+      if (options.replaceSocialFor?.has(normalized)) {
+        existing.friends = [...incoming.friends];
+        existing.incomingRequests = [...incoming.incomingRequests];
+        existing.outgoingRequests = [...incoming.outgoingRequests];
+        existing.incomingGameInvites = incoming.incomingGameInvites.map(
+          (invite) => ({ ...invite }),
+        );
+      }
+      if (options.replaceNotificationsFor?.has(normalized)) {
+        existing.notifications = this.cloneNotifications(
+          incoming.notifications,
+        );
+      }
+      this.ensureSocialState(existing);
+    });
+  }
+
+  private newerLastActiveAt(
+    existing: number | null,
+    incoming: number | null,
+  ): number | null {
+    if (existing === null) {
+      return incoming;
+    }
+    if (incoming === null) {
+      return existing;
+    }
+    return Math.max(existing, incoming);
   }
 
   private hashPassword(password: string): string {
@@ -371,6 +481,33 @@ export class UserStore {
       user.lastActiveAt !== null &&
       Date.now() - user.lastActiveAt <= ONLINE_WINDOW_MS
     );
+  }
+
+  /**
+   * How many of these accounts are online, as this viewer may be told.
+   *
+   * An aggregate still claims presence, so each account's own stance decides
+   * whether it is counted: `nobody` never counts for someone else, and
+   * `friends` only when the viewer is on that account's friend list.
+   */
+  countOnlineMembers(usernames: string[], viewer: string | null): number {
+    const viewerNormalized = viewer ? normalizeUsername(viewer) : null;
+    let count = 0;
+    for (const username of usernames) {
+      const normalized = normalizeUsername(username);
+      if (!normalized) {
+        continue;
+      }
+      const user = this.usersByName.get(normalized);
+      if (!user) {
+        continue;
+      }
+      this.ensureSocialState(user);
+      if (this.presenceFor(user, viewerNormalized) === true) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   private toDisplayGameInvites(invites: GameInvite[]): GameInviteView[] {
@@ -579,6 +716,7 @@ export class UserStore {
       incomingGameInvites: [],
       notifications: [],
     });
+    this.profileIdToUsername = null;
 
     return { username };
   }
@@ -618,6 +756,7 @@ export class UserStore {
       incomingGameInvites: [],
       notifications: [],
     });
+    this.profileIdToUsername = null;
 
     return { username };
   }
@@ -693,6 +832,7 @@ export class UserStore {
       user.username = newUsername;
       this.markUserActive(user);
       this.usersByName.set(normalizedCurrent, user);
+      this.profileIdToUsername = null;
       return { username: user.username };
     }
 
@@ -708,6 +848,7 @@ export class UserStore {
     user.username = newUsername;
     this.markUserActive(user);
     this.usersByName.set(normalizedNext, user);
+    this.profileIdToUsername = null;
 
     this.usersByName.forEach((storedUser) => {
       this.ensureSocialState(storedUser);

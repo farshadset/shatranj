@@ -4,7 +4,7 @@ import { GoogleAuthError, type GoogleIdentity } from '@/lib/auth/google-oauth'
 import {
   hydrateProfileStore,
   saveProfileStore,
-  withProfileStoreLock,
+  withProfileStoreWrite,
 } from '@/lib/profile/persistence'
 import {
   getSupabaseAdmin,
@@ -187,7 +187,7 @@ export async function signInWithGoogleIdentity(
     }
   }
 
-  return withProfileStoreLock(async () => {
+  return withProfileStoreWrite(async () => {
     // The same Google account can come back twice while the first callback is still
     // saving. Re-reading inside the lock keeps the second one from creating a second
     // profile for the same `sub`.

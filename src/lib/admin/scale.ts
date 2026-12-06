@@ -2,6 +2,7 @@ import type { Json } from '@/lib/profile/database.types'
 import { AdminDataUnavailableError, requireClient } from '@/lib/admin/data'
 import {
   CAPACITY_LIMIT_METRICS,
+  SCALE_SERIES_MAX_DAYS,
   type ArvanCostSnapshot,
   type CapacityLimit,
   type CapacityLimitMetric,
@@ -211,7 +212,7 @@ export async function getScaleData(): Promise<ScaleData> {
         .limit(30),
       admin.from('scale_capacity_limits' as never).select(LIMIT_COLUMNS).order('metric'),
       rpc('scale_capacity_usage'),
-      rpc('scale_daily_series', { p_days: 14 }),
+      rpc('scale_daily_series', { p_days: SCALE_SERIES_MAX_DAYS }),
     ])
 
   failQuery('plan_prices', priceResult.error)

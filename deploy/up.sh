@@ -69,7 +69,7 @@ esac
 
 # A prebuilt image already carries the weights; only a build from source needs them
 # in the checkout.
-web_image="$(value WEB_IMAGE)"
+web_image="${WEB_IMAGE:-$(value WEB_IMAGE)}"
 if [ -z "$web_image" ]; then
   [ -f public/models/maia3.onnx ] && [ -f public/ort/ort-wasm-simd-threaded.wasm ] \
     || fail "public/models and public/ort are missing (the bot's weights are not in git)"
@@ -78,11 +78,15 @@ fi
 stack="${CHESS_STACK:-tunnel}"
 compose=(--project-directory . -f docker-compose.yml)
 services=(web cron cloudflared)
+gateway_image=""
 if [ "$stack" = "arvan" ]; then
-  # Arvan terminates TLS at its edge and reaches this machine on port 80, so there is
-  # no tunnel and no certificate to manage here.
+  # Arvan terminates the visitor's TLS, so there is no tunnel here; the gateway still
+  # serves 443 to it and needs the certificate mounted from the host below.
   compose=(--project-directory . -f deploy/arvan/docker-compose.yml)
   services=(web cron gateway)
+  gateway_image="${GATEWAY_IMAGE:-$(value GATEWAY_IMAGE)}"
+  gateway_image="${gateway_image:-chillichess-gateway:local}"
+  export GATEWAY_IMAGE="$gateway_image"
 elif [ "${1:-}" = "--no-tunnel" ]; then
   services=(web cron)
 else
@@ -90,6 +94,25 @@ else
   has_token=$([ -n "$masked" ] && [ "$masked" != "REPLACE_ME" ] && echo 1 || echo 0)
   has_creds=$([ -f deploy/cloudflared/config.yml ] && ls deploy/cloudflared/*-credentials.json >/dev/null 2>&1 && echo 1 || echo 0)
   [ "$has_token$has_creds" != "00" ] || fail "neither TUNNEL_TOKEN nor deploy/cloudflared/{config.yml,*-credentials.json} is set"
+fi
+
+# nginx in the Arvan stack mounts the host's certificate directory, and compose would
+# happily start a gateway that cannot read it: nginx exits at once and `unless-stopped`
+# restarts it forever. Found doing exactly that on a laptop for nine days. Fail before
+# anything starts; a local check is the tunnel-less stack.
+if [ "$stack" = "arvan" ]; then
+  if [ -z "$web_image" ]; then
+    fail "CHESS_STACK=arvan requires WEB_IMAGE in .env.production. The Arvan server must never build: build on the laptop with deploy/arvan/build-image.sh --local, ship both images, and set WEB_IMAGE=chillichess-web:local."
+  fi
+  if [ ! -f /etc/chillichess/certs/origin.crt ] || [ ! -f /etc/chillichess/certs/origin.key ]; then
+    fail "CHESS_STACK=arvan needs /etc/chillichess/certs/origin.{crt,key}. That is the Arvan server's stack; for a local check run: deploy/up.sh --no-tunnel"
+  fi
+  # The gateway image carries the precompressed bot/runtime/engine files. It is
+  # built on the laptop and pushed or loaded; this server must never build it.
+  if ! docker image inspect "$gateway_image" >/dev/null 2>&1; then
+    docker compose --env-file .env.production "${compose[@]}" pull gateway \
+      || fail "gateway image '$gateway_image' is not present. Build and ship it from the laptop: deploy/arvan/build-image.sh --local (then docker save/load), or set GATEWAY_IMAGE to a registry tag"
+  fi
 fi
 
 export DOCKER_BUILDKIT=1

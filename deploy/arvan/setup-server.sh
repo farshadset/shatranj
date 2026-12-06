@@ -3,10 +3,9 @@
 #
 #   ssh root@<ip> 'bash -s' < deploy/arvan/setup-server.sh
 #
-# It leaves Docker, a swap file (the Next build is the memory-hungry part), a firewall
-# that admits only SSH and HTTP/HTTPS, fail2ban and unattended security updates. The
-# site itself is never exposed beyond port 80: the Arvan CDN is what talks TLS to the
-# visitor.
+# It leaves Docker, a swap file (for image pulls and runtime spikes), a firewall that
+# admits only SSH and HTTP/HTTPS, fail2ban and unattended security updates. The site is
+# served directly by nginx on this machine; there is no CDN in front of it.
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 
@@ -21,9 +20,9 @@ if ! command -v docker >/dev/null; then
 fi
 systemctl enable --now docker
 
-# Runtime here is a 2–4 GB machine with a 1.2–2.8 GB container, and pulling an image
-# and running TensorFlow both spike above that. 4 GB of swap is the cheapest way to
-# keep the OOM killer away on the smallest plan.
+# Runtime here is a 2–4 GB machine with a 1.2–2.8 GB container; pulling an image and
+# running TensorFlow both spike above that. 4 GB of swap is the cheapest way to keep
+# the OOM killer away on the smallest plan. The server never builds an image.
 if ! swapon --show | grep -q .; then
   fallocate -l 4G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=4096
   chmod 600 /swapfile
@@ -35,7 +34,7 @@ if ! swapon --show | grep -q .; then
 fi
 
 # Docker publishes ports through its own iptables rules and walks around ufw, which is
-# why the compose file only publishes what the CDN needs and nothing else.
+# why the compose file only publishes 80 and 443.
 ufw default deny incoming
 ufw default allow outgoing
 ufw limit 22/tcp
@@ -54,21 +53,18 @@ fi
 
 mkdir -p /opt/chillichess
 
-# Cloudflare's proxy ends TLS for the visitor and then connects here on 443. In "Full"
-# mode it does not validate this certificate, so a self-signed one is enough to start;
-# replacing the pair with a Cloudflare Origin Certificate is what lets you move to
-# "Full (strict)" later. Generated once, never touched again.
+# nginx terminates TLS directly, so visitors see this certificate. It must be the real
+# Let's Encrypt pair for chillichess.ir, copied into /etc/chillichess/certs by the
+# certbot renewal hook (AGENTS.md). Never generate a self-signed pair here: every
+# browser would warn and the site would only look healthy behind a proxy.
 mkdir -p /etc/chillichess/certs
 if [ ! -s /etc/chillichess/certs/origin.crt ] || [ ! -s /etc/chillichess/certs/origin.key ]; then
-  openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
-    -subj "/CN=chillichess.ir" \
-    -keyout /etc/chillichess/certs/origin.key \
-    -out /etc/chillichess/certs/origin.crt
-  chmod 600 /etc/chillichess/certs/origin.key /etc/chillichess/certs/origin.crt
+  echo "warning: /etc/chillichess/certs/origin.{crt,key} is missing." >&2
+  echo "         copy the Let's Encrypt pair before deploy/up.sh, or nginx will not start." >&2
 fi
 
 echo
 echo "server ready. next:"
 echo "  1. copy .env.production to /opt/chillichess/.env.production and chmod 600 it"
 echo "  2. from the laptop: CHESS_STACK=arvan deploy/sync-to-server.sh root@<ip>"
-echo "  3. in Cloudflare: A record -> this IPv4 (proxied), SSL/TLS mode Full"
+echo "  3. in Cloudflare: A/AAAA record -> this server, DNS only (grey cloud; do not proxy)"

@@ -1,9 +1,11 @@
-import { asProfileApiError, getUserStore } from '@/lib/profile/user-store'
+import { asProfileApiError, getUserStore, type UserStore } from '@/lib/profile/user-store'
 import {
   hydrateProfileStore,
   saveProfileStore,
   describePersistence,
   withProfileStoreLock,
+  withProfileStoreWrite,
+  withProfileUserRead,
 } from '@/lib/profile/persistence'
 import { guardCredentialAuth } from '@/lib/auth/login-guard'
 import { remapOAuthAccountsOnRename } from '@/lib/auth/google-account'
@@ -21,12 +23,25 @@ import {
   recordCredentialSuccess,
   tooManyRequests,
 } from '@/lib/security/rate-limit'
+import {
+  getProfileIdByUsername,
+  listDiscountNotifications,
+  markDiscountNotificationsRead,
+} from '@/lib/discounts/service'
 
 type JsonRecord = Record<string, unknown>
 const PROFILE_STORE_URL = process.env.PROFILE_STORE_URL?.trim() ?? ''
 
 function badRequest(message: string): Response {
   return Response.json({ error: { code: 'INVALID_REQUEST', message } }, { status: 400 })
+}
+
+function apiErrorResponse(error: unknown): Response {
+  const apiError = asProfileApiError(error)
+  return Response.json(
+    { error: { code: apiError.code, message: apiError.message } },
+    { status: apiError.status }
+  )
 }
 
 type ProfileAction =
@@ -163,13 +178,105 @@ export async function GET(request: Request): Promise<Response> {
     return Response.json({ status: 'ok', ...describePersistence() }, { status: 200 })
   }
 
-  return withProfileStoreLock(() => handleGet(action, searchParams, request))
+  // Discount notifications live in a different table and are not part of the
+  // in-memory graph. Reading them while holding the store lock made every poll
+  // hold that lock for two extra database round trips.
+  if (action === 'notifications') {
+    return handleNotifications(searchParams, request)
+  }
+
+  if (action === 'friends') {
+    return handleFriends(searchParams)
+  }
+
+  return withProfileStoreLock(() => handleGet(action, searchParams))
+}
+
+async function handleNotifications(
+  searchParams: URLSearchParams,
+  request: Request,
+): Promise<Response> {
+  const sessionUsername = await playerSessionUsername(request)
+  if (!sessionUsername) {
+    return noSessionResponse()
+  }
+  const requested = (searchParams.get('username') ?? '').trim()
+  if (requested && requested.toLowerCase() !== sessionUsername.toLowerCase()) {
+    return sessionMismatchResponse()
+  }
+
+  let result: ReturnType<UserStore['getNotifications']>
+  try {
+    const stored = await withProfileUserRead(
+      { username: sessionUsername, includeNotifications: true },
+      () => getUserStore().getNotifications({ username: sessionUsername }),
+    )
+    if (stored instanceof Response) {
+      return stored
+    }
+    result = stored
+  } catch (error) {
+    return apiErrorResponse(error)
+  }
+  let discountUnreadCount = 0
+  let notifications: Array<{
+    id: string
+    type: string
+    actorUsername: string
+    message: string
+    createdAt: number
+    read: boolean
+    code?: string
+  }> = result.notifications
+  try {
+    const profileId = await getProfileIdByUsername(sessionUsername)
+    if (profileId) {
+      const discounts = await listDiscountNotifications(profileId)
+      discountUnreadCount = discounts.unreadCount
+      notifications = [...result.notifications, ...discounts.notifications].sort(
+        (left, right) => right.createdAt - left.createdAt,
+      )
+    }
+  } catch (error) {
+    console.warn('[profile] discount notifications unavailable', error)
+  }
+
+  return Response.json(
+    {
+      ...result,
+      unreadCount: result.unreadCount + discountUnreadCount,
+      notifications,
+    },
+    { status: 200 },
+  )
+}
+
+async function handleFriends(searchParams: URLSearchParams): Promise<Response> {
+  try {
+    const username = searchParams.get('username') ?? ''
+    // `viewer` present means this is a look at someone else's account. The
+    // target must not be marked active by being read; the reader is.
+    const viewer = searchParams.get('viewer')
+    const result = await withProfileUserRead(
+      { username, includeSocial: true },
+      () => getUserStore().getFriendsOverview({
+        username,
+        viewer: viewer ?? undefined,
+        touch: viewer === null,
+      }),
+    )
+    if (result instanceof Response) {
+      return result
+    }
+    return Response.json(result, { status: 200 })
+  } catch (error: unknown) {
+    return apiErrorResponse(error)
+  }
 }
 
 async function handleGet(
   action: ProfileAction,
   searchParams: URLSearchParams,
-  request: Request,
 ): Promise<Response> {
   try {
     const hydrationError = await hydrateProfileStore()
@@ -186,19 +293,6 @@ async function handleGet(
       return Response.json(result, { status: 200 })
     }
 
-    if (action === 'friends') {
-      const username = searchParams.get('username') ?? ''
-      // `viewer` present means this is a look at someone else's account. The
-      // target must not be marked active by being read; the reader is.
-      const viewer = searchParams.get('viewer')
-      const result = getUserStore().getFriendsOverview({
-        username,
-        viewer: viewer ?? undefined,
-        touch: viewer === null,
-      })
-      return Response.json(result, { status: 200 })
-    }
-
     if (action === 'search-users') {
       const username = searchParams.get('username') ?? ''
       const query = searchParams.get('query') ?? ''
@@ -206,26 +300,9 @@ async function handleGet(
       return Response.json(result, { status: 200 })
     }
 
-    if (action === 'notifications') {
-      const sessionUsername = await playerSessionUsername(request)
-      if (!sessionUsername) {
-        return noSessionResponse()
-      }
-      const requested = (searchParams.get('username') ?? '').trim()
-      if (requested && requested.toLowerCase() !== sessionUsername.toLowerCase()) {
-        return sessionMismatchResponse()
-      }
-      const result = getUserStore().getNotifications({ username: sessionUsername })
-      return Response.json(result, { status: 200 })
-    }
-
     return badRequest('مقدار action نامعتبر است.')
   } catch (error: unknown) {
-    const apiError = asProfileApiError(error)
-    return Response.json(
-      { error: { code: apiError.code, message: apiError.message } },
-      { status: apiError.status }
-    )
+    return apiErrorResponse(error)
   }
 }
 
@@ -278,7 +355,7 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
 
-  return withProfileStoreLock(() => handlePost(action, body, request))
+  return withProfileStoreWrite(() => handlePost(action, body, request))
 }
 
 async function handlePost(
@@ -510,15 +587,29 @@ async function handlePost(
       const notificationIds = Array.isArray(body.notificationIds)
         ? body.notificationIds.filter((item): item is string => typeof item === 'string')
         : []
+      const username =
+        (await playerSessionUsername(request)) ??
+        ((body.username as string | undefined) ?? '')
       const result = getUserStore().markNotificationsRead({
-        username: (body.username as string | undefined) ?? '',
+        username,
         notificationIds,
       })
       const saveError = await saveProfileStore()
       if (saveError) {
         return saveError
       }
-      return Response.json(result, { status: 200 })
+
+      let unreadCount = result.unreadCount
+      try {
+        const profileId = await getProfileIdByUsername(username)
+        if (profileId) {
+          unreadCount += await markDiscountNotificationsRead(profileId, notificationIds)
+        }
+      } catch (error) {
+        console.warn('[profile] discount notifications unavailable', error)
+      }
+
+      return Response.json({ ...result, unreadCount }, { status: 200 })
     }
 
     return badRequest('مقدار action نامعتبر است.')

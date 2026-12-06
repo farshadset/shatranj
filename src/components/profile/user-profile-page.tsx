@@ -432,7 +432,9 @@ export function UserProfilePage({ target }: { target: string }) {
           activeDestinationId="profile"
           isAuthenticated={viewerName.length > 0}
           username={viewerName}
-          onOpenAuthForm={(mode) => router.push(`/?tab=profile&auth=${mode}`)}
+          onOpenAuthForm={(mode) =>
+            router.push(mode === "register" ? "/signup" : "/login")
+          }
           onLogout={handleSidebarLogout}
           onSelect={(destination) => {
             if (destination.href) {

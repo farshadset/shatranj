@@ -1,0 +1,1420 @@
+'use client'
+
+import Image from 'next/image'
+import Link from 'next/link'
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  ChevronLeft,
+  Crown,
+  Info,
+  Loader2,
+  LogOut,
+  Pencil,
+  Save,
+  Shield,
+  Swords,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react'
+
+import { ClubPageShell } from '@/components/clubs/club-shell'
+import { ClubEmblem, EmblemPicker } from '@/components/clubs/club-emblem'
+import { ClubLayersEditor } from '@/components/clubs/club-layers-editor'
+import type { ClubThemeId } from '@/components/clubs/club-theme-switcher'
+import {
+  ClubClientError,
+  disbandClub,
+  fetchClub,
+  joinClub,
+  leaveClub,
+  setClubWarEnabled,
+  transferClubLeadership,
+  updateClub,
+} from '@/lib/clubs/client'
+import { CLUB_MEMBER_CAP, type ClubEmblem as EmblemId } from '@/lib/clubs/rules'
+import type { ClubDetail, ClubMemberView } from '@/lib/clubs/types'
+
+const inputClass =
+  'club-input w-full rounded-xl border px-3 py-2.5 text-sm outline-none transition'
+const labelClass = 'club-label block space-y-1.5 text-xs font-bold'
+const primaryButton =
+  'club-btn-primary inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-black transition disabled:cursor-not-allowed disabled:opacity-50'
+const secondaryButton =
+  'club-btn-secondary inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50'
+const dangerButton =
+  'club-btn-danger inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50'
+const glassPanel = 'club-panel rounded-[28px]'
+const glassCard = 'club-card rounded-2xl border'
+
+type ConfirmRequest = {
+  title: string
+  message: string
+  confirmLabel: string
+  tone: 'danger' | 'default'
+  action: () => Promise<void> | void
+}
+
+export function ClubDetailPage({ clubId }: { clubId: string }) {
+  const [club, setClub] = useState<ClubDetail | null>(null)
+  const [viewer, setViewer] = useState<{ username: string; profileId: string } | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const theme: ClubThemeId = 'royale'
+  const [memberCard, setMemberCard] = useState<ClubMemberView | null>(null)
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
+  const [managementOpen, setManagementOpen] = useState(false)
+
+  useEffect(() => {
+    if (!confirmRequest && !memberCard && !managementOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setConfirmRequest(null)
+      setMemberCard(null)
+      setManagementOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [confirmRequest, memberCard, managementOpen])
+
+  const load = useCallback(async () => {
+    setError(null)
+    try {
+      const result = await fetchClub(clubId)
+      setClub(result.club)
+      setViewer(result.viewer)
+    } catch (loadError: unknown) {
+      setError(
+        loadError instanceof ClubClientError
+          ? loadError.message
+          : 'اطلاعات باشگاه خوانده نشد.',
+      )
+    } finally {
+      setLoading(false)
+    }
+  }, [clubId])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const ask = useCallback((request: ConfirmRequest) => {
+    setConfirmRequest(request)
+  }, [])
+
+  const handleJoin = useCallback(async () => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await joinClub(clubId)
+      await load()
+    } catch (joinError: unknown) {
+      setError(
+        joinError instanceof ClubClientError
+          ? joinError.message
+          : 'عضویت ممکن نشد.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }, [busy, clubId, load])
+
+  const performLeave = useCallback(async () => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await leaveClub(clubId)
+      window.location.href = '/clubs'
+    } catch (leaveError: unknown) {
+      setError(
+        leaveError instanceof ClubClientError
+          ? leaveError.message
+          : 'خروج از باشگاه ممکن نشد.',
+      )
+      setBusy(false)
+    }
+  }, [busy, clubId])
+
+  const requestLeave = useCallback(() => {
+    if (busy || !club) return
+    ask({
+      title: 'خروج از باشگاه',
+      message: `از باشگاه «${club.name}» خارج می‌شوی؟`,
+      confirmLabel: 'خروج',
+      tone: 'danger',
+      action: performLeave,
+    })
+  }, [busy, club, ask, performLeave])
+
+  const performDisband = useCallback(async () => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await disbandClub(clubId)
+      window.location.href = '/clubs'
+    } catch (disbandError: unknown) {
+      setError(
+        disbandError instanceof ClubClientError
+          ? disbandError.message
+          : 'انحلال باشگاه ممکن نشد.',
+      )
+      setBusy(false)
+    }
+  }, [busy, clubId])
+
+  const requestDisband = useCallback(() => {
+    if (busy || !club) return
+    ask({
+      title: 'انحلال باشگاه',
+      message: `باشگاه «${club.name}» برای همیشه منحل می‌شود و همهٔ اعضا آزاد می‌شوند. مطمئنی؟`,
+      confirmLabel: 'انحلال باشگاه',
+      tone: 'danger',
+      action: performDisband,
+    })
+  }, [busy, club, ask, performDisband])
+
+  const handleWarToggle = useCallback(async () => {
+    if (busy || !club) return
+    setBusy(true)
+    setError(null)
+    try {
+      await setClubWarEnabled(clubId, !club.warEnabled)
+      await load()
+    } catch (toggleError: unknown) {
+      setError(
+        toggleError instanceof ClubClientError
+          ? toggleError.message
+          : 'تغییر وضعیت جنگ ممکن نشد.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }, [busy, club, clubId, load])
+
+  const performTransfer = useCallback(
+    async (member: ClubMemberView) => {
+      if (busy) return
+      setBusy(true)
+      setError(null)
+      try {
+        await transferClubLeadership(clubId, member.profileId)
+        await load()
+      } catch (transferError: unknown) {
+        setError(
+          transferError instanceof ClubClientError
+            ? transferError.message
+            : 'انتقال مدیریت ممکن نشد.',
+        )
+      } finally {
+        setBusy(false)
+      }
+    },
+    [busy, clubId, load],
+  )
+
+  const requestTransfer = useCallback(
+    (member: ClubMemberView) => {
+      if (busy) return
+      setMemberCard(null)
+      ask({
+        title: 'انتقال مدیریت',
+        message: `مدیریت باشگاه به «${member.username}» منتقل شود؟ تو دیگر مدیر نخواهی بود.`,
+        confirmLabel: 'انتقال مدیریت',
+        tone: 'default',
+        action: () => performTransfer(member),
+      })
+    },
+    [busy, ask, performTransfer],
+  )
+
+  const isMember = club?.myRole != null
+  const isLeader = club?.myRole === 'leader'
+  const full = (club?.memberCount ?? 0) >= CLUB_MEMBER_CAP
+
+  return (
+    <ClubPageShell sidebarVariant="glass" wallpaper="club" theme={theme}>
+      <div className="mx-auto max-w-5xl">
+        {loading ? (
+          <div className={glassPanel}>
+            <div className="club-soft flex items-center justify-center px-6 py-20 text-sm">
+              <Loader2 className="club-gold ml-2 h-5 w-5 animate-spin" />
+              در حال خواندن باشگاه…
+            </div>
+          </div>
+        ) : !club ? (
+          <div className={`${glassPanel} px-6 py-16 text-center`}>
+            <Shield className="club-muted mx-auto h-10 w-10" />
+            <p className="club-ink mt-3 text-sm font-black">
+              {error ?? 'این باشگاه پیدا نشد.'}
+            </p>
+            <Link href="/clubs" className={`${secondaryButton} mt-4`}>
+              بازگشت به باشگاه‌ها
+            </Link>
+          </div>
+        ) : (
+          <div className={glassPanel} data-club-layer-root="club">
+            <div className="club-rule hidden flex-wrap items-center justify-between gap-2 border-b px-4 py-3 lg:flex lg:px-6">
+              <Link href="/clubs/war" className={primaryButton}>
+                <Swords className="h-4 w-4" />
+                جنگ باشگاه‌ها
+              </Link>
+            </div>
+
+            <div className="relative px-4 py-6 lg:px-8 lg:py-8">
+              {error ? (
+                <div className="club-error mb-5 rounded-xl border px-4 py-3 text-sm">
+                  {error}
+                </div>
+              ) : null}
+
+              <header dir="ltr" className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1.75fr)] gap-x-3 text-center lg:grid-cols-3 lg:min-h-[370px] lg:gap-x-8">
+                <div className="relative">
+                  <div className="relative left-1/2 z-10 -mt-[45px] w-[220px] -translate-x-[55%] sm:w-60 lg:-mt-[140px] lg:w-[380px] lg:-translate-x-1/2 lg:origin-top lg:scale-[1.1356]">
+                    <Image
+                      src="/club-banner.png?v=2"
+                      alt=""
+                      width={806}
+                      height={1080}
+                      aria-hidden="true"
+                      data-club-layer="banner"
+                      className="pointer-events-none h-auto w-full select-none drop-shadow-[0_12px_24px_rgba(0,0,0,0.45)]"
+                    />
+                    <span
+                      data-club-layer="emblem"
+                      className="club-emblem-stitched absolute left-[17%] top-[14%] flex h-24 w-24 origin-top-left scale-[1.54] items-center justify-center sm:scale-[1.68] lg:scale-[2.724]"
+                    >
+                      <ClubEmblem emblem={club.emblem} size="lg" plain />
+                    </span>
+                    <div className="absolute left-[52%] top-[50.5%] -translate-x-1/2">
+                      <span
+                        data-club-layer="tag"
+                        className="text-[11px] font-bold text-[color:var(--club-chip-text)]"
+                        dir="ltr"
+                      >
+                        {club.tag}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div dir="rtl" className="col-span-1 lg:col-span-2">
+                  <h1
+                    data-club-layer="title"
+                    className="club-title bg-clip-text text-2xl font-black leading-tight text-transparent min-[360px]:text-3xl lg:text-5xl"
+                  >
+                    {club.name}
+                  </h1>
+                  <p
+                    data-club-layer="description"
+                    className="club-soft mx-auto mt-3 max-w-2xl text-[11px] leading-6 lg:text-xs"
+                  >
+                    {club.description || 'این باشگاه توضیحی ننوشته است.'}
+                  </p>
+
+                  <ClubStats club={club} />
+
+                  <div
+                    data-club-layer="actions"
+                    className="mt-4 flex flex-wrap items-center justify-center gap-2"
+                  >
+                    {!isMember ? (
+                      viewer ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleJoin()}
+                          disabled={busy || full}
+                          className={primaryButton}
+                        >
+                          {busy ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <UserPlus className="h-4 w-4" />
+                          )}
+                          {full ? 'باشگاه پر است' : 'عضویت در باشگاه'}
+                        </button>
+                      ) : (
+                        <Link href="/login" className={primaryButton}>
+                          <UserPlus className="h-4 w-4" />
+                          ورود برای عضویت
+                        </Link>
+                      )
+                    ) : (
+                      <>
+                        {!isLeader ? (
+                          <button
+                            type="button"
+                            onClick={requestLeave}
+                            disabled={busy}
+                            className={secondaryButton}
+                          >
+                            <LogOut className="h-4 w-4" />
+                            خروج از باشگاه
+                          </button>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </header>
+
+              {theme === 'royale' ? (
+                <div className="mt-0 lg:mt-6">
+                  <MembersHeading
+                    isLeader={isLeader}
+                    onOpenManagement={() => setManagementOpen(true)}
+                  />
+                  <MembersCard
+                    theme={theme}
+                    club={club}
+                    viewer={viewer}
+                    isLeader={isLeader}
+                    busy={busy}
+                    onTransfer={requestTransfer}
+                    onOpenMember={setMemberCard}
+                  />
+                </div>
+              ) : (
+                <>
+                  <section className="mt-8">
+                    <MembersHeading
+                      isLeader={isLeader}
+                      onOpenManagement={() => setManagementOpen(true)}
+                    />
+                    <div className="grid items-start gap-3 lg:grid-cols-[1.55fr_1fr]">
+                      <MembersCard
+                        theme={theme}
+                        club={club}
+                        viewer={viewer}
+                        isLeader={isLeader}
+                        busy={busy}
+                        onTransfer={requestTransfer}
+                        onOpenMember={setMemberCard}
+                      />
+                      <div className="space-y-3">
+                        {isLeader ? (
+                          <div className={`${glassCard} p-4`}>
+                            <ManagementCard
+                              club={club}
+                              busy={busy}
+                              editing={editing}
+                              onToggleEditing={() => setEditing((open) => !open)}
+                              onWarToggle={handleWarToggle}
+                              onDisband={requestDisband}
+                              onSaved={async () => {
+                                setEditing(false)
+                                await load()
+                              }}
+                            />
+                          </div>
+                        ) : null}
+                        <div className={`${glassCard} p-4`}>
+                          <WarCard />
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {managementOpen && isLeader && club ? (
+          <ManagementDialog
+            club={club}
+            busy={busy}
+            editing={editing}
+            onToggleEditing={() => setEditing((open) => !open)}
+            onWarToggle={handleWarToggle}
+            onDisband={requestDisband}
+            onSaved={async () => {
+              setEditing(false)
+              await load()
+            }}
+            onClose={() => setManagementOpen(false)}
+          />
+        ) : null}
+
+        {confirmRequest ? (
+          <ConfirmDialog
+            request={confirmRequest}
+            onCancel={() => setConfirmRequest(null)}
+            onConfirm={() => {
+              const request = confirmRequest
+              setConfirmRequest(null)
+              void request.action()
+            }}
+          />
+        ) : null}
+
+        {memberCard ? (
+          <MemberDialog
+            member={memberCard}
+            viewer={viewer}
+            isLeader={isLeader}
+            busy={busy}
+            onClose={() => setMemberCard(null)}
+            onTransfer={requestTransfer}
+          />
+        ) : null}
+      </div>
+      <ClubLayersEditor />
+    </ClubPageShell>
+  )
+}
+
+function MembersHeading({
+  isLeader = false,
+  onOpenManagement,
+}: {
+  isLeader?: boolean
+  onOpenManagement?: () => void
+}) {
+  return (
+    <div
+      data-club-layer="members-heading"
+      className="mb-3 hidden flex-wrap items-center justify-between gap-2 lg:flex"
+    >
+      <div className="flex items-center gap-2">
+        <h2 className="club-gold flex items-center gap-2 text-sm font-black lg:text-base">
+          <span className="club-icon-chip flex h-8 w-8 items-center justify-center rounded-full border">
+            <Users className="h-4 w-4" />
+          </span>
+          اعضای باشگاه
+        </h2>
+        {isLeader && onOpenManagement ? (
+          <button
+            type="button"
+            onClick={onOpenManagement}
+            aria-label="مدیریت باشگاه"
+            title="مدیریت باشگاه"
+            className="club-btn-ghost flex h-8 w-8 items-center justify-center rounded-full border transition"
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+        ) : null}
+      </div>
+      <Link
+        href="/clubs"
+        className="club-gold text-sm font-black transition hover:text-[#fff2c4] lg:text-base"
+      >
+        همهٔ باشگاه‌ها
+      </Link>
+    </div>
+  )
+}
+
+function ClubStats({ club }: { club: ClubDetail }) {
+  const [info, setInfo] = useState<'club' | 'war' | null>(null)
+
+  return (
+    <>
+      <div
+        data-club-layer="stats"
+        className="mx-auto mt-4 grid max-w-sm grid-cols-2 items-start gap-2 sm:mt-6"
+      >
+        <div className="text-center">
+          <button
+            type="button"
+            onClick={() => setInfo('club')}
+            aria-label="توضیح امتیاز باشگاه"
+            aria-haspopup="dialog"
+            aria-expanded={info === 'club'}
+            className="group relative mx-auto block w-fit cursor-pointer rounded-2xl outline-none transition focus-visible:ring-2 focus-visible:ring-[#e5b757]/70"
+          >
+            <Image
+              src="/images/clubs/emtiaz-jang.png"
+              alt=""
+              width={1024}
+              height={1024}
+              className="mx-auto h-16 w-auto max-w-full scale-[1.04] drop-shadow-[0_8px_16px_rgba(0,0,0,0.35)] transition duration-200 group-hover:scale-105 group-active:scale-95 sm:h-24 lg:h-32 lg:scale-100"
+            />
+            <p
+              className="club-gold mt-1 font-mono text-xs font-black sm:text-sm"
+              dir="ltr"
+            >
+              {club.rating.toLocaleString('fa-IR')}
+            </p>
+          </button>
+        </div>
+        <div className="text-center">
+          <button
+            type="button"
+            onClick={() => setInfo('war')}
+            aria-label="توضیح امتیاز جنگ"
+            aria-haspopup="dialog"
+            aria-expanded={info === 'war'}
+            className="group relative mx-auto block w-fit cursor-pointer rounded-2xl outline-none transition focus-visible:ring-2 focus-visible:ring-[#e5b757]/70"
+          >
+            <Image
+              src="/images/clubs/emtiaz-banafsh.png"
+              alt=""
+              width={1024}
+              height={1024}
+              className="mx-auto h-16 w-auto max-w-full scale-[1.04] drop-shadow-[0_8px_16px_rgba(0,0,0,0.35)] transition duration-200 group-hover:scale-105 group-active:scale-95 sm:h-24 lg:h-32 lg:scale-100"
+            />
+            <p
+              className="club-gold mt-1 font-mono text-xs font-black sm:text-sm"
+              dir="ltr"
+            >
+              {club.warPoints.toLocaleString('fa-IR')}
+            </p>
+          </button>
+        </div>
+      </div>
+
+      {info === 'club' ? (
+        <InfoDialog
+          title="امتیاز باشگاه"
+          body="امتیاز باشگاه، میانگین امتیاز همهٔ اعضاست؛ هرچه اعضای قوی‌تری داشته باشید، این عدد بالاتر می‌رود. امتیاز بالاتر یعنی جایگاه بالاتر در فهرست باشگاه‌ها و اعتبار بیشتر برای همهٔ اعضا. با پیشرفت اعضا یا جذب بازیکنان قوی‌تر، این عدد بالا می‌رود."
+          onClose={() => setInfo(null)}
+        />
+      ) : null}
+      {info === 'war' ? (
+        <InfoDialog
+          title="امتیاز جنگ"
+          body="امتیاز جنگ از نتیجهٔ مسابقات اعضا در جنگ ساخته می‌شود؛ هر برد یا مساوی به آن امتیاز اضافه می‌کند. هرچه بالاتر باشد، جایگاه باشگاه در جدول جنگ بهتر می‌شود. برای بالا بردنش، اعضا باید در جنگ‌ها شرکت کنند و نتیجه بسازند."
+          onClose={() => setInfo(null)}
+        />
+      ) : null}
+    </>
+  )
+}
+
+function ClubDialogLayer({
+  onClose,
+  children,
+}: {
+  onClose: () => void
+  children: React.ReactNode
+}) {
+  const [host, setHost] = useState<HTMLElement | null>(null)
+
+  useEffect(() => {
+    setHost(document.querySelector<HTMLElement>('[data-club-theme]'))
+  }, [])
+
+  if (!host) return null
+
+  return createPortal(
+    <div className="club-dialog-layer" role="presentation" onClick={onClose}>
+      {children}
+    </div>,
+    host,
+  )
+}
+
+function InfoDialog({
+  title,
+  body,
+  onClose,
+}: {
+  title: string
+  body: string
+  onClose: () => void
+}) {
+  const titleId = useId()
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  return (
+    <ClubDialogLayer onClose={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="club-dialog"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <h2
+            id={titleId}
+            className="club-dialog-title flex items-center gap-1.5 text-base font-black"
+          >
+            <Info className="h-4 w-4" />
+            {title}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={`بستن توضیح ${title}`}
+            className="club-btn-ghost rounded-lg border p-1.5 transition"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <p className="club-dialog-message mt-2 text-xs">{body}</p>
+      </div>
+    </ClubDialogLayer>
+  )
+}
+
+function MembersCard({
+  theme,
+  club,
+  viewer,
+  isLeader,
+  busy,
+  onTransfer,
+  onOpenMember,
+}: {
+  theme: ClubThemeId
+  club: ClubDetail
+  viewer: { username: string; profileId: string } | null
+  isLeader: boolean
+  busy: boolean
+  onTransfer: (member: ClubMemberView) => void
+  onOpenMember: (member: ClubMemberView) => void
+}) {
+  const [query, setQuery] = useState('')
+  const [sort, setSort] = useState<'rating' | 'joined'>('rating')
+
+  const members =
+    theme === 'travian'
+      ? club.members
+          .filter((member) =>
+            member.username.toLowerCase().includes(query.trim().toLowerCase()),
+          )
+          .slice()
+          .sort((a, b) =>
+            sort === 'rating'
+              ? b.rating - a.rating
+              : new Date(b.joinedAt).getTime() - new Date(a.joinedAt).getTime(),
+          )
+      : club.members
+
+  return (
+    <div
+      data-club-layer="members-card"
+      className={`${glassCard} overflow-hidden lg:relative`}
+    >
+      <div className="club-rule flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Users className="club-gold h-4 w-4" />
+          <h2 className="club-gold text-sm font-black" dir="ltr">
+            {club.memberCount.toLocaleString('fa-IR')} /{' '}
+            {CLUB_MEMBER_CAP.toLocaleString('fa-IR')}
+          </h2>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {club.myRole && typeof club.onlineMemberCount === 'number' ? (
+            <span
+              className="club-chip inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold"
+              style={{ background: 'transparent' }}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-[#74dd6f]" />
+              {club.onlineMemberCount.toLocaleString('fa-IR')} نفر آنلاین
+            </span>
+          ) : null}
+          {theme === 'travian' ? (
+            <>
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="جستجوی عضو…"
+                aria-label="جستجوی عضو"
+                className="club-input w-36 rounded-md border px-2 py-1.5 text-[11px] outline-none transition"
+              />
+              <div
+                className="club-sort-group flex overflow-hidden rounded border"
+                role="group"
+                aria-label="ترتیب اعضا"
+              >
+                <button
+                  type="button"
+                  aria-pressed={sort === 'rating'}
+                  onClick={() => setSort('rating')}
+                  className="club-sort px-2 py-1.5 text-[10px] font-bold transition"
+                >
+                  امتیاز
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={sort === 'joined'}
+                  onClick={() => setSort('joined')}
+                  className="club-sort px-2 py-1.5 text-[10px] font-bold transition"
+                >
+                  تاریخ عضویت
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {theme === 'coc' ? (
+        <div className="grid gap-2 p-3 sm:grid-cols-2">
+          {members.map((member) => (
+            <button
+              key={member.profileId}
+              type="button"
+              onClick={() => onOpenMember(member)}
+              aria-label={`کارت بازیکن ${member.username}`}
+              className={[
+                'club-member-card flex w-full items-center gap-3 rounded-xl border p-3 text-right transition',
+                viewer?.profileId === member.profileId ? 'club-row-self' : '',
+              ].join(' ')}
+            >
+              <MemberAvatar member={member} />
+              <span className="min-w-0 flex-1">
+                <span className="club-ink block truncate text-sm font-bold">
+                  {member.username}
+                  {viewer?.profileId === member.profileId ? (
+                    <span className="club-muted mr-1.5 text-[10px] font-normal">
+                      (تو)
+                    </span>
+                  ) : null}
+                </span>
+                <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`club-badge ${roleBadgeClass(member.role)} rounded-md border px-2 py-0.5 text-[10px] font-bold`}
+                  >
+                    {roleLabel(member.role)}
+                  </span>
+                  <span className="club-muted text-[10px]">
+                    امتیاز{' '}
+                    <span className="club-gold font-bold">
+                      {member.rating.toLocaleString('fa-IR')}
+                    </span>
+                  </span>
+                </span>
+              </span>
+              <ChevronLeft className="club-muted h-4 w-4 shrink-0" />
+            </button>
+          ))}
+          {members.length === 0 ? (
+            <p className="club-muted px-4 py-8 text-center text-xs sm:col-span-2">
+              هنوز عضوی ندارد.
+            </p>
+          ) : null}
+        </div>
+      ) : theme === 'travian' ? (
+        <div className="overflow-x-auto">
+          <table className="club-table w-full min-w-[460px] text-right text-xs">
+            <thead>
+              <tr className="club-muted">
+                <th className="px-4 py-2.5 font-bold">عضو</th>
+                <th className="px-3 py-2.5 font-bold">نقش</th>
+                <th className="px-3 py-2.5 font-bold">امتیاز</th>
+                <th className="px-3 py-2.5 font-bold">عضویت</th>
+                {isLeader ? <th className="px-3 py-2.5 font-bold"> </th> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {members.map((member) => (
+                <tr
+                  key={member.profileId}
+                  className={[
+                    'club-row transition',
+                    viewer?.profileId === member.profileId ? 'club-row-self' : '',
+                  ].join(' ')}
+                >
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <MemberAvatar member={member} size="sm" />
+                      <div className="min-w-0">
+                        <Link
+                          href={`/profile/${encodeURIComponent(member.username)}`}
+                          className="club-ink club-link block truncate text-xs font-bold transition"
+                        >
+                          {member.username}
+                        </Link>
+                        {viewer?.profileId === member.profileId ? (
+                          <span className="club-muted text-[10px]">(تو)</span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-3 py-3">
+                    <span
+                      className={`club-badge ${roleBadgeClass(member.role)} rounded-md border px-2 py-0.5 text-[10px] font-bold`}
+                    >
+                      {roleLabel(member.role)}
+                    </span>
+                  </td>
+                  <td className="club-gold px-3 py-3 font-bold">
+                    {member.rating.toLocaleString('fa-IR')}
+                  </td>
+                  <td className="club-muted px-3 py-3">{formatDate(member.joinedAt)}</td>
+                  {isLeader ? (
+                    <td className="px-3 py-3">
+                      {member.role !== 'leader' ? (
+                        <button
+                          type="button"
+                          onClick={() => onTransfer(member)}
+                          disabled={busy}
+                          className="club-btn-ghost rounded-lg border px-2 py-1 text-[10px] font-bold transition disabled:opacity-50"
+                        >
+                          انتقال مدیریت
+                        </button>
+                      ) : null}
+                    </td>
+                  ) : null}
+                </tr>
+              ))}
+              {members.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={isLeader ? 5 : 4}
+                    className="club-muted px-4 py-8 text-center"
+                  >
+                    عضوی پیدا نشد.
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="club-divide divide-y">
+          {members.map((member) => (
+            <MemberRow
+              key={member.profileId}
+              member={member}
+              viewer={viewer}
+              isLeader={isLeader}
+              busy={busy}
+              onTransfer={onTransfer}
+            />
+          ))}
+          {members.length === 0 ? (
+            <p className="club-muted px-4 py-8 text-center text-xs">
+              هنوز عضوی ندارد.
+            </p>
+          ) : null}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MemberRow({
+  member,
+  viewer,
+  isLeader,
+  busy,
+  onTransfer,
+}: {
+  member: ClubMemberView
+  viewer: { username: string; profileId: string } | null
+  isLeader: boolean
+  busy: boolean
+  onTransfer: (member: ClubMemberView) => void
+}) {
+  const [ratingInfoOpen, setRatingInfoOpen] = useState(false)
+  const isSelf = viewer?.profileId === member.profileId
+  const ratingBody = isSelf
+    ? 'امتیاز شما بر اساس میانگین ریتینگ بازی‌های bullet/blitz/rapid شما محاسبه می‌شود؛ هر نتیجه در این سه بخش، میانگین و در نتیجه امتیاز کلی شما را تغییر می‌دهد.'
+    : 'امتیاز این بازیکن بر اساس میانگین ریتینگ بازی‌های bullet/blitz/rapid او محاسبه می‌شود؛ هر نتیجه در این سه بخش، میانگین و در نتیجه امتیاز کلی او را تغییر می‌دهد.'
+
+  return (
+    <>
+      <div
+        className={[
+          'club-row flex flex-row-reverse flex-wrap items-center gap-3 px-4 py-3.5 transition',
+          isSelf ? 'club-row-self' : '',
+        ].join(' ')}
+      >
+        <MemberAvatar member={member} />
+        <div className="min-w-0 flex-1 text-left">
+          <p className="club-ink truncate text-sm font-bold" dir="ltr">
+            <Link
+              href={`/profile/${encodeURIComponent(member.username)}`}
+              className="club-link transition"
+            >
+              {member.username}
+            </Link>
+            {isSelf ? (
+              <span className="club-muted ml-1.5 text-[10px] font-normal">(تو)</span>
+            ) : null}
+          </p>
+          <span
+            className={`club-badge ${roleBadgeClass(member.role)} club-badge-flat mt-1 inline-flex text-[10px] font-bold`}
+          >
+            {roleLabel(member.role)}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setRatingInfoOpen(true)}
+          aria-label={isSelf ? 'توضیح امتیاز شما' : `توضیح امتیاز ${member.username}`}
+          aria-haspopup="dialog"
+          aria-expanded={ratingInfoOpen}
+          className="club-muted flex cursor-pointer items-center gap-1 text-[11px] transition hover:text-[#f3d27a]"
+        >
+          امتیاز{' '}
+          <span className="club-gold font-bold">
+            {member.rating.toLocaleString('fa-IR')}
+          </span>
+          <Info className="h-3 w-3 opacity-70" />
+        </button>
+        {isLeader && member.role !== 'leader' ? (
+          <button
+            type="button"
+            onClick={() => onTransfer(member)}
+            disabled={busy}
+            className="club-btn-ghost rounded-lg border px-2 py-1 text-[10px] font-bold transition disabled:opacity-50"
+          >
+            انتقال مدیریت
+          </button>
+        ) : null}
+      </div>
+
+      {ratingInfoOpen ? (
+        <InfoDialog
+          title="امتیاز"
+          body={ratingBody}
+          onClose={() => setRatingInfoOpen(false)}
+        />
+      ) : null}
+    </>
+  )
+}
+
+function MemberAvatar({
+  member,
+  size = 'md',
+}: {
+  member: ClubMemberView
+  size?: 'sm' | 'md' | 'lg'
+}) {
+  const box =
+    size === 'sm'
+      ? 'h-8 w-8 text-[10px]'
+      : size === 'lg'
+        ? 'h-14 w-14 text-lg'
+        : 'h-10 w-10 text-xs'
+  return (
+    <span
+      className={`club-avatar relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border font-black ${box}`}
+    >
+      <span className="absolute inset-0 flex items-center justify-center">
+        {member.username.slice(0, 1)}
+      </span>
+      <span
+        aria-hidden="true"
+        className="absolute inset-0 bg-cover bg-center"
+        style={{
+          backgroundImage: `url("/api/profile/avatar?username=${encodeURIComponent(
+            member.username,
+          )}")`,
+        }}
+      />
+    </span>
+  )
+}
+
+function ManagementCard({
+  club,
+  busy,
+  editing,
+  onToggleEditing,
+  onWarToggle,
+  onDisband,
+  onSaved,
+  onClose,
+}: {
+  club: ClubDetail
+  busy: boolean
+  editing: boolean
+  onToggleEditing: () => void
+  onWarToggle: () => void
+  onDisband: () => void
+  onSaved: () => Promise<void>
+  onClose?: () => void
+}) {
+  return (
+    <>
+      <div className="flex items-start justify-between gap-3">
+        <h2 className="club-gold flex items-center gap-1.5 text-sm font-black">
+          <Crown className="h-4 w-4" />
+          مدیریت باشگاه
+        </h2>
+        {onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="بستن مدیریت باشگاه"
+            className="club-btn-ghost rounded-lg border p-1.5 transition"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        ) : null}
+      </div>
+
+      <div className="club-subtle mt-3 rounded-xl border p-3">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="club-ink flex items-center gap-1.5 text-xs font-bold">
+              <Swords className="club-gold h-3.5 w-3.5" />
+              شرکت در جنگ ماهانه
+            </p>
+            <p className="club-muted mt-1 text-[11px] leading-5">
+              با فعال بودن، باشگاه در گروه‌بندی اول هر ماه قرار می‌گیرد.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onWarToggle}
+            disabled={busy}
+            aria-pressed={club.warEnabled}
+            aria-label="فعال یا غیرفعال کردن شرکت در جنگ ماهانه"
+            className="club-toggle relative h-7 w-12 shrink-0 rounded-full border transition disabled:opacity-50"
+          >
+            <span
+              className={[
+                'absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all',
+                club.warEnabled ? 'right-6' : 'right-0.5',
+              ].join(' ')}
+            />
+          </button>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={onToggleEditing}
+        className={`${secondaryButton} mt-3 w-full`}
+      >
+        {editing ? <X className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
+        {editing ? 'بستن ویرایش' : 'ویرایش مشخصات باشگاه'}
+      </button>
+
+      {editing ? <EditClubForm club={club} onSaved={onSaved} /> : null}
+
+      <button
+        type="button"
+        onClick={onDisband}
+        disabled={busy}
+        className={`${dangerButton} mt-3 w-full`}
+      >
+        <Trash2 className="h-4 w-4" />
+        انحلال باشگاه
+      </button>
+    </>
+  )
+}
+
+function ManagementDialog({
+  club,
+  busy,
+  editing,
+  onToggleEditing,
+  onWarToggle,
+  onDisband,
+  onSaved,
+  onClose,
+}: {
+  club: ClubDetail
+  busy: boolean
+  editing: boolean
+  onToggleEditing: () => void
+  onWarToggle: () => void
+  onDisband: () => void
+  onSaved: () => Promise<void>
+  onClose: () => void
+}) {
+  return (
+    <ClubDialogLayer onClose={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="مدیریت باشگاه"
+        className="club-dialog max-h-[90dvh] overflow-y-auto"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <ManagementCard
+          club={club}
+          busy={busy}
+          editing={editing}
+          onToggleEditing={onToggleEditing}
+          onWarToggle={onWarToggle}
+          onDisband={onDisband}
+          onSaved={onSaved}
+          onClose={onClose}
+        />
+      </div>
+    </ClubDialogLayer>
+  )
+}
+
+function WarCard() {
+  return (
+    <>
+      <p className="club-gold flex items-center gap-1.5 text-xs font-black">
+        <Swords className="h-4 w-4" />
+        جنگ باشگاه‌ها
+      </p>
+      <p className="club-soft mt-2 text-[11px] leading-6">
+        جنگ در هفت روز اول هر ماه برگزار می‌شود. اعضا در چالش‌های بولت و بلیتز به صف
+        می‌روند و هر نتیجه به امتیاز باشگاه اضافه می‌شود.
+      </p>
+      <Link href="/clubs/war" className={`${secondaryButton} mt-3 w-full`}>
+        دیدن جدول و صف
+      </Link>
+    </>
+  )
+}
+
+function ConfirmDialog({
+  request,
+  onCancel,
+  onConfirm,
+}: {
+  request: ConfirmRequest
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  return (
+    <ClubDialogLayer onClose={onCancel}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="club-confirm-title"
+        className="club-dialog"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h2 id="club-confirm-title" className="club-dialog-title text-base font-black">
+          {request.title}
+        </h2>
+        <p className="club-dialog-message mt-2 text-xs">{request.message}</p>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={onCancel} className={secondaryButton}>
+            انصراف
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className={request.tone === 'danger' ? dangerButton : primaryButton}
+          >
+            {request.confirmLabel}
+          </button>
+        </div>
+      </div>
+    </ClubDialogLayer>
+  )
+}
+
+function MemberDialog({
+  member,
+  viewer,
+  isLeader,
+  busy,
+  onClose,
+  onTransfer,
+}: {
+  member: ClubMemberView
+  viewer: { username: string; profileId: string } | null
+  isLeader: boolean
+  busy: boolean
+  onClose: () => void
+  onTransfer: (member: ClubMemberView) => void
+}) {
+  return (
+    <ClubDialogLayer onClose={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="club-member-title"
+        className="club-dialog"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <MemberAvatar member={member} size="lg" />
+            <div>
+              <h2
+                id="club-member-title"
+                className="club-dialog-title text-lg font-black"
+              >
+                {member.username}
+              </h2>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`club-badge ${roleBadgeClass(member.role)} rounded-md border px-2 py-0.5 text-[10px] font-bold`}
+                >
+                  {roleLabel(member.role)}
+                </span>
+                {viewer?.profileId === member.profileId ? (
+                  <span className="club-muted text-[10px]">(تو)</span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="بستن کارت بازیکن"
+            className="club-btn-ghost rounded-lg border p-1.5 transition"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <dl className="mt-4 space-y-2 text-xs">
+          <div className="club-rule flex items-center justify-between gap-2 border-b pb-2">
+            <dt className="club-muted">امتیاز</dt>
+            <dd className="club-gold font-bold">
+              {member.rating.toLocaleString('fa-IR')}
+            </dd>
+          </div>
+          <div className="club-rule flex items-center justify-between gap-2 border-b pb-2">
+            <dt className="club-muted">تاریخ عضویت</dt>
+            <dd className="club-ink font-bold">{formatDate(member.joinedAt)}</dd>
+          </div>
+        </dl>
+
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Link
+            href={`/profile/${encodeURIComponent(member.username)}`}
+            className={secondaryButton}
+          >
+            پروفایل
+          </Link>
+          {isLeader && member.role !== 'leader' ? (
+            <button
+              type="button"
+              onClick={() => onTransfer(member)}
+              disabled={busy}
+              className={primaryButton}
+            >
+              انتقال مدیریت
+            </button>
+          ) : (
+            <button type="button" onClick={onClose} className={primaryButton}>
+              بستن
+            </button>
+          )}
+        </div>
+      </div>
+    </ClubDialogLayer>
+  )
+}
+
+function EditClubForm({
+  club,
+  onSaved,
+}: {
+  club: ClubDetail
+  onSaved: () => Promise<void>
+}) {
+  const [name, setName] = useState(club.name)
+  const [tag, setTag] = useState(club.tag)
+  const [description, setDescription] = useState(club.description)
+  const [emblem, setEmblem] = useState<EmblemId>(club.emblem)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = useCallback(
+    async (event: FormEvent) => {
+      event.preventDefault()
+      if (busy) return
+      setBusy(true)
+      setError(null)
+      try {
+        await updateClub(club.id, {
+          name: name.trim(),
+          tag: tag.trim().toUpperCase(),
+          description: description.trim(),
+          emblem,
+        })
+        await onSaved()
+      } catch (saveError: unknown) {
+        setError(
+          saveError instanceof ClubClientError
+            ? saveError.message
+            : 'ذخیرهٔ تغییرات ممکن نشد.',
+        )
+      } finally {
+        setBusy(false)
+      }
+    },
+    [busy, club.id, name, tag, description, emblem, onSaved],
+  )
+
+  return (
+    <form
+      onSubmit={submit}
+      className="club-subtle mt-3 space-y-2 rounded-xl border p-3"
+    >
+      {error ? (
+        <p className="club-error rounded-lg border px-2 py-1.5 text-[11px]">
+          {error}
+        </p>
+      ) : null}
+      <label className={labelClass}>
+        نام
+        <input
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={40}
+          className={inputClass}
+          required
+        />
+      </label>
+      <label className={labelClass}>
+        تگ
+        <input
+          value={tag}
+          onChange={(event) => setTag(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+          maxLength={6}
+          dir="ltr"
+          className={inputClass}
+          required
+        />
+      </label>
+      <label className={labelClass}>
+        توضیح
+        <textarea
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+          maxLength={240}
+          rows={2}
+          className={inputClass}
+        />
+      </label>
+      <div className={labelClass}>
+        نشان
+        <EmblemPicker value={emblem} onChange={setEmblem} />
+      </div>
+      <button type="submit" disabled={busy} className={`${primaryButton} w-full`}>
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+        ذخیره
+      </button>
+    </form>
+  )
+}
+
+function roleBadgeClass(role: string): string {
+  if (role === 'leader') return 'club-badge-leader'
+  if (role === 'officer') return 'club-badge-officer'
+  return 'club-badge-member'
+}
+
+function roleLabel(role: string | null): string {
+  if (role === 'leader') return 'مدیر'
+  if (role === 'officer') return 'افسر'
+  return 'عضو'
+}
+
+function formatDate(value: string): string {
+  try {
+    return new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium' }).format(
+      new Date(value),
+    )
+  } catch {
+    return ''
+  }
+}

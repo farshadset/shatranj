@@ -1,7 +1,10 @@
-import { createHash } from 'node:crypto'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Database, Tables } from './database.types'
 import type { UserStoreSnapshot } from './user-store'
+import { normalizeUsername } from './constants'
+import { stableProfileId } from './profile-id'
+
+export { stableProfileId } from './profile-id'
 
 type ProfileRow = Tables<'profiles'>
 type FriendshipRow = Tables<'friendships'>
@@ -11,6 +14,22 @@ type StoredUser = UserStoreSnapshot['users'][number]['user']
 
 const MAX_INVITES = 50
 const MAX_NOTIFICATIONS = 200
+
+/**
+ * PostgREST returns at most `max_rows` rows per request (1,000 on the hosted
+ * project). A plain select therefore reads only the first page even when the
+ * table has more rows, which silently hid profiles and notifications from the
+ * in-memory graph. Pages are requested explicitly below.
+ */
+const READ_PAGE_SIZE = 500
+
+/**
+ * How many profile ids go into one filter.
+ *
+ * Each id is a uuid, so 100 of them is roughly four kilobytes of query string
+ * across the two id lists a single delete names. Well inside what a URL will carry.
+ */
+const PROFILE_ID_BATCH_SIZE = 100
 
 let cachedClient: SupabaseClient<Database> | null = null
 let cachedKey = ''
@@ -91,35 +110,47 @@ function describeFailure(error: unknown): string {
   return String(error)
 }
 
-export async function readSnapshotFromSupabase(): Promise<UserStoreSnapshot | null> {
-  const client = getSupabaseAdmin()
-  if (!client) {
-    return null
+type Page<T> = {
+  data: T[] | null
+  error: { message: string } | null
+}
+
+async function readAllPages<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<Page<T>>
+): Promise<T[]> {
+  const rows: T[] = []
+  let from = 0
+  for (;;) {
+    const { data, error } = await fetchPage(from, from + READ_PAGE_SIZE - 1)
+    if (error) {
+      throw new Error(`supabase read failed: ${error.message}`)
+    }
+    const page = data ?? []
+    rows.push(...page)
+    if (page.length === 0) {
+      return rows
+    }
+    // Advance by what the server returned, not by the requested page size: a
+    // deployment with a lower max_rows must still read every row.
+    from += page.length
   }
+}
 
-  const [profilesResult, friendshipsResult, invitesResult, notificationsResult] = await Promise.all([
-    client.from('profiles').select('*'),
-    client.from('friendships').select('*'),
-    client.from('game_invites').select('*'),
-    client.from('profile_notifications').select('*'),
-  ])
-
-  const firstError =
-    profilesResult.error ?? friendshipsResult.error ?? invitesResult.error ?? notificationsResult.error
-  if (firstError) {
-    throw new Error(`supabase read failed: ${firstError.message}`)
-  }
-
-  const profiles = (profilesResult.data ?? []) as ProfileRow[]
-  const friendships = (friendshipsResult.data ?? []) as FriendshipRow[]
-  const invites = (invitesResult.data ?? []) as GameInviteRow[]
-  const notifications = (notificationsResult.data ?? []) as NotificationRow[]
-
+function buildSnapshot(
+  rows: {
+    profiles: ProfileRow[]
+    friendships: FriendshipRow[]
+    invites: GameInviteRow[]
+    notifications: NotificationRow[]
+  },
+  knownUsernames?: ReadonlyMap<string, string>
+): UserStoreSnapshot {
+  const { profiles, friendships, invites, notifications } = rows
   if (profiles.length === 0) {
     return { users: [] }
   }
 
-  const usernameById = new Map<string, string>()
+  const usernameById = new Map<string, string>(knownUsernames)
   for (const profile of profiles) {
     usernameById.set(profile.id, profile.username)
   }
@@ -216,18 +247,234 @@ export async function readSnapshotFromSupabase(): Promise<UserStoreSnapshot | nu
   return { users }
 }
 
+export async function readSnapshotFromSupabase(): Promise<UserStoreSnapshot | null> {
+  const client = getSupabaseAdmin()
+  if (!client) {
+    return null
+  }
+
+  const [profiles, friendships, invites, notifications] = await Promise.all([
+    readAllPages<ProfileRow>((from, to) =>
+      client.from('profiles').select('*').order('id', { ascending: true }).range(from, to)
+    ),
+    readAllPages<FriendshipRow>((from, to) =>
+      client
+        .from('friendships')
+        .select('*')
+        .order('requester_id', { ascending: true })
+        .order('addressee_id', { ascending: true })
+        .range(from, to)
+    ),
+    readAllPages<GameInviteRow>((from, to) =>
+      client.from('game_invites').select('*').order('id', { ascending: true }).range(from, to)
+    ),
+    readAllPages<NotificationRow>((from, to) =>
+      client
+        .from('profile_notifications')
+        .select('*')
+        .order('id', { ascending: true })
+        .range(from, to)
+    ),
+  ])
+
+  return buildSnapshot({ profiles, friendships, invites, notifications })
+}
+
+export interface UserSnapshotRead {
+  snapshot: UserStoreSnapshot
+  found: boolean
+}
+
+async function readProfilesByIds(
+  client: SupabaseClient<Database>,
+  ids: string[]
+): Promise<ProfileRow[]> {
+  const rows: ProfileRow[] = []
+  for (const batch of chunk([...new Set(ids)], PROFILE_ID_BATCH_SIZE)) {
+    const { data, error } = await client.from('profiles').select('*').in('id', batch)
+    if (error) {
+      throw new Error(`supabase read failed: ${error.message}`)
+    }
+    rows.push(...((data ?? []) as ProfileRow[]))
+  }
+  return rows
+}
+
+async function readProfilesByNormalizedNames(
+  client: SupabaseClient<Database>,
+  names: string[]
+): Promise<ProfileRow[]> {
+  const rows: ProfileRow[] = []
+  for (const batch of chunk([...new Set(names)], PROFILE_ID_BATCH_SIZE)) {
+    const { data, error } = await client.from('profiles').select('*').in('normalized_username', batch)
+    if (error) {
+      throw new Error(`supabase read failed: ${error.message}`)
+    }
+    rows.push(...((data ?? []) as ProfileRow[]))
+  }
+  return rows
+}
+
 /**
- * The legacy profile graph has no uuid, but `profiles.id` and every foreign key in
- * the graph are uuids. Deriving the id from the normalized username keeps the
- * mapping stable across writes and processes without adding a column.
+ * Reads one account and the rows displayed beside it, rather than every account.
+ *
+ * The full graph is still what the in-memory store is built from, but a friends
+ * or notifications poll only needs one account's relationships. This keeps those
+ * polls independent of how many accounts exist and off the full-table reads that
+ * once made every request a scan of the whole graph.
+ *
+ * The returned snapshot is a patch, not a complete store: `persistence.ts` knows
+ * which parts are authoritative and merges only those. When the caller can resolve
+ * related ids from the complete graph already in memory, related rows are normally
+ * not read at all; an id the store cannot resolve is fetched so the relationship
+ * is not silently lost. Without that resolver, all related rows are fetched.
  */
-export function stableProfileId(normalizedUsername: string): string {
-  const digest = createHash('sha256').update(`chillichess:profile:${normalizedUsername}`).digest()
-  const bytes = Buffer.from(digest.subarray(0, 16))
-  bytes[6] = (bytes[6] & 0x0f) | 0x50
-  bytes[8] = (bytes[8] & 0x3f) | 0x80
-  const hex = bytes.toString('hex')
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+export async function readUserSnapshotFromSupabase(input: {
+  username: string
+  includeSocial?: boolean
+  includeNotifications?: boolean
+  resolveUsernameByProfileId?: (profileId: string) => string | undefined
+}): Promise<UserSnapshotRead | null> {
+  const client = getSupabaseAdmin()
+  if (!client) {
+    return null
+  }
+
+  const normalized = normalizeUsername(input.username)
+  if (!normalized) {
+    return { snapshot: { users: [] }, found: false }
+  }
+
+  const readGraph = async (
+    profileId: string
+  ): Promise<{
+    friendships: FriendshipRow[]
+    invites: GameInviteRow[]
+    notifications: NotificationRow[]
+  }> => {
+    const [social, notifications] = await Promise.all([
+      input.includeSocial
+        ? Promise.all([
+            readAllPages<FriendshipRow>((from, to) =>
+              client
+                .from('friendships')
+                .select('*')
+                .eq('requester_id', profileId)
+                .order('addressee_id', { ascending: true })
+                .range(from, to)
+            ),
+            readAllPages<FriendshipRow>((from, to) =>
+              client
+                .from('friendships')
+                .select('*')
+                .eq('addressee_id', profileId)
+                .order('requester_id', { ascending: true })
+                .range(from, to)
+            ),
+            readAllPages<GameInviteRow>((from, to) =>
+              client
+                .from('game_invites')
+                .select('*')
+                .eq('to_id', profileId)
+                .order('id', { ascending: true })
+                .range(from, to)
+            ),
+          ]).then(([asRequester, asAddressee, incomingInvites]) => ({
+            friendships: [...asRequester, ...asAddressee],
+            invites: incomingInvites,
+          }))
+        : Promise.resolve({
+            friendships: [] as FriendshipRow[],
+            invites: [] as GameInviteRow[],
+          }),
+      input.includeNotifications
+        ? readAllPages<NotificationRow>((from, to) =>
+            client
+              .from('profile_notifications')
+              .select('*')
+              .eq('user_id', profileId)
+              .order('id', { ascending: true })
+              .range(from, to)
+          )
+        : Promise.resolve([] as NotificationRow[]),
+    ])
+    return { ...social, notifications }
+  }
+
+  // The id is deterministic for every row this app writes, so the profile and
+  // its graph can be read in one round trip. A row created outside the app can
+  // carry a different id; the mismatch is checked below and the graph re-read.
+  const stableId = stableProfileId(normalized)
+  const [targetResult, initialGraph] = await Promise.all([
+    client.from('profiles').select('*').eq('normalized_username', normalized).maybeSingle(),
+    readGraph(stableId),
+  ])
+  if (targetResult.error) {
+    throw new Error(`supabase read failed: ${targetResult.error.message}`)
+  }
+  const target = targetResult.data
+  if (!target) {
+    return { snapshot: { users: [] }, found: false }
+  }
+
+  const graph = target.id === stableId ? initialGraph : await readGraph(target.id)
+  const profiles: ProfileRow[] = [target]
+  const { friendships, invites, notifications } = graph
+
+  const relatedIds = new Set<string>()
+  for (const friendship of friendships) {
+    if (friendship.requester_id !== target.id) relatedIds.add(friendship.requester_id)
+    if (friendship.addressee_id !== target.id) relatedIds.add(friendship.addressee_id)
+  }
+  for (const invite of invites) {
+    if (invite.from_id !== target.id) relatedIds.add(invite.from_id)
+  }
+
+  const knownUsernames = new Map<string, string>()
+  if (input.resolveUsernameByProfileId) {
+    // The store already has every profile from the complete graph. Resolving the
+    // ids here is what lets this read normally finish in one round trip and avoids
+    // adding profile-only rows that a later save could mistake for complete accounts.
+    const unresolvedIds: string[] = []
+    for (const profileId of relatedIds) {
+      const username = input.resolveUsernameByProfileId(profileId)
+      if (username) {
+        knownUsernames.set(profileId, username)
+      } else {
+        unresolvedIds.push(profileId)
+      }
+    }
+    if (unresolvedIds.length > 0) {
+      const fetched = await readProfilesByIds(client, unresolvedIds)
+      for (const profile of fetched) {
+        knownUsernames.set(profile.id, profile.username)
+        profiles.push(profile)
+      }
+    }
+  } else {
+    const actorNames = new Set<string>()
+    for (const notification of notifications) {
+      const actor = normalizeUsername(notification.actor_username)
+      if (actor) actorNames.add(actor)
+    }
+    const [byId, byName] = await Promise.all([
+      readProfilesByIds(client, [...relatedIds]),
+      readProfilesByNormalizedNames(client, [...actorNames]),
+    ])
+    const seen = new Set<string>([target.id])
+    for (const profile of [...byId, ...byName]) {
+      if (seen.has(profile.id)) {
+        continue
+      }
+      seen.add(profile.id)
+      profiles.push(profile)
+    }
+  }
+
+  return {
+    snapshot: buildSnapshot({ profiles, friendships, invites, notifications }, knownUsernames),
+    found: true,
+  }
 }
 
 function toIso(value: number | null | undefined): string | null {
@@ -236,14 +483,6 @@ function toIso(value: number | null | undefined): string | null {
   }
   return new Date(value).toISOString()
 }
-
-/**
- * How many profile ids go into one filter.
- *
- * Each id is a uuid, so 100 of them is roughly four kilobytes of query string
- * across the two id lists a single delete names. Well inside what a URL will carry.
- */
-const PROFILE_ID_BATCH_SIZE = 100
 
 function chunk<T>(items: T[], size: number): T[][] {
   const batches: T[][] = []

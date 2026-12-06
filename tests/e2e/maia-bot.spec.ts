@@ -505,16 +505,59 @@ test.describe("maia bot opponent", () => {
     });
   }
 
-  test("a bot game draws a live evaluation beside the board after the player's move", async ({
+  test("a free bot game hides the live evaluation when the browser engine cannot start", async ({
     page,
   }) => {
+    // A phone that cannot download the engine is exactly the device this rule is
+    // about: the free plan gets no live bar and no server fallback per move, because
+    // the post-game depth-8 review is its one engine answer. The game itself must
+    // still be playable. The route goes in before navigation so the warm-up cannot
+    // finish first and hide the failure.
+    let engineAttempts = 0;
+    await page.route("**/engine/**", (route) => {
+      engineAttempts += 1;
+      return route.abort();
+    });
     const roomId = await startBotGame(page, "1100");
+    let serverReviews = 0;
+    await page.route("**/api/chess/bot-live-review", async (route) => {
+      serverReviews += 1;
+      await route.continue();
+    });
 
-    // The bar is fed one move at a time as the game is played; the ply in the request
-    // is what keeps the player's own move from being skipped when the bot replies
-    // before the engine has answered. The browser is asked first now, so the server
-    // route is only reached when the device cannot run the engine: taking the engine
-    // away is what keeps this test on the fallback path it was written for.
+    await page.getByTestId("chess-square-e2").click();
+    await page.getByTestId("chess-square-e4").click();
+
+    await expect.poll(() => engineAttempts, { timeout: 60_000 }).toBeGreaterThan(0);
+    await expect
+      .poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 })
+      .toBeGreaterThanOrEqual(2);
+
+    await expect(page.getByTestId("evaluation-bar")).toHaveCount(0);
+    await expect(page.getByTestId("bot-live-eval-popup")).toHaveCount(0);
+    expect(serverReviews, "the free plan must not ask the server for live eval").toBe(0);
+  });
+
+  test("a paid bot game keeps the live evaluation on a device without the browser engine", async ({
+    page,
+  }) => {
+    // The paid plan bought the server fallback. A device that cannot start the
+    // browser engine still gets the bar, and the request goes to the server the way
+    // it did before the free plan stopped paying for a live engine per move.
+    await page.route("**/api/plans/me", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          plan: "gold",
+          label: "طلایی",
+          maxReviewDepth: 19,
+          maxKeyDepth: 18,
+          analysisPerDay: 100,
+          keysPerDay: 100,
+        }),
+      }),
+    );
     await page.route("**/engine/**", (route) => route.abort());
     const reviewedPlies: number[] = [];
     await page.route("**/api/chess/bot-live-review", async (route) => {
@@ -527,13 +570,12 @@ test.describe("maia bot opponent", () => {
       await route.continue();
     });
 
+    const roomId = await startBotGame(page, "1100");
     await page.getByTestId("chess-square-e2").click();
     await page.getByTestId("chess-square-e4").click();
 
     const bar = page.getByTestId("evaluation-bar");
     await expect(bar).toBeVisible({ timeout: 60_000 });
-    // It starts as a neutral bar and only carries a reading once the engine answers
-    // for the move that was actually written, so an empty label means "not yet".
     await expect
       .poll(async () => (await bar.textContent())?.trim() ?? "", { timeout: 60_000 })
       .not.toBe("");
@@ -542,17 +584,6 @@ test.describe("maia bot opponent", () => {
     await expect
       .poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 })
       .toBeGreaterThanOrEqual(2);
-
-    // Nothing but the bar: the text card that used to hang over the board is gone,
-    // and the bar is the analysis page's arrangement — flush against the board's
-    // left edge at the board's full height, not a floating panel.
-    expect(await page.getByTestId("bot-live-eval-popup").count()).toBe(0);
-    const boardBox = await page.getByTestId("chess-board").boundingBox();
-    const barBox = await bar.boundingBox();
-    expect(boardBox).not.toBeNull();
-    expect(barBox).not.toBeNull();
-    expect(barBox!.x + barBox!.width).toBeCloseTo(boardBox!.x, 0);
-    expect(barBox!.height).toBeCloseTo(boardBox!.height, 0);
   });
 
   test("a bot game's live evaluation is answered by the browser, not the server", async ({

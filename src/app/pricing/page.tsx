@@ -2,6 +2,8 @@ import type { Metadata } from 'next'
 
 import { PricingPage } from '@/components/pricing/pricing-page'
 import { getPublicPlanPrices } from '@/lib/plans/prices-server'
+import { getPublicDiscountCodes } from '@/lib/discounts/service'
+import type { PublicDiscountCode } from '@/lib/discounts/types'
 import type { PaidPlanId, PlanPrice } from '@/lib/plans/prices'
 
 export const metadata: Metadata = {
@@ -19,5 +21,13 @@ export default async function PricingRoute() {
   } catch (error) {
     console.warn('[pricing] public prices unavailable; hiding them', error)
   }
-  return <PricingPage prices={prices} />
+
+  let discountCodes: PublicDiscountCode[] = []
+  try {
+    discountCodes = await getPublicDiscountCodes()
+  } catch (error) {
+    console.warn('[pricing] public discount codes unavailable; hiding them', error)
+  }
+
+  return <PricingPage prices={prices} discountCodes={discountCodes} />
 }

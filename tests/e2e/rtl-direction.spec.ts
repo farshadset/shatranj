@@ -1,6 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
 import puzzlesDatabase from '@/data/puzzles.json'
-import { adminPassword, signInAsAdmin } from './helpers/admin'
 
 /**
  * The interface is Persian, so the document is RTL. That is not a cosmetic
@@ -81,12 +80,9 @@ test.describe('rtl direction', () => {
   test('every page outside the home one carries the rail', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
 
-    // The news page is the administrator's, so it is signed into before it is visited.
-    // Without this the page under test is /admin — which carries no rail — and the
-    // assertion below would pass or fail for a reason that has nothing to do with the
-    // rail.
-    await signInAsAdmin(page)
-
+    // /news is not the home page: it carries the rail whether the reader is the
+    // administrator seeing the feed or everybody else seeing «به زودی».
+    //
     // The news page went without it, so a reader who came to it from the rail lost
     // the one control every other page offers: a way back that costs nothing.
     for (const path of ['/news', '/bot', '/learn']) {

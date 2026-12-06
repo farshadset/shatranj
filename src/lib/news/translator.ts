@@ -165,11 +165,14 @@ interface TranslationAttempt {
 async function requestTranslation(
   text: string,
   attempt = 0,
+  ignoreCooldown = false,
 ): Promise<TranslationAttempt> {
   // A refusal buys a cooldown, and a cooldown is honoured before anything is sent. Without
   // this the retry below would spend the whole budget on requests that are certain to be
   // refused, and each refusal would extend the cooldown it is waiting out.
-  if (Date.now() < rateLimitedUntil) return { text: null, rateLimited: true };
+  if (!ignoreCooldown && Date.now() < rateLimitedUntil) {
+    return { text: null, rateLimited: true };
+  }
 
   const url =
     "https://translate.googleapis.com/translate_a/single" +
@@ -189,7 +192,7 @@ async function requestTranslation(
       rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
       if (attempt < MAX_ATTEMPTS - 1) {
         await sleep(RETRY_BACKOFF_MS * (attempt + 1));
-        return requestTranslation(text, attempt + 1);
+        return requestTranslation(text, attempt + 1, ignoreCooldown);
       }
       return { text: null, rateLimited: true };
     }
@@ -273,6 +276,44 @@ async function translateBatch(strings: string[]): Promise<string[]> {
  * not handle comes back unchanged, which is the whole reason every layer above this one can
  * treat the result as complete.
  */
+/**
+ * Whether the endpoint is currently known to be refusing this process.
+ *
+ * The batch above uses this to tell "the translator is rate-limiting, wait" apart from
+ * "this one headline has no Persian translation", which look identical in the output: both
+ * come back as the English original. Without it, a single untranslatable memorial notice
+ * reads as a rate limit and the walk waits on it forever.
+ */
+function isTranslationRateLimited(): boolean {
+  return Date.now() < rateLimitedUntil;
+}
+
+function containsPersian(text: string): boolean {
+  return /[\u0600-\u06ff]/.test(text);
+}
+
+/**
+ * Ask the endpoint whether it is refusing this process, using a sentence it cannot
+ * plausibly leave in English.
+ *
+ * A batch of product names and match titles can come back entirely unchanged without any
+ * rate limit at all — Google treats "ChessBase '27" and "Sinquefield Cup Tiebreaks - Live!"
+ * as already translated. The caller used to read that as a refusal and wait forever. If
+ * the cooldown is not active, one cheap probe separates "nothing here has a Persian form"
+ * from "the endpoint is refusing everything".
+ */
+export async function translationEndpointIsRefusing(): Promise<boolean> {
+  let probe = await requestTranslation("hello", 0, true);
+  // A 429 on a long batch can be about that query, not the process. One short second look
+  // keeps a product name from buying a full cooldown; a genuine refusal survives it.
+  if (probe.rateLimited) {
+    await sleep(2000);
+    probe = await requestTranslation("hello", 0, true);
+  }
+  if (probe.rateLimited) return true;
+  return !probe.text || !containsPersian(probe.text);
+}
+
 export async function translateToPersian(strings: string[]): Promise<string[]> {
   const results = new Array<string>(strings.length);
   const deadline = Date.now() + TRANSLATION_BUDGET_MS;
@@ -313,6 +354,44 @@ export async function translateToPersian(strings: string[]): Promise<string[]> {
       results[entry.index] = persian;
     });
     if (start + BATCH_SIZE < pending.length) await sleep(RATE_LIMIT_GAP_MS);
+  }
+
+  // A headline with a colon sometimes comes back wholly English while its two halves each
+  // translate: "In Memoriam: Vereslav Eingorn (1956-2026)" does, and the archive would
+  // otherwise lose every notice written in that shape. Only failed strings pay for this
+  // second pass, and only their parts are sent.
+  for (let index = 0; index < strings.length; index += 1) {
+    const original = strings[index];
+    if (results[index] !== original || !/[:：]/.test(original)) continue;
+    if (Date.now() >= deadline || Date.now() < rateLimitedUntil) break;
+
+    const parts = original.split(/([:：])/);
+    const words = parts.filter(
+      (part) => !/^[:：]$/.test(part) && part.trim().length > 0,
+    );
+    if (words.length < 2) continue;
+
+    const translated = await translateBatch(words);
+    if (isTranslationRateLimited()) break;
+    if (
+      translated.some(
+        (part) => !containsPersian(part) && /[A-Za-z]/.test(part),
+      )
+    ) {
+      continue;
+    }
+
+    let word = 0;
+    const joined = parts
+      .map((part) =>
+        /^[:：]$/.test(part) ? `${part} ` : (translated[word++] ?? part),
+      )
+      .join("");
+    if (containsPersian(joined)) {
+      results[index] = joined;
+      writeCache(original, joined);
+    }
+    await sleep(RATE_LIMIT_GAP_MS);
   }
 
   return results;

@@ -1,14 +1,26 @@
 import { asApiError, jsonResponse, normalizeRoomId } from '@/lib/chess/http'
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
 import { getGameAnalysis } from '@/lib/chess/analysis/review-service'
-import { effectiveReviewDepth, DEFAULT_REVIEW_DEPTH } from '@/lib/chess/review-depth'
+import { effectiveReviewDepth } from '@/lib/chess/review-depth'
 import { awardBotStars, readBotStars } from '@/lib/chess/bot-stars-store'
+import { TaskLimitError } from '@/lib/server/task-limiter'
 
 // The award can turn into a full engine review on first call, which is seconds of
 // work per move; the analysis route's budget covers the same work for the same
 // reason. Next must not serve a second award of one room from its own disk cache.
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
+
+/**
+ * The depth the star review runs at.
+ *
+ * Stars are a win badge, not the paid analysis page: depth 8 is the fastest pass and
+ * the same ceiling the free plan already gives a full review. The old depth 12 made
+ * every first win cost roughly three times the engine work for a badge nobody reads
+ * move by move, and on a phone that had to fall back to the server it was the
+ * difference between a result and a timeout.
+ */
+const BOT_STAR_REVIEW_DEPTH = 8 as const
 
 /**
  * The accuracy bands, as thirds of the scale so no band is rarer by design.
@@ -135,7 +147,7 @@ export async function POST(request: Request): Promise<Response> {
       return jsonResponse({ stars: null, reason: 'not-won' }, 200)
     }
 
-    const reviewDepth = effectiveReviewDepth(DEFAULT_REVIEW_DEPTH, room.moves?.length ?? 0)
+    const reviewDepth = effectiveReviewDepth(BOT_STAR_REVIEW_DEPTH, room.moves?.length ?? 0)
     const analysis = await getGameAnalysis(roomId, {
       snapshot: {
         status: room.status,
@@ -177,6 +189,18 @@ export async function POST(request: Request): Promise<Response> {
     // A refused room (expired token, deleted room) is an api error with its own
     // status; anything else is a genuine server fault and gets logged. Either way
     // the caller retries nothing: the room is gone or the star stays unawarded.
+    if (error instanceof TaskLimitError) {
+      return jsonResponse(
+        {
+          error: {
+            code: error.code,
+            message: 'تحلیل‌های هم‌زمان به سقف ظرفیت سرور رسیده‌اند. چند لحظه بعد دوباره تلاش کنید.',
+          },
+        },
+        error.status,
+        { 'Retry-After': String(error.retryAfterSeconds) },
+      )
+    }
     const apiError = asApiError(error)
     if (apiError.status !== 500) {
       return jsonResponse(

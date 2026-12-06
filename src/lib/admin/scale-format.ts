@@ -1,8 +1,11 @@
-import type {
-  CapacityLimit,
-  CapacityLimitMetric,
-  CapacityUsage,
-  ScaleData,
+import {
+  SCALE_SERIES_MAX_DAYS,
+  type CapacityLimit,
+  type CapacityLimitMetric,
+  type CapacityUsage,
+  type ScaleData,
+  type ScaleSeriesPoint,
+  type ScaleSeriesRange,
 } from '@/lib/admin/scale-types'
 
 export type CapacityState = 'ok' | 'warning' | 'critical' | 'unset'
@@ -47,6 +50,78 @@ export function worstCapacityState(states: CapacityState[]): CapacityState {
 export function priceDeltaPercent(current: number, next: number): number | null {
   if (!Number.isFinite(current) || !Number.isFinite(next) || current <= 0) return null
   return ((next - current) / current) * 100
+}
+
+const PERSIAN_MONTH = new Intl.DateTimeFormat('fa-IR', {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+
+type SeriesTotals = {
+  games: number
+  analyses: number
+  keys: number
+  puzzles: number
+  engineSeconds: number
+}
+
+function emptyTotals(): SeriesTotals {
+  return { games: 0, analyses: 0, keys: 0, puzzles: 0, engineSeconds: 0 }
+}
+
+function addPoint(totals: SeriesTotals, point: ScaleSeriesPoint): void {
+  totals.games += point.games
+  totals.analyses += point.analyses
+  totals.keys += point.keys
+  totals.puzzles += point.puzzles
+  totals.engineSeconds += point.engineSeconds
+}
+
+function weeklySeries(points: ScaleSeriesPoint[]): ScaleSeriesPoint[] {
+  const buckets: ScaleSeriesPoint[] = []
+  for (let index = 0; index < points.length; index += 7) {
+    const chunk = points.slice(index, index + 7)
+    if (chunk.length === 0) continue
+    const totals = emptyTotals()
+    for (const point of chunk) addPoint(totals, point)
+    buckets.push({ day: chunk[0].day, ...totals })
+  }
+  return buckets
+}
+
+function monthlySeries(points: ScaleSeriesPoint[]): ScaleSeriesPoint[] {
+  const buckets: ScaleSeriesPoint[] = []
+  let currentKey: string | null = null
+  let current: ScaleSeriesPoint | null = null
+
+  for (const point of points) {
+    const date = new Date(`${point.day}T00:00:00Z`)
+    const key = Number.isNaN(date.getTime())
+      ? point.day.slice(0, 7)
+      : PERSIAN_MONTH.format(date)
+    if (key !== currentKey || !current) {
+      if (current) buckets.push(current)
+      currentKey = key
+      current = { day: point.day, label: key, ...emptyTotals() }
+    }
+    addPoint(current, point)
+  }
+
+  if (current) buckets.push(current)
+  return buckets
+}
+
+export function seriesForRange(
+  points: ScaleSeriesPoint[],
+  range: ScaleSeriesRange,
+): ScaleSeriesPoint[] {
+  const days = Math.min(Math.max(Math.round(range), 1), SCALE_SERIES_MAX_DAYS)
+  const window = points.slice(-days)
+  if (window.length === 0) return []
+  if (days <= 30) return window
+  if (days <= 90) return weeklySeries(window)
+  return monthlySeries(window)
 }
 
 export function capacityStateForLimit(

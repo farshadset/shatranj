@@ -34,6 +34,10 @@ import {
   writeClientReview,
 } from "@/lib/chess/analysis/client-review-store";
 import {
+  browserEngineUnavailable,
+  markBrowserEngineUnavailable,
+} from "@/lib/chess/engine-capability";
+import {
   fetchGameHistoryAnalysis,
   fetchHistoryGame,
 } from "@/lib/chess/client";
@@ -764,6 +768,13 @@ export function GameAnalysisView({
               setStep((current) => current ?? 0);
               return;
             }
+            if (entitlements.plan === "free" && browserEngineUnavailable()) {
+              console.info(
+                "[analysis] this browser could not run the engine; asking the server",
+              );
+              loadServerHistoryAnalysis();
+              return;
+            }
             const analysis = await buildBrowserHistoryReview(
               game,
               reviewKey,
@@ -778,6 +789,7 @@ export function GameAnalysisView({
             // The browser's engine is the cheap path; the server's engine is the one
             // that still works when this device's cannot. Falling back is not an error
             // the reader needs to see.
+            markBrowserEngineUnavailable();
             console.info(
               "[analysis] browser review of the imported game failed; asking the server",
               cause,
@@ -953,6 +965,13 @@ export function GameAnalysisView({
         applyAnalysis(held);
         return;
       }
+      if (entitlements.plan === "free" && browserEngineUnavailable()) {
+        console.info(
+          "[analysis] this browser could not run the engine; asking the server",
+        );
+        loadServerAnalysis();
+        return;
+      }
 
       try {
         const { buildBrowserReview } = await import(
@@ -967,6 +986,7 @@ export function GameAnalysisView({
           "[analysis] browser review unavailable, asking the server",
           browserError,
         );
+        markBrowserEngineUnavailable();
         if (cancelled || canceledByReader.current) return;
         loadServerAnalysis();
       }
@@ -2072,9 +2092,9 @@ export function GameAnalysisView({
     // would be worse than a sentence saying what is happening.
     if (!replayFen) {
       return (
-        <main className="flex min-h-screen flex-col items-center justify-center bg-[#302e2c] px-4 text-[#f0f0f0] lg:flex-row">
+        <main className="flex min-h-screen flex-col bg-[#302e2c] text-[#f0f0f0] lg:flex-row">
           <PageRail activeDestinationId="game" />
-          <div className="flex flex-1 flex-col items-center justify-center gap-3">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4">
             <p
               className="text-sm text-[#b9b5ae]"
               data-testid="analysis-loading"
@@ -2099,11 +2119,11 @@ export function GameAnalysisView({
 
     return (
       <main
-        className="flex min-h-screen flex-col bg-[#302e2c] px-2 py-4 text-[#f0f0f0] sm:px-4 sm:py-5 lg:flex-row"
+        className="flex min-h-screen flex-col bg-[#302e2c] py-4 text-[#f0f0f0] sm:py-5 lg:flex-row"
         data-testid="analysis-replay"
       >
         <PageRail activeDestinationId="game" />
-        <div className="mx-auto flex w-full max-w-[1180px] flex-1 flex-col gap-3 lg:min-w-0">
+        <div className="mx-auto flex w-full max-w-[1180px] flex-1 flex-col gap-3 px-2 sm:px-4 lg:min-w-0">
           <header className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-3">
               <h1
@@ -2726,7 +2746,14 @@ function MoveControls({
   // controls one more card on a panel that is already a card, and the tiles have their
   // own gradient, so they read as tiles on a surface rather than needing one of their own.
   return (
-    <div className="flex w-full items-center justify-center gap-2" dir="ltr">
+    // Replay controls are made for fast repeated clicks; telemetry counting three
+    // steps in a second as rage, or a board that repaints without DOM changes as a
+    // dead click, would be noise about the control working as designed.
+    <div
+      className="flex w-full items-center justify-center gap-2"
+      dir="ltr"
+      data-telemetry-ignore
+    >
       <MoveNavButton
         onClick={onFirst}
         disabled={!canGoPrevious}

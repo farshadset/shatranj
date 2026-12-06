@@ -532,6 +532,7 @@ export function GameHistoryPanel({
   limit,
   compact,
   ownerOverride,
+  onGoToPlay,
 }: {
   limit?: number
   compact?: boolean
@@ -541,6 +542,10 @@ export function GameHistoryPanel({
    * — and the favourites tab and the row hearts step aside, since the like
    * lists are the reader's own and do not belong to the player on screen. */
   ownerOverride?: Owner
+  /** Switches the host page to its play section. The home shell answers this
+   * itself; without it (the public profile page) the empty-history CTA navigates
+   * to the home address instead. */
+  onGoToPlay?: () => void
 } = {}) {
   const readOnly = ownerOverride !== undefined
   const router = useRouter()
@@ -926,7 +931,13 @@ export function GameHistoryPanel({
                   </p>
                   <button
                     type="button"
-                    onClick={() => router.push('/?tab=game')}
+                    onClick={() => {
+                      if (onGoToPlay) {
+                        onGoToPlay()
+                        return
+                      }
+                      router.push('/?tab=game')
+                    }}
                     data-testid="history-empty-cta"
                     className="mt-3 flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)]"
                   >

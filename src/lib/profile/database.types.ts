@@ -86,6 +86,186 @@ export type Database = {
         }
         Relationships: []
       }
+      classroom_bans: {
+        Row: {
+          client_id: string | null
+          created_at: string
+          id: number
+          name: string
+          room_id: string
+          token_hash: string
+          until: string | null
+        }
+        Insert: {
+          client_id?: string | null
+          created_at?: string
+          id?: number
+          name: string
+          room_id: string
+          token_hash: string
+          until?: string | null
+        }
+        Update: {
+          client_id?: string | null
+          created_at?: string
+          id?: number
+          name?: string
+          room_id?: string
+          token_hash?: string
+          until?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'classroom_bans_room_id_fkey'
+            columns: ['room_id']
+            isOneToOne: false
+            referencedRelation: 'classroom_rooms'
+            referencedColumns: ['room_id']
+          },
+        ]
+      }
+      classroom_events: {
+        Row: {
+          created_at: string
+          id: number
+          kind: string
+          payload: Json
+          room_id: string
+          sender_id: string | null
+          sender_name: string | null
+          target_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          id?: number
+          kind: string
+          payload?: Json
+          room_id: string
+          sender_id?: string | null
+          sender_name?: string | null
+          target_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          id?: number
+          kind?: string
+          payload?: Json
+          room_id?: string
+          sender_id?: string | null
+          sender_name?: string | null
+          target_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'classroom_events_room_id_fkey'
+            columns: ['room_id']
+            isOneToOne: false
+            referencedRelation: 'classroom_rooms'
+            referencedColumns: ['room_id']
+          },
+        ]
+      }
+      classroom_participants: {
+        Row: {
+          camera_muted: boolean
+          chat_muted: boolean
+          client_id: string | null
+          control: string
+          id: string
+          joined_at: string
+          last_seen_at: string
+          mic_muted: boolean
+          muted: boolean
+          name: string
+          role: string
+          room_id: string
+          token_hash: string
+        }
+        Insert: {
+          camera_muted?: boolean
+          chat_muted?: boolean
+          client_id?: string | null
+          control?: string
+          id?: string
+          joined_at?: string
+          last_seen_at?: string
+          mic_muted?: boolean
+          muted?: boolean
+          name: string
+          role?: string
+          room_id: string
+          token_hash: string
+        }
+        Update: {
+          camera_muted?: boolean
+          chat_muted?: boolean
+          client_id?: string | null
+          control?: string
+          id?: string
+          joined_at?: string
+          last_seen_at?: string
+          mic_muted?: boolean
+          muted?: boolean
+          name?: string
+          role?: string
+          room_id?: string
+          token_hash?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'classroom_participants_room_id_fkey'
+            columns: ['room_id']
+            isOneToOne: false
+            referencedRelation: 'classroom_rooms'
+            referencedColumns: ['room_id']
+          },
+        ]
+      }
+      classroom_rooms: {
+        Row: {
+          created_at: string
+          host_name: string
+          host_plan: string
+          host_username: string | null
+          mode: string
+          network_key: string | null
+          open_enrollment: boolean
+          room_id: string
+          state: Json
+          title: string
+          updated_at: string
+          version: number
+        }
+        Insert: {
+          created_at?: string
+          host_name: string
+          host_plan?: string
+          host_username?: string | null
+          mode?: string
+          network_key?: string | null
+          open_enrollment?: boolean
+          room_id: string
+          state?: Json
+          title?: string
+          updated_at?: string
+          version?: number
+        }
+        Update: {
+          created_at?: string
+          host_name?: string
+          host_plan?: string
+          host_username?: string | null
+          mode?: string
+          network_key?: string | null
+          open_enrollment?: boolean
+          room_id?: string
+          state?: Json
+          title?: string
+          updated_at?: string
+          version?: number
+        }
+        Relationships: []
+      }
       friendships: {
         Row: {
           addressee_id: string
@@ -1400,6 +1580,10 @@ export type Database = {
         Returns: number
       }
       close_idle_bot_games: {
+        Args: { p_idle_after?: string; p_batch_limit?: number }
+        Returns: number
+      }
+      close_abandoned_classrooms: {
         Args: { p_idle_after?: string; p_batch_limit?: number }
         Returns: number
       }

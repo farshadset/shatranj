@@ -72,38 +72,36 @@ and let the server only load and run it.** The rule the user has asked three tim
 now, in these words: «اول بیلد کن، بعد ایمیجش را دیپلوی کن تا به هاست فشار نیاید». The
 Arvan ekon has 2GB RAM and one core; a Next.js build on it starves the live site.
 
-1. Build the amd64 image locally (`chillichess-web:amd64`):
+1. Build the amd64 web and gateway images locally:
 
    ```bash
-   SUPA_URL=$(grep '^NEXT_PUBLIC_SUPABASE_URL=' .env.production | cut -d= -f2-)
-   SUPA_KEY=$(grep '^NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=' .env.production | cut -d= -f2-)
-   RECAPTCHA_KEY=$(grep '^NEXT_PUBLIC_RECAPTCHA_SITE_KEY=' .env.production | cut -d= -f2-)
-   docker buildx build --platform linux/amd64 -f docker/web.Dockerfile \
-     --build-arg NEXT_PUBLIC_SUPABASE_URL="$SUPA_URL" \
-     --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$SUPA_KEY" \
-     --build-arg NEXT_PUBLIC_RECAPTCHA_SITE_KEY="$RECAPTCHA_KEY" \
-     --build-arg NEXT_PUBLIC_CHESS_API_BASE_URL= \
-     -t chillichess-web:amd64 --load .
+   deploy/arvan/build-image.sh --local
    ```
 
-2. Ship the image, not the source. With a registry (none configured yet — the
-   eventual path is `deploy/arvan/build-image.sh` with `IMAGE=`), push and the
-   server pulls. Without one, transfer the image over SSH:
+   This makes `chillichess-web:amd64` and `chillichess-gateway:amd64`. The gateway
+   image carries nginx plus the precompressed `/models`, `/ort` and `/engine` files
+   under `/srv/assets`, so those tens of megabytes are served without touching Node.
+   A registry build (`IMAGE=... deploy/arvan/build-image.sh`) pushes both a web tag
+   and a matching `<repo>-gateway:<tag>`.
+
+2. Ship the images, not the source:
 
    ```bash
-   docker save chillichess-web:amd64 | gzip | ssh root@193.176.243.70 \
-     'gunzip | docker load && docker tag chillichess-web:amd64 chillichess-web:local'
+   docker save chillichess-web:amd64 chillichess-gateway:amd64 | gzip | ssh root@193.176.243.70 \
+     'gunzip | docker load && docker tag chillichess-web:amd64 chillichess-web:local \
+      && docker tag chillichess-gateway:amd64 chillichess-gateway:local'
    ```
 
    The laptop-to-Arvan uplink has failed a 360MB transfer once; `docker save |
    gzip` halves it, and the rsync's source side can wait for a good network — a
    tiny asset patch (`docker cp` into the running container + purge) is the
    fallback used once.
-3. On the server, make sure `.env.production` has `WEB_IMAGE=chillichess-web:local`,
-   then `CHESS_STACK=arvan deploy/up.sh` — with `WEB_IMAGE` set it skips the build
-   and (re)starts the loaded image. Rsync the source (`deploy/sync-to-server.sh
-   root@193.176.243.70`) only to keep the checkout aligned; it must not become the
-   build step again.
+3. On the server, make sure `.env.production` has
+   `WEB_IMAGE=chillichess-web:local` and `GATEWAY_IMAGE=chillichess-gateway:local`,
+   then `CHESS_STACK=arvan deploy/up.sh`. It refuses to continue without
+   `WEB_IMAGE`, and the Arvan compose file has no `build:` section at all. Rsync the
+   source (`deploy/sync-to-server.sh root@193.176.243.70`) only to keep the checkout
+   aligned; it must not become the build step again.
 
 **The site lives only on Arvan; the laptop never hosts it.** chillichess.ir is a
 Cloudflare zone in DNS-only mode: the apex and `www` are plain A records to the
@@ -174,8 +172,26 @@ like a function that was never wired up. When a change you can see in the file a
 not to run:
 
 ```bash
-lsof -ti:3001 | xargs kill -9; rm -rf .next && npm run dev
+npm run dev:fresh      # stops the listener on :3001, removes .next, starts dev
+npm run dev:doctor     # reports server CPU/RSS and .next size without touching them
 ```
+
+A dev server left running for days can also wedge its webpack watcher. On 2026-12-05
+the process sat at 120-180% CPU in `fs.readdir` with no request in flight, and warm
+pages queued behind it: `/` took 2.9s and `/bot` 10.9s, against 111ms and 28ms after a
+clean restart. `dev:doctor` is the quick check; `dev:fresh` is the fix.
+
+**A long-lived request needs its own timeout and its own visibility rule.** In
+`deploy/arvan/nginx.conf`, `/api/sync/jobs` is the only route allowed to hold an
+upstream socket for half an hour (the cron import); the analyse, prune, bot-stars and
+room-analysis and history-analysis routes get six minutes, the live review three,
+every other API call 120 seconds and every page 60. A new route that legitimately
+outlives that gets its own exact `location =` (or a regex for a dynamic path); never
+raise the `/api/` blanket again. In the browser, polling goes through `src/hooks/use-visible-poll.ts`,
+and the chess doorbell (`subscribeToRoom`) folds its held request while its tab is
+hidden while keeping the short poll that proves the seat is alive. The classroom
+doorbell is the exception: its 15-second answer is the participant heartbeat, and a
+hidden tab that stopped it would be pruned after two minutes.
 
 **Do not swallow errors that look harmless.** `closePreviousBotGames` returned 0 on
 failure for a while, which was indistinguishable from never being called. If something
@@ -207,7 +223,8 @@ npm run snapshot -- "message"   # snapshot with a message
 Run it at the end of any session that changed files, and before starting anything
 risky. It only ever adds; ignored files (`.env*.local`, `/engine`) stay out.
 
-**Build passes now.** `npm run build` completed on 2026-11-28. The old note about
+**Build passes now.** `npm run build` completed on 2026-12-05 (with
+`ALLOW_LOCAL_SUPABASE_BUILD=1`, because this checkout points at the local stack). The old note about
 `src/components/__tests__` was stale: `tsconfig.json` excludes that directory, so
 neither `next build` nor `tsc --noEmit` typechecks those tests. `tsc --noEmit` and
 `next lint` pass (lint reports pre-existing warnings). A failing build is a change,

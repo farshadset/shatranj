@@ -3,6 +3,7 @@
 #
 #   analyse  every 15 minutes   drains a small batch of the anti-cheat queue
 #   prune    every 6 hours      closes games that ran out of time or were abandoned
+#   classroom every 15 minutes  closes classes whose coach has been gone a while
 #   imports  every minute       queues due daily catch-ups, then runs one import
 #
 # Vercel Hobby could only run these once a day, which is why `vercel.json` has them at
@@ -47,6 +48,9 @@ sleep 20
 tick=0
 while true; do
   call analyse /api/chess/analyse
+  # A classroom holds a long-poll per student and has no result to preserve, so it
+  # is reclaimed on the small tick instead of waiting for the six-hourly game sweep.
+  call classroom /api/classroom/prune
   # 24 ticks of 15 minutes is six hours.
   if [ $((tick % 24)) -eq 0 ]; then
     call prune /api/chess/prune

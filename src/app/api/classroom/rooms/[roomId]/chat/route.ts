@@ -1,0 +1,25 @@
+import { postClassroomChat, readClassroomToken } from '@/lib/classroom/classroom-service'
+import { classroomErrorResponse, normalizeClassroomRoomId } from '@/lib/classroom/http'
+import { ChessApiError, parseJson } from '@/lib/chess/http'
+
+interface ChatBody {
+  text?: string
+}
+
+export async function POST(
+  request: Request,
+  { params }: { params: { roomId: string } },
+): Promise<Response> {
+  try {
+    const roomId = normalizeClassroomRoomId(params.roomId)
+    const token = readClassroomToken(request)
+    const body = await parseJson<ChatBody>(request)
+    if (typeof body.text !== 'string') {
+      throw new ChessApiError(400, 'CLASSROOM_EMPTY_CHAT', 'پیام خالی است.')
+    }
+    const event = await postClassroomChat(roomId, token, body.text)
+    return Response.json({ event }, { headers: { 'Cache-Control': 'no-store, max-age=0' } })
+  } catch (error: unknown) {
+    return classroomErrorResponse(error)
+  }
+}

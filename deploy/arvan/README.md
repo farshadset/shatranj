@@ -1,12 +1,20 @@
-# استقرار روی آروان‌کلاد + CDN آروان
+# استقرار روی آروان‌کلاد
 
-سایت روی یک ابرک آروان اجرا می‌شود، nginx روی ۸۰/۴۴۳ جلوی آن است، و CDN آروان (پلن
-رایگان) TLS و کش را در لبه انجام می‌دهد. دیتابیس همان Supabase هاست‌شده است.
+> **هشدار (دسامبر ۲۰۲۶): این سند جایش را به `AGENTS.md` داده است.**
+> دامنه روی Cloudflare در حالت DNS-only است (پروکسی و CDN فعال نیستند) و سرور آروان
+> هرگز build نمی‌کند. مسیر درست: `deploy/arvan/build-image.sh --local` روی لپ‌تاپ،
+> انتقال ایمیج‌ها، تنظیم `WEB_IMAGE` و `GATEWAY_IMAGE` در `.env.production` سرور،
+> سپس `CHESS_STACK=arvan deploy/up.sh`. بخش‌های ۶ و ۱۱ فقط برای تاریخچه‌اند.
+
+
+سایت روی یک ابرک آروان اجرا می‌شود و nginx روی ۸۰/۴۴۳ جلوی آن است. دامنه روی
+Cloudflare در حالت DNS-only است؛ ترافیک از Cloudflare عبور نمی‌کند. دیتابیس همان
+Supabase هاست‌شده است.
 
 ```
-کاربر ──HTTPS──► لبهٔ CDN آروان ──HTTP:80──► ابرک (nginx ← web:3000)
-                                                  │
-                                                  └──HTTPS──► Supabase
+کاربر ──HTTPS──► ابرک (nginx ← web:3000)
+                    │
+                    └──HTTPS──► Supabase
 ```
 
 سه کانتینر: `web`، `gateway` (nginx) و `cron` (تحلیل ضدتقلب هر ۱۵ دقیقه و بستن بازی‌های
@@ -27,25 +35,25 @@
 
 قیمت‌های پنل (ریال/روز × ۳۰ = ماهانه) + IPv4 که ۲۳۴٬۰۰۰ تومان در ماه است:
 
-| پلن | منابع | ماهانه | + IPv4 | build روی سرور؟ |
-|---|---|---|---|---|
-| `g6-small1` | ۱ CPU / ۱GB / ۲۵GB | ۱٬۲۶۶٬۴۸۰ | ۱٬۵۰۰٬۴۸۰ | ❌ |
-| `g6-small2` | ۱ CPU / ۲GB / ۲۵GB | ۱٬۵۲۲٬۰۸۰ | ۱٬۷۵۶٬۰۸۰ | ❌ |
-| **`g6-small3`** | **۱ CPU / ۳GB / ۲۵GB** | **۱٬۷۷۶٬۹۶۰** | **۲٬۰۱۰٬۹۶۰** | فقط با ایمیج آماده |
-| `c6-medium1` | ۲ CPU / ۴GB / ۲۵GB | ۲٬۳۵۹٬۴۴۰ | ۲٬۵۹۳٬۴۴۰ | ✅ |
-| `g6-small4` | ۲ CPU / ۲GB / ۷۵GB | ۲٬۷۴۹٬۶۸۰ | ۲٬۹۸۳٬۶۸۰ | ❌ |
-| `m6-small1` | ۲ CPU / ۸GB / ۵۰GB | ۳٬۸۲۹٬۶۸۰ | ۴٬۰۶۳٬۶۸۰ | ✅✅ |
-| `g6-small5` | ۴ CPU / ۴GB / ۷۵GB | ۳٬۹۱۴٬۶۴۰ | ۴٬۱۴۸٬۶۴۰ | ✅ |
-| `c6-medium2` | ۴ CPU / ۸GB / ۷۵GB | ۴٬۹۳۴٬۸۸۰ | ۵٬۱۶۸٬۸۸۰ | ✅✅ |
-| `m6-small2` | ۲ CPU / ۱۶GB / ۷۵GB | ۶٬۳۲۰٬۱۶۰ | ۶٬۵۵۴٬۱۶۰ | ✅✅ |
-| `ls6-medium1` | ۴ CPU / ۸GB / ۱۲۸GB | ۶٬۸۱۰٬۴۸۰ | ۷٬۰۴۴٬۴۸۰ | ✅✅ |
+| پلن | منابع | ماهانه | + IPv4 |
+|---|---|---|---|
+| `g6-small1` | ۱ CPU / ۱GB / ۲۵GB | ۱٬۲۶۶٬۴۸۰ | ۱٬۵۰۰٬۴۸۰ |
+| `g6-small2` | ۱ CPU / ۲GB / ۲۵GB | ۱٬۵۲۲٬۰۸۰ | ۱٬۷۵۶٬۰۸۰ |
+| **`g6-small3`** | **۱ CPU / ۳GB / ۲۵GB** | **۱٬۷۷۶٬۹۶۰** | **۲٬۰۱۰٬۹۶۰** |
+| `c6-medium1` | ۲ CPU / ۴GB / ۲۵GB | ۲٬۳۵۹٬۴۴۰ | ۲٬۵۹۳٬۴۴۰ |
+| `g6-small4` | ۲ CPU / ۲GB / ۷۵GB | ۲٬۷۴۹٬۶۸۰ | ۲٬۹۸۳٬۶۸۰ |
+| `m6-small1` | ۲ CPU / ۸GB / ۵۰GB | ۳٬۸۲۹٬۶۸۰ | ۴٬۰۶۳٬۶۸۰ |
+| `g6-small5` | ۴ CPU / ۴GB / ۷۵GB | ۳٬۹۱۴٬۶۴۰ | ۴٬۱۴۸٬۶۴۰ |
+| `c6-medium2` | ۴ CPU / ۸GB / ۷۵GB | ۴٬۹۳۴٬۸۸۰ | ۵٬۱۶۸٬۸۸۰ |
+| `m6-small2` | ۲ CPU / ۱۶GB / ۷۵GB | ۶٬۳۲۰٬۱۶۰ | ۶٬۵۵۴٬۱۶۰ |
+| `ls6-medium1` | ۴ CPU / ۸GB / ۱۲۸GB | ۶٬۸۱۰٬۴۸۰ | ۷٬۰۴۴٬۴۸۰ |
 
 **توصیه:**
 
-- **بهترین ارزش: `c6-medium1`** — نسل ۶، ۲ هسته و ۴ گیگ، با ۲.۵۹ میلیون در ماه. هم
-  می‌تواند build کند، هم اجرا راحت است. اگر پنل `eco-small3` (۱.۳۶M) را در ریجن تو نشان
+- **بهترین ارزش: `c6-medium1`** — نسل ۶، ۲ هسته و ۴ گیگ، با ۲.۵۹ میلیون در ماه. و
+  اجرای آن راحت است. اگر پنل `eco-small3` (۱.۳۶M) را در ریجن تو نشان
   می‌دهد، آن ارزان‌تر است ولی نسل قدیمی‌تر و ۱ هسته.
-- **کم‌هزینه‌ترین قابل‌دفاع: `g6-small3` (~۲.۰۱M)** — به‌شرط ایمیج آماده (بخش ۵)؛
+- **کم‌هزینه‌ترین قابل‌دفاع: `g6-small3` (~۲.۰۱M)** — با ایمیج آماده (بخش ۲)؛
   ۱ هسته تحلیل موتور را کند می‌کند و `WEB_MEM_LIMIT=2200m` می‌خواهد.
 - `g6-small1/2` و `g6-small4` (۱ تا ۲ گیگ) را نگیر.
 - `g6-small5` (۴ هسته ولی ۴ گیگ) ارزش `c6-medium1` را ندارد؛ اگر CPU بیشتر می‌خواهی
@@ -65,24 +73,19 @@
 
 ---
 
-## ۲) «ایمیج آماده» یا build روی سرور؟
+## ۲) ایمیج آماده (تنها راه)
 
-هر دو همان اپ کامپایل‌شده را اجرا می‌کنند؛ تفاوت در زمان deploy است:
-
-| | build روی سرور | ایمیج آماده |
-|---|---|---|
-| بار روی سرور | هر deploy یک build ۵–۱۰ دقیقه‌ای | فقط `docker pull` |
-| پلن لازم | ۴GB به بالا | از ۳GB |
-| پیش‌نیاز | — | رجیستری + یک‌بار build روی لپ‌تاپ |
-
-اگر `g6-small3` می‌گیری، حتماً ایمیج آماده. اگر `c6-medium1`، build روی سرور ساده‌تر است.
+سرور آروان هیچ‌وقت build نمی‌کند؛ بار build روی لپ‌تاپ است. هر deploy فقط دو ایمیج
+`web` و `gateway` را load یا pull می‌کند. برای همین حتی پلن ۳GB هم کافی است، به‌شرط
+`WEB_MEM_LIMIT=2200m`.
 
 ```bash
 docker login docker.io          # یا docker login ghcr.io
 IMAGE=docker.io/<user>/chillichess:latest deploy/arvan/build-image.sh
 ```
 
-سپس در `.env.production` سرور: `WEB_IMAGE=...` و `WEB_MEM_LIMIT=2200m`.
+سپس در `.env.production` سرور `WEB_IMAGE` و `GATEWAY_IMAGE` را با تگ‌های متناظر بگذار
+و `WEB_MEM_LIMIT=2200m`.
 
 > اگر Docker Hub از سرور کند بود، آروان مخزن آینه دارد: `https://docker.arvancloud.ir`
 > را در `/etc/docker/daemon.json` به‌عنوان `registry-mirrors` بگذار
@@ -98,8 +101,9 @@ IMAGE=docker.io/<user>/chillichess:latest deploy/arvan/build-image.sh
 ssh root@<IP> 'bash -s' < deploy/arvan/setup-server.sh
 ```
 
-Docker، ۲GB swap، ufw (۲۲/۸۰/۴۴۳)، fail2ban و یک گواهی self-signed در
-`/etc/chillichess/certs` می‌سازد (برای ۴۴۳؛ لبهٔ آروان از ۸۰ می‌خواند و به آن کاری ندارد).
+Docker، ۴GB swap، ufw (۲۲/۸۰/۴۴۳) و fail2ban را آماده می‌کند. گواهی TLS را نمی‌سازد:
+جفت واقعی Let's Encrypt باید در `/etc/chillichess/certs/origin.{crt,key}` باشد (توسط
+هوک تمدید certbot کپی می‌شود). گواهی self-signed نگذارید؛ مرورگرها هشدار می‌دهند.
 
 ---
 
@@ -120,63 +124,121 @@ IaaS)، `ARVAN_REGION` (پیش‌فرض `ir-northwest1`) و `ARVAN_PLAN_NAME` (�
 قیمت از API آروان است و هرگز نباید `NEXT_PUBLIC` شود.
 
 ```env
-# حالت الف (build روی سرور)
-WEB_MEM_LIMIT=2800m
-
-# حالت ب (ایمیج آماده)
-# WEB_IMAGE=docker.io/<user>/chillichess:latest
-# WEB_MEM_LIMIT=2200m
+# ایمیج‌هایی که روی لپ‌تاپ ساخته و به سرور منتقل می‌شوند
+WEB_IMAGE=chillichess-web:local
+GATEWAY_IMAGE=chillichess-gateway:local
+WEB_MEM_LIMIT=2200m
 ```
 
 ---
 
 ## ۵) استقرار
 
-```bash
-# حالت الف — build روی سرور
-CHESS_STACK=arvan deploy/sync-to-server.sh root@<IP>
+سرور آروان هیچ‌وقت build نمی‌کند. روی لپ‌تاپ:
 
-# حالت ب — ایمیج آماده
-IMAGE=docker.io/<user>/chillichess:latest deploy/arvan/build-image.sh   # روی لپ‌تاپ
+```bash
+deploy/arvan/build-image.sh --local
+docker save chillichess-web:amd64 chillichess-gateway:amd64 | gzip | ssh root@<IP> \
+  'gunzip | docker load && docker tag chillichess-web:amd64 chillichess-web:local \
+   && docker tag chillichess-gateway:amd64 chillichess-gateway:local'
 CHESS_STACK=arvan deploy/sync-to-server.sh root@<IP>
 ```
 
+اگر رجیستری داری، `IMAGE=<registry>/<repo>:<tag> deploy/arvan/build-image.sh` هر دو
+ایمیج web و gateway را push می‌کند؛ در `.env.production` سرور هر دو تگ را بگذار.
+
+## ۵.۱) ایمیج gateway و فایل‌های سنگین
+
+از این نسخه، gateway فقط ایمیج خالی nginx نیست: `deploy/arvan/gateway.Dockerfile` ایمیجی
+می‌سازد که خودِ `/models`، `/ort` و `/engine` را در `/srv/assets` دارد و فایل‌ها همان‌جا با
+`gzip -9` از پیش فشرده شده‌اند. `deploy/arvan/nginx.conf` این سه مسیر را مستقیم از همان
+فایل‌ها سرو می‌کند؛ دیگر از Node عبور نمی‌کنند و در هر درخواست دوباره gzip نمی‌شوند.
+ایمیج `nginx:1.27-alpine` ماژول brotli ندارد، پس فقط `gzip_static` روشن است.
+
+سرور آروان هیچ‌وقت build نمی‌کند. روی لپ‌تاپ یکی از این دو:
+
+```bash
+# با رجیستری: هم web و هم gateway push می‌شوند
+IMAGE=ghcr.io/<user>/shatranj:latest deploy/arvan/build-image.sh
+
+# بدون رجیستری: هر دو در Docker محلی load می‌شوند
+deploy/arvan/build-image.sh --local
+docker save chillichess-web:amd64 chillichess-gateway:amd64 | gzip | ssh root@<ip> \
+  'gunzip | docker load && docker tag chillichess-web:amd64 chillichess-web:local \
+   && docker tag chillichess-gateway:amd64 chillichess-gateway:local'
+```
+
+در `.env.production` سرور:
+
+```env
+WEB_IMAGE=chillichess-web:local
+GATEWAY_IMAGE=chillichess-gateway:local
+```
+
+اگر `GATEWAY_IMAGE` خالی باشد compose نام `chillichess-gateway:local` را فرض می‌کند و
+`deploy/up.sh` پیش از شروع، نبودن ایمیج را با پیام روشن گزارش می‌کند.
+
+بررسی اینکه فایل‌ها از nginx می‌آیند، نه Next:
+
+```bash
+curl -skI https://127.0.0.1/models/maia3-int8.onnx -H 'Accept-Encoding: gzip'
+# Content-Type: application/octet-stream
+# Content-Encoding: gzip
+# Cache-Control: public, max-age=2592000
+# Vary: Accept-Encoding
+
+curl -skI https://127.0.0.1/ort/ort-wasm-simd-threaded.wasm -H 'Accept-Encoding: gzip'
+# Content-Type: application/wasm
+```
+
+## ۵.۲) سقف سوکت‌ها
+
+`worker_connections` و `worker_rlimit_nofile` در context اصلی nginx هستند و در `conf.d`
+تعریف‌شدنی نیستند؛ برای همین `deploy/arvan/nginx-main.conf` روی `/etc/nginx/nginx.conf`
+مانت می‌شود (۸۱۹۲ اتصال برای هر worker و سقف fd ۶۵۵۳۵) و compose برای هر دو کانتینر
+`gateway` و `web` مقدار `ulimit nofile` را ۶۵۵۳۵ می‌گذارد. هر اتاق باز یک سوکت در nginx و
+یکی در Node نگه می‌دارد، پس سقف قدیمی ۱۰۲۴ عملاً حدود ۸۰۰ تا ۱۰۰۰ بازیکن هم‌زمان بود.
+
+اگر روزی nginx بیرون Docker اجرا شد، معادل `/etc/nginx/nginx.conf` روی Ubuntu این است
+(فقط بخش main/events/http؛ serverها در `conf.d`/`sites-enabled` می‌مانند):
+
+```nginx
+user www-data;
+worker_processes auto;
+worker_rlimit_nofile 65535;
+
+events {
+    worker_connections 8192;
+    multi_accept on;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    include /etc/nginx/conf.d/*.conf;
+    include /etc/nginx/sites-enabled/*;
+    default_type application/octet-stream;
+    sendfile on;
+    keepalive_timeout 65;
+}
+```
+
+و برای واحد systemd یک drop-in بساز:
+
+```ini
+# /etc/systemd/system/nginx.service.d/limit-nofile.conf
+[Service]
+LimitNOFILE=65535
+```
+
+سپس `systemctl daemon-reload && systemctl restart nginx`. این تغییر عمداً روی هیچ سروری
+اجرا نشده است.
+
 ---
 
-## ۶) انتقال دامنه به CDN آروان
+## ۶) [منسوخ] CDN آروان
 
-دامنه `chillichess.ir` الان روی کلادفلر است. برای استفاده از لبهٔ آروان:
-
-1. **رکوردهای فعلی را از کلادفلر بردار** (A/AAAA/CNAME/MX/TXT) — خصوصاً MX ایمیل.
-2. در پنل آروان: **CDN → افزودن دامنهٔ جدید** → `chillichess.ir` (بدون www) →
-   روش **NS Delegation** → پلن **پایه (رایگان)** → رکوردها را بساز:
-   - `A @` → IP سرور
-   - `A www` → IP سرور
-   - بقیهٔ رکوردها (MX/TXT/…) را همان‌طور که بودند.
-3. در **irnic** (ثبت‌کننده) نیم‌سرورهای دامنه را به NSهای آروان تغییر بده (پنل آروان
-   نشانشان می‌دهد). انتشار تا ۲۴ ساعت.
-4. **SSL/TLS**: HTTPS را روشن کن و گواهی **Let's Encrypt رایگان** را بگیر؛ پروتکل مبدأ
-   را **HTTP** و پورت **۸۰** بگذار. (nginx همین حالا روی ۸۰ جواب می‌دهد.)
-5. **HTTPS پیش‌فرض** را روشن کن تا HTTP ریدایرکت شود.
-
-نکته: تا وقتی NS عوض نشده، سایت روی کلادفلر کار می‌کند و nginx روی ۴۴۳ هم همان سایت را
-سرو می‌کند؛ یعنی تغییر DNS بدون قطعی است. اگر خواستی برگردی، فقط NS را به کلادفلر
-برمی‌گردانی.
-
-### کش در لبهٔ آروان
-
-در دامنه → **تنظیمات Caching** یا **قوانین صفحات**:
-
-| مسیر | کش |
-|---|---|
-| `/_next/static/*` | ۳۰ روز |
-| `/models/*`، `/ort/*`، `/engine/*` | ۳۰ روز |
-| `*.svg/png/webp/woff2` | ۷ روز |
-| `/api/*` | **Bypass** |
-| HTML | بدون کش |
-
-بدون قانون `/api/*`، پاسخ بازی‌ها کش می‌شود و «حرکت انجام شد ولی صفحه عوض نشد» می‌گیری.
-بدون قانون فایل‌های سنگین، مدل ۴۵ مگابایتی و ort ۳۶ مگابایتی هر بار از سرور می‌آیند.
+این بخش دیگر معتبر نیست. دامنه در Cloudflare حالت DNS-only است و ترافیک از CDN
+عبور نمی‌کند. رکورد `A/AAAA` را مستقیم به IP سرور بده و پروکسی را خاموش بگذار.
 
 ---
 
@@ -194,7 +256,8 @@ ssh root@<IP> 'cd /opt/chillichess && deploy/arvan/verify.sh'
 
 ## ۸) به‌روزرسانی
 
-همان دستور deploy (بخش ۵). حالت الف چند دقیقه build، حالت ب یک pull سریع.
+همان دستور deploy (بخش ۵). ساخت ایمیج روی لپ‌تاپ است؛ روی سرور فقط load/pull و
+restart انجام می‌شود.
 
 ---
 
@@ -320,27 +383,20 @@ Auth را جدا نگه دار. Storage/آواتارها هنوز در بکاپ 
 
 | نشانه | بررسی |
 |---|---|
-| خطای ۵۰۲ از CDN | `curl -s http://<IP>/api/live`؛ اگر جواب نداد gateway یا فایروال |
+| خطای ۵۰۲ از nginx | `curl -s http://<IP>/api/live`؛ اگر جواب نداد gateway یا فایروال |
 | همه‌چیز ۵۰۲ | `docker compose -f deploy/arvan/docker-compose.yml logs --tail 80 gateway web` |
 | بازی ذخیره نمی‌شود | `/api/health` و لاگ `web`؛ معمولاً کلید Supabase |
-| build با OOM کشته می‌شود | swap یا پلن بالاتر، یا ایمیج آماده |
-| فایل‌های ربات کند می‌آیند | قانون کش بخش ۶ |
-| ریدایرکت بی‌پایان | حالت HTTPS در پنل آروان و اینکه مبدأ HTTP:80 است |
+| کمبود حافظه/OOM | `docker stats`؛ `WEB_MEM_LIMIT` و swap را بررسی کن |
+| فایل‌های ربات کند می‌آیند | کش ۳۰ روزهٔ gateway در بخش ۵.۱ |
+| ریدایرکت بی‌پایان | پروکسی Cloudflare باید خاموش (DNS-only) باشد و گواهی nginx معتبر |
 | Supabase کند است | `curl -w '%{time_total}\n' https://<project>.supabase.co/rest/v1/` |
 
 ---
 
-## ۱۱) اگر روی کلادفلر ماندی
+## ۱۱) [منسوخ] پروکسی کلادفلر
 
-nginx روی ۴۴۳ همان سایت را می‌دهد. فقط:
-- `A @` و `A www` → IP سرور، **Proxied**
-- SSL/TLS → **Full** (گواهی self-signed مبدأ کافی است)
-- `Always Use HTTPS` روشن
-- Cache Rules: `/api/*` بای‌پس، بقیهٔ مسیرهای سنگین کش
-
-برای `Full (strict)` می‌توانی از `SSL/TLS → Origin Server` یک Origin Certificate بگیری و
-جای `/etc/chillichess/certs/origin.{crt,key}` بگذاری.
-
+پروکسی Cloudflare نباید روشن شود؛ برای کاربران ایرانی سایت را کند یا غیرقابل‌دسترس
+می‌کند. رکوردها DNS-only می‌مانند و گواهی، Let's Encrypt روی nginx است.
 
 ---
 

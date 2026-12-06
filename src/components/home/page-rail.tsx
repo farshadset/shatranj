@@ -22,7 +22,7 @@ import {
  * The navigation rail for a page that does not own the home page's state.
  *
  * The rail on the home page is fed by that page: it knows which section is open, who is
- * signed in and how many friend requests are waiting. A game in progress holds none of
+ * signed in and how many friends are online. A game in progress holds none of
  * that, and moving any of it here would mean the home page and a game disagreed about
  * who is signed in.
  *
@@ -47,15 +47,18 @@ export type NavigationGuardTarget = {
 export function PageRail({
   /** The destination the rail should show as open on this page. */
   activeDestinationId,
-  /** Friend requests waiting, for the badge. Zero when the page does not know. */
-  friendsBadge = 0,
+  /** `glass` lets the page background show through the rail. */
+  sidebarVariant = 'default',
+  /** Friends currently online, for the badge. Zero when the page does not know. */
+  friendsOnlineCount = 0,
   /** Asked before the rail navigates away; `false` keeps the reader on this page. */
   onNavigateAttempt,
   /** Set false on a page that carries its own top navigation instead. */
   showDesktopSidebar = true,
 }: {
   activeDestinationId: string;
-  friendsBadge?: number;
+  sidebarVariant?: 'default' | 'glass';
+  friendsOnlineCount?: number;
   onNavigateAttempt?: (
     target: NavigationGuardTarget,
   ) => Promise<boolean> | boolean;
@@ -71,11 +74,27 @@ export function PageRail({
       setUsername(stored.length > 0 ? stored : null);
     };
     read();
-    // The name is written by the home page, which is a different document: this only
-    // hears about it if it happens while this page is open, so the poll is what keeps
-    // the rail honest rather than a one-off read.
-    const timer = window.setInterval(read, 2_000);
-    return () => window.clearInterval(timer);
+    // The name is written by the home page, which is a different document, so a
+    // `storage` event is the browser telling this one. The old two-second poll was
+    // a worse version of the same fact: it kept reading for a change that has an
+    // event, and it only stopped when the page was closed. Focus and visibility
+    // remain as the safety net for a tab that was asleep when the write happened.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === PROFILE_USERNAME_STORAGE_KEY) {
+        read();
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") read();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", read);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", read);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   const goToHome = useCallback(
@@ -136,10 +155,13 @@ export function PageRail({
         <div className="hidden lg:contents">
           <HomeSidebar
             activeDestinationId={activeDestinationId}
-            friendsBadge={friendsBadge}
+            variant={sidebarVariant}
+            friendsOnlineCount={friendsOnlineCount}
             isAuthenticated={username !== null}
             username={username ?? ""}
-            onOpenAuthForm={(mode) => router.push(`/?tab=profile&auth=${mode}`)}
+            onOpenAuthForm={(mode) =>
+              router.push(mode === "register" ? "/signup" : "/login")
+            }
             onLogout={signOut}
             onSelect={goToHome}
           />

@@ -1,5 +1,4 @@
 import { test, expect, devices } from '@playwright/test'
-import { signInAsAdmin } from './helpers/admin'
 
 const ROUTES = ['/', '/about', '/bot', '/learn', '/offline', '/personal', '/sync', '/game/local/x', '/analysis']
 
@@ -17,16 +16,9 @@ test.describe('mobile bottom bar', () => {
     }
   })
 
-  test('hides the news tab from everyone but the administrator', async ({ page }) => {
-    await page.goto('/sync', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('[data-testid="footer-tab-news"]')).toHaveCount(0)
-    await signInAsAdmin(page)
+  test('shows the news tab to every reader and lights it on the news page', async ({ page }) => {
     await page.goto('/sync', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('[data-testid="footer-tab-news"]')).toBeVisible()
-  })
-
-  test('lights the news tab on the news page, for the administrator', async ({ page }) => {
-    await signInAsAdmin(page)
     await page.goto('/news', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('[data-testid="footer-tab-news"]')).toHaveAttribute('aria-current', 'page')
   })

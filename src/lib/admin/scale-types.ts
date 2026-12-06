@@ -72,8 +72,15 @@ export type ArvanCostSnapshot = {
   approvedAt: string | null
 }
 
+export const SCALE_SERIES_RANGES = [7, 14, 30, 90, 365] as const
+
+export type ScaleSeriesRange = (typeof SCALE_SERIES_RANGES)[number]
+
+export const SCALE_SERIES_MAX_DAYS = 365
+
 export type ScaleSeriesPoint = {
   day: string
+  label?: string
   games: number
   analyses: number
   keys: number

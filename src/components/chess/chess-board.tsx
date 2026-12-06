@@ -20,10 +20,23 @@ import { badgeCornerFor, type BadgeCorner } from '@/lib/chess/king-badge-corner'
 import { MoveClassIcon } from '@/components/analysis/move-class-icon'
 import type { MoveClass } from '@/lib/chess/anti-cheat/review'
 import { useBoardSkin } from '@/lib/chess/board-skin-preference'
+import type { ClassroomArrow, ClassroomHighlight } from '@/lib/classroom/types'
 import { PlayerColor, RoomSnapshot } from '../../lib/chess/types'
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const
+
+const COACH_ARROW_FILL: Record<ClassroomArrow['color'], string> = {
+  amber: 'rgba(245,184,66,0.74)',
+  green: 'rgba(139,198,63,0.72)',
+  blue: 'rgba(59,130,246,0.70)',
+}
+
+const COACH_HIGHLIGHT_FILL: Record<ClassroomHighlight['color'], string> = {
+  amber: 'rgba(245,184,66,0.34)',
+  green: 'rgba(139,198,63,0.30)',
+  blue: 'rgba(59,130,246,0.32)',
+}
 
 interface ChessBoardProps {
   /**
@@ -129,6 +142,17 @@ interface ChessBoardProps {
    * on top, because the question being asked is their own move.
    */
   redArrow?: { from: Square; to: Square } | null
+  /**
+   * Arrows a coach has drawn on the classroom board.
+   *
+   * Separate from the engine arrows because these are not derived from anything: they
+   * are strokes the coach chose, and they stay on the position until it changes. The
+   * colour is carried per arrow rather than as one board-wide setting so a line can be
+   * annotated in three colours at once, the way the reference's Shift/Alt gestures do.
+   */
+  coachArrows?: ClassroomArrow[]
+  /** Squares a coach has washed with a colour, under the arrows and over the pieces. */
+  coachHighlights?: ClassroomHighlight[]
   /**
    * The move being drawn as a piece in flight, rather than one already standing.
    *
@@ -308,6 +332,8 @@ function ChessBoardComponent({
   moveClassBadge = null,
   greenArrow = null,
   redArrow = null,
+  coachArrows = [],
+  coachHighlights = [],
   animatedMove = null,
   markedSquares,
   namedPieceSquares,
@@ -521,6 +547,42 @@ function ChessBoardComponent({
     // (files a..h over ranks 1..8). Pinning the board to LTR keeps the perspective
     // logic the single source of truth regardless of the page's text direction.
     <div dir="ltr" className="relative w-full" data-testid="chess-board">
+      {/* Over the squares and under the arrows: a wash marks a place, and an arrow
+          drawn over it still has to be the thing the eye follows. */}
+      {coachHighlights.length > 0 ? (
+        <svg
+          viewBox="0 0 8 8"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          data-testid="chess-coach-highlights"
+          className="pointer-events-none absolute inset-0 z-[3] h-full w-full"
+        >
+          {coachHighlights.map((highlight) => {
+            const center = arrowPoint(highlight.square, orientedFiles, orientedRanks)
+            return (
+              <rect
+                key={`${highlight.square}-${highlight.color}`}
+                x={center.x - 0.5}
+                y={center.y - 0.5}
+                width={1}
+                height={1}
+                fill={COACH_HIGHLIGHT_FILL[highlight.color]}
+              />
+            )
+          })}
+        </svg>
+      ) : null}
+      {coachArrows.map((arrow, index) => (
+        <EngineArrow
+          key={`${arrow.from}-${arrow.to}-${arrow.color}-${index}`}
+          from={arrow.from}
+          to={arrow.to}
+          files={orientedFiles}
+          ranks={orientedRanks}
+          testId={`chess-coach-arrow-${index}`}
+          fill={COACH_ARROW_FILL[arrow.color]}
+        />
+      ))}
       {/* Under the squares rather than over them: an arrow is about a move, and a piece
           standing on the square the move should have reached is the piece the reader is
           being asked to look at. */}
@@ -1232,35 +1294,84 @@ function EngineArrow({
 
   const dx = end.x - start.x
   const dy = end.y - start.y
-  const length = Math.sqrt(dx * dx + dy * dy) || 1
-  const ux = dx / length
-  const uy = dy / length
   /* The head is a triangle a square wide and half a square long, sitting on the square
      the move should have reached, and the shaft stops where the head begins rather than
      running under it. Both are in squares: this is a board, and a head that is a fixed
      number of pixels is a head that is too small on a phone. */
   const HEAD = 0.5
   const HALF_WIDTH = 0.32
-  /* One outline rather than a line under a triangle. Drawn as two shapes, the shaft and
-     the head meet at a seam that shows as a line across the arrow where the two alphas
-     overlap, and a head sitting on top of a shaft is two objects pretending to be one.
-     Walking the outline once — tail, along one side, out to the head's width, to the
-     point, back out, and home along the other side — gives one flat shape with no seam
-     anywhere, which is what an arrow is. */
-  const along = (distance: number, across: number) => ({
-    x: end.x - ux * distance + -uy * across,
-    y: end.y - uy * distance + ux * across,
-  })
   const shaftHalf = 0.095
-  const outline = [
-    { ...start, x: start.x - uy * shaftHalf, y: start.y + ux * shaftHalf },
-    along(HEAD, shaftHalf),
-    along(HEAD, HALF_WIDTH),
-    { x: end.x, y: end.y },
-    along(HEAD, -HALF_WIDTH),
-    along(HEAD, -shaftHalf),
-    { x: start.x + uy * shaftHalf, y: start.y - ux * shaftHalf },
-  ]
+  const isKnightMove =
+    (Math.abs(dx) === 1 && Math.abs(dy) === 2) ||
+    (Math.abs(dx) === 2 && Math.abs(dy) === 1)
+
+  let outline: { x: number; y: number }[]
+  if (isKnightMove) {
+    // A knight does not travel in a straight line. Bending the arrow along the two
+    // legs of its L keeps it from reading as a diagonal slide to the destination.
+    const bend =
+      Math.abs(dx) === 2
+        ? { x: end.x, y: start.y }
+        : { x: start.x, y: end.y }
+    const firstX = bend.x - start.x
+    const firstY = bend.y - start.y
+    const firstLength = Math.sqrt(firstX * firstX + firstY * firstY) || 1
+    const firstUx = firstX / firstLength
+    const firstUy = firstY / firstLength
+    const lastX = end.x - bend.x
+    const lastY = end.y - bend.y
+    const lastLength = Math.sqrt(lastX * lastX + lastY * lastY) || 1
+    const lastUx = lastX / lastLength
+    const lastUy = lastY / lastLength
+    const firstNx = -firstUy
+    const firstNy = firstUx
+    const lastNx = -lastUy
+    const lastNy = lastUx
+    const headBase = {
+      x: end.x - lastUx * HEAD,
+      y: end.y - lastUy * HEAD,
+    }
+    outline = [
+      { x: start.x + firstNx * shaftHalf, y: start.y + firstNy * shaftHalf },
+      {
+        x: bend.x + (firstNx + lastNx) * shaftHalf,
+        y: bend.y + (firstNy + lastNy) * shaftHalf,
+      },
+      { x: headBase.x + lastNx * shaftHalf, y: headBase.y + lastNy * shaftHalf },
+      { x: headBase.x + lastNx * HALF_WIDTH, y: headBase.y + lastNy * HALF_WIDTH },
+      { x: end.x, y: end.y },
+      { x: headBase.x - lastNx * HALF_WIDTH, y: headBase.y - lastNy * HALF_WIDTH },
+      { x: headBase.x - lastNx * shaftHalf, y: headBase.y - lastNy * shaftHalf },
+      {
+        x: bend.x - (firstNx + lastNx) * shaftHalf,
+        y: bend.y - (firstNy + lastNy) * shaftHalf,
+      },
+      { x: start.x - firstNx * shaftHalf, y: start.y - firstNy * shaftHalf },
+    ]
+  } else {
+    const length = Math.sqrt(dx * dx + dy * dy) || 1
+    const ux = dx / length
+    const uy = dy / length
+    /* One outline rather than a line under a triangle. Drawn as two shapes, the shaft and
+       the head meet at a seam that shows as a line across the arrow where the two alphas
+       overlap, and a head sitting on top of a shaft is two objects pretending to be one.
+       Walking the outline once — tail, along one side, out to the head's width, to the
+       point, back out, and home along the other side — gives one flat shape with no seam
+       anywhere, which is what an arrow is. */
+    const along = (distance: number, across: number) => ({
+      x: end.x - ux * distance + -uy * across,
+      y: end.y - uy * distance + ux * across,
+    })
+    outline = [
+      { ...start, x: start.x - uy * shaftHalf, y: start.y + ux * shaftHalf },
+      along(HEAD, shaftHalf),
+      along(HEAD, HALF_WIDTH),
+      { x: end.x, y: end.y },
+      along(HEAD, -HALF_WIDTH),
+      along(HEAD, -shaftHalf),
+      { x: start.x + uy * shaftHalf, y: start.y - ux * shaftHalf },
+    ]
+  }
   const d =
     outline.map((point, index) => `${index === 0 ? 'M' : 'L'}${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(' ') +
     ' Z'
