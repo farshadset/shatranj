@@ -34,9 +34,21 @@ import { translateToPersian } from '../src/lib/news/translator'
 import { getNewsStore } from '../src/lib/news/store-provider'
 import { isAllowedImageUrl } from '../src/lib/news/image-allowlist'
 
-/** How far back to walk. The request was a year. */
-const BACKFILL_DAYS = 365
+/**
+ * How far back to walk. The request was a year, and `NEWS_BACKFILL_DAYS` narrows it:
+ * the desk's own scrape asks for six months, and running this script for the same
+ * window should not have to mean editing it.
+ */
+const BACKFILL_DAYS = Math.max(1, Math.floor(Number(process.env.NEWS_BACKFILL_DAYS)) || 365)
 const CUTOFF_MS = Date.now() - BACKFILL_DAYS * 24 * 60 * 60 * 1000
+
+/**
+ * Whether to translate while walking. `NEWS_BACKFILL_TRANSLATE=0` stores the articles in
+ * their original language instead: the DeepSeek rewrite produces the Persian, and a
+ * translation endpoint that is rate-limiting must not decide whether the archive gets
+ * filled at all. Untranslated rows are never shown to readers.
+ */
+const TRANSLATE = process.env.NEWS_BACKFILL_TRANSLATE !== '0'
 
 /** Longest an article's teaser is stored at, matching the aggregator. */
 const SUMMARY_MAX_CHARS = 320
@@ -238,6 +250,12 @@ function isPersian(text: string): boolean {
 async function translateChunk(
   chunk: Candidate[],
 ): Promise<Array<Candidate & { presentable: boolean }>> {
+  if (!TRANSLATE) {
+    return chunk.map((candidate) => ({
+      ...candidate,
+      presentable: isPersian(candidate.title),
+    }))
+  }
   for (let attempt = 1; attempt <= MAX_CHUNK_ATTEMPTS; attempt += 1) {
     const strings = chunk.flatMap((candidate) =>
       candidate.summary ? [candidate.title, candidate.summary] : [candidate.title],
@@ -285,7 +303,7 @@ async function main() {
   // it has in English, and without this those articles would sit in the archive forever,
   // invisible to the page, because `addArticles` refuses to touch anything already there.
   const stored = await store.listArticles(Number.MAX_SAFE_INTEGER)
-  const retries: Candidate[] = stored
+  const retries: Candidate[] = (TRANSLATE ? stored : [])
     .filter((article) => !isPersian(article.title))
     .map((article) => ({
       key: article.key,
@@ -326,9 +344,11 @@ async function main() {
     const chunk = fresh.slice(start, start + TRANSLATE_CHUNK)
     const rows = await translateChunk(chunk)
 
-    const presentable = rows.filter((row) => row.presentable)
+    // Every row is stored, translated or not: a row that stays English is dropped from
+    // the reader's feed, but its key is now known, so the next run neither scrapes nor
+    // translates the same story again. The DeepSeek rewrite is what gives it Persian.
     const stored = await store.addArticles(
-      presentable.map((row) => ({
+      rows.map((row) => ({
         key: row.key,
         title: row.title,
         titleOriginal: row.titleOriginal,
@@ -352,26 +372,23 @@ async function main() {
     // Whatever in this chunk was already stored goes down the rewrite path rather than the
     // add path, because the add path will refuse it and the translation would be thrown
     // away with it.
-    const retried = rows.filter(
-      (row) => row.presentable && !known.has(row.key),
-    ).length
-    if (retried > 0) {
-      added -= retried
+    const retranslated = rows.filter(
+      (row) => row.presentable && known.has(row.key),
+    );
+    if (retranslated.length > 0) {
       added += await store.updateTranslations(
-        rows
-          .filter((row) => row.presentable && known.has(row.key))
-          .map((row) => ({ key: row.key, title: row.title, summary: row.summary })),
-      )
+        retranslated.map((row) => ({ key: row.key, title: row.title, summary: row.summary })),
+      );
     }
 
-    stillEnglish += chunk.length - presentable.length
+    stillEnglish += rows.filter((row) => !row.presentable).length
     const done = Math.min(start + TRANSLATE_CHUNK, fresh.length)
     console.log(
       `  ${String(done).padStart(4)}/${fresh.length}  stored ${added}` +
         (stillEnglish ? `  (${stillEnglish} left in English)` : ''),
     )
 
-    if (start + TRANSLATE_CHUNK < fresh.length) await sleep(TRANSLATE_GAP_MS)
+    if (TRANSLATE && start + TRANSLATE_CHUNK < fresh.length) await sleep(TRANSLATE_GAP_MS)
   }
 
   console.log(`\ndone: ${added} articles added, store now holds ${await store.count()}`)

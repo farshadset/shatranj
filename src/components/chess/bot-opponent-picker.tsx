@@ -4,6 +4,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BotLevelPicker } from "@/components/chess/bot-level-picker";
 import {
+  QuotaLimitDialog,
+  type QuotaNotice,
+} from "@/components/analysis/quota-limit-dialog";
+import { ChessApiError } from "@/lib/chess/api-error";
+import {
   buildPlayerIdentity,
   createRoom,
   getGuestName,
@@ -83,6 +88,9 @@ export function BotOpponentPicker() {
   const [tierId, setTierId] = useState<string>(DEFAULT_BOT_TIER_ID);
   const [isStarting, setIsStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set when the server says this identity may not run bot games at all,
+  // which is a different answer from "the game did not start".
+  const [accessNotice, setAccessNotice] = useState<QuotaNotice | null>(null);
   const [openGames, setOpenGames] = useState<OpenBotGame[]>([]);
   const [starsByTier, setStarsByTier] = useState<StarsByTier>({});
   const [offline, setOffline] = useState(false);
@@ -228,6 +236,15 @@ export function BotOpponentPicker() {
           });
           router.push(`/online?room=${response.snapshot.roomId}`);
         } catch (cause: unknown) {
+          if (cause instanceof ChessApiError && cause.code === "ENGINE_REQUIRES_GOOGLE") {
+            setAccessNotice({
+              feature: "analysis",
+              kind: "google",
+              message: cause.message,
+            });
+            setIsStarting(false);
+            return;
+          }
           setError(
             cause instanceof Error
               ? cause.message
@@ -294,6 +311,13 @@ export function BotOpponentPicker() {
         >
           {error}
         </p>
+      ) : null}
+
+      {accessNotice ? (
+        <QuotaLimitDialog
+          notice={accessNotice}
+          onClose={() => setAccessNotice(null)}
+        />
       ) : null}
 
       {offline ? (

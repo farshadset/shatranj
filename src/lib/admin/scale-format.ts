@@ -7,8 +7,67 @@ import {
   type ScaleSeriesPoint,
   type ScaleSeriesRange,
 } from '@/lib/admin/scale-types'
+import {
+  effectiveToman,
+  isDiscountActive,
+  type PaidPlanId,
+  type PlanPrice,
+} from '@/lib/plans/prices'
 
 export type CapacityState = 'ok' | 'warning' | 'critical' | 'unset'
+
+export type FinancialVerdict = 'loss' | 'thin' | 'healthy' | 'unknown'
+
+const PAID_PLAN_ORDER: PaidPlanId[] = ['bronze', 'silver', 'gold']
+const FA_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹']
+
+function faNumber(value: number): string {
+  return Math.round(value)
+    .toLocaleString('en-US')
+    .replace(/\d/g, (digit) => FA_DIGITS[Number(digit)])
+}
+
+function toman(value: number): string {
+  return `${faNumber(value)} تومان`
+}
+
+export function monthlyPrice(price: PlanPrice): number {
+  return isDiscountActive(price)
+    ? effectiveToman(price.monthlyToman, price.discountPercent)
+    : price.monthlyToman
+}
+
+/**
+ * How bad the month looks: a negative margin is a loss, a margin under a fifth
+ * of the cost is thin (one price cut or cost rise erases it), anything more is
+ * healthy. Unknown until a cost snapshot is approved.
+ */
+export function financialVerdict(
+  margin: number | null,
+  cost: number | null,
+): FinancialVerdict {
+  if (margin === null || cost === null || !Number.isFinite(cost) || cost <= 0) {
+    return 'unknown'
+  }
+  if (margin < 0) return 'loss'
+  if (margin < cost * 0.2) return 'thin'
+  return 'healthy'
+}
+
+/** How many subscribers of each plan alone would cover the monthly cost. */
+export function breakEvenSubscribers(
+  monthlyCostToman: number,
+  prices: Record<PaidPlanId, PlanPrice>,
+): Record<PaidPlanId, number> | null {
+  if (!Number.isFinite(monthlyCostToman) || monthlyCostToman <= 0) return null
+  const counts = {} as Record<PaidPlanId, number>
+  for (const planId of PAID_PLAN_ORDER) {
+    const monthly = monthlyPrice(prices[planId])
+    if (!Number.isFinite(monthly) || monthly <= 0) return null
+    counts[planId] = Math.ceil(monthlyCostToman / monthly)
+  }
+  return counts
+}
 
 const METRIC_ADVICE: Record<CapacityLimitMetric, string> = {
   profiles: 'پلن سرور یا سهمیهٔ پروفایل را افزایش دهید.',
@@ -142,15 +201,48 @@ export function capacityStateForLimit(
 }
 
 export function scaleAdvice(
-  data: Pick<ScaleData, 'limits' | 'usage' | 'arvanCurrent' | 'revenuePotentialToman'>,
+  data: Pick<
+    ScaleData,
+    'limits' | 'usage' | 'arvanCurrent' | 'revenuePotentialToman'
+  > & {
+    planPrices?: Record<PaidPlanId, PlanPrice>
+    paidProfiles?: number
+  },
 ): string[] {
   const advice: string[] = []
   const cost = data.arvanCurrent?.monthlyToman ?? 0
 
   if (!data.arvanCurrent) {
     advice.push('قیمت ماهانهٔ سرور آروان ثبت نشده است؛ برای محاسبهٔ حاشیهٔ سود آن را ثبت کنید.')
-  } else if (cost > 0 && data.revenuePotentialToman < cost) {
-    advice.push('درآمد بالقوهٔ پلن‌ها از هزینهٔ سرور کمتر است؛ قیمت اشتراک یا پلن سرور را بازبینی کنید.')
+  } else if (cost > 0) {
+    const margin = data.revenuePotentialToman - cost
+    if (margin < 0) {
+      advice.push(
+        `وضعیت مالی: ماهانه ${toman(-margin)} ضرر؛ درآمد بالقوه ${toman(
+          data.revenuePotentialToman,
+        )} در برابر هزینهٔ ${toman(cost)}.`,
+      )
+    } else {
+      advice.push(
+        `وضعیت مالی: ماهانه ${toman(margin)} سود بالقوه (${faNumber(
+          Math.round((margin / cost) * 100),
+        )}٪ بیش از هزینهٔ سرور).`,
+      )
+    }
+    const counts = data.planPrices
+      ? breakEvenSubscribers(cost, data.planPrices)
+      : null
+    if (counts) {
+      advice.push(
+        `نقطهٔ سربه‌سر با قیمت‌های فعلی: ${faNumber(counts.bronze)} مشترک برنزی، ${faNumber(
+          counts.silver,
+        )} نقره‌ای یا ${faNumber(counts.gold)} طلایی.`,
+      )
+    }
+  }
+
+  if (data.paidProfiles === 0) {
+    advice.push('هنوز هیچ مشترک پولی وجود ندارد؛ تا اولین اشتراک، کل هزینهٔ سرور ضرر است.')
   }
 
   const hot = data.limits

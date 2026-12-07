@@ -10,8 +10,6 @@ import {
   MicOff,
   Swords,
   UserMinus,
-  Video,
-  VideoOff,
 } from 'lucide-react'
 
 import type { ClassroomControl, ClassroomParticipant } from '@/lib/classroom/types'
@@ -123,7 +121,7 @@ function SeatDot({ colour }: { colour: 'white' | 'black' }) {
         'h-3.5 w-3.5 rounded-full border',
         colour === 'white'
           ? 'border-[#8c877f] bg-[#f0f0f0]'
-          : 'border-[#6b665f] bg-[#1a1a1a]',
+          : 'border-[#9f9a92] bg-[#1a1a1a]',
       ].join(' ')}
     />
   )
@@ -195,7 +193,7 @@ export function ClassroomMemberMenu({
 
         {stage === 'root' ? (
           <div className="p-1.5">
-            <p className="px-2 py-1 text-[10px] font-bold text-[#7e766f]">نقش در بازی</p>
+            <p className="px-2 py-1 text-[10px] font-bold text-[#9f9a92]">نقش در بازی</p>
             <MenuItem
               icon={<SeatDot colour="white" />}
               label="بازیکن سفید"
@@ -230,8 +228,8 @@ export function ClassroomMemberMenu({
 
             <div className="my-1 border-t border-[#3f3b38]" />
 
-            <p className="px-2 py-1 text-[10px] font-bold text-[#7e766f]">دسترسی‌ها</p>
-            <div className="grid grid-cols-3 gap-1.5 px-0.5">
+            <p className="px-2 py-1 text-[10px] font-bold text-[#9f9a92]">دسترسی‌ها</p>
+            <div className="grid grid-cols-2 gap-1.5 px-0.5">
               <ChannelToggle
                 icon={<MessageSquare className="h-3.5 w-3.5" />}
                 label="چت"
@@ -251,19 +249,6 @@ export function ClassroomMemberMenu({
                 blocked={participant.micMuted}
                 disabled={busy}
                 onClick={() => onModerate({ micMuted: !participant.micMuted })}
-              />
-              <ChannelToggle
-                icon={
-                  participant.cameraMuted ? (
-                    <VideoOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Video className="h-3.5 w-3.5" />
-                  )
-                }
-                label="تصویر"
-                blocked={participant.cameraMuted}
-                disabled={busy}
-                onClick={() => onModerate({ cameraMuted: !participant.cameraMuted })}
               />
             </div>
 
@@ -294,7 +279,7 @@ export function ClassroomMemberMenu({
               </button>
               <p className="text-[11px] font-bold text-[#f0f0f0]">مدت اخراج</p>
             </div>
-            <p className="px-2 pb-1.5 text-[10px] leading-4 text-[#7e766f]">
+            <p className="px-2 pb-1.5 text-[10px] leading-4 text-[#9f9a92]">
               بعد از پایان این مدت، {participant.name} می‌تواند دوباره وارد کلاس شود.
             </p>
             <div className="space-y-1">
@@ -318,13 +303,13 @@ export function ClassroomMemberMenu({
 
             <div className="mt-2 border-t border-[#3f3b38] px-0.5 pt-2">
               <div className="flex items-center justify-between gap-2 px-1.5">
-                <p className="text-[10px] font-bold text-[#7e766f]">انتخاب دستی</p>
-                <p className="text-[9px] text-[#7e766f]">حداکثر ۳۰ روز</p>
+                <p className="text-[10px] font-bold text-[#9f9a92]">انتخاب دستی</p>
+                <p className="text-[9px] text-[#9f9a92]">حداکثر ۳۰ روز</p>
               </div>
               <div className="mt-1 grid grid-cols-3 gap-1.5">
                 {KICK_UNITS.map((unit) => (
                   <label key={unit.key} className="block">
-                    <span className="mb-0.5 block text-center text-[9px] text-[#7e766f]">
+                    <span className="mb-0.5 block text-center text-[9px] text-[#9f9a92]">
                       {unit.label}
                     </span>
                     <input
@@ -341,7 +326,7 @@ export function ClassroomMemberMenu({
                       disabled={busy}
                       placeholder="۰"
                       aria-label={`مدت اخراج به ${unit.label}`}
-                      className="h-7 w-full rounded-[3px] border border-[#4a4540] bg-[#1f1d1b] px-1 text-center text-[11px] font-semibold text-[#f0f0f0] outline-none transition-colors placeholder:text-[#6b665f] focus:border-[#2F6A66] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="h-7 w-full rounded-[3px] border border-[#4a4540] bg-[#1f1d1b] px-1 text-center text-[11px] font-semibold text-[#f0f0f0] outline-none transition-colors placeholder:text-[#9f9a92] focus:border-[#2F6A66] disabled:cursor-not-allowed disabled:opacity-40"
                     />
                   </label>
                 ))}

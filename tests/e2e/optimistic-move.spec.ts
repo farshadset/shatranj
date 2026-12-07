@@ -1,6 +1,19 @@
 import { test, expect } from '@playwright/test'
+import {
+  cleanupGoogleAccounts,
+  signInAsGoogleLinkedAccount,
+} from './helpers/google-account'
 import { cleanupRooms, trackRoom } from './room-cleanup'
 import { requireDataApi } from './data-api-guard'
+
+
+// Bot games run server-side live analysis, which now needs an account verified
+// through Google; the helper signs the browser in as one without Google's screen.
+test.beforeEach(async ({ page }) => {
+  await signInAsGoogleLinkedAccount(page, 'eng')
+})
+
+test.afterAll(cleanupGoogleAccounts)
 
 test.beforeAll(requireDataApi)
 test.afterEach(cleanupRooms)

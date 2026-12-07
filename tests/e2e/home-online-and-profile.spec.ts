@@ -4,6 +4,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { adminCookieHeader, adminPassword, signInAsAdmin } from './helpers/admin'
+import {
+  cleanupGoogleAccounts,
+  signInAsGoogleLinkedAccount,
+} from './helpers/google-account'
 
 // The news section is not launched yet, and its pipeline needs external feeds and
 // the DeepSeek bridge. Its tests are opt-in so the rest of the suite stays honest.
@@ -318,6 +322,8 @@ const returnHome = async (targetPage: Page) => {
   await expect(targetPage.getByTestId('online-time-option-3-2')).toBeVisible()
 }
 
+test.afterAll(cleanupGoogleAccounts)
+
 test.describe('Home actions and profile registration', () => {
   test.beforeEach(() => {
     if (existsSync('.env.local')) {
@@ -596,6 +602,34 @@ test.describe('Home actions and profile registration', () => {
   })
 
   /**
+   * A seat already held is not quietly abandoned: pressing online play again
+   * returns to the open game and says so, rather than opening a second search.
+   */
+  test('the online button returns to a game already open', async ({ page }) => {
+    test.slow()
+    const seed = String(Date.now()).slice(-8)
+    await registerUser(page, `rejoin-${seed}`)
+    await page.getByTestId('online-time-option-15-10').click()
+    await answerLevelPromptIfShown(page)
+    await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
+    const roomId = roomIdOf(page)
+    expect(roomId).toBeTruthy()
+
+    await page.goto('/')
+    await page.getByTestId('online-time-option-15-10').click()
+    await answerLevelPromptIfShown(page)
+    // The toast lives in the root layout, so it survives the navigation into
+    // the room; it clears itself after a few seconds, which is why it is read
+    // before the URL is awaited.
+    await expect(page.getByTestId('app-toast-message')).toContainText(
+      'شما از قبل یک بازی باز داشتید',
+    )
+    await expect(page).toHaveURL(new RegExp(`/online\\?room=${roomId}`), {
+      timeout: ROOM_URL_TIMEOUT,
+    })
+  })
+
+  /**
    * Leaving a running real-time game is the forfeit itself, so the navigation out
    * of the room is held behind the guard question. The leaving player resigns
    * first, the result is recorded, and only then does the address change.
@@ -706,8 +740,7 @@ test.describe('Home actions and profile registration', () => {
     // The phone bar asks first too.
     await secondPage.getByTestId('footer-tab-home').click()
     await expect(secondPage.getByTestId('leave-guard-modal')).toBeVisible()
-    await expect(secondPage.getByTestId('leave-guard-message')).toContainText('آیا از خروج بازی اطمینان دارید؟')
-    await expect(secondPage.getByTestId('leave-guard-modal')).toContainText('خروج از بازی به منزلهٔ انصراف تلقی می‌شود.')
+    await expect(secondPage.getByTestId('leave-guard-message')).toContainText('آیا از خروج بازی مطمئنید؟')
     await secondPage.getByTestId('leave-guard-stay').click()
     await expect(secondPage.getByTestId('leave-guard-modal')).toHaveCount(0)
     await expect(secondPage).toHaveURL(new RegExp(`room=${roomId}`))
@@ -1369,6 +1402,8 @@ test.describe('Home actions and profile registration', () => {
   })
 
   test('the bot game starts and Maia answers a move', async ({ page }) => {
+    // Bot games run server-side live analysis, which is closed to guests.
+    await signInAsGoogleLinkedAccount(page, 'botgame')
     await page.goto('/bot')
     await page.getByTestId('bot-level-1500').click()
 

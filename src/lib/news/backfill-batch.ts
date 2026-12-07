@@ -84,8 +84,8 @@ export interface BackfillOutcome {
   remaining: number;
   /**
    * Every sentence came back in the language it was sent: the translation endpoint is
-   * refusing this pace. Nothing was lost, and nothing will be lost — the caller waits and
-   * asks again, and the store holds what it already holds.
+   * refusing this pace. The articles are still stored (in English) so the next pass does
+   * not fetch them again; the desk can wait and ask for translations again.
    */
   rateLimited: boolean;
   /** One row per source, including the ones that failed. */
@@ -94,7 +94,11 @@ export interface BackfillOutcome {
   nextFidePage: number;
   /** Whether the FIDE archive has pages left after the cursor, inside the window. */
   fideHasMore: boolean;
-  /** In-window articles whose headline stayed English, and were left out of the store. */
+  /**
+   * In-window articles whose headline stayed English. They are stored anyway: the
+   * DeepSeek rewriter works from the original text, and a row that is not stored is a
+   * row every later pass scrapes and translates again.
+   */
   skipped: number;
 }
 
@@ -417,30 +421,18 @@ export async function backfillNewsBatch(
   const retryRows = withTranslations(retries);
   const rows = [...batchRows, ...retryRows];
 
-  // A wholesale refusal reads as every new row still English. Nothing reaches the store in
-  // that state — a headline nobody on this site reads is not a row worth writing — and
-  // the caller's wait-and-ask-again is what clears it. The rate-limit check is part of the
-  // test: one permanently English headline also leaves every new row English, and waiting
-  // on that is waiting forever.
-  if (
+  // A wholesale refusal reads as every new row still English. The rows are stored
+  // anyway, untranslated: the reader's feed drops them until they are translated or
+  // rewritten, but the key is now known, so no later pass scrapes the same story again.
+  // The flag still tells the desk the endpoint is refusing, so it can wait and retry.
+  // The rate-limit check is part of the test: one permanently English headline also
+  // leaves every new row English, and waiting on that is waiting forever.
+  const rateLimited =
+    batchRows.length > 0 &&
     batchRows.every((row) => !row.presentable) &&
-    (await translationEndpointIsRefusing())
-  ) {
-    return {
-      collected: candidates.length,
-      processed: 0,
-      stored: 0,
-      retried: 0,
-      remaining: fresh.length,
-      rateLimited: true,
-      sources,
-      nextFidePage: firstUnfinishedPage(fidePages, known, fideNextPage),
-      fideHasMore,
-      skipped: 0,
-    };
-  }
+    (await translationEndpointIsRefusing());
 
-  const newRows = rows.filter((row) => row.presentable && !known.has(row.key));
+  const newRows = rows.filter((row) => !known.has(row.key));
   const stored = await store.addArticles(
     newRows.map((row) => ({
       key: row.key,
@@ -478,8 +470,8 @@ export async function backfillNewsBatch(
   for (const row of newRows) knownAfter.add(row.key);
 
   // A headline the translator keeps returning unchanged is not going to translate on the
-  // next click either. Treat it as attempted for the cursor, so one memorial notice cannot
-  // hold the archive at page twenty forever, and report it instead of storing English.
+  // next click either. It is stored all the same, so the cursor can move past it and no
+  // later pass scrapes it again; the rewrite is what gives it Persian.
   const skipped = batchRows.filter((row) => !row.presentable).length;
   const settled = new Set(knownAfter);
   for (const row of rows) settled.add(row.key);
@@ -489,8 +481,8 @@ export async function backfillNewsBatch(
     processed: newRows.length + retried,
     stored,
     retried,
-    remaining: Math.max(0, fresh.length - newRows.length - skipped),
-    rateLimited: false,
+    remaining: Math.max(0, fresh.length - newRows.length),
+    rateLimited,
     sources,
     nextFidePage: firstUnfinishedPage(fidePages, settled, fideNextPage),
     fideHasMore,

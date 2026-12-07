@@ -205,6 +205,12 @@ async function handleNotifications(
     return sessionMismatchResponse()
   }
 
+  const profileIdPromise = getProfileIdByUsername(sessionUsername).catch(
+    (error: unknown) => {
+      console.warn('[profile] discount notifications unavailable', error)
+      return null
+    },
+  )
   let result: ReturnType<UserStore['getNotifications']>
   try {
     const stored = await withProfileUserRead(
@@ -229,7 +235,7 @@ async function handleNotifications(
     code?: string
   }> = result.notifications
   try {
-    const profileId = await getProfileIdByUsername(sessionUsername)
+    const profileId = await profileIdPromise
     if (profileId) {
       const discounts = await listDiscountNotifications(profileId)
       discountUnreadCount = discounts.unreadCount

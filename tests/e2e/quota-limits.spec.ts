@@ -2,6 +2,10 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { requireDataApi } from './data-api-guard'
+import {
+  cleanupGoogleAccounts,
+  signInAsGoogleLinkedAccount,
+} from './helpers/google-account'
 
 /**
  * The daily counters, against the local database.
@@ -131,6 +135,13 @@ test.beforeAll(async () => {
 })
 
 test.afterEach(cleanup)
+test.afterAll(cleanupGoogleAccounts)
+
+/** The cookie header of the account signed in on the page. */
+const cookieHeader = async (page: import('@playwright/test').Page): Promise<string> =>
+  (await page.context().cookies())
+    .map((entry) => `${entry.name}=${entry.value}`)
+    .join('; ')
 
 test('consume_daily_usage allows exactly the limit and rejects the next use', async () => {
   const identity = directIdentity('limit')
@@ -201,73 +212,90 @@ test('one event id spends once, and the two features have separate counters', as
 })
 
 test('the usage route spends the key quota and answers 429 at the limit', async ({
+  page,
   request,
 }) => {
   const clientId = browserIdentity('route-key')
 
-  const first = await request.post('/api/chess/usage', {
+  // A guest has no engine access: refused before anything is spent.
+  const guest = await request.post('/api/chess/usage', {
     data: { feature: 'best-move.key', clientId },
   })
+  expect(guest.status()).toBe(403)
+  expect(await guest.json()).toMatchObject({
+    error: { code: 'ENGINE_REQUIRES_GOOGLE' },
+  })
+
+  // A Google-linked free account: three keys a day.
+  const username = await signInAsGoogleLinkedAccount(page, 'quota')
+  identities.add(`u:${username}`)
+  const headers = { cookie: await cookieHeader(page) }
+  const pressKey = () =>
+    request.post('/api/chess/usage', {
+      headers,
+      data: { feature: 'best-move.key', clientId },
+    })
+
+  const first = await pressKey()
   expect(first.status()).toBe(200)
   expect(await first.json()).toMatchObject({
     ok: true,
     used: 1,
-    limit: 1,
-    remaining: 0,
+    limit: 3,
+    remaining: 2,
   })
 
-  const second = await request.post('/api/chess/usage', {
-    data: { feature: 'best-move.key', clientId },
-  })
-  expect(second.status()).toBe(429)
-  expect(await second.json()).toMatchObject({
+  expect((await pressKey()).status()).toBe(200)
+  expect((await pressKey()).status()).toBe(200)
+
+  const over = await pressKey()
+  expect(over.status()).toBe(429)
+  expect(await over.json()).toMatchObject({
     error: {
       code: 'QUOTA_EXCEEDED',
-      details: { feature: 'key', limit: 1, used: 1 },
+      details: { feature: 'key', limit: 3, used: 3 },
     },
   })
 })
 
 test('the analysis beacon counts an open but spends only an event id once', async ({
+  page,
   request,
 }) => {
   const clientId = browserIdentity('route-analysis')
   const eventId = `analysis-${Date.now()}`
 
-  const open = await request.post('/api/chess/usage', {
-    data: { feature: 'analysis.open', clientId },
-  })
+  const username = await signInAsGoogleLinkedAccount(page, 'quota')
+  identities.add(`u:${username}`)
+  const headers = { cookie: await cookieHeader(page) }
+  const beacon = (data: Record<string, unknown>) =>
+    request.post('/api/chess/usage', { headers, data })
+
+  const open = await beacon({ feature: 'analysis.open', clientId })
   expect(open.status()).toBe(200)
   expect(await open.json()).toMatchObject({ ok: true, counted: true })
 
-  const first = await request.post('/api/chess/usage', {
-    data: { feature: 'analysis.open', clientId, eventId },
-  })
+  const first = await beacon({ feature: 'analysis.open', clientId, eventId })
   expect(first.status()).toBe(200)
   expect(await first.json()).toMatchObject({
     ok: true,
     counted: false,
     used: 1,
-    limit: 1,
-    remaining: 0,
+    limit: 3,
+    remaining: 2,
   })
 
-  const repeated = await request.post('/api/chess/usage', {
-    data: { feature: 'analysis.open', clientId, eventId },
-  })
+  const repeated = await beacon({ feature: 'analysis.open', clientId, eventId })
   expect(repeated.status()).toBe(200)
   expect(await repeated.json()).toMatchObject({ ok: true, counted: false, used: 1 })
 
-  const differentEvent = await request.post('/api/chess/usage', {
-    data: { feature: 'analysis.open', clientId, eventId: `${eventId}-other` },
+  const differentEvent = await beacon({
+    feature: 'analysis.open',
+    clientId,
+    eventId: `${eventId}-other`,
   })
-  expect(differentEvent.status()).toBe(429)
-  expect(await differentEvent.json()).toMatchObject({
-    error: {
-      code: 'QUOTA_EXCEEDED',
-      details: { feature: 'analysis', limit: 1, used: 1 },
-    },
-  })
+  expect(differentEvent.status()).toBe(200)
+  expect(await differentEvent.json()).toMatchObject({ ok: true, used: 2 })
 })
 
 test('prune_daily_usage removes the old rows and keeps today', async () => {

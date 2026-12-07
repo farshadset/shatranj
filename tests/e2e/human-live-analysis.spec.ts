@@ -4,8 +4,23 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { requireDataApi } from "./data-api-guard";
+import {
+  cleanupGoogleAccounts,
+  signInAsGoogleLinkedAccount,
+} from "./helpers/google-account";
 
 test.beforeAll(requireDataApi);
+
+// The analysis page spends engine time, which now needs an account verified
+// through Google. The room seats stay guests; only the page's identity is the
+// account, which is exactly the split the real page has.
+test.beforeEach(async ({ page }) => {
+  await signInAsGoogleLinkedAccount(page, "ana");
+});
+
+test.afterAll(async () => {
+  await cleanupGoogleAccounts();
+});
 
 /**
  * A human game is analysed while it is played, and shown only afterwards.

@@ -20,14 +20,9 @@ import {
   type WireSeat,
 } from './review-mapping'
 import type { GameAnalysis } from './types'
-import { TaskLimiter, taskLimiterEnvInt } from '@/lib/server/task-limiter'
+import { sharedReviewLimiter } from '@/lib/server/live-activity'
 
-const reviewLimiter = new TaskLimiter({
-  limit: taskLimiterEnvInt('GAME_REVIEW_CONCURRENCY', 2, 1, 4),
-  maxQueue: taskLimiterEnvInt('GAME_REVIEW_QUEUE', 4, 0, 16),
-  waitTimeoutMs: taskLimiterEnvInt('GAME_REVIEW_WAIT_MS', 30_000, 1_000, 120_000),
-  retryAfterSeconds: 15,
-})
+const reviewLimiter = sharedReviewLimiter()
 
 export type { ReviewOutcome } from './review-mapping'
 
@@ -112,6 +107,8 @@ export async function getGameAnalysis(
     engineDepth?: number
     force?: boolean
     game?: GameForAnalysis & { botRating?: number | null }
+    priority?: 'high' | 'low'
+    engineBudgetSeconds?: number
   }
 ): Promise<GameAnalysis> {
   return (await getGameAnalysisCached(roomId, options)).analysis
@@ -137,6 +134,10 @@ export async function getGameAnalysisCached(
      * work, and a request that is refused here has not started any.
      */
     beforeCompute?: () => Promise<unknown>
+    /** Queue priority for the engine pass: paid requests ahead of free ones. */
+    priority?: 'high' | 'low'
+    /** The daily engine budget ceiling this request is checked against. */
+    engineBudgetSeconds?: number
   }
 ): Promise<{ analysis: GameAnalysis; cached: boolean }> {
   const { snapshot } = options
@@ -151,7 +152,14 @@ export async function getGameAnalysisCached(
 
   const payload = await reviewLimiter.run(async () => {
     await options.beforeCompute?.()
-    return computeAnalysis(roomId, snapshot, identity.engineDepth, options.game)
+    return computeAnalysis(
+      roomId,
+      snapshot,
+      identity.engineDepth,
+      options.game,
+      options.priority ?? 'low',
+      options.engineBudgetSeconds
+    )
   })
   await writeCachedReview(roomId, payload, identity)
   return { analysis: payload, cached: false }
@@ -174,7 +182,9 @@ async function computeAnalysis(
   roomId: string,
   snapshot: ReviewOutcome,
   engineDepth: number,
-  providedGame?: GameForAnalysis & { botRating?: number | null }
+  providedGame?: GameForAnalysis & { botRating?: number | null },
+  priority: 'high' | 'low' = 'low',
+  engineBudgetSeconds?: number
 ): Promise<GameAnalysis> {
   const game = providedGame ?? (await readGameForAnalysis(roomId))
   if (!game) {
@@ -199,6 +209,8 @@ async function computeAnalysis(
     // which is not a requirement for showing a player what they played.
     minPlies: 1,
     engineDepth,
+    priority,
+    engineBudgetSeconds,
   })
 
   const review = buildReview(

@@ -119,10 +119,25 @@ const store = () => {
   }
 }
 
+/**
+ * The step a browser with this many cores should start on.
+ *
+ * The first review runs in the reader's own browser when they have no server
+ * engine, so the default has to fit the machine doing the search: four cores or
+ * fewer (a phone, a cheap laptop) starts at the cheap step, anything stronger
+ * starts at the default. A stored choice always wins over this guess.
+ */
+function hardwareDefaultDepth(cores: number | undefined): ReviewDepth {
+  if (cores === undefined || !Number.isFinite(cores)) return DEFAULT_REVIEW_DEPTH
+  return cores <= 4 ? REVIEW_DEPTHS[0].depth : DEFAULT_REVIEW_DEPTH
+}
+
 /** The depth this browser asked for last, or the default when it has never asked. */
 export function readPreferredReviewDepth(): ReviewDepth {
   const raw = store()?.getItem(REVIEW_DEPTH_STORAGE_KEY)
-  return raw === null || raw === undefined ? DEFAULT_REVIEW_DEPTH : normalizeReviewDepth(raw)
+  if (raw !== null && raw !== undefined) return normalizeReviewDepth(raw)
+  const cores = typeof navigator === 'undefined' ? undefined : navigator.hardwareConcurrency
+  return hardwareDefaultDepth(cores)
 }
 
 /** Stores the choice for the next review, whatever storage thinks about it. */

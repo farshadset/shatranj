@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server'
 import { precomputeLiveEval } from '@/lib/chess/analysis/live-eval'
 import { asApiError, jsonResponse, normalizeRoomId, parseJson } from '@/lib/chess/http'
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
-import { resolveViewer } from '@/lib/plans/entitlements'
+import { requireEngineAccess, resolveViewer } from '@/lib/plans/entitlements'
 import { clampReviewDepth, normalizeReviewDepth } from '@/lib/chess/review-depth'
 
 /**
@@ -87,6 +87,7 @@ export async function POST(request: NextRequest, { params }: Params): Promise<Re
     }
 
     const viewer = await resolveViewer(request)
+    requireEngineAccess(viewer, 'analysis')
     // The depth the review will actually ask for, capped by the plan. A free plan can
     // only read depth eight back, so searching deeper would be work the review never
     // uses; a paid plan may warm sixteen or nineteen. An older client that sends no

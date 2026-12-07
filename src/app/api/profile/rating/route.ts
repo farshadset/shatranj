@@ -92,20 +92,44 @@ export async function GET(request: Request): Promise<Response> {
     history: number[]
     historyDates: string[]
   }> = []
+  let views = 0
+  // True once the anti-cheat system has formally warned this account. The same
+  // definition containment uses to stop its games moving rating, so a public mark
+  // and a private restriction can never disagree.
+  let flagged = false
   const ratingKey = row?.rating_key ?? null
   if (ratingKey) {
-    const { data: categoryRows, error: categoryError } = await admin.rpc(
-      'get_category_ratings',
-      { p_player_key: `u:${ratingKey}` }
-    )
-    // Every recorded rating point per category, oldest first — the sparkline input.
-    // The RPC filters by age; a century is its "all" (the history starts with the site).
+    const playerKey = `u:${ratingKey}`
+    // These reads depend only on the rating key. Awaiting them one by one
+    // made the hottest public route several sequential database round trips.
+    const [categoryResult, historyResult, viewResult, strengthResult] = await Promise.all([
+      admin.rpc('get_category_ratings', { p_player_key: playerKey }),
+      // Every recorded rating point per category, oldest first — the sparkline input.
+      // The RPC filters by age; a century is its "all" (the history starts with the site).
+      admin.rpc('get_category_rating_history', {
+        p_player_key: playerKey,
+        p_days: 36500,
+      }),
+      // How many times other users have looked at this profile.
+      admin.rpc('get_profile_views', { p_player_key: playerKey }),
+      // Fair-play standing for the mark beside the rating. A missing row is an
+      // unmarked player, not an error; a failed read leaves the player unmarked
+      // rather than showing a question mark nobody earned.
+      admin
+        .from('player_strength_profiles')
+        .select('warnings_issued')
+        .eq('player_key', playerKey)
+        .maybeSingle(),
+    ])
+    if (!strengthResult.error) {
+      const warnings =
+        ((strengthResult.data as { warnings_issued?: number } | null)?.warnings_issued ?? 0)
+      flagged = warnings > 0
+    }
+    const { data: categoryRows, error: categoryError } = categoryResult
+    const { data: historyRows, error: historyError } = historyResult
     const history = new Map<string, number[]>()
     const historyDates = new Map<string, string[]>()
-    const { data: historyRows, error: historyError } = await admin.rpc(
-      'get_category_rating_history',
-      { p_player_key: `u:${ratingKey}`, p_days: 36500 }
-    )
     if (!historyError && Array.isArray(historyRows)) {
       for (const historyRow of historyRows) {
         const points = history.get(historyRow.category) ?? []
@@ -131,14 +155,8 @@ export async function GET(request: Request): Promise<Response> {
         }
       })
     }
-  }
 
-  // How many times other users have looked at this profile.
-  let views = 0
-  if (ratingKey) {
-    const { data: viewCount, error: viewsError } = await admin.rpc('get_profile_views', {
-      p_player_key: `u:${ratingKey}`,
-    })
+    const { data: viewCount, error: viewsError } = viewResult
     if (!viewsError && typeof viewCount === 'number' && Number.isFinite(viewCount)) {
       views = viewCount
     }
@@ -150,6 +168,7 @@ export async function GET(request: Request): Promise<Response> {
       gamesPlayed: row?.games_played ?? null,
       ratingKey,
       views,
+      flagged,
       categories,
     },
     200

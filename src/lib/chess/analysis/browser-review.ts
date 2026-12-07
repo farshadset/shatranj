@@ -4,7 +4,7 @@ import type { PlayableGame } from '@/lib/history/game-loader'
 import { analysePositionsBrowser } from '../browser-engine'
 import { buildReview } from '../anti-cheat/review'
 import { analyseGameWith, type EngineResult } from '../anti-cheat/replay-core'
-import type { GameForAnalysis, StoredMove } from '../anti-cheat/types'
+import type { GameForAnalysis, SideMeasurement, StoredMove } from '../anti-cheat/types'
 import type { RoomSnapshot } from '../types'
 import type { GameAnalysis } from './types'
 import {
@@ -180,13 +180,20 @@ function outcomeOfHistory(game: PlayableGame): ReviewOutcome {
  * Shared by the room snapshot and the imported record so the two paths cannot drift:
  * both measure every ply, build the same review and hand it to the same wire mapper.
  */
+export interface BrowserReviewMeasurement {
+  analysis: GameAnalysis
+  /** The measured half-sides, which the anti-cheat claim is built from. */
+  white: SideMeasurement
+  black: SideMeasurement
+}
+
 async function reviewInBrowser(input: {
   game: GameForAnalysis
   gameKey: string
   outcome: ReviewOutcome
   seats: { white: WireSeat; black: WireSeat }
   engineDepth: number
-}): Promise<GameAnalysis> {
+}): Promise<BrowserReviewMeasurement> {
   const { game, gameKey, outcome, seats, engineDepth } = input
 
   const analysis = await analyseGameWith(
@@ -240,14 +247,18 @@ async function reviewInBrowser(input: {
     )
   }
 
-  return buildWireAnalysis(
-    gameKey,
-    outcome,
-    analysis,
-    review,
-    game.moves.length,
-    seats
-  )
+  return {
+    analysis: buildWireAnalysis(
+      gameKey,
+      outcome,
+      analysis,
+      review,
+      game.moves.length,
+      seats
+    ),
+    white: analysis.white,
+    black: analysis.black,
+  }
 }
 
 /**
@@ -257,6 +268,19 @@ export async function buildBrowserReview(
   snapshot: RoomSnapshot,
   engineDepth: number
 ): Promise<GameAnalysis> {
+  return (await buildBrowserReviewWithMeasurement(snapshot, engineDepth)).analysis
+}
+
+/**
+ * The room review plus the measured sides.
+ *
+ * The analysis page uses this so the anti-cheat claim it sends is built from the
+ * same engine pass the reader is already paying for, rather than searching twice.
+ */
+export async function buildBrowserReviewWithMeasurement(
+  snapshot: RoomSnapshot,
+  engineDepth: number
+): Promise<BrowserReviewMeasurement> {
   return reviewInBrowser({
     game: gameFromSnapshot(snapshot),
     gameKey: snapshot.roomId,
@@ -279,11 +303,13 @@ export async function buildBrowserHistoryReview(
   gameKey: string,
   engineDepth: number
 ): Promise<GameAnalysis> {
-  return reviewInBrowser({
-    game: historyGameForAnalysis(game, gameKey),
-    gameKey,
-    outcome: outcomeOfHistory(game),
-    seats: seatsFromHistory(game),
-    engineDepth,
-  })
+  return (
+    await reviewInBrowser({
+      game: historyGameForAnalysis(game, gameKey),
+      gameKey,
+      outcome: outcomeOfHistory(game),
+      seats: seatsFromHistory(game),
+      engineDepth,
+    })
+  ).analysis
 }

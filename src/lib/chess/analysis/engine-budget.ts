@@ -23,6 +23,24 @@ function readBudgetEnv(): number {
 }
 
 /**
+ * The share of the daily engine seconds the free plan may spend.
+ *
+ * The counter is shared, so this is a floor on what is left for paid plans rather
+ * than a separate wallet: once the site has spent this much, free requests are
+ * refused while paid requests may keep going up to the full daily budget. Half the
+ * total by default; overridable for a deployment that wants a different split.
+ */
+export const ENGINE_FREE_DAILY_BUDGET_SECONDS = readFreeBudgetEnv()
+
+function readFreeBudgetEnv(): number {
+  const parsed = Number(process.env.ENGINE_FREE_DAILY_BUDGET_SECONDS)
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return Math.min(Math.round(parsed), ENGINE_DAILY_BUDGET_SECONDS)
+  }
+  return Math.max(1, Math.round(ENGINE_DAILY_BUDGET_SECONDS / 2))
+}
+
+/**
  * Thrown before a search runs, so the cost is never paid for a request that will
  * answer with nothing.
  *

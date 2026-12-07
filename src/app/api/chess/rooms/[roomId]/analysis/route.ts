@@ -12,6 +12,10 @@ import {
   normalizeReviewDepth,
 } from '@/lib/chess/review-depth'
 import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
+import {
+  ENGINE_DAILY_BUDGET_SECONDS,
+  ENGINE_FREE_DAILY_BUDGET_SECONDS,
+} from '@/lib/chess/analysis/engine-budget'
 import { TaskLimitError } from '@/lib/server/task-limiter'
 
 // A review costs a full engine pass over the game, which is seconds of work. Next
@@ -128,6 +132,14 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
     const { analysis, cached } = await getGameAnalysisCached(roomId, {
       snapshot,
       engineDepth: reviewDepth,
+      // Paid requests go first when the engine pool is busy; a free request
+      // waits in line rather than losing its quota. The budget ceiling keeps a
+      // free share reserved for paid plans instead of one shared daily cap.
+      priority: viewer.plan === 'free' ? 'low' : 'high',
+      engineBudgetSeconds:
+        viewer.plan === 'free'
+          ? ENGINE_FREE_DAILY_BUDGET_SECONDS
+          : ENGINE_DAILY_BUDGET_SECONDS,
     })
 
     return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
@@ -137,7 +149,8 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
         {
           error: {
             code: error.code,
-            message: 'تحلیل‌های هم‌زمان به سقف ظرفیت سرور رسیده‌اند. چند لحظه بعد دوباره تلاش کنید.',
+            message:
+              'سرور در این لحظه شلوغ است؛ لطفاً چند لحظه بعد دوباره تلاش کنید. از صبر شما سپاسگزاریم.',
           },
         },
         error.status,

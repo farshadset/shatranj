@@ -2,11 +2,17 @@ import { createHash, randomBytes, randomUUID } from 'crypto'
 import { Chess, type Move, type Square } from 'chess.js'
 
 import { ChessApiError } from '@/lib/chess/api-error'
-import { notifyRoomChanged } from '@/lib/chess/realtime-notify'
-import { normalizePlan } from '@/lib/plans/entitlements'
+import { notifyLocalRoomChanged, notifyLocalRoomPrefix } from '@/lib/chess/realtime-notify'
+import { entitlementsFor, normalizePlan } from '@/lib/plans/entitlements'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import type { Tables } from '@/lib/profile/database.types'
 import { clientIp } from '@/lib/security/request-guards'
+import { classroomCallLimit } from './limits'
+import {
+  MAX_CLASSROOM_NAME_LENGTH,
+  normalizeClassroomClientId,
+  normalizeClassroomName,
+} from './http'
 import {
   finishMatch,
   MATCH_MAX_INCREMENT_MS,
@@ -55,13 +61,8 @@ const PARTICIPANT_ACTIVE_MS = 45_000
 /** A participant whose tab is gone stops holding a free seat after this. */
 const PARTICIPANT_STALE_MS = 2 * 60_000
 
-/**
- * Every classroom feature is open to every plan for now. Pricing and caps are
- * decided after a lesson's real server cost can be measured.
- */
-const ROOM_PARTICIPANT_LIMIT: number | null = null
-
 const CHAT_HISTORY = 80
+const SYSTEM_HISTORY = 40
 const EVENT_BATCH = 200
 const MAX_CHAT_LENGTH = 2_000
 const MAX_SIGNAL_BYTES = 96_000
@@ -103,6 +104,43 @@ function requireAdmin() {
     throw new ChessApiError(503, 'CLASSROOM_UNAVAILABLE', 'کلاس درس در این سرور فعال نیست.')
   }
   return admin
+}
+
+/**
+ * The classroom limits that belong to a plan.
+ *
+ * The room stores the host's plan at creation, so a student joining an old room
+ * gets the capacity the coach had when the class opened rather than whatever
+ * either of them has today.
+ */
+function classroomEntitlements(rawPlan: unknown) {
+  return entitlementsFor(normalizePlan(rawPlan), false)
+}
+
+/**
+ * The doorbell a participant's tab is holding.
+ *
+ * A seat rather than the whole room: a signal is for one peer, and waking every
+ * other tab made a four-person call fetch dozens of full snapshots for every
+ * batch of ICE candidates.
+ */
+export function classroomDoorbellKey(roomId: string, participantId: string): string {
+  return `classroom:${roomId}:${participantId}`
+}
+
+/** A change everyone should see: the bare key for old tabs, every seat for new. */
+function notifyClassroomChanged(roomId: string): void {
+  notifyLocalRoomChanged(`classroom:${roomId}`)
+  notifyLocalRoomPrefix(`classroom:${roomId}:`)
+}
+
+/** A signal for one peer, or everyone when it has no target. */
+function notifyClassroomParticipant(roomId: string, participantId: string | null): void {
+  if (!participantId) {
+    notifyClassroomChanged(roomId)
+    return
+  }
+  notifyLocalRoomChanged(classroomDoorbellKey(roomId, participantId))
 }
 
 function mintToken(): string {
@@ -230,6 +268,7 @@ function toParticipant(row: ParticipantRow): ClassroomParticipant {
     chatMuted: row.chat_muted === true,
     micMuted: row.mic_muted === true,
     cameraMuted: row.camera_muted === true,
+    inCall: (row as ParticipantRow & { in_call?: boolean }).in_call === true,
     joinedAt: epoch(row.joined_at),
     lastSeenAt,
     online: Date.now() - lastSeenAt < PARTICIPANT_ACTIVE_MS,
@@ -252,18 +291,32 @@ function toEvent(row: EventRow): ClassroomEvent {
   }
 }
 
+function hostIsPlaying(state: ClassroomState, participants: ClassroomParticipant[]): boolean {
+  if (state.match?.status !== 'active') return false
+  const host = participants.find((entry) => entry.role === 'host')
+  return Boolean(host && (state.match.whiteId === host.id || state.match.blackId === host.id))
+}
+
 function toRoom(row: RoomRow, participants: ClassroomParticipant[], me: ClassroomParticipant): ClassroomRoom {
+  const state = stateOf(row)
+  if (hostIsPlaying(state, participants)) {
+    // A coach who takes a seat is a player. The engine must not handicap the opponent,
+    // including an answer that was shared before the match began.
+    state.onlyCoach = false
+    state.shareAnalysis = false
+    state.analysis = null
+  }
   return {
     roomId: row.room_id,
     title: row.title,
     hostName: row.host_name,
     mode: row.mode === 'offline' ? 'offline' : 'online',
     openEnrollment: row.open_enrollment,
-    state: stateOf(row),
+    state,
     version: row.version,
     createdAt: epoch(row.created_at),
     updatedAt: epoch(row.updated_at),
-    maxParticipants: ROOM_PARTICIPANT_LIMIT,
+    maxParticipants: row.participant_limit,
     participantCount: participants.filter((entry) => entry.online).length,
     myRole: me.role,
     myControl: me.control,
@@ -285,13 +338,40 @@ async function readParticipantRow(roomId: string, token: string): Promise<Partic
     throw new ChessApiError(500, 'CLASSROOM_READ_FAILED', error.message)
   }
   if (!data) {
+    // A kick deletes the seat but leaves a ban that still names this token. Saying
+    // "invalid id" here would hide the real reason until the person tries to join
+    // again, and an ejected student deserves the reason on the spot.
+    const ban = await findActiveBan(roomId, hashToken(token), null, null)
+    if (ban) throw banRejection(ban)
     throw new ChessApiError(401, 'CLASSROOM_UNAUTHORIZED', 'شناسه این کلاس معتبر نیست. دوباره وارد شوید.')
   }
   return data
 }
 
-export async function assertClassroomParticipant(roomId: string, token: string): Promise<void> {
-  await readParticipantRow(roomId, token)
+/**
+ * Checks the seat and keeps it alive while its doorbell is held.
+ *
+ * The held request is the heartbeat, so the write happens here rather than in a
+ * second request when the wait times out. Twenty seconds is shorter than the
+ * forty-five-second presence window and long enough that a fifteen-second poll
+ * writes at most every other turn.
+ */
+export async function holdClassroomParticipant(roomId: string, token: string): Promise<string> {
+  let row: ParticipantRow
+  try {
+    row = await readParticipantRow(roomId, token)
+  } catch (error: unknown) {
+    // A closed room cascades its seats. Without this mapping a poll that lands after
+    // the delete reports an invalid token, and the tab never learns the class closed.
+    if (error instanceof ChessApiError && error.status === 401) {
+      if (!(await classroomRoomExists(roomId))) {
+        throw new ChessApiError(404, 'CLASSROOM_NOT_FOUND', 'این کلاس بسته شده است.')
+      }
+    }
+    throw error
+  }
+  await touchParticipant(row.id, 20_000)
+  return row.id
 }
 
 function formatRemaining(until: number): string {
@@ -301,49 +381,52 @@ function formatRemaining(until: number): string {
 }
 
 /**
- * The ban that still holds for this browser.
+ * The ban that still holds for this person.
  *
  * A kick deletes the participant, so the token that identified them is gone from
- * the participants table; the ban keeps its hash, and the browser's client id is
- * the second handle for a tab that has already dropped the token from storage.
+ * the participants table; the ban keeps its hash, the browser's client id and the
+ * account name. The account is the durable handle: clearing site data or opening
+ * a private window changes the first two but not the name that signed in.
+ *
+ * Matching happens here rather than in a PostgREST `.or()` because the client id
+ * and account name come from a request and would otherwise be filter syntax.
  */
 async function findActiveBan(
   roomId: string,
   tokenHash: string | null,
   clientId: string | null,
+  username: string | null,
 ): Promise<BanRow | null> {
-  const filters: string[] = []
-  if (tokenHash) filters.push(`token_hash.eq.${tokenHash}`)
-  if (clientId) filters.push(`client_id.eq.${clientId}`)
-  if (filters.length === 0) return null
+  if (!tokenHash && !clientId && !username) return null
 
   const admin = requireAdmin()
   const { data, error } = await admin
     .from('classroom_bans')
     .select('*')
     .eq('room_id', roomId)
-    .or(filters.join(','))
     .order('created_at', { ascending: false })
-    .limit(20)
+    .limit(50)
   if (error) {
     throw new ChessApiError(500, 'CLASSROOM_READ_FAILED', error.message)
   }
   const now = Date.now()
-  return (data ?? []).find((row) => row.until === null || epoch(row.until) > now) ?? null
+  return (
+    (data ?? []).find((row) => {
+      const matches =
+        (tokenHash !== null && row.token_hash === tokenHash) ||
+        (clientId !== null && row.client_id === clientId) ||
+        (username !== null && row.username === username)
+      return matches && (row.until === null || epoch(row.until) > now)
+    }) ?? null
+  )
 }
 
-async function assertNotBanned(
-  roomId: string,
-  tokenHash: string | null,
-  clientId: string | null,
-): Promise<void> {
-  const ban = await findActiveBan(roomId, tokenHash, clientId)
-  if (!ban) return
+function banRejection(ban: BanRow): ChessApiError {
   if (!ban.until) {
-    throw new ChessApiError(403, 'CLASSROOM_BANNED', 'شما از این کلاس اخراج شده‌اید.')
+    return new ChessApiError(403, 'CLASSROOM_BANNED', 'شما از این کلاس اخراج شده‌اید.')
   }
   const until = epoch(ban.until)
-  throw new ChessApiError(
+  return new ChessApiError(
     403,
     'CLASSROOM_BANNED',
     `شما از این کلاس اخراج شده‌اید؛ ${formatRemaining(until)} دیگر می‌توانید دوباره وارد شوید.`,
@@ -351,12 +434,27 @@ async function assertNotBanned(
   )
 }
 
-async function touchParticipant(id: string): Promise<void> {
+async function assertNotBanned(
+  roomId: string,
+  tokenHash: string | null,
+  clientId: string | null,
+  username: string | null,
+): Promise<void> {
+  const ban = await findActiveBan(roomId, tokenHash, clientId, username)
+  if (ban) throw banRejection(ban)
+}
+
+async function touchParticipant(id: string, minAgeMs = 0): Promise<void> {
   const admin = requireAdmin()
-  const { error } = await admin
-    .from('classroom_participants')
-    .update({ last_seen_at: new Date().toISOString() })
-    .eq('id', id)
+  const seenAt = new Date().toISOString()
+  const { error } =
+    minAgeMs > 0
+      ? await admin
+          .from('classroom_participants')
+          .update({ last_seen_at: seenAt })
+          .eq('id', id)
+          .lt('last_seen_at', new Date(Date.now() - minAgeMs).toISOString())
+      : await admin.from('classroom_participants').update({ last_seen_at: seenAt }).eq('id', id)
   if (error) {
     console.warn('[classroom] presence write failed', { participantId: id, message: error.message })
   }
@@ -408,20 +506,48 @@ async function readEvents(
   roomId: string,
   participantId: string,
   since?: number,
+  before?: number,
 ): Promise<ClassroomEvent[]> {
   const admin = requireAdmin()
-  if (since === undefined) {
+  if (before !== undefined) {
     const { data, error } = await admin
       .from('classroom_events')
       .select('*')
       .eq('room_id', roomId)
       .eq('kind', 'chat')
+      .lt('id', before)
       .order('id', { ascending: false })
       .limit(CHAT_HISTORY)
     if (error) {
       throw new ChessApiError(500, 'CLASSROOM_READ_FAILED', error.message)
     }
     return (data ?? []).reverse().map(toEvent)
+  }
+
+  if (since === undefined) {
+    const [chatsResult, systemResult] = await Promise.all([
+      admin
+        .from('classroom_events')
+        .select('*')
+        .eq('room_id', roomId)
+        .eq('kind', 'chat')
+        .order('id', { ascending: false })
+        .limit(CHAT_HISTORY),
+      admin
+        .from('classroom_events')
+        .select('*')
+        .eq('room_id', roomId)
+        .eq('kind', 'system')
+        .order('id', { ascending: false })
+        .limit(SYSTEM_HISTORY),
+    ])
+    const error = chatsResult.error ?? systemResult.error
+    if (error) {
+      throw new ChessApiError(500, 'CLASSROOM_READ_FAILED', error.message)
+    }
+    return [...(chatsResult.data ?? []), ...(systemResult.data ?? [])]
+      .map(toEvent)
+      .sort((left, right) => left.id - right.id)
   }
 
   const { data, error } = await admin
@@ -610,14 +736,16 @@ async function participantCanMove(
 }
 
 function uniqueName(name: string, existing: string[]): string {
-  const trimmed = name.trim() || 'دانش‌آموز'
+  const trimmed = normalizeClassroomName(name, 'دانش‌آموز')
   const taken = new Set(existing.map((entry) => entry.trim().toLowerCase()))
   if (!taken.has(trimmed.toLowerCase())) return trimmed
+  // Leave room for the suffix so it is never the part that gets cut off.
+  const base = trimmed.slice(0, MAX_CLASSROOM_NAME_LENGTH - 6).trim() || 'دانش‌آموز'
   for (let suffix = 2; suffix < 100; suffix += 1) {
-    const candidate = `${trimmed} (${suffix})`
+    const candidate = `${base} (${suffix})`
     if (!taken.has(candidate.toLowerCase())) return candidate
   }
-  return `${trimmed} (${Date.now().toString(36).slice(-4)})`
+  return `${base} (${Date.now().toString(36).slice(-3)})`
 }
 
 export async function createClassroom(input: {
@@ -631,8 +759,12 @@ export async function createClassroom(input: {
 }): Promise<{ session: ClassroomSession; token: string }> {
   const admin = requireAdmin()
   const token = mintToken()
-  const hostName = input.hostName.trim() || 'مربی'
+  const hostName = normalizeClassroomName(input.hostName, 'مربی')
   const title = (input.title?.trim() || 'کلاس درس').slice(0, 80)
+  const hostUsername = input.hostUsername?.trim().toLowerCase() || null
+  const hostPlan = normalizePlan(input.hostPlan)
+  const hostLimits = entitlementsFor(hostPlan, false)
+  const clientId = normalizeClassroomClientId(input.clientId)
   const mode: ClassroomMode = input.mode === 'offline' ? 'offline' : 'online'
 
   let roomRow: RoomRow | null = null
@@ -644,11 +776,12 @@ export async function createClassroom(input: {
         room_id: roomId,
         title,
         host_name: hostName,
-        host_username: input.hostUsername?.trim().toLowerCase() || null,
-        host_plan: normalizePlan(input.hostPlan),
+        host_username: hostUsername,
+        host_plan: hostPlan,
         mode,
         network_key: mode === 'offline' ? input.networkKey ?? null : null,
         open_enrollment: true,
+        participant_limit: hostLimits.classroomParticipants,
         state: initialState() as unknown as RoomRow['state'],
         version: 1,
       })
@@ -673,7 +806,8 @@ export async function createClassroom(input: {
       token_hash: hashToken(token),
       role: 'host',
       control: 'full',
-      client_id: input.clientId?.trim() || null,
+      client_id: clientId,
+      username: hostUsername,
     })
     .select('*')
     .single()
@@ -725,18 +859,22 @@ export async function findNearbyClassroom(networkKey: string | null): Promise<Ro
 
 export async function joinClassroom(
   roomId: string,
-  input: { name?: string; token?: string; clientId?: string | null },
+  input: { name?: string; token?: string; clientId?: string | null; username?: string | null },
 ): Promise<{ session: ClassroomSession; token: string }> {
   const admin = requireAdmin()
   const existingToken = input.token?.trim() ?? ''
   const tokenHash = existingToken ? hashToken(existingToken) : null
-  const clientId = input.clientId?.trim() || null
+  const clientId = normalizeClassroomClientId(input.clientId)
+  const username = input.username?.trim().toLowerCase() || null
 
-  await assertNotBanned(roomId, tokenHash, clientId)
+  await assertNotBanned(roomId, tokenHash, clientId, username)
 
   if (existingToken) {
     try {
       const existing = await readParticipantRow(roomId, existingToken)
+      if (!existing.username && username) {
+        await admin.from('classroom_participants').update({ username }).eq('id', existing.id)
+      }
       await touchParticipant(existing.id)
       const session = await getClassroomSession(roomId, existingToken)
       return { session, token: existingToken }
@@ -762,6 +900,16 @@ export async function joinClassroom(
   }
 
   const participants = await readParticipantRows(roomId)
+  const limits = classroomEntitlements(roomRow.host_plan)
+  if (participants.length >= roomRow.participant_limit) {
+    throw new ChessApiError(
+      403,
+      'CLASSROOM_FULL',
+      `ظرفیت این کلاس (طرح ${limits.label}) پر است؛ حداکثر ${roomRow.participant_limit.toLocaleString('fa-IR')} نفر.`,
+      { details: { plan: normalizePlan(roomRow.host_plan), limit: roomRow.participant_limit } },
+    )
+  }
+
   const token = mintToken()
   const name = uniqueName(input.name ?? 'دانش‌آموز', participants.map((entry) => entry.name))
   const { data: participant, error } = await admin
@@ -773,16 +921,25 @@ export async function joinClassroom(
       role: 'student',
       control: 'none',
       client_id: clientId,
+      username,
     })
     .select('*')
     .single()
 
   if (error || !participant) {
+    if (error && error.message.includes('CLASSROOM_FULL')) {
+      throw new ChessApiError(
+        403,
+        'CLASSROOM_FULL',
+        `ظرفیت این کلاس (طرح ${limits.label}) پر است؛ حداکثر ${roomRow.participant_limit.toLocaleString('fa-IR')} نفر.`,
+        { details: { plan: normalizePlan(roomRow.host_plan), limit: roomRow.participant_limit } },
+      )
+    }
     throw new ChessApiError(500, 'CLASSROOM_JOIN_FAILED', error?.message ?? 'ورود به کلاس ممکن نشد.')
   }
 
   await insertSystemEvent(roomId, `${name} به کلاس پیوست.`)
-  notifyRoomChanged(`classroom:${roomId}`)
+  notifyClassroomChanged(roomId)
 
   const session = await getClassroomSession(roomId, token)
   return { session, token }
@@ -802,7 +959,7 @@ async function settleExpiredMatch(
   if (!next) return { row: roomRow, settled: false }
   try {
     const updated = await writeState(roomId, roomRow.version, next)
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return { row: updated, settled: true }
   } catch (error) {
     if (error instanceof ChessApiError && error.code === 'STALE_VERSION') {
@@ -816,10 +973,72 @@ async function settleExpiredMatch(
   }
 }
 
+export interface ClassroomSeatSummary {
+  roomId: string
+  title: string
+  mode: ClassroomMode
+  myRole: ClassroomRole
+  participantCount: number
+  updatedAt: number
+  /** The host's last heartbeat; the lobby counts down from it to the auto-close. */
+  hostLastSeenAt: number | null
+}
+
+/**
+ * What a stored token can still see, without keeping the seat alive.
+ *
+ * The lobby uses this to offer a coach their open class back. It must not touch
+ * `last_seen_at`: a coach who left on purpose is what closes the room, and merely
+ * looking at the lobby must not postpone that.
+ */
+export async function peekClassroom(
+  roomId: string,
+  token: string,
+  username: string | null,
+): Promise<ClassroomSeatSummary> {
+  const admin = requireAdmin()
+  const roomResult = await admin
+    .from('classroom_rooms')
+    .select('room_id,title,mode,updated_at')
+    .eq('room_id', roomId)
+    .maybeSingle()
+  if (roomResult.error) {
+    throw new ChessApiError(500, 'CLASSROOM_READ_FAILED', roomResult.error.message)
+  }
+  if (!roomResult.data) {
+    throw new ChessApiError(404, 'CLASSROOM_NOT_FOUND', 'این کلاس بسته شده است.')
+  }
+  const [participantRow, participantResult] = await Promise.all([
+    readParticipantRow(roomId, token),
+    admin.from('classroom_participants').select('role,last_seen_at').eq('room_id', roomId),
+  ])
+  if (participantResult.error) {
+    throw new ChessApiError(500, 'CLASSROOM_READ_FAILED', participantResult.error.message)
+  }
+  const now = Date.now()
+  const online = (participantResult.data ?? []).filter(
+    (row) => now - epoch(row.last_seen_at) < PARTICIPANT_ACTIVE_MS,
+  ).length
+  const hostSeen = (participantResult.data ?? []).find((row) => row.role === 'host')
+  // The token lives in a browser, not an account, so a shared device must not
+  // advertise one coach's class to whoever signs in next.
+  const mine = username !== null && participantRow.username === username
+  return {
+    roomId: roomResult.data.room_id,
+    title: roomResult.data.title,
+    mode: roomResult.data.mode === 'offline' ? 'offline' : 'online',
+    myRole: mine && participantRow.role === 'host' ? 'host' : 'student',
+    participantCount: online,
+    updatedAt: epoch(roomResult.data.updated_at),
+    hostLastSeenAt: hostSeen ? epoch(hostSeen.last_seen_at) : null,
+  }
+}
+
 export async function getClassroomSession(
   roomId: string,
   token: string,
   since?: number,
+  before?: number,
 ): Promise<ClassroomSession> {
   let participantRow: ParticipantRow
   try {
@@ -835,7 +1054,7 @@ export async function getClassroomSession(
     }
     throw error
   }
-  await touchParticipant(participantRow.id)
+  await touchParticipant(participantRow.id, 10_000)
   const [currentRoomRow, participantRows] = await Promise.all([
     readRoomRow(roomId),
     readParticipantRows(roomId),
@@ -843,7 +1062,7 @@ export async function getClassroomSession(
   const roomRow = (await settleExpiredMatch(roomId, currentRoomRow)).row
   const participants = participantRows.map(toParticipant)
   const me = participants.find((entry) => entry.id === participantRow.id) ?? toParticipant(participantRow)
-  const events = await readEvents(roomId, me.id, since)
+  const events = await readEvents(roomId, me.id, since, before)
   const room = toRoom(roomRow, participants, me)
   return { room, participants, events, me }
 }
@@ -986,6 +1205,7 @@ async function banParticipant(
     room_id: roomId,
     token_hash: target.token_hash,
     client_id: target.client_id,
+    username: target.username,
     name: target.name,
     until,
   })
@@ -1027,6 +1247,10 @@ export async function applyClassroomAction(
   const state = stateOf(roomRow)
   const isHost = me.role === 'host'
   const matchActive = state.match?.status === 'active'
+  const coachInMatch =
+    isHost &&
+    state.match?.status === 'active' &&
+    (state.match.whiteId === me.id || state.match.blackId === me.id)
 
   if (action.type === 'move') {
     const chess = new Chess(state.fen)
@@ -1074,7 +1298,7 @@ export async function applyClassroomAction(
           updatedAt: now,
         }
         const updated = await writeState(roomId, roomRow.version, next)
-        notifyRoomChanged(`classroom:${roomId}`)
+        notifyClassroomChanged(roomId)
         return sessionFrom(updated, roomId, token)
       }
       const remaining = stored - elapsed + match.incrementMs
@@ -1105,7 +1329,7 @@ export async function applyClassroomAction(
       { drawing: emptyDrawing() },
     )
     const updated = await writeState(roomId, roomRow.version, next)
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
@@ -1118,7 +1342,7 @@ export async function applyClassroomAction(
     }
     const next = withPosition(state, action.ply, { drawing: emptyDrawing() })
     const updated = await writeState(roomId, roomRow.version, next)
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
@@ -1131,7 +1355,7 @@ export async function applyClassroomAction(
     }
     const next = loadState(state, action)
     const updated = await writeState(roomId, roomRow.version, next)
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
@@ -1143,7 +1367,7 @@ export async function applyClassroomAction(
       throw new ChessApiError(409, 'CLASSROOM_MATCH_LOCKED', 'ابتدا مسابقه را پایان دهید.')
     }
     const updated = await writeState(roomId, roomRow.version, initialState())
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
@@ -1153,7 +1377,7 @@ export async function applyClassroomAction(
     }
     const next = { ...state, drawing: sanitizeDrawing(action.drawing), updatedAt: Date.now() }
     const updated = await writeState(roomId, roomRow.version, next)
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
@@ -1163,13 +1387,20 @@ export async function applyClassroomAction(
     }
     const next = { ...state, drawing: emptyDrawing(), updatedAt: Date.now() }
     const updated = await writeState(roomId, roomRow.version, next)
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
   if (action.type === 'analysis') {
     if (!isHost) {
       throw new ChessApiError(403, 'CLASSROOM_HOST_ONLY', 'ارسال تحلیل فقط توسط مربی انجام می‌شود.')
+    }
+    if (coachInMatch) {
+      throw new ChessApiError(
+        409,
+        'CLASSROOM_ANALYSIS_LOCKED',
+        'در مسابقهٔ فعال، تحلیل برای مربیِ بازیکن خاموش است.',
+      )
     }
     if (!state.shareAnalysis) {
       return getClassroomSession(roomId, token)
@@ -1193,7 +1424,7 @@ export async function applyClassroomAction(
       analysis,
       updatedAt: Date.now(),
     })
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
@@ -1201,11 +1432,30 @@ export async function applyClassroomAction(
     if (!isHost) {
       throw new ChessApiError(403, 'CLASSROOM_HOST_ONLY', 'تنظیمات کلاس فقط توسط مربی تغییر می‌کند.')
     }
-    if (action.openEnrollment !== undefined) {
+    const booleanField = (value: unknown): boolean | undefined => {
+      if (value === undefined) return undefined
+      if (typeof value !== 'boolean') {
+        throw new ChessApiError(400, 'CLASSROOM_BAD_ACTION', 'مقدار تنظیمات نامعتبر است.')
+      }
+      return value
+    }
+    const openEnrollment = booleanField(action.openEnrollment)
+    const onlyCoach = booleanField(action.onlyCoach)
+    const shareAnalysis = booleanField(action.shareAnalysis)
+
+    if (coachInMatch && (onlyCoach === true || shareAnalysis === true)) {
+      throw new ChessApiError(
+        409,
+        'CLASSROOM_ANALYSIS_LOCKED',
+        'در مسابقهٔ فعال، تحلیل برای مربیِ بازیکن خاموش است.',
+      )
+    }
+
+    if (openEnrollment !== undefined) {
       const admin = requireAdmin()
       const { error } = await admin
         .from('classroom_rooms')
-        .update({ open_enrollment: action.openEnrollment, updated_at: new Date().toISOString() })
+        .update({ open_enrollment: openEnrollment, updated_at: new Date().toISOString() })
         .eq('room_id', roomId)
       if (error) {
         throw new ChessApiError(500, 'CLASSROOM_WRITE_FAILED', error.message)
@@ -1215,19 +1465,19 @@ export async function applyClassroomAction(
     if (action.orientation === 'white' || action.orientation === 'black') {
       patch.orientation = action.orientation
     }
-    if (action.onlyCoach !== undefined) {
-      patch.onlyCoach = action.onlyCoach
-      if (!action.onlyCoach) {
+    if (onlyCoach !== undefined) {
+      patch.onlyCoach = onlyCoach
+      if (!onlyCoach) {
         patch.shareAnalysis = false
         patch.analysis = null
       }
     }
-    if (action.shareAnalysis !== undefined) {
-      patch.shareAnalysis = action.shareAnalysis && (patch.onlyCoach ?? state.onlyCoach)
+    if (shareAnalysis !== undefined) {
+      patch.shareAnalysis = shareAnalysis && (patch.onlyCoach ?? state.onlyCoach)
       if (!patch.shareAnalysis) patch.analysis = null
     }
     if (Object.keys(patch).length === 0) {
-      notifyRoomChanged(`classroom:${roomId}`)
+      notifyClassroomChanged(roomId)
       return getClassroomSession(roomId, token)
     }
     const updated = await writeState(roomId, roomRow.version, {
@@ -1235,7 +1485,7 @@ export async function applyClassroomAction(
       ...patch,
       updatedAt: Date.now(),
     })
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
@@ -1256,7 +1506,7 @@ export async function applyClassroomAction(
               : 'کنترل کامل'
       await insertSystemEvent(roomId, `کنترل «${target.name}» به ${label} تغییر کرد.`)
     }
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return getClassroomSession(roomId, token)
   }
 
@@ -1297,7 +1547,7 @@ export async function applyClassroomAction(
       )
     }
     await insertSystemEvent(roomId, changes.join(' '))
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return getClassroomSession(roomId, token)
   }
 
@@ -1334,7 +1584,7 @@ export async function applyClassroomAction(
         ? `${target.name} از کلاس حذف شد.`
         : `${target.name} برای ${banDurationLabel(durationMs)} از کلاس اخراج شد.`,
     )
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return getClassroomSession(roomId, token)
   }
 
@@ -1368,7 +1618,6 @@ export async function applyClassroomAction(
     if (!white || !black) {
       throw new ChessApiError(404, 'CLASSROOM_TARGET_MISSING', 'یکی از بازیکنان در کلاس نیست.')
     }
-    await assignMatchSeats(roomId, rows, white, black)
     const now = Date.now()
     const match: ClassroomMatch = {
       id: randomUUID(),
@@ -1397,11 +1646,21 @@ export async function applyClassroomAction(
       updatedAt: now,
     }
     const updated = await writeState(roomId, roomRow.version, next)
+    // Seats follow a committed match. Doing this before the write meant a lost
+    // version race left the controls moved for a match that never started.
+    try {
+      await assignMatchSeats(roomId, rows, white, black)
+    } catch (seatError: unknown) {
+      console.warn('[classroom] match seat write failed', {
+        roomId,
+        message: seatError instanceof Error ? seatError.message : String(seatError),
+      })
+    }
     await insertSystemEvent(
       roomId,
       `مسابقه بین «${white.name}» (سفید) و «${black.name}» (سیاه) آغاز شد.`,
     )
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
@@ -1418,7 +1677,7 @@ export async function applyClassroomAction(
     }
     const updated = await writeState(roomId, roomRow.version, next)
     await insertSystemEvent(roomId, 'مسابقه توسط مربی پایان یافت.')
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
@@ -1458,9 +1717,22 @@ export async function postClassroomChat(
   if (error || !data) {
     throw new ChessApiError(500, 'CLASSROOM_WRITE_FAILED', error?.message ?? 'ارسال پیام ممکن نشد.')
   }
-  await touchParticipant(me.id)
-  notifyRoomChanged(`classroom:${roomId}`)
+  await touchParticipant(me.id, 10_000)
+  notifyClassroomChanged(roomId)
   return toEvent(data)
+}
+
+async function readClassroomCallLimit(roomId: string): Promise<number> {
+  const admin = requireAdmin()
+  const { data, error } = await admin
+    .from('classroom_rooms')
+    .select('participant_limit')
+    .eq('room_id', roomId)
+    .maybeSingle()
+  if (error) {
+    throw new ChessApiError(500, 'CLASSROOM_READ_FAILED', error.message)
+  }
+  return classroomCallLimit((data as { participant_limit?: number } | null)?.participant_limit)
 }
 
 export async function postClassroomSignal(
@@ -1482,6 +1754,39 @@ export async function postClassroomSignal(
     throw new ChessApiError(413, 'CLASSROOM_SIGNAL_TOO_LARGE', 'پیام تماس بیش از حد بزرگ است.')
   }
   const admin = requireAdmin()
+
+  if (signal.type === 'media') {
+    const limit = await readClassroomCallLimit(roomId)
+    const { data: seated, error: seatError } = await admin.rpc(
+      'claim_classroom_call_seat' as never,
+      {
+        p_room_id: roomId,
+        p_participant_id: me.id,
+        p_limit: limit,
+      } as never,
+    )
+    if (seatError) {
+      throw new ChessApiError(500, 'CLASSROOM_WRITE_FAILED', seatError.message)
+    }
+    if (seated !== true) {
+      throw new ChessApiError(
+        409,
+        'CLASSROOM_CALL_FULL',
+        `ظرفیت تماس صوتی این کلاس (${limit.toLocaleString('fa-IR')} نفر) پر است.`,
+      )
+    }
+    notifyClassroomChanged(roomId)
+  } else if (signal.type === 'hangup') {
+    const { error: releaseError } = await admin.rpc(
+      'release_classroom_call_seat' as never,
+      { p_room_id: roomId, p_participant_id: me.id } as never,
+    )
+    if (releaseError) {
+      throw new ChessApiError(500, 'CLASSROOM_WRITE_FAILED', releaseError.message)
+    }
+    notifyClassroomChanged(roomId)
+  }
+
   const { error } = await admin.from('classroom_events').insert({
     room_id: roomId,
     kind: 'signal',
@@ -1493,8 +1798,8 @@ export async function postClassroomSignal(
   if (error) {
     throw new ChessApiError(500, 'CLASSROOM_WRITE_FAILED', error.message)
   }
-  await touchParticipant(me.id)
-  notifyRoomChanged(`classroom:${roomId}`)
+  await touchParticipant(me.id, 10_000)
+  notifyClassroomParticipant(roomId, targetId)
 }
 
 export async function leaveClassroom(
@@ -1513,13 +1818,17 @@ export async function leaveClassroom(
     if (mode === 'leave') {
       const { error } = await admin
         .from('classroom_participants')
-        .update({ last_seen_at: new Date(0).toISOString() })
+        .update({
+          last_seen_at: new Date(0).toISOString(),
+          in_call: false,
+          call_joined_at: null,
+        } as never)
         .eq('id', me.id)
       if (error) {
         throw new ChessApiError(500, 'CLASSROOM_WRITE_FAILED', error.message)
       }
       await insertSystemEvent(roomId, 'مربی از کلاس خارج شد؛ کلاس به‌زودی بسته می‌شود.')
-      notifyRoomChanged(`classroom:${roomId}`)
+      notifyClassroomChanged(roomId)
       return
     }
 
@@ -1527,7 +1836,7 @@ export async function leaveClassroom(
     if (error) {
       throw new ChessApiError(500, 'CLASSROOM_WRITE_FAILED', error.message)
     }
-    notifyRoomChanged(`classroom:${roomId}`)
+    notifyClassroomChanged(roomId)
     return
   }
 
@@ -1537,7 +1846,7 @@ export async function leaveClassroom(
 
   await removeParticipant(roomId, me.id)
   await insertSystemEvent(roomId, `${me.name} کلاس را ترک کرد.`)
-  notifyRoomChanged(`classroom:${roomId}`)
+  notifyClassroomChanged(roomId)
 }
 
 export async function heartbeatClassroom(roomId: string, token: string): Promise<void> {

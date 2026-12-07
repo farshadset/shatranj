@@ -199,11 +199,20 @@ export class EnginePool {
         resolve: resolvePromise,
         reject: rejectPromise,
       }
+      // Under pressure a low-priority request waits longer instead of failing
+      // sooner. Delay is the one cost that does not change what a plan was
+      // promised: the daily quota is untouched, and paid requests keep their
+      // place at the front of the queue.
+      const underPressure = this.queue.length >= Math.max(1, this.maxQueue / 2)
+      const queueTimeoutMs =
+        options.priority === 'high' || !underPressure
+          ? this.queueTimeoutMs
+          : Math.round(this.queueTimeoutMs * 2)
       task.queueTimer = setTimeout(() => {
         const index = this.queue.indexOf(task)
         if (index >= 0) this.queue.splice(index, 1)
         rejectPromise(new EngineBusyError('درخواست در صف موتور بیش از حد منتظر ماند.', 10))
-      }, this.queueTimeoutMs)
+      }, queueTimeoutMs)
       this.queue.push(task)
       this.queue.sort((a, b) => b.priority - a.priority || a.seq - b.seq)
       this.pump()

@@ -2,6 +2,7 @@ import { jsonResponse } from "@/lib/chess/http";
 import { isAdminApiRequest } from "@/lib/admin/guard";
 import { backfillNewsBatch } from "@/lib/news/backfill-batch";
 import { invalidateNewsFeed } from "@/lib/news/aggregator";
+import { newsIsLocalOnly } from "@/lib/news/local-mode";
 
 /**
  * One batch of the six-month scrape, for the desk's button.
@@ -21,6 +22,22 @@ export async function POST(request: Request): Promise<Response> {
     return jsonResponse(
       { error: { code: "UNAUTHORISED", message: "دسترسی مجاز نیست." } },
       401,
+    );
+  }
+
+  // Scraping is the laptop's job on the hosted site. The desk reaches the laptop's
+  // bridge directly for this, so a request that arrived here means the bridge is not
+  // connected and the work would otherwise run on Arvan instead.
+  if (newsIsLocalOnly()) {
+    return jsonResponse(
+      {
+        error: {
+          code: "LOCAL_ONLY",
+          message:
+            "جمع‌آوری اخبار فقط از لپ‌تاپ انجام می‌شود. پل لپ‌تاپ را وصل کنید (npm run deepseek:bridge).",
+        },
+      },
+      403,
     );
   }
 

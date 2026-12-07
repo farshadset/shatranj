@@ -41,6 +41,34 @@ export function clearStoredClassroomToken(roomId: string): void {
   window.localStorage.removeItem(`${TOKEN_PREFIX}${roomId}.token`)
 }
 
+/** Room ids this browser still holds a seat token for. */
+export function listStoredClassroomRoomIds(): string[] {
+  if (typeof window === 'undefined') return []
+  const suffix = '.token'
+  const ids: string[] = []
+  for (let index = 0; index < window.localStorage.length; index += 1) {
+    const key = window.localStorage.key(index)
+    if (!key?.startsWith(TOKEN_PREFIX) || !key.endsWith(suffix)) continue
+    const roomId = key.slice(TOKEN_PREFIX.length, -suffix.length)
+    if (roomId) ids.push(roomId)
+  }
+  return ids
+}
+
+export interface ClassroomSeatSummary {
+  roomId: string
+  title: string
+  mode: 'online' | 'offline'
+  myRole: 'host' | 'student'
+  participantCount: number
+  updatedAt: number
+  hostLastSeenAt: number | null
+}
+
+export function peekClassroomRoom(roomId: string, token: string): Promise<ClassroomSeatSummary> {
+  return request(`/api/classroom/rooms/${encodeURIComponent(roomId)}?peek=1`, { token })
+}
+
 async function request<T>(
   path: string,
   init: RequestInit & { token?: string | null } = {},
@@ -53,6 +81,7 @@ async function request<T>(
   if (token) {
     headers.set('x-classroom-token', token)
   }
+  headers.set('x-browser-id', getClientId())
   const response = await fetch(path, { ...rest, headers, cache: 'no-store' })
   const payload = (await response.json().catch(() => null)) as
     | { error?: { code?: string; message?: string; details?: Record<string, unknown> } }
@@ -108,8 +137,13 @@ export function fetchClassroomSession(
   roomId: string,
   token: string,
   since?: number,
+  before?: number,
 ): Promise<ClassroomSession> {
-  const query = since === undefined ? '' : `?since=${encodeURIComponent(String(since))}`
+  const params = new URLSearchParams()
+  if (since !== undefined) params.set('since', String(since))
+  if (before !== undefined) params.set('before', String(before))
+  const encoded = params.toString()
+  const query = encoded ? `?${encoded}` : ''
   return request(`/api/classroom/rooms/${encodeURIComponent(roomId)}${query}`, { token })
 }
 

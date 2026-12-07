@@ -65,14 +65,14 @@ export function ClassroomMatchDialog({
   const [opponentId, setOpponentId] = useState(() => opponents[0]?.id ?? '')
   const [minutes, setMinutes] = useState(5)
   const [incrementSeconds, setIncrementSeconds] = useState(0)
-  const [colour, setColour] = useState<'white' | 'black' | null>(null)
+  const [colour, setColour] = useState<'white' | 'black'>('white')
 
   const opponent = opponents.find((entry) => entry.id === opponentId) ?? null
-  const opponentColour = colour === 'white' ? 'black' : colour === 'black' ? 'white' : null
-  const canStart = Boolean(opponent && colour) && !busy
+  const opponentColour = colour === 'white' ? 'black' : 'white'
+  const canStart = Boolean(opponent) && !busy
 
   const start = () => {
-    if (!canStart || !opponent || !colour) return
+    if (!canStart || !opponent) return
     onStart({
       whiteId: colour === 'white' ? participant.id : opponent.id,
       blackId: colour === 'black' ? participant.id : opponent.id,
@@ -103,7 +103,7 @@ export function ClassroomMatchDialog({
             </span>
             <div className="min-w-0">
               <h2 className="text-sm font-bold">شروع مسابقه</h2>
-              <p className="mt-0.5 truncate text-[10px] text-[#7e766f]">
+              <p className="mt-0.5 truncate text-[10px] text-[#9f9a92]">
                 بازی زمان‌دار بین {participant.name} و یک نفر دیگر
               </p>
             </div>
@@ -133,7 +133,7 @@ export function ClassroomMatchDialog({
               <span className="min-w-0 flex-1 truncate text-xs font-semibold">
                 {participant.name}
               </span>
-              <span className="shrink-0 text-[10px] text-[#7e766f]">
+              <span className="shrink-0 text-[10px] text-[#9f9a92]">
                 {participant.role === 'host' ? 'مربی' : 'دانش‌آموز'}
               </span>
             </div>
@@ -143,7 +143,7 @@ export function ClassroomMatchDialog({
             <p className="mb-1.5 text-[11px] font-bold text-[#b9b5ae]">بازیکن دوم</p>
             <div className="space-y-1.5">
               {opponents.length === 0 ? (
-                <p className="rounded-[4px] border border-dashed border-[#3f3b38] px-2.5 py-3 text-center text-[10px] text-[#7e766f]">
+                <p className="rounded-[4px] border border-dashed border-[#3f3b38] px-2.5 py-3 text-center text-[10px] text-[#9f9a92]">
                   هنوز دانش‌آموزی وارد کلاس نشده است.
                 </p>
               ) : null}
@@ -162,7 +162,7 @@ export function ClassroomMatchDialog({
                     )}
                   </span>
                   <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-                  <span className="shrink-0 text-[10px] font-normal text-[#7e766f]">
+                  <span className="shrink-0 text-[10px] font-normal text-[#9f9a92]">
                     {entry.role === 'host' ? 'مربی' : 'دانش‌آموز'}
                   </span>
                 </ChoiceButton>
@@ -177,7 +177,7 @@ export function ClassroomMatchDialog({
             </p>
             <div className="grid grid-cols-2 gap-2">
               <label className="min-w-0">
-                <span className="mb-1 block text-[10px] text-[#7e766f]">زمان آغازین (دقیقه)</span>
+                <span className="mb-1 block text-[10px] text-[#9f9a92]">زمان آغازین (دقیقه)</span>
                 <select
                   value={minutes}
                   disabled={busy}
@@ -192,7 +192,7 @@ export function ClassroomMatchDialog({
                 </select>
               </label>
               <label className="min-w-0">
-                <span className="mb-1 block text-[10px] text-[#7e766f]">
+                <span className="mb-1 block text-[10px] text-[#9f9a92]">
                   زمان افزوده هر حرکت (ثانیه)
                 </span>
                 <select
@@ -209,7 +209,7 @@ export function ClassroomMatchDialog({
                 </select>
               </label>
             </div>
-            <p className="mt-1.5 text-[10px] text-[#7e766f]">
+            <p className="mt-1.5 text-[10px] text-[#9f9a92]">
               زمان افزوده، به‌ازای هر حرکت به ساعت همان بازیکن اضافه می‌شود.
             </p>
           </section>
@@ -236,7 +236,7 @@ export function ClassroomMatchDialog({
                 <span>سیاه</span>
               </ChoiceButton>
             </div>
-            {opponent && opponentColour ? (
+            {opponent ? (
               <p className="mt-1.5 rounded-[4px] bg-[#2F2C29] px-2.5 py-2 text-[10px] text-[#b9b5ae]">
                 <span className="font-semibold text-[#f0f0f0]">{participant.name}</span>{' '}
                 {colour === 'white' ? 'سفید' : 'سیاه'} ·{' '}
@@ -244,10 +244,14 @@ export function ClassroomMatchDialog({
                 {opponentColour === 'white' ? 'سفید' : 'سیاه'}
               </p>
             ) : (
-              <p className="mt-1.5 text-[10px] text-[#7e766f]">
+              <p className="mt-1.5 text-[10px] text-[#9f9a92]">
                 رنگ نفر دوم خودبه‌خود مخالف انتخاب شما می‌شود.
               </p>
             )}
+            <p className="mt-2 rounded-[4px] border border-[#7a623b] bg-[#3a3020] px-2.5 py-2 text-[10px] leading-5 text-[#f0dca8]">
+              با شروع مسابقه، تخته از وضعیت شروع بازنشانی می‌شود و حرکات و رسم‌های فعلی
+              پاک می‌شوند.
+            </p>
           </section>
         </div>
 

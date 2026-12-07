@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 
@@ -16,8 +15,6 @@ import {
   type PlanPrice,
 } from "@/lib/plans/prices";
 
-type BillingPeriod = "monthly" | "yearly";
-
 interface PricingPlan {
   id: string;
   planId: PaidPlanId;
@@ -28,6 +25,15 @@ interface PricingPlan {
   features: string[];
 }
 
+/**
+ * The paid plans, as the plan table actually reads.
+ *
+ * Every line is one entitlement in `src/lib/plans/entitlements.ts`: the daily
+ * counters, the review and key depths, how many accounts can be synced and how
+ * much of their history, live sync, the history window and the classroom seats.
+ * A line that is not an entitlement does not belong here, or the page promises
+ * something no code enforces.
+ */
 const PLANS: PricingPlan[] = [
   {
     id: "paid-1",
@@ -41,6 +47,7 @@ const PLANS: PricingPlan[] = [
       "۵ کلید در روز",
       "همگام‌سازی یک حساب (۱۰۰۰ بازی آخر)",
       "آمار بازی تمام دوره",
+      "کلاس درس تا ۱۵ نفر",
     ],
   },
   {
@@ -52,11 +59,12 @@ const PLANS: PricingPlan[] = [
     featured: true,
     features: [
       "تحلیل تا عمق ۱۶",
-      "۱۰ تحلیل در روز",
-      "۱۰ کلید در روز",
+      "۶ تحلیل در روز",
+      "۶ کلید در روز",
       "همگام‌سازی یک حساب، همهٔ بازی‌ها",
       "همگام‌سازی زنده",
       "آمار بازی تمام دوره",
+      "کلاس درس تا ۲۵ نفر",
     ],
   },
   {
@@ -66,15 +74,38 @@ const PLANS: PricingPlan[] = [
     tagline: ["برای حرفه‌ای‌ها", "و تمرین فشرده"],
     cta: "انتخاب طلایی",
     features: [
-      "تحلیل تا عمق ۱۹",
-      "۳۰ تحلیل در روز",
-      "۳۰ کلید در روز",
+      "تحلیل تا عمق ۱۹ (کلید تا ۱۸)",
+      "۸ تحلیل در روز",
+      "۸ کلید در روز",
       "همگام‌سازی دو حساب، همهٔ بازی‌ها",
       "همگام‌سازی زنده",
       "آمار بازی تمام دوره",
+      "کلاس درس تا ۴۰ نفر",
     ],
   },
 ];
+
+/**
+ * The plan everybody starts on, drawn under the paid ones.
+ *
+ * Its numbers are the free entitlements in `src/lib/plans/entitlements.ts`, plus
+ * the one-time Google bonus the server grants a free account. Kept as a plain
+ * list here like the paid plans, so the page stays a presentation of the plan
+ * table rather than a second source of the limits.
+ */
+const FREE_PLAN = {
+  name: "سرگرمی",
+  tagline: "برای شروع، بدون هزینه؛ همهٔ بازی و آشنایی با سایت",
+  cta: "شروع رایگان",
+  features: [
+    "تحلیل تا عمق ۸",
+    "۱ تحلیل در روز (۳ با ورود گوگل)",
+    "۱ کلید در روز (۳ با ورود گوگل)",
+    "آمار بازی‌های ۱۲ ماه اخیر",
+    "کلاس درس تا ۸ نفر",
+    "بدون همگام‌سازی حساب (با ورود گوگل: یک حساب و ۳۰۰ بازی آخر)",
+  ],
+};
 
 const TOP_NAV_LINKS = [
   { label: "خانه", href: "/" },
@@ -95,8 +126,6 @@ export function PricingPage({
   prices: Record<PaidPlanId, PlanPrice> | null;
   discountCodes: PublicDiscountCode[];
 }) {
-  const [period, setPeriod] = useState<BillingPeriod>("monthly");
-  const isYearly = period === "yearly";
   const pricesAvailable = prices !== null;
 
   const handlePaidPlan = () => {
@@ -206,10 +235,6 @@ export function PricingPage({
               </span>
             </h1>
 
-            <p className="mx-auto mt-4 max-w-md text-sm leading-7 text-[#a7a8ae] sm:text-base">
-              ۲۰٪ تخفیف روی پلن‌های سالانه | زمان محدود
-            </p>
-
             {!pricesAvailable ? (
               <div
                 role="alert"
@@ -221,46 +246,9 @@ export function PricingPage({
               </div>
             ) : null}
 
-            <div
-              className="mt-6 inline-flex items-center rounded-full border border-white/10 bg-[#17181b] p-1"
-              role="group"
-              aria-label="دورهٔ پرداخت"
-            >
-              <button
-                type="button"
-                onClick={() => setPeriod("monthly")}
-                aria-pressed={!isYearly}
-                data-testid="pricing-period-monthly"
-                className={[
-                  "rounded-full px-4 py-2 text-xs font-semibold transition sm:text-sm",
-                  !isYearly
-                    ? "bg-[#35363b] text-white shadow-[inset_0_1px_rgba(255,255,255,0.12)]"
-                    : "text-[#aaaab0] hover:text-white",
-                ].join(" ")}
-              >
-                ماهانه
-              </button>
-              <button
-                type="button"
-                onClick={() => setPeriod("yearly")}
-                aria-pressed={isYearly}
-                data-testid="pricing-period-yearly"
-                className={[
-                  "flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition sm:text-sm",
-                  isYearly
-                    ? "bg-[#35363b] text-white shadow-[inset_0_1px_rgba(255,255,255,0.12)]"
-                    : "text-[#aaaab0] hover:text-white",
-                ].join(" ")}
-              >
-                سالانه
-                <span className="rounded-full bg-[#e8b53a]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#f3c34f]">
-                  ۲۰٪ تخفیف
-                </span>
-              </button>
-            </div>
           </header>
 
-          <PublicDiscountCodes codes={discountCodes} period={period} />
+          <PublicDiscountCodes codes={discountCodes} period="monthly" />
 
           <section
             className="mx-auto mt-10 grid w-full max-w-[520px] gap-[18px] min-[900px]:max-w-[1110px] min-[900px]:grid-cols-3 min-[900px]:items-stretch min-[900px]:gap-[22px]"
@@ -274,11 +262,7 @@ export function PricingPage({
               const discountPercent = storedPrice && discountActive
                 ? storedPrice.discountPercent
                 : 0;
-              const basePrice = storedPrice
-                ? isYearly
-                  ? storedPrice.yearlyToman
-                  : storedPrice.monthlyToman
-                : 0;
+              const basePrice = storedPrice ? storedPrice.monthlyToman : 0;
               const price = storedPrice
                 ? effectiveToman(basePrice, discountPercent)
                 : null;
@@ -394,14 +378,72 @@ export function PricingPage({
             })}
           </section>
 
+          <section
+            className="mx-auto mt-[18px] w-full max-w-[520px] min-[900px]:max-w-[1110px]"
+            aria-label="پلن رایگان"
+          >
+            <article
+              data-testid="pricing-plan-free"
+              className="relative flex h-full flex-col overflow-hidden rounded-3xl border border-white/[0.14] bg-[linear-gradient(145deg,rgba(39,40,45,0.88),rgba(17,18,21,0.94)_58%,rgba(23,24,28,0.9))] p-[29px] pb-[25px] shadow-[0_20px_55px_rgba(0,0,0,0.28),inset_0_1px_rgba(255,255,255,0.07)] backdrop-blur-[16px]"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-[120px] left-[20%] h-[160px] w-[240px] bg-white opacity-[0.06] blur-[55px]"
+              />
+
+              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+                <div className="min-w-0">
+                  <h2 className="flex flex-wrap items-center gap-2 text-[21px] font-[550] leading-[1.2] text-[#e3e3e6]">
+                    {FREE_PLAN.name}
+                    <span className="rounded-[22px] border border-white/[0.12] bg-white/[0.04] px-3 py-1 text-[11px] font-bold leading-[1.2] text-[#c9c9cf]">
+                      رایگان
+                    </span>
+                  </h2>
+                  <p className="mt-[10px] text-[15px] leading-[1.55] text-[#b9b9bf]">
+                    {FREE_PLAN.tagline}
+                  </p>
+                </div>
+                <Link
+                  href="/"
+                  data-testid="pricing-cta-free"
+                  className="flex min-h-[48px] shrink-0 items-center justify-center rounded-[13px] border border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] px-5 text-[14px] font-semibold text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_5px_15px_rgba(0,0,0,0.2)] transition hover:-translate-y-0.5 hover:brightness-[1.12]"
+                >
+                  {FREE_PLAN.cta}
+                </Link>
+              </div>
+
+              <div className="mb-[18px] mt-[25px] flex items-center gap-3 text-[11px] font-normal leading-[1.2] tracking-[2px] text-[#85868d]">
+                <span className="h-px flex-1 bg-[linear-gradient(90deg,rgba(255,255,255,0.165),transparent)]" />
+                <span>امکانات</span>
+                <span className="h-px flex-1 bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.165))]" />
+              </div>
+
+              <ul className="grid gap-[14px] min-[900px]:grid-cols-2">
+                {FREE_PLAN.features.map((feature) => (
+                  <li
+                    key={feature}
+                    className="flex items-center gap-[13px] text-[14px] leading-[1.2] text-[#c6c6cb]"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="grid h-5 w-5 shrink-0 place-items-center rounded-full border border-[#777980] bg-[linear-gradient(145deg,#55575d,#292a2e)] text-[12px] font-bold leading-none text-[#e6e7e9]"
+                    >
+                      ✓
+                    </span>
+                    <span>{feature}</span>
+                  </li>
+                ))}
+              </ul>
+            </article>
+          </section>
+
           <p className="mx-auto mt-8 max-w-2xl text-center text-xs leading-6 text-[#8b8c93]">
-            طرح رایگان: روزانه ۱ تحلیل و ۱ کلید، عمق ۸، بدون همگام‌سازی، و آمار ۱۲
-            ماه اخیر. ورود با گوگل روزانه ۳ تحلیل و ۳ کلید و همگام‌سازی ۳۰۰ بازی
-            آخر را می‌دهد.
+            بازی آنلاین، پازل، آموزش، باشگاه‌ها و اخبار برای همه رایگان است. در کلاس درس،
+            تخته، چت، ورود با QR و تماس صوتی/تصویری برای همهٔ پلن‌ها باز است و تفاوت
+            پلن‌ها فقط ظرفیت نفرات است؛ تماس هم‌زمان حداکثر ۱۶ نفر (محدودیت فنی، نه پلن).
           </p>
           <p className="mx-auto mt-2 max-w-xl text-center text-xs leading-6 text-[#77787f]">
-            قیمت‌ها به تومان است و با انتخاب پرداخت سالانه، معادل ماهانه نمایش داده
-            می‌شود.
+            قیمت‌ها به تومان و برای پرداخت ماهانه است.
           </p>
 
           <footer className="mx-auto mt-10 flex max-w-5xl flex-col items-center justify-between gap-2 border-t border-white/[0.07] pt-5 text-xs text-[#686a71] sm:flex-row">

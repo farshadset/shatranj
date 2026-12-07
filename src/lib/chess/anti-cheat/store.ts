@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
+import { readSeatRatingKeys } from '@/lib/chess/supabase-game-store'
 import type { GameAnalysis, SideMeasurement } from './types'
 import { ANALYZER_VERSION } from './engine'
 
@@ -114,11 +115,19 @@ export async function readGameForAnalysis(roomId: string) {
   if (movesError) throw new Error(movesError.message)
   if (!moves || moves.length === 0) return null
 
+  // History, warnings and containment key on the stable rating identity
+  // (`u:`/`g:`), not the per-room seat id. A seat whose session is already gone
+  // falls back to the seat id, which at worst gives that one game no history.
+  const seats = await readSeatRatingKeys(roomId).catch(() => ({
+    white: null,
+    black: null,
+  }))
+
   return {
     roomId: game.room_id,
     startFen: game.start_fen,
-    whiteKey: game.white_player_id ?? null,
-    blackKey: game.black_player_id ?? null,
+    whiteKey: seats.white ?? game.white_player_id ?? null,
+    blackKey: seats.black ?? game.black_player_id ?? null,
     whiteName: (game.white_player as { name?: string } | null)?.name ?? null,
     blackName: (game.black_player as { name?: string } | null)?.name ?? null,
     opponentIsBot: Boolean(game.opponent_is_bot),
@@ -284,13 +293,17 @@ export interface StoredHistory {
   reportsReceived: number
   warningsIssued: number
   lastWarnedAt: Date | null
+  /** How many times the escalating review mark has been renewed. */
+  suspicionMarks: number
+  /** When the review mark expires; null when the player carries none. */
+  suspicionMarkedUntil: Date | null
 }
 
 export async function readHistory(playerKey: string): Promise<StoredHistory> {
   const { data, error } = await admin()
     .from('player_strength_profiles')
     .select(
-      'baseline_elo, baseline_samples, quality_mean, quality_m2, quality_samples, flagged_plays, reports_received, warnings_issued, last_warned_at'
+      'baseline_elo, baseline_samples, quality_mean, quality_m2, quality_samples, flagged_plays, reports_received, warnings_issued, last_warned_at, suspicion_marks, suspicion_marked_until'
     )
     .eq('player_key', playerKey)
     .maybeSingle()
@@ -306,6 +319,8 @@ export async function readHistory(playerKey: string): Promise<StoredHistory> {
         reports_received?: number | null
         warnings_issued?: number | null
         last_warned_at?: string | null
+        suspicion_marks?: number | null
+        suspicion_marked_until?: string | null
       }
     | null
 
@@ -321,6 +336,35 @@ export async function readHistory(playerKey: string): Promise<StoredHistory> {
     reportsReceived: row?.reports_received ?? 0,
     warningsIssued: row?.warnings_issued ?? 0,
     lastWarnedAt: row?.last_warned_at ? new Date(row.last_warned_at) : null,
+    suspicionMarks: row?.suspicion_marks ?? 0,
+    suspicionMarkedUntil: row?.suspicion_marked_until
+      ? new Date(row.suspicion_marked_until)
+      : null,
+  }
+}
+
+/**
+ * Renews the escalating review mark and returns its new state.
+ *
+ * The ladder lives in the database function so every caller extends the same
+ * duration. Failure is the caller's to log: a mark that could not be recorded must
+ * not lose the analysis that caused it.
+ */
+export async function noteSuspicion(
+  playerKey: string
+): Promise<{ marks: number; until: Date | null }> {
+  const { data, error } = await (admin().rpc as unknown as (
+    fn: 'prune_abandoned_rooms',
+    args: Record<string, unknown>
+  ) => Promise<{
+    data: Array<Record<string, unknown>> | null
+    error: { message: string } | null
+  }>)('note_suspicion' as 'prune_abandoned_rooms', { p_player_key: playerKey })
+  if (error) throw new Error(error.message)
+  const row = (data ?? [])[0]
+  return {
+    marks: typeof row?.marks === 'number' ? row.marks : 0,
+    until: typeof row?.marked_until === 'string' ? new Date(row.marked_until) : null,
   }
 }
 

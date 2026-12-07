@@ -1,10 +1,23 @@
 import { test, expect } from '@playwright/test'
+import {
+  cleanupGoogleAccounts,
+  signInAsGoogleLinkedAccount,
+} from './helpers/google-account'
 import { requireDataApi } from './data-api-guard'
 import type { Page, Route } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const BOT_MOVE_ROUTE = '**/api/chess/rooms/*/bot-move'
+
+
+// Bot games run server-side live analysis, which now needs an account verified
+// through Google; the helper signs the browser in as one without Google's screen.
+test.beforeEach(async ({ page }) => {
+  await signInAsGoogleLinkedAccount(page, 'eng')
+})
+
+test.afterAll(cleanupGoogleAccounts)
 
 test.beforeAll(requireDataApi);
 

@@ -876,6 +876,42 @@ export interface StoredRating {
 /** Kept in step with the SQL default so a missing row still shows a real number. */
 const DEFAULT_RATING = 1200
 
+/**
+ * The stable identity behind a seat's `client_id`.
+ *
+ * A seat id is minted per room and means nothing after the game, while the
+ * rating identity (`u:<rating key>` for an account, `g:<client id>` for a
+ * browser) is what ratings, reports and anti-cheat history are keyed by. An
+ * older client may have stored the bare guest id.
+ */
+export function normalizeSeatKey(raw: string | null | undefined): string | null {
+  const value = raw?.trim()
+  if (!value) return null
+  return value.startsWith('u:') || value.startsWith('g:') ? value : `g:${value}`
+}
+
+/**
+ * The rating identity of each seat in a room, read from `game_sessions`.
+ *
+ * Shared by the rating path (which must not move points between flagged
+ * players) and the anti-cheat analyser (which accumulates history and warnings
+ * per person), so the two can never disagree about who a seat is.
+ */
+export async function readSeatRatingKeys(
+  roomId: string,
+): Promise<{ white: string | null; black: string | null }> {
+  const admin = requireAdmin()
+  const { data, error } = await admin
+    .from('game_sessions')
+    .select('color, client_id')
+    .eq('room_id', roomId)
+  if (error) throw new GamePersistenceError(error.message)
+  const rows = (data ?? []) as Array<{ color: string | null; client_id: string | null }>
+  const pick = (color: PlayerColor) =>
+    normalizeSeatKey(rows.find((row) => row.color === color)?.client_id)
+  return { white: pick('white'), black: pick('black') }
+}
+
 /** Current rating for a "u:<rating_key>" or "g:<client id>" identity. */
 export async function readRating(playerKey: string): Promise<StoredRating | null> {
   const admin = requireAdmin()

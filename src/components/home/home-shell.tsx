@@ -14,9 +14,11 @@ import {
   cancelLobbyRoom,
   createRoom,
   fetchLobbyGames,
+  fetchRoom,
   getGuestName,
   joinRoom,
 } from "@/lib/chess/client";
+import { ChessApiError } from "@/lib/chess/api-error";
 import { PuzzleContent } from "@/components/puzzle/puzzle-content";
 import { GoogleSignInButton } from "@/components/auth/google-sign-in-button";
 import { useRecaptcha } from "@/components/auth/use-recaptcha";
@@ -60,6 +62,8 @@ import { clearClientEntitlements } from "@/lib/plans/client-entitlements";
 import { fetchRatingKey } from "@/lib/profile/rating-key";
 import {
   clearAllStoredSessions,
+  clearStoredSession,
+  listStoredSessions,
   readStoredSession,
   writeStoredSession,
 } from "@/lib/chess/session-storage";
@@ -4193,10 +4197,10 @@ export function HomeShell({
   /**
    * An account that is already signed in has nothing to do on an auth form.
    *
-   * `/login` and `/signup` are for arriving, so a signed-in visitor is sent to the
-   * profile tab — what signing in opens anyway. The check is by path rather than by
-   * the `auth` query: the same form is also a panel of the home page, and a signed-in
-   * reader is allowed to be there.
+   * `/login` and `/signup` are for arriving, so a signed-in visitor is sent back to
+   * the local `next` the link asked for, or to the profile tab. The check is by path
+   * rather than by the `auth` query: the same form is also a panel of the home page,
+   * and a signed-in reader is allowed to be there.
    */
   useEffect(() => {
     if (!isAuthenticated) {
@@ -4204,7 +4208,13 @@ export function HomeShell({
     }
     const path = window.location.pathname.replace(/\/+$/, "");
     if (path === "/login" || path === "/signup") {
-      router.replace("/?tab=profile");
+      const requested = new URLSearchParams(window.location.search).get("next");
+      // A local path only: a login link must not become an open redirect.
+      const next =
+        requested && requested.startsWith("/") && !requested.startsWith("//")
+          ? requested
+          : null;
+      router.replace(next ?? "/?tab=profile");
     }
   }, [isAuthenticated, router]);
 
@@ -4276,8 +4286,10 @@ export function HomeShell({
         if (destination) {
           setActiveSidebarDestinationId(destination.id);
         }
-        await loadFriendsOverview(username, true);
-        await loadNotifications(username, true);
+        await Promise.all([
+          loadFriendsOverview(username, true),
+          loadNotifications(username, true),
+        ]);
         if (!cancelled) {
           showAppToast("با موفقیت با گوگل وارد شدید.");
         }
@@ -4743,6 +4755,37 @@ export function HomeShell({
     setIsStartingOnline(true);
     dismissAppToast();
     try {
+      // A seat already held comes first. Opening a second search while an old
+      // game still runs would leave that game waiting on a player who walked
+      // away from it, so the online button returns to it and says why.
+      // Only the newest few are checked: old keys whose room is gone are
+      // cleared as they are found, and a storage full of dead seats must not
+      // turn one click into a dozen requests.
+      for (const stored of listStoredSessions().slice(0, 5)) {
+        try {
+          const { snapshot } = await fetchRoom(stored.roomId, stored.session.token);
+          const botGame = Boolean(
+            snapshot.players.white?.isBot || snapshot.players.black?.isBot,
+          );
+          if (botGame) continue;
+          if (snapshot.status === "waiting" || snapshot.status === "active") {
+            showAppToast("شما از قبل یک بازی باز داشتید؛ به همان بازی برگشتید.");
+            router.push(`/online?room=${stored.roomId}`);
+            return;
+          }
+          clearStoredSession(stored.roomId);
+        } catch (error: unknown) {
+          // A room the server says is gone will never be resumed; a network
+          // failure might, so only the former is cleared.
+          if (
+            error instanceof ChessApiError &&
+            (error.status === 404 || error.status === 410)
+          ) {
+            clearStoredSession(stored.roomId);
+          }
+        }
+      }
+
       const response = await createRoom({
         name: preferredName,
         timeControlMinutes: selectedTimeControl.timeControlMinutes,
@@ -5917,7 +5960,7 @@ export function HomeShell({
         window.history.replaceState(
           null,
           "",
-          `${target}${window.location.hash}`,
+          `${target}${window.location.search}${window.location.hash}`,
         );
       }
       return;

@@ -105,10 +105,11 @@ export async function readHistory(query: HistoryQuery): Promise<HistoryResult> {
   // Only links their owner chose to count. The sync screen still shows everything each
   // link has imported; what is gated here is the claim that those games are this player's
   // own record, which the checkbox on that screen turns on per link.
-  const links = (await listLinkedAccounts(query.owner.username)).filter(
-    (link) => link.mergeHistory
-  )
-  const playerIds = await resolveSiteIdentities(query.owner, query.clientId ?? null)
+  const [allLinks, playerIds] = await Promise.all([
+    listLinkedAccounts(query.owner.username),
+    resolveSiteIdentities(query.owner, query.clientId ?? null),
+  ])
+  const links = allLinks.filter((link) => link.mergeHistory)
 
   const sitePromise =
     playerIds.length > 0

@@ -18,6 +18,7 @@ import {
   enqueueAnalysis,
   failQueuedAnalysis,
   insideCooldown,
+  noteSuspicion,
   readCleanGameCounts,
   readCleanSignalCounts,
   readGameForAnalysis,
@@ -144,6 +145,8 @@ export async function analyseRoom(roomId: string): Promise<AnalysisOutcome> {
       resolveSide('black', game.blackKey, analysis, settings.minBaselineSamples, settings)
     ])
 
+    const verdict = verdictFor([sides[0], sides[1]])
+
     await writeAnalysis({
       roomId,
       whiteKey: game.whiteKey,
@@ -153,9 +156,22 @@ export async function analyseRoom(roomId: string): Promise<AnalysisOutcome> {
       blackSignals: sides[1].signals,
       whiteScore: sides[0].score,
       blackScore: sides[1].score,
-      verdict: verdictFor([sides[0], sides[1]]),
+      verdict,
       deviations: { white: sides[0].deviation, black: sides[1].deviation }
     })
+
+    // A flagged game gives the rating back. The honest opponent keeps the points
+    // they lost to a possible engine, and the flagged side's gain is undone too;
+    // `void_game_rating` refuses a second void, so a report that already refunded
+    // this room is not paid twice.
+    if (verdict === 'flagged') {
+      try {
+        const { refundGameRating } = await import('./containment')
+        await refundGameRating(roomId, 'flagged:analysis')
+      } catch (error) {
+        console.warn('[anti-cheat] could not refund the flagged game', roomId, error)
+      }
+    }
 
     // Each seat's game is folded into that player's own history before anything else.
     //
@@ -182,6 +198,32 @@ export async function analyseRoom(roomId: string): Promise<AnalysisOutcome> {
         // record the calibration gate later reads.
         console.warn('[anti-cheat] profile update failed', side.playerKey, error)
       }
+
+      // The review mark is display-only and escalates on repetition: an hour the
+      // first time, a month once it is a pattern. It is renewed only for evidence
+      // the mark itself is meant for (a flagged score or a three-sigma departure),
+      // not for every game that happens to sit at one sigma.
+      if (side.score < FLAGGED_AT && (side.deviation ?? 0) < 3) continue
+      try {
+        await noteSuspicion(side.playerKey)
+      } catch (error) {
+        console.warn('[anti-cheat] could not record the review mark', side.playerKey, error)
+      }
+    }
+
+    // A browser may have claimed a measurement for this game. Now that the
+    // server has its own, the claim is marked against it. This never bans anyone:
+    // the rows are what an administrator reads before deciding.
+    try {
+      const { compareClientAnalyses } = await import('./fair-play')
+      await compareClientAnalyses(roomId, {
+        verdict,
+        moveCount: game.moves.length,
+        white: { meanCpLoss: analysis.white.meanCpLoss, deviation: sides[0].deviation },
+        black: { meanCpLoss: analysis.black.meanCpLoss, deviation: sides[1].deviation }
+      })
+    } catch (error) {
+      console.warn('[anti-cheat] could not check the browser claim for', roomId, error)
     }
 
     // The gate is consulted here rather than trusting `armed` alone. An operator can

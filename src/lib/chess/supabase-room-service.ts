@@ -21,9 +21,11 @@ import {
   joinGame,
   listLobbyGames,
   readFirstMoveState,
+  normalizeSeatKey,
   readGame,
   readGameClock,
   readRating,
+  readSeatRatingKeys,
   readGameChat,
   readGameMoves,
   setGameOffer,
@@ -32,6 +34,7 @@ import {
   type GameRow,
 } from "./supabase-game-store";
 import { notifyRoomChanged } from "@/lib/chess/realtime-notify";
+import { readActivePlayBan } from "@/lib/chess/anti-cheat/fair-play";
 import { seatLag, recordSeatLag, opponentLag, startDisconnectSweeper } from "./connection-lag";
 import { planLagRefund, commitLagRefund } from "./lag-compensation";
 import {
@@ -210,6 +213,32 @@ interface QuickMatchResult {
 }
 
 export class SupabaseRoomService {
+  /**
+   * Refuses a banned identity before a room is made or joined.
+   *
+   * A ban is an administrative decision recorded in `online_play_bans`; this is
+   * the only place it is enforced for online play. A failed read lets the player
+   * through rather than locking everyone out when the table cannot be read.
+   */
+  private async assertNotPlayBanned(clientId: string | null | undefined): Promise<void> {
+    const playerKey = normalizeSeatKey(clientId);
+    if (!playerKey) return;
+    let ban: Awaited<ReturnType<typeof readActivePlayBan>> = null;
+    try {
+      ban = await readActivePlayBan(playerKey);
+    } catch (error) {
+      console.warn("[fair-play] could not read the play ban", error);
+      return;
+    }
+    if (!ban) return;
+    const until = ban.until.toLocaleDateString("fa-IR");
+    throw new ChessApiError(
+      403,
+      "PLAY_BANNED",
+      `بازی آنلاین برای این حساب تا ${until} مسدود شده است. برای اعتراض به /appeal بروید.`,
+    );
+  }
+
   async createRoom(input: {
     name: string;
     timeControlMs: number;
@@ -268,6 +297,7 @@ export class SupabaseRoomService {
         "Player name must be at least 2 characters.",
       );
     }
+    await this.assertNotPlayBanned(input.clientId);
 
     // Released first: if this fails, the caller is left where they were rather than
     // in two rooms at once, with only the original one still queued.
@@ -475,6 +505,7 @@ export class SupabaseRoomService {
         "Player name must be at least 2 characters.",
       );
     }
+    await this.assertNotPlayBanned(input.clientId);
 
     // A creator cannot sit down at their own table. The lobby row is not clickable and
     // the seat is keyed on a player id minted per call rather than on the browser, so
@@ -582,6 +613,7 @@ export class SupabaseRoomService {
         "Player name must be at least 2 characters.",
       );
     }
+    await this.assertNotPlayBanned(input.clientId);
 
     const playerId = randomUUID();
 
@@ -1173,22 +1205,7 @@ export class SupabaseRoomService {
   private async ratingSeatKeys(
     roomId: string,
   ): Promise<{ white: string | null; black: string | null }> {
-    const admin = getSupabaseAdmin();
-    if (!admin) return { white: null, black: null };
-    const { data } = await admin
-      .from("game_sessions")
-      .select("color, client_id")
-      .eq("room_id", roomId);
-    const rows = (data ?? []) as Array<{
-      color: string | null;
-      client_id: string | null;
-    }>;
-    const pick = (color: PlayerColor) => {
-      const raw = rows.find((row) => row.color === color)?.client_id?.trim();
-      if (!raw) return null;
-      return raw.startsWith("u:") || raw.startsWith("g:") ? raw : `g:${raw}`;
-    };
-    return { white: pick("white"), black: pick("black") };
+    return readSeatRatingKeys(roomId);
   }
 
   /**
@@ -2108,8 +2125,14 @@ export class SupabaseRoomService {
     }
 
     const reporterColor = requiredColor(session.color);
+    // The seat ids in `games` are minted per room; the anti-cheat tables are
+    // keyed by the stable rating identity, so both sides resolve through the
+    // seat's session. A missing session falls back to the seat id rather than
+    // dropping the report.
+    const seats = await this.ratingSeatKeys(input.roomId);
     const reportedKey =
-      reporterColor === "white" ? row.black_player_id : row.white_player_id;
+      (reporterColor === "white" ? seats.black : seats.white) ??
+      (reporterColor === "white" ? row.black_player_id : row.white_player_id);
     if (!reportedKey) {
       throw new ChessApiError(
         409,
@@ -2121,7 +2144,7 @@ export class SupabaseRoomService {
     const { submitReport } = await import("@/lib/chess/anti-cheat/reports");
     await submitReport({
       roomId: input.roomId,
-      reporterKey: session.player_id,
+      reporterKey: normalizeSeatKey(session.client_id) ?? session.player_id,
       reportedKey,
       reason: input.reason ?? null,
     });
@@ -2144,7 +2167,10 @@ export class SupabaseRoomService {
     const session = await requireSession(input.roomId, input.token);
     const { readWarningForRoom } =
       await import("@/lib/chess/anti-cheat/notify");
-    const warning = await readWarningForRoom(session.player_id, input.roomId);
+    const warning = await readWarningForRoom(
+      normalizeSeatKey(session.client_id) ?? session.player_id,
+      input.roomId,
+    );
     return warning ?? { warned: false, acknowledged: true };
   }
 
@@ -2162,7 +2188,10 @@ export class SupabaseRoomService {
     const session = await requireSession(input.roomId, input.token);
     const { acknowledgeWarning } =
       await import("@/lib/chess/anti-cheat/notify");
-    await acknowledgeWarning(session.player_id, input.roomId);
+    await acknowledgeWarning(
+      normalizeSeatKey(session.client_id) ?? session.player_id,
+      input.roomId,
+    );
   }
 
   async sendChatMessage(input: {

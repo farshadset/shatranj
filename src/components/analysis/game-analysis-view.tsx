@@ -79,6 +79,37 @@ import {
 } from "@/lib/chess/check-square";
 
 /**
+ * Sends the browser's measured sides for a finished online game.
+ *
+ * Fire and forget on purpose: the server stores the claim and may audit it, but a
+ * failed send must cost the reader nothing. The numbers are measurements, not a
+ * verdict, and the server never treats them as one.
+ */
+function submitAntiCheatClaim(input: {
+  roomId: string;
+  depth: number;
+  moveCount: number;
+  white: { meanCpLoss: number | null; p25Elo: number | null; thinkCv: number | null };
+  black: { meanCpLoss: number | null; p25Elo: number | null; thinkCv: number | null };
+}): void {
+  void fetch(
+    `/api/chess/rooms/${encodeURIComponent(input.roomId)}/client-analysis`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        engine: "stockfish-19-lite-single",
+        depth: input.depth,
+        moveCount: input.moveCount,
+        white: input.white,
+        black: input.black,
+      }),
+      keepalive: true,
+    },
+  ).catch(() => undefined);
+}
+
+/**
  * The move-by-move review of a finished game.
  *
  * The layout is chess.com's game review, mirrored for a right-to-left page: the board
@@ -298,7 +329,13 @@ export interface AnalysisGameSource {
 }
 
 function quotaNoticeFrom(error: unknown): QuotaNotice | null {
-  if (!(error instanceof ChessApiError) || error.code !== "QUOTA_EXCEEDED") {
+  if (!(error instanceof ChessApiError)) {
+    return null;
+  }
+  // The same dialog answers both: a spent quota offers an upgrade, and a
+  // closed engine offers the Google link that opens it.
+  const needsGoogle = error.code === "ENGINE_REQUIRES_GOOGLE";
+  if (error.code !== "QUOTA_EXCEEDED" && !needsGoogle) {
     return null;
   }
   const details = (error.details ?? {}) as Record<string, unknown>;
@@ -309,6 +346,7 @@ function quotaNoticeFrom(error: unknown): QuotaNotice | null {
     used: typeof details.used === "number" ? details.used : undefined,
     resetAt: typeof details.resetAt === "string" ? details.resetAt : null,
     message: error.message,
+    kind: needsGoogle ? "google" : "quota",
   };
 }
 
@@ -358,6 +396,12 @@ export function GameAnalysisView({
   const [analysis, setAnalysis] = useState<GameAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  /**
+   * Whether to explain the wait. The server does not stream a queue position, so
+   * this is shown on the free plan once the wait is clearly longer than a warm
+   * search - it says where the request stands, and never changes what was promised.
+   */
+  const [queueHint, setQueueHint] = useState(false);
   const [quotaNotice, setQuotaNotice] = useState<QuotaNotice | null>(null);
   const { entitlements } = usePlanEntitlements();
   const engineAskDepth = Math.min(18, entitlements?.maxKeyDepth ?? 8);
@@ -974,13 +1018,37 @@ export function GameAnalysisView({
       }
 
       try {
-        const { buildBrowserReview } = await import(
+        const { buildBrowserReviewWithMeasurement } = await import(
           "@/lib/chess/analysis/browser-review"
         );
-        const built = await buildBrowserReview(snapshot, depth);
+        const built = await buildBrowserReviewWithMeasurement(snapshot, depth);
         if (cancelled || canceledByReader.current) return;
-        writeClientReview(roomId, depth, built);
-        applyAnalysis(built);
+        writeClientReview(roomId, depth, built.analysis);
+        applyAnalysis(built.analysis);
+        // The same engine pass is the anti-cheat claim: it saves the server the
+        // work, and the server checks a sample of claims against its own engine.
+        // Best effort, and never for a bot game. The status is already a finished
+        // one here, because a review is only built for a finished game.
+        const botGame = Boolean(
+          snapshot.players.white?.isBot || snapshot.players.black?.isBot,
+        );
+        if (!botGame) {
+          submitAntiCheatClaim({
+            roomId,
+            depth,
+            moveCount: snapshot.moves?.length ?? 0,
+            white: {
+              meanCpLoss: built.white.meanCpLoss,
+              p25Elo: built.white.p25Elo,
+              thinkCv: built.white.thinkCv,
+            },
+            black: {
+              meanCpLoss: built.black.meanCpLoss,
+              p25Elo: built.black.p25Elo,
+              thinkCv: built.black.thinkCv,
+            },
+          });
+        }
       } catch (browserError) {
         console.info(
           "[analysis] browser review unavailable, asking the server",
@@ -2077,6 +2145,15 @@ export function GameAnalysisView({
     abortRef.current?.abort();
   }, []);
 
+  useEffect(() => {
+    if (!loading || entitlements?.plan !== "free") {
+      setQueueHint(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setQueueHint(true), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [loading, entitlements?.plan]);
+
   const cancelLink = (
     <a
       href={backHref}
@@ -2102,6 +2179,15 @@ export function GameAnalysisView({
               در حال تحلیل بازی با موتور… اولین بار برای هر بازی ممکن است چند
               دقیقه طول بکشد.
             </p>
+            {queueHint ? (
+              <p
+                className="max-w-md text-center text-xs leading-6 text-[#7e766f]"
+                data-testid="analysis-queued-hint"
+              >
+                سرور کمی شلوغ است و تحلیل شما در صف انجام می‌شود. از صبر شما
+                سپاسگزاریم.
+              </p>
+            ) : null}
             {cancelLink}
           </div>
         </main>

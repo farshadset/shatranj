@@ -3,9 +3,13 @@ import {
   findNearbyClassroom,
   joinClassroom,
 } from '@/lib/classroom/classroom-service'
+import { requireClassroomAccount } from '@/lib/classroom/auth'
 import { classroomErrorResponse } from '@/lib/classroom/http'
+import { recordViewerIdentity } from '@/lib/identity/account-links'
 import { ChessApiError } from '@/lib/chess/api-error'
 import { parseJson } from '@/lib/chess/http'
+import { apiRateLimitResponse, consumeApiRateLimit } from '@/lib/security/api-rate-limit'
+import { crossOriginRejection } from '@/lib/security/request-guards'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,6 +27,16 @@ interface JoinNearbyBody {
  */
 export async function POST(request: Request): Promise<Response> {
   try {
+    const crossOrigin = crossOriginRejection(request)
+    if (crossOrigin) return crossOrigin
+    const viewer = await requireClassroomAccount(request)
+    const limited = consumeApiRateLimit({
+      scope: 'classroom-join',
+      request,
+      identity: viewer.identity,
+    })
+    if (!limited.allowed) return apiRateLimitResponse(limited)
+
     const body = await parseJson<JoinNearbyBody>(request)
     const room = await findNearbyClassroom(classroomNetworkKeyFromRequest(request))
     if (!room) {
@@ -35,7 +49,13 @@ export async function POST(request: Request): Promise<Response> {
     const result = await joinClassroom(room.room_id, {
       name: body.name,
       clientId: body.clientId ?? null,
+      username: viewer.username,
     })
+    try {
+      await recordViewerIdentity(request, viewer, 'classroom')
+    } catch (identityError: unknown) {
+      console.warn('[identity] classroom link skipped', identityError)
+    }
     return Response.json(result, {
       status: 200,
       headers: { 'Cache-Control': 'no-store, max-age=0' },

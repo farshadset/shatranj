@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 
+
 import { toPersianDigits } from '@/lib/news/format'
 
 export interface QuotaNotice {
@@ -11,6 +12,12 @@ export interface QuotaNotice {
   used?: number
   resetAt?: string | null
   message: string
+  /**
+   * Why the engine is closed. `google` is not a spent quota: the identity has
+   * no engine access until it is linked to Google, so the dialog offers that
+   * instead of an upgrade.
+   */
+  kind?: 'quota' | 'google'
 }
 
 const PLAN_LABELS: Record<string, string> = {
@@ -41,6 +48,7 @@ export function QuotaLimitDialog({
   const feature = notice.feature === 'key' ? 'کلید' : 'تحلیل'
   const plan = notice.plan ? PLAN_LABELS[notice.plan] ?? notice.plan : null
   const reset = resetLabel(notice.resetAt)
+  const needsGoogle = notice.kind === 'google'
 
   return (
     <div
@@ -52,9 +60,15 @@ export function QuotaLimitDialog({
     >
       <div className="w-full max-w-sm rounded-lg border border-[#4a4744] bg-[#262421] p-5 text-right text-[#f0f0f0] shadow-2xl">
         <h2 id="quota-limit-title" className="text-lg font-bold">
-          سهمیه {feature} امروز تمام شد
+          {needsGoogle ? 'سهمیهٔ شما به اتمام رسید' : `سهمیه ${feature} امروز تمام شد`}
         </h2>
         <p className="mt-2 text-sm leading-6 text-[#b9b5ae]">{notice.message}</p>
+        {needsGoogle ? (
+          <p className="mt-2 text-xs leading-6 text-[#7e766f]">
+            برای استفاده از این قابلیت، یا حساب خود را ارتقا دهید یا تا پایان محدودیت
+            سهمیه صبر کنید.
+          </p>
+        ) : null}
 
         <dl className="mt-4 space-y-1 text-xs text-[#b9b5ae]">
           {plan ? (
@@ -79,7 +93,7 @@ export function QuotaLimitDialog({
           ) : null}
         </dl>
 
-        <div className="mt-5 flex gap-2">
+        <div className="mt-5 flex flex-col gap-2">
           <Link
             href="/pricing"
             className="flex-1 rounded-[4px] bg-[#81b64c] px-4 py-2 text-center text-sm font-bold text-[#1f1d1a] transition-colors hover:bg-[#95ca5a]"
@@ -89,7 +103,7 @@ export function QuotaLimitDialog({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-[4px] bg-[#403d39] px-4 py-2 text-sm font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
+            className="w-full rounded-[4px] bg-[#403d39] px-4 py-2 text-sm font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
           >
             بستن
           </button>

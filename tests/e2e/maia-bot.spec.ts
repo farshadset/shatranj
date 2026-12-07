@@ -7,10 +7,25 @@ import {
 import { existsSync } from "node:fs";
 import { BOT_TIERS, getBotTierByRating } from "@/lib/chess/bot-ladder";
 import { requireDataApi } from "./data-api-guard";
+import {
+  cleanupGoogleAccounts,
+  signInAsGoogleLinkedAccount,
+} from "./helpers/google-account";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 test.beforeAll(requireDataApi);
+
+// The bot ladder spends server engine time, and the site now asks for an
+// account verified through Google before it will. The helper signs the browser
+// in as one without driving Google's consent screen.
+test.beforeEach(async ({ page }) => {
+  await signInAsGoogleLinkedAccount(page, "bot");
+});
+
+test.afterAll(async () => {
+  await cleanupGoogleAccounts();
+});
 
 /**
  * End-to-end cover for the Maia bot opponent.

@@ -1,29 +1,76 @@
 import Link from 'next/link'
+import {
+  Activity,
+  DatabaseBackup,
+  Gauge,
+  Inbox,
+  LayoutDashboard,
+  MessageSquare,
+  Newspaper,
+  Percent,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  Swords,
+  Trophy,
+  Users,
+} from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
+
 import { AdminSignOut } from '@/components/admin/admin-sign-out'
 
 /**
- * The frame every admin page sits in: the section title, the links to the other
- * sections, and the sign-out button.
+ * The frame every admin page sits in.
  *
- * `active` is handed down by each page rather than read from the pathname, so the
- * correct tab is drawn on the server and there is no flash of the wrong one.
+ * It follows the site's own surface language rather than the blue-slate admin
+ * template it started as: warm charcoal, the classroom teal for the active choice,
+ * and cream text. `active` is handed down by each page so the correct section is
+ * drawn on the server and there is no flash of the wrong one.
  */
-const SECTIONS = [
-  { href: '/admin', id: 'dashboard', label: 'داشبورد' },
-  { href: '/admin/games', id: 'games', label: 'بازی‌ها' },
-  { href: '/admin/unmatched', id: 'unmatched', label: 'درخواست‌های بی‌پاسخ' },
-  { href: '/admin/sessions', id: 'sessions', label: 'آنلاین‌ها' },
-  { href: '/admin/errors', id: 'errors', label: 'خطاها' },
-  { href: '/admin/players', id: 'players', label: 'بازیکنان' },
-  { href: '/admin/anti-cheat', id: 'anti-cheat', label: 'ضدتقلب' },
-  { href: '/admin/chat', id: 'chat', label: 'گفتگوها' },
-  { href: '/admin/news', id: 'news', label: 'اخبار' },
-  { href: '/admin/scale', id: 'scale', label: 'مقیاس' },
-  { href: '/admin/discounts', id: 'discounts', label: 'تخفیف‌ها' },
-  { href: '/admin/clubs', id: 'clubs', label: 'باشگاه‌ها' },
-  { href: '/admin/backups', id: 'backups', label: 'بکاپ' },
-  { href: '/admin/settings', id: 'settings', label: 'تنظیمات' },
-] as const
+type AdminNavItem = { href: string; id: string; label: string; icon: LucideIcon }
+
+const GROUPS: Array<{ label: string; items: AdminNavItem[] }> = [
+  {
+    label: 'مرور',
+    items: [
+      { href: '/admin', id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
+      { href: '/admin/games', id: 'games', label: 'بازی‌ها', icon: Swords },
+      { href: '/admin/unmatched', id: 'unmatched', label: 'درخواست‌های بی‌پاسخ', icon: Inbox },
+      { href: '/admin/sessions', id: 'sessions', label: 'آنلاین‌ها', icon: Activity },
+      { href: '/admin/errors', id: 'errors', label: 'خطاها', icon: ShieldAlert },
+    ],
+  },
+  {
+    label: 'بازیکنان',
+    items: [
+      { href: '/admin/players', id: 'players', label: 'بازیکنان', icon: Users },
+      { href: '/admin/anti-cheat', id: 'anti-cheat', label: 'ضدتقلب', icon: ShieldCheck },
+      { href: '/admin/chat', id: 'chat', label: 'گفتگوها', icon: MessageSquare },
+    ],
+  },
+  {
+    label: 'محتوا',
+    items: [
+      { href: '/admin/news', id: 'news', label: 'اخبار', icon: Newspaper },
+      { href: '/admin/discounts', id: 'discounts', label: 'تخفیف‌ها', icon: Percent },
+      { href: '/admin/clubs', id: 'clubs', label: 'باشگاه‌ها', icon: Trophy },
+    ],
+  },
+  {
+    label: 'سیستم',
+    items: [
+      { href: '/admin/scale', id: 'scale', label: 'مقیاس', icon: Gauge },
+      { href: '/admin/backups', id: 'backups', label: 'بکاپ', icon: DatabaseBackup },
+      { href: '/admin/settings', id: 'settings', label: 'تنظیمات', icon: Settings },
+    ],
+  },
+]
+
+const ALL_ITEMS = GROUPS.flatMap((group) => group.items)
+
+function isActive(active: string, id: string): boolean {
+  return active === id
+}
 
 export function AdminShell({
   active,
@@ -37,45 +84,123 @@ export function AdminShell({
   children: React.ReactNode
 }) {
   return (
-    <main className="min-h-screen bg-[#0C1226] px-4 py-8 text-slate-100">
-      <div className="mx-auto w-full max-w-6xl space-y-6">
-        <header className="space-y-4" data-testid="admin-shell">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h1 className="text-lg font-bold">{title}</h1>
-              {description ? (
-                <p className="mt-1 text-xs leading-6 text-slate-400">{description}</p>
-              ) : null}
-            </div>
-            <AdminSignOut />
-          </div>
-          <nav
-            className="flex flex-wrap gap-2"
-            data-testid="admin-section-nav"
-            aria-label="بخش‌های پنل مدیریت"
+    <main className="min-h-screen bg-[#171717] text-[#f0f0f0]" dir="rtl">
+      <div className="mx-auto flex min-h-screen w-full max-w-[1600px]">
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-l border-[#3f3b38] bg-[#1e1e1e] lg:flex">
+          <Link
+            href="/admin"
+            className="flex items-center gap-3 border-b border-[#3f3b38] px-5 py-5"
           >
-            {SECTIONS.map((section) => {
-              const isActive = section.id === active
-              // Every prefetch competes with the desk's own data on a one-core server.
-              return (
-                <Link
-                  key={section.id}
-                  href={section.href}
-                  prefetch={false}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
-                    isActive
-                      ? 'bg-cyan-400 text-slate-950'
-                      : 'border border-slate-700 text-slate-300 hover:border-slate-500'
-                  }`}
-                >
-                  {section.label}
-                </Link>
-              )
-            })}
+            <span className="flex h-9 w-9 items-center justify-center rounded-[4px] bg-[#2F6A66] text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18)]">
+              <Swords className="h-4 w-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-black tracking-tight text-[#f0f0f0]">
+                ChilliChess
+              </span>
+              <span className="mt-0.5 block text-[10px] font-bold text-[#9f9a92]">
+                پنل مدیریت
+              </span>
+            </span>
+          </Link>
+
+          <nav
+            aria-label="بخش‌های پنل مدیریت"
+            data-testid="admin-section-nav"
+            className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4"
+          >
+            {GROUPS.map((group) => (
+              <div key={group.label}>
+                <p className="px-2 pb-1.5 text-[9px] font-black uppercase tracking-[0.18em] text-[#6f6a63]">
+                  {group.label}
+                </p>
+                <ul className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const Icon = item.icon
+                    const current = isActive(active, item.id)
+                    return (
+                      <li key={item.id}>
+                        <Link
+                          href={item.href}
+                          prefetch={false}
+                          aria-current={current ? 'page' : undefined}
+                          className={`group flex items-center gap-2.5 rounded-[4px] px-2.5 py-2 text-xs font-bold transition-colors ${
+                            current
+                              ? 'bg-[#2F6A66] text-[#E8E2D4]'
+                              : 'text-[#b9b5ae] hover:bg-[#2a2a2a] hover:text-[#f0f0f0]'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </Link>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ))}
           </nav>
-        </header>
-        {children}
+
+          <div className="border-t border-[#3f3b38] px-4 py-3">
+            <p className="flex items-center gap-1.5 text-[10px] font-bold text-[#7f7a73]">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              پنل مدیریت ChilliChess
+            </p>
+          </div>
+        </aside>
+
+        <div className="min-w-0 flex-1">
+          <header
+            className="sticky top-0 z-20 border-b border-[#3f3b38] bg-[#1e1e1e]/95 backdrop-blur"
+            data-testid="admin-shell"
+          >
+            <div className="flex items-start justify-between gap-3 px-4 py-4 sm:px-6">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 lg:hidden">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-[4px] bg-[#2F6A66] text-[#E8E2D4]">
+                    <Swords className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="text-[11px] font-black text-[#9f9a92]">ChilliChess</span>
+                </div>
+                <h1 className="mt-1 truncate text-lg font-black tracking-tight text-[#f0f0f0] lg:mt-0">
+                  {title}
+                </h1>
+                {description ? (
+                  <p className="mt-1 max-w-3xl text-[11px] leading-5 text-[#9f9a92]">
+                    {description}
+                  </p>
+                ) : null}
+              </div>
+              <AdminSignOut />
+            </div>
+
+            <nav
+              className="flex gap-1.5 overflow-x-auto px-4 pb-3 sm:px-6 lg:hidden"
+              aria-label="بخش‌های پنل مدیریت"
+            >
+              {ALL_ITEMS.map((item) => {
+                const current = isActive(active, item.id)
+                return (
+                  <Link
+                    key={item.id}
+                    href={item.href}
+                    prefetch={false}
+                    aria-current={current ? 'page' : undefined}
+                    className={`shrink-0 rounded-[4px] border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+                      current
+                        ? 'border-[#2F6A66] bg-[#2F6A66] text-[#E8E2D4]'
+                        : 'border-[#3f3b38] text-[#b9b5ae] hover:border-[#5a554f] hover:text-[#f0f0f0]'
+                    }`}
+                  >
+                    {item.label}
+                  </Link>
+                )
+              })}
+            </nav>
+          </header>
+
+          <div className="px-4 py-5 sm:px-6 sm:py-6">{children}</div>
+        </div>
       </div>
     </main>
   )

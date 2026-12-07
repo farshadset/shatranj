@@ -1,6 +1,7 @@
 import { postClassroomSignal, readClassroomToken } from '@/lib/classroom/classroom-service'
 import { classroomErrorResponse, normalizeClassroomRoomId } from '@/lib/classroom/http'
 import { ChessApiError, parseJson } from '@/lib/chess/http'
+import { apiRateLimitResponse, consumeApiRateLimit } from '@/lib/security/api-rate-limit'
 import type { ClassroomSignal } from '@/lib/classroom/types'
 
 interface SignalBody {
@@ -15,7 +16,12 @@ function isSignal(value: unknown): value is ClassroomSignal {
     return typeof signal.sdp === 'string' && signal.sdp.length > 0
   }
   if (signal.type === 'ice') {
-    return Boolean(signal.candidate) && typeof signal.candidate === 'object'
+    return (
+      Array.isArray(signal.candidates) &&
+      signal.candidates.length > 0 &&
+      signal.candidates.length <= 64 &&
+      signal.candidates.every((candidate) => candidate && typeof candidate === 'object')
+    )
   }
   if (signal.type === 'media') {
     return typeof signal.audio === 'boolean' && typeof signal.video === 'boolean'
@@ -33,6 +39,13 @@ export async function POST(
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
     const token = readClassroomToken(request)
+    const limited = consumeApiRateLimit({
+      scope: 'classroom-signal',
+      request,
+      identity: token ? `classroom-token:${token}` : null,
+    })
+    if (!limited.allowed) return apiRateLimitResponse(limited)
+
     const body = await parseJson<SignalBody>(request)
     if (!isSignal(body.signal)) {
       throw new ChessApiError(400, 'CLASSROOM_BAD_SIGNAL', 'پیام تماس نامعتبر است.')

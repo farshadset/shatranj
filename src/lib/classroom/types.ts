@@ -134,6 +134,8 @@ export interface ClassroomParticipant {
   chatMuted: boolean
   micMuted: boolean
   cameraMuted: boolean
+  /** True while this participant holds an audio-call seat. */
+  inCall: boolean
   joinedAt: number
   lastSeenAt: number
   /** True when the participant has reported in recently enough to be in the room. */
@@ -189,12 +191,14 @@ export interface ClassroomCreateResult extends ClassroomJoinResult {}
  *
  * Kept as a discriminated union so a candidate cannot be mistaken for an offer and
  * so the receiver's `switch` is exhaustive. `sdp` is carried as text because that is
- * what `RTCSessionDescription` wants and what JSON can hold.
+ * what `RTCSessionDescription` wants and what JSON can hold. ICE candidates are
+ * batched: one row and one doorbell per few hundred milliseconds instead of one
+ * per candidate.
  */
 export type ClassroomSignal =
   | { type: 'offer'; sdp: string }
   | { type: 'answer'; sdp: string }
-  | { type: 'ice'; candidate: RTCIceCandidateInit }
+  | { type: 'ice'; candidates: RTCIceCandidateInit[] }
   | { type: 'media'; audio: boolean; video: boolean }
   | { type: 'hangup' }
 

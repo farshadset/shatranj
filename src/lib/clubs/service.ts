@@ -217,9 +217,20 @@ async function fetchMembership(profileId: string): Promise<MemberRow | null> {
  * every club for the list page, and the rail asks this on every page.
  */
 export async function getViewerClubId(request: Request): Promise<string | null> {
-  const viewer = await resolveClubViewer(request, { required: false })
-  if (!viewer) return null
-  const membership = await fetchMembership(viewer.profileId)
+  const username = await playerSessionUsername(request)
+  if (!username) return null
+
+  const { data, error } = await table('profiles')
+    .select('id, club_members(club_id)')
+    .eq('normalized_username', username.trim().toLowerCase())
+    .maybeSingle()
+  if (error) throw error
+  if (!data) return null
+
+  const embedded = (data as { club_members?: unknown }).club_members
+  const membership = Array.isArray(embedded)
+    ? (embedded[0] as { club_id?: string } | undefined)
+    : (embedded as { club_id?: string } | null)
   return membership?.club_id ?? null
 }
 
@@ -230,12 +241,26 @@ export async function getClubDetail(
   const club = await fetchClubRow(clubId)
   if (!club) throw new ClubError(404, 'CLUB_NOT_FOUND', 'این باشگاه پیدا نشد یا منحل شده است.')
 
-  const { data: memberData, error: memberError } = await table('club_members')
-    .select('*')
-    .eq('club_id', clubId)
-    .order('joined_at', { ascending: true })
-  if (memberError) throw memberError
-  const members = (memberData ?? []) as MemberRow[]
+  const [memberResult, settingsResult, scoreResult] = await Promise.all([
+    table('club_members')
+      .select('*')
+      .eq('club_id', clubId)
+      .order('joined_at', { ascending: true }),
+    table('club_war_settings')
+      .select('enabled')
+      .eq('club_id', clubId)
+      .maybeSingle(),
+    table('club_war_scores')
+      .select('points')
+      .eq('club_id', clubId),
+  ])
+  if (memberResult.error) throw memberResult.error
+  if (settingsResult.error) throw settingsResult.error
+  if (scoreResult.error) throw scoreResult.error
+
+  const members = (memberResult.data ?? []) as MemberRow[]
+  const { data: settingsData } = settingsResult
+  const scoreData = scoreResult.data
 
   const profileMap = await profilesByIds([
     ...members.map((member) => member.profile_id),
@@ -253,16 +278,6 @@ export async function getClubDetail(
     }
   })
 
-  const { data: settingsData, error: settingsError } = await table('club_war_settings')
-    .select('enabled')
-    .eq('club_id', clubId)
-    .maybeSingle()
-  if (settingsError) throw settingsError
-
-  const { data: scoreData, error: scoreError } = await table('club_war_scores')
-    .select('points')
-    .eq('club_id', clubId)
-  if (scoreError) throw scoreError
   const warPoints = ((scoreData ?? []) as { points: number }[]).reduce(
     (total, score) => total + Number(score.points ?? 0),
     0,
@@ -307,14 +322,19 @@ export async function getClubsOverview(
   request: Request,
   search = '',
 ): Promise<ClubsOverview> {
-  const viewer = await resolveClubViewer(request, { required: false })
-
-  const { data, error } = await table('clubs')
-    .select('*')
-    .is('disbanded_at', null)
-    .order('rating', { ascending: false })
-    .order('created_at', { ascending: true })
-    .limit(300)
+  // The viewer lookup and the public list are independent, and so are the three
+  // side tables once the club ids are known. The list route is anonymous on the
+  // visitor path, where these were four sequential round trips for one page.
+  const [viewer, clubsResult] = await Promise.all([
+    resolveClubViewer(request, { required: false }),
+    table('clubs')
+      .select('*')
+      .is('disbanded_at', null)
+      .order('rating', { ascending: false })
+      .order('created_at', { ascending: true })
+      .limit(300),
+  ])
+  const { data, error } = clubsResult
   if (error) throw error
 
   const allRows = (data ?? []) as ClubRow[]
@@ -328,25 +348,24 @@ export async function getClubsOverview(
       )
     : allRows
 
-  const memberRows = await memberRowsForClubs(rows.map((club) => club.id))
+  const [memberRows, ratingResult, leaderMap, myMembership] = await Promise.all([
+    memberRowsForClubs(rows.map((club) => club.id)),
+    table('club_rating_averages').select('club_id, rating'),
+    profilesByIds(rows.map((club) => club.leader_profile_id)),
+    viewer ? fetchMembership(viewer.profileId) : Promise.resolve(null),
+  ])
+  const { data: ratingData, error: ratingError } = ratingResult
+  if (ratingError) throw ratingError
   const counts = new Map<string, number>()
   for (const member of memberRows) {
     counts.set(member.club_id, (counts.get(member.club_id) ?? 0) + 1)
   }
-
-  const { data: ratingData, error: ratingError } = await table(
-    'club_rating_averages',
-  ).select('club_id, rating')
-  if (ratingError) throw ratingError
   const ratings = new Map(
     ((ratingData ?? []) as ClubRatingRow[]).map((row) => [
       row.club_id,
       Number(row.rating ?? 1000),
     ]),
   )
-
-  const leaderMap = await profilesByIds(rows.map((club) => club.leader_profile_id))
-  const myMembership = viewer ? await fetchMembership(viewer.profileId) : null
 
   const clubs = rows
     .map((club) =>

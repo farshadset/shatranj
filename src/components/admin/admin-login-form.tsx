@@ -53,18 +53,18 @@ export function AdminLogin({ nextPath }: { nextPath: string }) {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#080D1E] px-4 text-slate-100">
+    <main className="flex min-h-screen items-center justify-center bg-[#171717] bg-[radial-gradient(circle_at_50%_0%,rgba(47,106,102,0.18),transparent_55%)] px-4 text-[#f0f0f0]">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900/60 p-6"
+        className="w-full max-w-sm rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-6 shadow-[0_24px_80px_-32px_rgba(0,0,0,0.8)]"
         data-testid="admin-login-form"
       >
-        <h1 className="text-lg font-bold text-slate-100">ورود ادمین</h1>
-        <p className="mt-1 text-xs leading-6 text-slate-400">
+        <h1 className="text-lg font-black text-[#f0f0f0]">ورود ادمین</h1>
+        <p className="mt-1 text-xs leading-6 text-[#9f9a92]">
           این بخش فقط برای مدیر سایت است.
         </p>
 
-        <label className="mt-5 block text-xs font-medium text-slate-400" htmlFor="admin-password">
+        <label className="mt-5 block text-xs font-bold text-[#b9b5ae]" htmlFor="admin-password">
           رمز عبور
         </label>
         <input
@@ -75,7 +75,7 @@ export function AdminLogin({ nextPath }: { nextPath: string }) {
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           data-testid="admin-password-input"
-          className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 outline-none focus:border-cyan-400"
+          className="mt-2 w-full rounded-[4px] border border-[#3f3b38] bg-[#262626] px-3 py-2 text-sm text-[#f0f0f0] outline-none transition-colors placeholder:text-[#6f6a63] focus:border-[#2F6A66]"
         />
 
         {error ? (
@@ -88,7 +88,7 @@ export function AdminLogin({ nextPath }: { nextPath: string }) {
           type="submit"
           disabled={isSubmitting || password.length === 0}
           data-testid="admin-login-submit"
-          className="mt-5 w-full rounded-xl bg-cyan-400 px-4 py-2 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
+          className="mt-5 w-full rounded-[4px] bg-[#2F6A66] px-4 py-2 text-sm font-bold text-[#E8E2D4] transition-colors hover:bg-[#3A7D78] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {isSubmitting ? 'در حال ورود…' : 'ورود'}
         </button>

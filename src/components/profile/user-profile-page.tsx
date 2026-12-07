@@ -71,6 +71,8 @@ interface RatingResponse {
     historyDates: string[]
   }>
   views?: number
+  /** The account has been formally warned by the anti-cheat system. */
+  flagged?: boolean
 }
 
 interface CategoryEntry {
@@ -121,6 +123,8 @@ export function UserProfilePage({ target }: { target: string }) {
   const [canViewGames, setCanViewGames] = useState(true)
   const [viewsCount, setViewsCount] = useState<number | null>(null)
   const [ratingCategories, setRatingCategories] = useState<RatingCategoryStat[]>([])
+  /** Fair-play mark beside the rating cards; set by the rating read below. */
+  const [profileFlagged, setProfileFlagged] = useState(false)
   const [isSendingFriendRequest, setIsSendingFriendRequest] = useState(false)
   /** How this reader stands with the account on screen: drives the button row. */
   const [targetRelation, setTargetRelation] = useState<FriendRelation>('none')
@@ -242,6 +246,7 @@ export function UserProfilePage({ target }: { target: string }) {
         if (ratingResponse.ok) {
           const payload = (await ratingResponse.json().catch(() => ({}))) as RatingResponse
           setViewsCount(typeof payload.views === 'number' ? payload.views : 0)
+          setProfileFlagged(payload.flagged === true)
           setRatingCategories(
             Array.isArray(payload.categories)
               ? payload.categories
@@ -675,6 +680,7 @@ export function UserProfilePage({ target }: { target: string }) {
                         change={stat?.change ?? 0}
                         history={stat?.history ?? []}
                         historyDates={stat?.historyDates ?? []}
+                        flagged={profileFlagged}
                       />
                     )
                   })}

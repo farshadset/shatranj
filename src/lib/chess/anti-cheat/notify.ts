@@ -96,12 +96,17 @@ export async function notifyPlayer(playerKey: string, roomId: string): Promise<b
 async function resolveProfileId(playerKey: string): Promise<string | null> {
   const client = admin()
 
-  const { data: byRatingKey } = await client
-    .from('profiles')
-    .select('id')
-    .eq('rating_key', playerKey)
-    .maybeSingle()
-  if (byRatingKey) return (byRatingKey as { id: string }).id
+  // Anti-cheat keys carry the seat prefix (`u:<rating key>` / `g:<client id>`),
+  // while `profiles.rating_key` stores the bare key. A guest key has no profile.
+  const bareRatingKey = playerKey.startsWith('u:') ? playerKey.slice(2) : playerKey
+  if (!bareRatingKey.startsWith('g:')) {
+    const { data: byRatingKey } = await client
+      .from('profiles')
+      .select('id')
+      .eq('rating_key', bareRatingKey)
+      .maybeSingle()
+    if (byRatingKey) return (byRatingKey as { id: string }).id
+  }
 
   const { data: byAuthId } = await client
     .from('profiles')

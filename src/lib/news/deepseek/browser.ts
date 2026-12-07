@@ -39,7 +39,7 @@ function delay(ms: number): Promise<void> {
 }
 
 const BLOCKED_PATTERN =
-  /(rate limit|too many requests|try again later|unusual traffic|verify you are human|captcha|شما ربات|درخواست‌های بیش از حد|درخواست بیش از حد|بسیار زیاد|بعداً دوباره|بعدا دوباره)/i
+  /(rate limit|too many requests|try again later|unusual traffic|verify you.?re human|captcha|شما ربات|درخواست‌های بیش از حد|درخواست بیش از حد|بسیار زیاد|بعداً دوباره|بعدا دوباره)/i
 
 /**
  * The rewriter keeps one CDP connection and one chat open for several articles.
@@ -423,7 +423,10 @@ export class DeepSeekBrowserRewriter {
           const prompt =
             index === 0
               ? buildNewsPrompt({ ...input, body: chunks[index] })
-              : buildBodyChunkPrompt(chunks[index], index, chunks.length)
+              : buildBodyChunkPrompt(chunks[index], index, chunks.length, {
+                  title: title || input.title,
+                  previousTail: bodies[bodies.length - 1]?.slice(-400),
+                })
           const marker = await this.sendMessage(prompt)
           const response = await this.waitForResponse(prompt.length, marker)
 
@@ -442,9 +445,10 @@ export class DeepSeekBrowserRewriter {
         const finalTitle = clampTitle(title, input.title)
         const finalSummary = clampSummary(summary, body)
 
-        // Boilerplate removal can legitimately cut a third of the input; the old 55%
-        // floor rejected valid rewrites that dropped menus, result tables and ads.
-        if (!body || body.length < Math.max(120, input.body.length * 0.35)) {
+        // A floor high enough to catch a model that silently summarized: boilerplate
+        // removal rarely cuts more than a quarter, so anything under 70% is treated as a
+        // truncated answer and retried rather than stored.
+        if (!body || body.length < Math.max(120, input.body.length * 0.7)) {
           throw new Error('The rewritten body is too short')
         }
         if (!isPersianText(`${finalTitle} ${finalSummary} ${body}`)) {

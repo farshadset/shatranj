@@ -30,6 +30,8 @@ const DEFAULT_WINDOW_HOURS = 24
  */
 const PRUNE_BATCH_SIZE = 2_000
 const PRUNE_MAX_BATCHES = 10
+/** Old engine answers are dropped after this long; they are recomputable. */
+const ENGINE_ANSWERS_RETENTION_DAYS = 30
 
 function isAuthorised(request: Request): boolean {
   const secret = process.env.CRON_SECRET?.trim()
@@ -122,6 +124,32 @@ export async function GET(request: Request): Promise<Response> {
     console.warn('[prune] daily_usage retention failed:', dailyPrune.error.message)
   }
 
+  // The engine's answer cache is recomputable, so old rows are dropped rather
+  // than kept forever: a reviewed position writes about a kilobyte, and only a
+  // recent game is likely to ask for the same position again.
+  let prunedEngineAnswers = 0
+  for (let batch = 0; batch < PRUNE_MAX_BATCHES; batch += 1) {
+    // Newer than the generated types, so the call goes through the same
+    // table-name escape the other new RPCs use.
+    const { data, error } = await (admin.rpc as unknown as (
+      fn: 'prune_abandoned_rooms',
+      args: Record<string, unknown>,
+    ) => Promise<{ data: unknown; error: { message: string } | null }>)(
+      'prune_engine_answers' as 'prune_abandoned_rooms',
+      {
+        p_retain_days: ENGINE_ANSWERS_RETENTION_DAYS,
+        p_batch_limit: PRUNE_BATCH_SIZE,
+      },
+    )
+    if (error) {
+      console.warn('[prune] engine_answers retention failed:', error.message)
+      break
+    }
+    const removed = typeof data === 'number' ? data : 0
+    prunedEngineAnswers += removed
+    if (removed < PRUNE_BATCH_SIZE) break
+  }
+
   if (closeResult.error) {
     const apiError = asApiError(closeResult.error)
     return jsonResponse(
@@ -146,6 +174,8 @@ export async function GET(request: Request): Promise<Response> {
       prunedClientEvents: prunedEvents,
       clientEventPruneBatches: pruneBatches,
       clientEventRetentionDays: 30,
+      prunedEngineAnswers,
+      engineAnswersRetentionDays: ENGINE_ANSWERS_RETENTION_DAYS,
       abandonedAfterHours: hours,
     },
     200

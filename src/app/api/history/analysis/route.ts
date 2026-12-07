@@ -18,6 +18,10 @@ import {
   normalizeReviewDepth,
 } from '@/lib/chess/review-depth'
 import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
+import {
+  ENGINE_DAILY_BUDGET_SECONDS,
+  ENGINE_FREE_DAILY_BUDGET_SECONDS,
+} from '@/lib/chess/analysis/engine-budget'
 
 /**
  * The move-by-move review of a finished game that is not one of ours.
@@ -148,6 +152,11 @@ export async function GET(request: Request): Promise<Response> {
           drawReason: row.draw_reason,
         },
         engineDepth: reviewDepth,
+        priority: viewer.plan === 'free' ? 'low' : 'high',
+        engineBudgetSeconds:
+          viewer.plan === 'free'
+            ? ENGINE_FREE_DAILY_BUDGET_SECONDS
+            : ENGINE_DAILY_BUDGET_SECONDS,
       })
       return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
     }
@@ -192,6 +201,13 @@ export async function GET(request: Request): Promise<Response> {
     const { analysis, cached } = await getGameAnalysisCached(reviewKey, {
       snapshot: outcome,
       engineDepth: reviewDepth,
+      // Paid requests go first when the engine pool is busy, and keep a reserved
+      // share of the daily engine seconds.
+      priority: viewer.plan === 'free' ? 'low' : 'high',
+      engineBudgetSeconds:
+        viewer.plan === 'free'
+          ? ENGINE_FREE_DAILY_BUDGET_SECONDS
+          : ENGINE_DAILY_BUDGET_SECONDS,
       game: {
         roomId: reviewKey,
         startFen: game.startFen,
@@ -227,7 +243,8 @@ export async function GET(request: Request): Promise<Response> {
         {
           error: {
             code: error.code,
-            message: 'تحلیل‌های هم‌زمان به سقف ظرفیت سرور رسیده‌اند. چند لحظه بعد دوباره تلاش کنید.',
+            message:
+              'سرور در این لحظه شلوغ است؛ لطفاً چند لحظه بعد دوباره تلاش کنید. از صبر شما سپاسگزاریم.',
           },
         },
         error.status,

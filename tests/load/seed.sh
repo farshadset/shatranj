@@ -18,3 +18,11 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$SCRIPT_DIR/seed-profile.sql"
+
+PROFILE_LIST="loadtest_target"
+for i in $(seq 2 24); do
+  PROFILE_LIST="$PROFILE_LIST,loadtest_target_$i"
+done
+echo ""
+echo "seeded 24 profiles."
+echo "Run with: PROFILE_USERNAMES='$PROFILE_LIST' ./tests/load/run.sh"

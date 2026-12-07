@@ -88,6 +88,12 @@ export type ScaleSeriesPoint = {
   engineSeconds: number
 }
 
+export type PlanUsageRow = {
+  plan: string
+  analyses: number
+  keys: number
+}
+
 export type ScaleData = {
   planPrices: Record<PaidPlanId, PlanPrice>
   planChanges: PlanPriceChange[]
@@ -97,6 +103,7 @@ export type ScaleData = {
   limits: CapacityLimit[]
   usage: CapacityUsage
   series: ScaleSeriesPoint[]
+  planUsage: PlanUsageRow[]
   revenuePotentialToman: number
   paidProfiles: number
   arvanApiConfigured: boolean

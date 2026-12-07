@@ -5,13 +5,14 @@ import {
   writeArticleBody,
   type StoredArticleBody,
 } from '@/lib/news/body-store'
-import { scrapeArticle } from '@/lib/news/article-scraper'
+import { extractArticle, scrapeArticle } from '@/lib/news/article-scraper'
 import { getNewsStore } from '@/lib/news/store-provider'
 import {
   DeepSeekBlockedError,
   DeepSeekBrowserRewriter,
   DeepSeekLoginRequiredError,
 } from './browser'
+import { CDPClient } from './cdp'
 import { blocksToText, textToBlocks } from './text'
 
 /**
@@ -96,28 +97,110 @@ function finish(job: RewriteJob, status: RewriteJobState, error: string | null):
   job.finishedAt = new Date().toISOString()
 }
 
+const CHROME_DEBUG_PORT = 9222
+
+/**
+ * Reads one article through the debug Chrome when the publisher blocks a plain fetch
+ * (chess.com and the Guardian answer a server-side request with 403). The tab exists
+ * only for this page and is closed again; the DeepSeek tab is untouched.
+ */
+async function fetchArticleHtmlInBrowser(pageUrl: string): Promise<string> {
+  const endpoint = `http://127.0.0.1:${CHROME_DEBUG_PORT}/json/new?${encodeURIComponent(pageUrl)}`
+  let created = await fetch(endpoint, { method: 'PUT' })
+  if (created.status === 405) created = await fetch(endpoint)
+  if (!created.ok) throw new Error(`Chrome refused to open the page (${created.status})`)
+  const tab = (await created.json()) as { id: string; webSocketDebuggerUrl?: string }
+  if (!tab.webSocketDebuggerUrl) throw new Error('The new tab has no debugger socket')
+
+  const client = new CDPClient(tab.webSocketDebuggerUrl)
+  try {
+    await client.connect()
+    await client.send('Page.enable')
+    let html = ''
+    for (let waited = 0; waited < 30_000; waited += 1_000) {
+      const ready = await client.evaluate<string>('document.readyState')
+      html = await client.evaluate<string>('document.documentElement?.outerHTML ?? ""')
+      if (ready === 'complete' && html.length > 0) break
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+    }
+    if (!html) throw new Error('The page returned no HTML')
+    return html
+  } finally {
+    client.close()
+    await fetch(`http://127.0.0.1:${CHROME_DEBUG_PORT}/json/close/${tab.id}`).catch(
+      () => undefined,
+    )
+  }
+}
+
 async function articleBodyFor(
-  article: { key: string; link: string; sourceId: string; publishedAt: string | null },
+  article: {
+    key: string
+    link: string
+    sourceId: string
+    summary: string
+    titleOriginal: string
+    publishedAt: string | null
+  },
   step: (message: string) => void,
 ): Promise<StoredArticleBody> {
   const existing = await readArticleBody(article.key)
   if (existing && existing.blocks.length > 0) return existing
 
   step('خواندن صفحهٔ خبر...')
-  const scraped = await scrapeArticle(article.link, article.sourceId)
-  if (scraped.blocks.length === 0) {
-    throw new Error('متن کامل خبر از صفحهٔ منبع خوانده نشد.')
+  try {
+    const scraped = await scrapeArticle(article.link, article.sourceId)
+    if (scraped.blocks.length === 0) {
+      throw new Error('متن کامل خبر از صفحهٔ منبع خوانده نشد.')
+    }
+    const body = {
+      scrapedAt: new Date().toISOString(),
+      title: scraped.title,
+      heroImage: scraped.heroImage,
+      blocks: scraped.blocks,
+      byline: scraped.byline,
+      publishedAt: scraped.publishedAt ?? article.publishedAt,
+    }
+    await writeArticleBody(article.key, body)
+    return body
+  } catch (error) {
+    // The publisher may still be readable by a real browser, which the debug Chrome on
+    // this laptop is. Only what it also refuses is left to the teaser fallback below.
+    step('خواندن صفحهٔ خبر از مرورگر...')
+    const viaBrowser = await fetchArticleHtmlInBrowser(article.link)
+      .then((html) => extractArticle(html, article.link, article.sourceId))
+      .catch(() => null)
+    if (viaBrowser && viaBrowser.blocks.length > 0) {
+      const body = {
+        scrapedAt: new Date().toISOString(),
+        title: viaBrowser.title,
+        heroImage: viaBrowser.heroImage,
+        blocks: viaBrowser.blocks,
+        byline: viaBrowser.byline,
+        publishedAt: viaBrowser.publishedAt ?? article.publishedAt,
+      }
+      await writeArticleBody(article.key, body)
+      return body
+    }
+
+    // Chess.com and the Guardian answer a server-side scrape with 403, and that must not
+    // leave the article unrewritable: the feed's own teaser is original-language text,
+    // and a short Persian article is worth more to the reader than an English page they
+    // cannot open. The full body is still kept if it ever arrives. Without a teaser
+    // there is nothing original to send, so the failure stands.
+    if (article.summary.trim().length >= 40) {
+      step('صفحهٔ منبع در دسترس نبود؛ بازنویسی از خلاصهٔ خبر...')
+      return {
+        scrapedAt: new Date().toISOString(),
+        title: article.titleOriginal,
+        heroImage: null,
+        blocks: [{ type: 'paragraph', text: article.summary }],
+        byline: null,
+        publishedAt: article.publishedAt,
+      }
+    }
+    throw error
   }
-  const body = {
-    scrapedAt: new Date().toISOString(),
-    title: scraped.title,
-    heroImage: scraped.heroImage,
-    blocks: scraped.blocks,
-    byline: scraped.byline,
-    publishedAt: scraped.publishedAt ?? article.publishedAt,
-  }
-  await writeArticleBody(article.key, body)
-  return body
 }
 
 async function runJob(job: RewriteJob, keys: string[]): Promise<void> {
@@ -157,7 +240,9 @@ async function runJob(job: RewriteJob, keys: string[]): Promise<void> {
 
         const rewritten = await rewriter.rewrite({
           title: article.title,
-          titleOriginal: article.titleOriginal,
+          // The scraped page title is the real original headline; the feed's copy is
+          // only a fallback when the page could not be read.
+          titleOriginal: body.title || article.titleOriginal,
           summary: article.summary,
           body: bodyText,
         })

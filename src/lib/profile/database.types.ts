@@ -95,6 +95,7 @@ export type Database = {
           room_id: string
           token_hash: string
           until: string | null
+          username: string | null
         }
         Insert: {
           client_id?: string | null
@@ -104,6 +105,7 @@ export type Database = {
           room_id: string
           token_hash: string
           until?: string | null
+          username?: string | null
         }
         Update: {
           client_id?: string | null
@@ -113,6 +115,7 @@ export type Database = {
           room_id?: string
           token_hash?: string
           until?: string | null
+          username?: string | null
         }
         Relationships: [
           {
@@ -180,6 +183,7 @@ export type Database = {
           role: string
           room_id: string
           token_hash: string
+          username: string | null
         }
         Insert: {
           camera_muted?: boolean
@@ -195,6 +199,7 @@ export type Database = {
           role?: string
           room_id: string
           token_hash: string
+          username?: string | null
         }
         Update: {
           camera_muted?: boolean
@@ -210,6 +215,7 @@ export type Database = {
           role?: string
           room_id?: string
           token_hash?: string
+          username?: string | null
         }
         Relationships: [
           {
@@ -230,6 +236,7 @@ export type Database = {
           mode: string
           network_key: string | null
           open_enrollment: boolean
+          participant_limit: number
           room_id: string
           state: Json
           title: string
@@ -244,6 +251,7 @@ export type Database = {
           mode?: string
           network_key?: string | null
           open_enrollment?: boolean
+          participant_limit?: number
           room_id: string
           state?: Json
           title?: string
@@ -258,6 +266,7 @@ export type Database = {
           mode?: string
           network_key?: string | null
           open_enrollment?: boolean
+          participant_limit?: number
           room_id?: string
           state?: Json
           title?: string

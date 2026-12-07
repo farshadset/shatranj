@@ -18,6 +18,7 @@ import {
   History,
   LogOut,
   MessageSquare,
+  Mic,
   MicOff,
   MoreVertical,
   Pencil,
@@ -30,7 +31,6 @@ import {
   Trophy,
   Upload,
   Users,
-  Video,
 } from 'lucide-react'
 import QRCode from 'react-qr-code'
 
@@ -40,6 +40,7 @@ import { ConnectionBars, type ConnectionState } from '@/components/chess/connect
 import { MoveList } from '@/components/chess/move-list'
 import { MoveNavButton, MoveNavIcon } from '@/components/chess/move-nav'
 import { ClassroomBoard } from '@/components/classroom/classroom-board'
+import { ClassroomConfirmDialog } from '@/components/classroom/classroom-confirm-dialog'
 import { ClassroomLeaveDialog } from '@/components/classroom/classroom-leave-dialog'
 import {
   ClassroomMemberMenu,
@@ -57,6 +58,7 @@ import { CLASSROOM_OPENINGS, OPENING_CATEGORY_LABELS } from '@/data/classroom-op
 import type { ClassroomOpeningCategory } from '@/data/classroom-openings'
 import type { ClassroomController } from '@/hooks/use-classroom'
 import { useClassroomMedia } from '@/hooks/use-classroom-media'
+import { classroomCallLimit } from '@/lib/classroom/limits'
 import { matchOrientationForViewer } from '@/lib/classroom/match'
 import { canMoveForColour } from '@/lib/classroom/seats'
 import { START_FEN } from '@/lib/classroom/types'
@@ -214,18 +216,10 @@ function EvaluationRail({ cp }: { cp: number | null }) {
   )
 }
 
-function VideoTile({
-  stream,
-  label,
-  muted = false,
-}: {
-  stream: MediaStream
-  label: string
-  muted?: boolean
-}) {
-  const videoRef = useRef<HTMLVideoElement | null>(null)
+function RemoteAudio({ stream }: { stream: MediaStream }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null)
   useEffect(() => {
-    const element = videoRef.current
+    const element = audioRef.current
     if (!element) return
     element.srcObject = stream
     const play = () => void element.play().catch(() => undefined)
@@ -237,18 +231,33 @@ function VideoTile({
     }
   }, [stream])
 
+  return <audio ref={audioRef} autoPlay playsInline className="hidden" />
+}
+
+function AudioTile({ label, micOn }: { label: string; micOn?: boolean }) {
   return (
-    <div className="relative overflow-hidden rounded-[4px] border border-[#3f3b38] bg-black">
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        muted={muted}
-        className="aspect-video w-full object-cover"
-      />
-      <span className="absolute bottom-1.5 right-2 rounded-[3px] bg-black/70 px-1.5 py-0.5 text-[10px] text-white">
+    <div className="flex items-center gap-2 rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] px-2.5 py-2">
+      <span
+        aria-hidden="true"
+        className={[
+          'flex h-6 w-6 shrink-0 items-center justify-center rounded-full',
+          micOn === false
+            ? 'bg-red-950/70 text-red-200'
+            : 'bg-[#2F6A66]/30 text-[#8fc4be]',
+        ].join(' ')}
+      >
+        {micOn === false ? (
+          <MicOff className="h-3.5 w-3.5" />
+        ) : (
+          <Mic className="h-3.5 w-3.5" />
+        )}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#f0f0f0]">
         {label}
       </span>
+      {micOn === false ? (
+        <span className="shrink-0 text-[10px] text-[#9f9a92]">بی‌صدا</span>
+      ) : null}
     </div>
   )
 }
@@ -458,7 +467,7 @@ function ToolToggle({
     >
       <span className="min-w-0">
         <span className="block text-xs font-semibold text-[#f0f0f0]">{label}</span>
-        <span className="mt-0.5 block text-[10px] leading-4 text-[#7e766f]">
+        <span className="mt-0.5 block text-[10px] leading-4 text-[#9f9a92]">
           {description}
         </span>
       </span>
@@ -572,11 +581,13 @@ function ClassroomMatchBar({
   match,
   isHost,
   busy,
+  coachPlaying,
   onEnd,
 }: {
   match: ClassroomMatch
   isHost: boolean
   busy: boolean
+  coachPlaying: boolean
   onEnd: () => void
 }) {
   const active = match.status === 'active'
@@ -588,9 +599,9 @@ function ClassroomMatchBar({
         ) : (
           <Trophy className="h-3.5 w-3.5 text-[#E8C77A]" />
         )}
-        {match.whiteName} <span className="text-[#7e766f]">(سفید)</span>
-        <span className="text-[#7e766f]">—</span>
-        {match.blackName} <span className="text-[#7e766f]">(سیاه)</span>
+        {match.whiteName} <span className="text-[#9f9a92]">(سفید)</span>
+        <span className="text-[#9f9a92]">—</span>
+        {match.blackName} <span className="text-[#9f9a92]">(سیاه)</span>
       </span>
       <span
         dir="ltr"
@@ -598,6 +609,11 @@ function ClassroomMatchBar({
       >
         {formatLobbyTimeControl(match.timeControlMs, match.incrementMs)}
       </span>
+      {isHost && active && coachPlaying ? (
+        <span className="rounded-[3px] border border-[#7a623b] bg-[#3a3020] px-1.5 py-0.5 text-[10px] font-semibold text-[#f0dca8]">
+          تحلیل خاموش
+        </span>
+      ) : null}
       <span
         className={[
           'min-w-0 flex-1 truncate',
@@ -624,16 +640,21 @@ function ClassroomMatchBar({
 export function ClassroomRoomView({
   session,
   controller,
+  roomToken,
   onLeft,
 }: {
   session: ClassroomSession
   controller: ClassroomController
+  roomToken: string | null
   onLeft: (options?: { keepToken?: boolean; notice?: string }) => void
 }) {
   const room = session.room
   const state = room.state
   const isHost = session.me.role === 'host'
-  const media = useClassroomMedia(session, controller)
+  const media = useClassroomMedia(session, controller, roomToken)
+  const callLimit = classroomCallLimit(room.maxParticipants)
+  const inCallCount = session.participants.filter((entry) => entry.online && entry.inCall).length
+  const callTooLarge = !session.me.inCall && inCallCount >= callLimit
   const [tab, setTab] = useState<PanelTab>('moves')
   const [drawMode, setDrawMode] = useState(false)
   const [autoPlay, setAutoPlay] = useState(false)
@@ -662,10 +683,14 @@ export function ClassroomRoomView({
   const [memberBusy, setMemberBusy] = useState(false)
   const [matchTargetId, setMatchTargetId] = useState<string | null>(null)
   const [matchBusy, setMatchBusy] = useState(false)
+  const [confirmAction, setConfirmAction] = useState<'endMatch' | 'resetBoard' | null>(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const act = controller.act
   const match = state.match
   const matchActive = match?.status === 'active'
+  const coachPlayingMatch =
+    isHost && matchActive && (match?.whiteId === session.me.id || match?.blackId === session.me.id)
 
   const sharedAnalysis = useMemo(
     () =>
@@ -676,12 +701,12 @@ export function ClassroomRoomView({
   )
 
   const displayEvaluation = isHost
-    ? state.onlyCoach
+    ? !coachPlayingMatch && state.onlyCoach
       ? evaluation
       : null
     : (sharedAnalysis?.cp ?? null)
   const displayBestMove = isHost
-    ? state.onlyCoach
+    ? !coachPlayingMatch && state.onlyCoach
       ? bestMove
       : null
     : sharedAnalysis
@@ -841,9 +866,14 @@ export function ClassroomRoomView({
     setUploads(stored)
   }, [room.roomId])
 
+  const lastChatIdRef = useRef(0)
   useEffect(() => {
+    if (tab !== 'chat') return
+    const newest = chatEvents.length > 0 ? chatEvents[chatEvents.length - 1].id : 0
+    if (newest === lastChatIdRef.current) return
+    lastChatIdRef.current = newest
     chatEndRef.current?.scrollIntoView({ block: 'end' })
-  }, [chatEvents.length])
+  }, [chatEvents, tab])
 
   useEffect(() => {
     setIsMac(/Macintosh|Mac OS X/.test(navigator.userAgent))
@@ -870,7 +900,7 @@ export function ClassroomRoomView({
   }, [])
 
   useEffect(() => {
-    const wantsEngine = isHost && (state.onlyCoach || state.shareAnalysis)
+    const wantsEngine = isHost && !coachPlayingMatch && (state.onlyCoach || state.shareAnalysis)
     if (!wantsEngine) {
       setEvaluation(null)
       setBestMove(null)
@@ -913,7 +943,15 @@ export function ClassroomRoomView({
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [isHost, state.onlyCoach, state.shareAnalysis, state.fen, engineDepth, publishAnalysis])
+  }, [
+    isHost,
+    coachPlayingMatch,
+    state.onlyCoach,
+    state.shareAnalysis,
+    state.fen,
+    engineDepth,
+    publishAnalysis,
+  ])
 
   const handleMove = useCallback(
     (from: string, to: string, promotion?: 'q' | 'r' | 'b' | 'n') => {
@@ -994,7 +1032,7 @@ export function ClassroomRoomView({
     onLeft({
       keepToken: isHost,
       notice: isHost
-        ? 'از کلاس خارج شدید. کلاس تا بسته‌شدن خودکار باز می‌ماند؛ با همان لینک می‌توانید برگردید.'
+        ? 'از کلاس خارج شدید. کلاس حدود ۳۰ دقیقه بدون مربی باز می‌ماند؛ تا پیش از بسته‌شدن با همان لینک می‌توانید برگردید.'
         : undefined,
     })
   }
@@ -1049,7 +1087,9 @@ export function ClassroomRoomView({
 
   const students = session.participants.filter((participant) => participant.role === 'student')
   const host = session.participants.find((participant) => participant.role === 'host')
-  const showEvaluation = isHost ? state.onlyCoach : sharedAnalysis !== null
+  const showEvaluation = isHost
+    ? !coachPlayingMatch && state.onlyCoach
+    : sharedAnalysis !== null
   const turnColour = state.fen.split(/\s+/)[1] === 'b' ? 'black' : 'white'
   const canMoveThisTurn = canMoveForColour(
     session.me,
@@ -1142,12 +1182,25 @@ export function ClassroomRoomView({
   }
 
   const endMatch = async () => {
-    if (!window.confirm('مسابقه پایان یابد؟')) return
+    setConfirmBusy(true)
     await controller.act({ type: 'endMatch' })
+    setConfirmBusy(false)
+    setConfirmAction(null)
+  }
+
+  const resetBoard = async () => {
+    setConfirmBusy(true)
+    setAutoPlay(false)
+    await controller.act({ type: 'reset' })
+    setConfirmBusy(false)
+    setConfirmAction(null)
   }
 
   return (
     <div className="flex min-h-screen w-full bg-[#1e1e1e] text-[#f0f0f0] lg:bg-[#262626]" dir="rtl">
+      {Object.entries(media.remoteStreams).map(([participantId, stream]) => (
+        <RemoteAudio key={participantId} stream={stream} />
+      ))}
       <div className="mx-auto flex w-full max-w-none flex-1 flex-col lg:min-w-0 lg:overflow-y-auto">
         {controller.error ? (
           <p className="mx-3 mb-2 rounded-[4px] bg-[#b91b1b]/40 px-3 py-2 text-xs text-red-100">
@@ -1166,7 +1219,8 @@ export function ClassroomRoomView({
                   match={match}
                   isHost={isHost}
                   busy={false}
-                  onEnd={() => void endMatch()}
+                  coachPlaying={coachPlayingMatch}
+                  onEnd={() => setConfirmAction('endMatch')}
                 />
               ) : null}
               <ClassroomSeatStrip
@@ -1247,7 +1301,7 @@ export function ClassroomRoomView({
                   />
                 </div>
               ) : (
-                <p className="py-1 text-center text-[11px] text-[#7e766f]">
+                <p className="py-1 text-center text-[11px] text-[#9f9a92]">
                   حرکت {toPersianNumber(state.ply)} از {toPersianNumber(state.moves.length)}
                 </p>
               )}
@@ -1279,7 +1333,7 @@ export function ClassroomRoomView({
                   onClick={() => setTab('call')}
                   label="تماس"
                 >
-                  <Video className="h-4 w-4" />
+                  <Mic className="h-4 w-4" />
                 </IconTabButton>
                 <IconTabButton
                   active={tab === 'settings'}
@@ -1344,7 +1398,7 @@ export function ClassroomRoomView({
                   onSelectMove={isHost ? (index) => navigate(index + 1) : undefined}
                 />
                 {state.moves.length === 0 ? (
-                  <p className="px-3 py-2 text-xs text-[#7e766f]">
+                  <p className="px-3 py-2 text-xs text-[#9f9a92]">
                     برای شروع، حرکات را روی تخته انجام دهید یا یک بازی بارگذاری کنید.
                   </p>
                 ) : null}
@@ -1416,6 +1470,12 @@ export function ClassroomRoomView({
                     </li>
                   ))}
                 </ul>
+                <p className="px-1 text-[10px] text-[#9f9a92]">
+                  ظرفیت این کلاس:{' '}
+                  {session.participants.length.toLocaleString('fa-IR')} از{' '}
+                  {(room.maxParticipants ?? session.participants.length).toLocaleString('fa-IR')}{' '}
+                  نفر
+                </p>
                 {isHost ? (
                   <>
                     <ToolToggle
@@ -1446,7 +1506,7 @@ export function ClassroomRoomView({
                             fgColor="#1e1e1e"
                           />
                         </div>
-                        <p className="mt-2 text-[10px] leading-5 text-[#7e766f]">
+                        <p className="mt-2 text-[10px] leading-5 text-[#9f9a92]">
                           دانش‌آموزان QR را اسکن کنند یا در تب «آفلاین» روی «پیوستن به
                           کلاس» بزنند.
                         </p>
@@ -1461,7 +1521,7 @@ export function ClassroomRoomView({
                     ) : (
                       <>
                         <div className="rounded-[4px] bg-[#2F2C29] px-2.5 py-2 text-right">
-                          <span className="block text-[10px] text-[#7e766f]">
+                          <span className="block text-[10px] text-[#9f9a92]">
                             شناسه کلاس
                           </span>
                           <div className="mt-0.5 flex items-center gap-1.5">
@@ -1504,7 +1564,7 @@ export function ClassroomRoomView({
                   </>
                 ) : null}
                 {students.length === 0 ? (
-                  <p className="px-1 text-[11px] text-[#7e766f]">
+                  <p className="px-1 text-[11px] text-[#9f9a92]">
                     هنوز دانش‌آموزی وارد نشده است.
                   </p>
                 ) : null}
@@ -1514,8 +1574,22 @@ export function ClassroomRoomView({
             {tab === 'chat' ? (
               <div className="flex h-[min(60vh,520px)] flex-col">
                 <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+                  {controller.hasOlderChats && chatEvents.length > 0 ? (
+                    <div className="flex justify-center pb-1">
+                      <button
+                        type="button"
+                        onClick={() => void controller.loadOlderChats()}
+                        disabled={controller.loadingOlderChats}
+                        className="rounded-[4px] border border-[#3f3b38] px-3 py-1.5 text-[10px] font-semibold text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:opacity-50"
+                      >
+                        {controller.loadingOlderChats
+                          ? 'در حال بارگذاری…'
+                          : 'بارگذاری پیام‌های قدیمی‌تر'}
+                      </button>
+                    </div>
+                  ) : null}
                   {chatEvents.length === 0 ? (
-                    <p className="pt-2 text-center text-xs text-[#7e766f]">
+                    <p className="pt-2 text-center text-xs text-[#9f9a92]">
                       هنوز پیامی نیست.
                     </p>
                   ) : (
@@ -1563,7 +1637,7 @@ export function ClassroomRoomView({
                     placeholder={
                       session.me.chatMuted ? 'ارسال پیام بسته است' : 'پیام به کلاس…'
                     }
-                    className="min-w-0 flex-1 rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] px-2.5 py-2 text-xs text-[#f0f0f0] outline-none placeholder:text-[#7e766f] focus:border-[#2F6A66] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="min-w-0 flex-1 rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] px-2.5 py-2 text-xs text-[#f0f0f0] outline-none placeholder:text-[#9f9a92] focus:border-[#2F6A66] disabled:cursor-not-allowed disabled:opacity-50"
                   />
                   <button
                     type="button"
@@ -1582,45 +1656,52 @@ export function ClassroomRoomView({
                 {!media.inCall ? (
                   <div className="rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-3">
                     <p className="text-sm font-semibold text-[#f0f0f0]">
-                      تماس صوتی و تصویری کلاس
+                      تماس صوتی کلاس
                     </p>
-                    <p className="mt-1 text-[11px] leading-5 text-[#7e766f]">
-                      برای شنیدن و دیدن مربی، به تماس بپیوندید. مرورگر برای میکروفون و دوربین
+                    <p className="mt-1 text-[11px] leading-5 text-[#9f9a92]">
+                      برای شنیدن صدای مربی، به تماس صوتی بپیوندید. مرورگر فقط برای میکروفون
                       اجازه می‌خواهد.
                     </p>
                     {media.permissionError ? (
                       <p className="mt-2 text-[11px] text-red-300">{media.permissionError}</p>
                     ) : null}
+                    {callTooLarge ? (
+                      <p className="mt-2 rounded-[4px] border border-[#7a623b] bg-[#3a3020] px-2.5 py-2 text-[10px] leading-5 text-[#f0dca8]">
+                        تماس هم‌زمان برای حداکثر{' '}
+                        {callLimit.toLocaleString('fa-IR')} نفر است.
+                        کلاس بزرگ‌تر به SFU نیاز دارد؛ فعلاً فقط تخته و چت را استفاده کنید.
+                      </p>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => void media.joinCall()}
-                      disabled={media.joining}
+                      disabled={media.joining || callTooLarge}
                       className="mt-3 w-full rounded-[4px] bg-[#2F6A66] px-3 py-2 text-sm font-semibold text-[#E8E2D4] transition-colors hover:bg-[#3A7D78] disabled:opacity-60"
                     >
-                      {media.joining ? 'در حال باز کردن دوربین…' : 'پیوستن به تماس'}
+                      {media.joining ? 'در حال باز کردن میکروفون…' : 'پیوستن به تماس صوتی'}
                     </button>
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="space-y-1.5">
                       {media.localStream ? (
-                        <VideoTile stream={media.localStream} label="شما" muted />
+                        <AudioTile label="شما" micOn={media.micOn} />
                       ) : null}
-                      {Object.entries(media.remoteStreams).map(([participantId, stream]) => {
+                      {Object.keys(media.remoteStreams).map((participantId) => {
                         const participant = session.participants.find(
                           (entry) => entry.id === participantId,
                         )
                         return (
-                          <VideoTile
+                          <AudioTile
                             key={participantId}
-                            stream={stream}
                             label={participant?.name ?? 'شرکت‌کننده'}
+                            micOn={participant?.micMuted ? false : undefined}
                           />
                         )
                       })}
                     </div>
                     {Object.keys(media.remoteStreams).length === 0 ? (
-                      <p className="mt-2 rounded-[4px] border border-dashed border-[#3f3b38] px-3 py-4 text-center text-[11px] text-[#7e766f]">
+                      <p className="mt-2 rounded-[4px] border border-dashed border-[#3f3b38] px-3 py-4 text-center text-[11px] text-[#9f9a92]">
                         در انتظار پیوستن بقیه به تماس…
                       </p>
                     ) : null}
@@ -1649,30 +1730,8 @@ export function ClassroomRoomView({
                       </button>
                       <button
                         type="button"
-                        onClick={media.toggleCamera}
-                        disabled={session.me.cameraMuted}
-                        title={
-                          session.me.cameraMuted
-                            ? 'تصویر شما توسط مربی بسته شده است.'
-                            : undefined
-                        }
-                        className={[
-                          'flex-1 rounded-[4px] px-2 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                          media.cameraOn
-                            ? 'bg-[#2F2C29] text-[#b9b5ae] hover:bg-[#403d39]'
-                            : 'bg-red-950/70 text-red-200 hover:bg-red-900/60',
-                        ].join(' ')}
-                      >
-                        {session.me.cameraMuted
-                          ? 'تصویر بسته شده'
-                          : media.cameraOn
-                            ? 'قطع دوربین'
-                            : 'وصل دوربین'}
-                      </button>
-                      <button
-                        type="button"
                         onClick={() => void media.leaveCall()}
-                        className="rounded-[4px] bg-red-900/70 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-800/80"
+                        className="flex-1 rounded-[4px] bg-red-900/70 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-800/80"
                       >
                         خروج
                       </button>
@@ -1686,11 +1745,25 @@ export function ClassroomRoomView({
               <div className="space-y-3 p-3">
                 <div>
                   <p className="mb-1.5 text-[11px] font-semibold text-[#b9b5ae]">تحلیل</p>
+                  {coachPlayingMatch ? (
+                    <p
+                      role="status"
+                      className="mb-1.5 rounded-[4px] border border-[#7a623b] bg-[#3a3020] px-2.5 py-2 text-[11px] leading-5 text-[#f0dca8]"
+                    >
+                      شما در این مسابقه بازی می‌کنید؛ ارزیابی و فلش موتور تا پایان مسابقه خاموش
+                      است.
+                    </p>
+                  ) : null}
                   <div className="space-y-1">
                     <ToolToggle
                       label="ارزیابی مربی"
-                      description="ارزیابی موتور فقط روی مرورگر شما محاسبه می‌شود."
-                      active={state.onlyCoach}
+                      description={
+                        coachPlayingMatch
+                          ? 'در مسابقهٔ فعال، تحلیل برای حفظ انصاف خاموش است.'
+                          : 'ارزیابی موتور فقط روی مرورگر شما محاسبه می‌شود.'
+                      }
+                      active={!coachPlayingMatch && state.onlyCoach}
+                      disabled={coachPlayingMatch}
                       onClick={() =>
                         void controller.act({
                           type: 'set',
@@ -1701,12 +1774,14 @@ export function ClassroomRoomView({
                     <ToolToggle
                       label="نمایش تحلیل به کلاس"
                       description={
-                        state.onlyCoach
-                          ? 'ارزیابی و بهترین حرکت برای دانش‌آموزان نمایش داده می‌شود.'
-                          : 'ابتدا ارزیابی مربی را روشن کنید.'
+                        coachPlayingMatch
+                          ? 'در مسابقهٔ فعال، تحلیل برای حفظ انصاف خاموش است.'
+                          : state.onlyCoach
+                            ? 'ارزیابی و بهترین حرکت برای دانش‌آموزان نمایش داده می‌شود.'
+                            : 'ابتدا ارزیابی مربی را روشن کنید.'
                       }
-                      active={state.shareAnalysis}
-                      disabled={!state.onlyCoach}
+                      active={!coachPlayingMatch && state.shareAnalysis}
+                      disabled={coachPlayingMatch || !state.onlyCoach}
                       onClick={() =>
                         void controller.act({
                           type: 'set',
@@ -1715,38 +1790,40 @@ export function ClassroomRoomView({
                       }
                     />
                   </div>
-                  <div className="mt-1.5 rounded-[4px] bg-[#2F2C29] px-2.5 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#f0f0f0]">عمق تحلیل</span>
-                      <span className="text-[10px] text-[#7e766f]">
-                        عمق فعلی: {toPersianNumber(engineDepth)}
-                      </span>
+                  {!coachPlayingMatch ? (
+                    <div className="mt-1.5 rounded-[4px] bg-[#2F2C29] px-2.5 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#f0f0f0]">عمق تحلیل</span>
+                        <span className="text-[10px] text-[#9f9a92]">
+                          عمق فعلی: {toPersianNumber(engineDepth)}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 grid grid-cols-3 gap-1">
+                        {CLASSROOM_ENGINE_DEPTHS.map((step) => {
+                          const selected = engineDepth === step.depth
+                          return (
+                            <button
+                              key={step.depth}
+                              type="button"
+                              onClick={() => chooseEngineDepth(step.depth)}
+                              aria-pressed={selected}
+                              className={[
+                                'flex flex-col items-center rounded-[3px] px-1 py-1.5 text-[11px] font-semibold transition-colors',
+                                selected
+                                  ? 'bg-[#3A7D78]/25 text-[#E8E2D4]'
+                                  : 'bg-[#262626] text-[#b9b5ae] hover:bg-[#403d39] hover:text-[#f0f0f0]',
+                              ].join(' ')}
+                            >
+                              <span>{step.label}</span>
+                              <span className="text-[9px] font-normal opacity-70">
+                                {toPersianNumber(step.depth)}
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
                     </div>
-                    <div className="mt-1.5 grid grid-cols-3 gap-1">
-                      {CLASSROOM_ENGINE_DEPTHS.map((step) => {
-                        const selected = engineDepth === step.depth
-                        return (
-                          <button
-                            key={step.depth}
-                            type="button"
-                            onClick={() => chooseEngineDepth(step.depth)}
-                            aria-pressed={selected}
-                            className={[
-                              'flex flex-col items-center rounded-[3px] px-1 py-1.5 text-[11px] font-semibold transition-colors',
-                              selected
-                                ? 'bg-[#3A7D78]/25 text-[#E8E2D4]'
-                                : 'bg-[#262626] text-[#b9b5ae] hover:bg-[#403d39] hover:text-[#f0f0f0]',
-                            ].join(' ')}
-                          >
-                            <span>{step.label}</span>
-                            <span className="text-[9px] font-normal opacity-70">
-                              {toPersianNumber(step.depth)}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
+                  ) : null}
                 </div>
 
                 <div>
@@ -1774,12 +1851,7 @@ export function ClassroomRoomView({
                       label="پاک‌کردن رسم"
                     />
                     <ToolButton
-                      onClick={() => {
-                        if (window.confirm('تخته به وضعیت شروع برگردد؟')) {
-                          setAutoPlay(false)
-                          void controller.act({ type: 'reset' })
-                        }
-                      }}
+                      onClick={() => setConfirmAction('resetBoard')}
                       disabled={matchActive}
                       icon={<RotateCcw className="h-3.5 w-3.5" />}
                       label="شروع دوباره"
@@ -1788,15 +1860,15 @@ export function ClassroomRoomView({
                 </div>
 
                 <div className="space-y-1.5">
-                  <p className="text-center text-[10px] leading-5 text-[#7e766f]">
+                  <p className="text-center text-[10px] leading-5 text-[#9f9a92]">
                     {isMac
                       ? 'برای رسم: Control+کلیک یا کلیک دوانگشتی روی تاچ‌پد؛ یا قلم.'
                       : 'برای رسم: راست‌کلیک یا کلیک دوانگشتی روی تاچ‌پد؛ یا قلم.'}
                   </p>
-                  <p className="text-center text-[10px] leading-5 text-[#7e766f]">
+                  <p className="text-center text-[10px] leading-5 text-[#9f9a92]">
                     برای جلو و عقب بردن بازی، کلیدهای ← و → را هم می‌توانید بزنید.
                   </p>
-                  <div className="flex flex-wrap items-center justify-center gap-2 text-[10px] text-[#7e766f]">
+                  <div className="flex flex-wrap items-center justify-center gap-2 text-[10px] text-[#9f9a92]">
                     <span>رنگ:</span>
                     <span className="flex items-center gap-1">
                       <span className="h-2 w-2 rounded-[2px] bg-[#f5b842]/60" /> پیش‌فرض
@@ -1817,7 +1889,7 @@ export function ClassroomRoomView({
               <div className="flex min-h-0 flex-1 flex-col">
                 <div className="border-b border-[#3f3b38] px-3 py-2">
                   <p className="text-xs font-bold text-[#f0f0f0]">آغازهای معروف</p>
-                  <p className="mt-0.5 text-[10px] text-[#7e766f]">
+                  <p className="mt-0.5 text-[10px] text-[#9f9a92]">
                     {toPersianNumber(openings.length)} آغاز برای نمایش روی تخته؛ یکی را
                     انتخاب کنید.
                   </p>
@@ -1827,7 +1899,7 @@ export function ClassroomRoomView({
                     value={openingQuery}
                     onChange={(event) => setOpeningQuery(event.target.value)}
                     placeholder="جست‌وجوی آغاز…"
-                    className="w-full rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] px-2.5 py-2 text-xs text-[#f0f0f0] outline-none placeholder:text-[#7e766f] focus:border-[#2F6A66]"
+                    className="w-full rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] px-2.5 py-2 text-xs text-[#f0f0f0] outline-none placeholder:text-[#9f9a92] focus:border-[#2F6A66]"
                   />
                 </div>
                 <div
@@ -1879,7 +1951,7 @@ export function ClassroomRoomView({
                                     بازی بارگذاری‌شده
                                   </span>
                                   <span
-                                    className="mt-0.5 block truncate text-[10px] text-[#7e766f]"
+                                    className="mt-0.5 block truncate text-[10px] text-[#9f9a92]"
                                     dir="ltr"
                                   >
                                     {upload.preview}
@@ -1937,7 +2009,7 @@ export function ClassroomRoomView({
                                 <span className="block truncate text-xs font-semibold text-[#f0f0f0]">
                                   {opening.name}
                                 </span>
-                                <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#7e766f]">
+                                <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#9f9a92]">
                                   <span className="truncate" dir="ltr">
                                     {opening.nameEn}
                                   </span>
@@ -1962,7 +2034,7 @@ export function ClassroomRoomView({
                   ))}
 
                   {filteredOpenings.length === 0 ? (
-                    <p className="rounded-[4px] border border-dashed border-[#3f3b38] px-2.5 py-3 text-center text-[10px] text-[#7e766f]">
+                    <p className="rounded-[4px] border border-dashed border-[#3f3b38] px-2.5 py-3 text-center text-[10px] text-[#9f9a92]">
                       آغازی با این نام پیدا نشد.
                     </p>
                   ) : null}
@@ -2007,6 +2079,24 @@ export function ClassroomRoomView({
         onClose={() => setQrOpen(false)}
         url={roomLink}
         title={room.title}
+      />
+
+      <ClassroomConfirmDialog
+        open={confirmAction !== null}
+        title={confirmAction === 'endMatch' ? 'پایان مسابقه' : 'شروع دوباره تخته'}
+        message={
+          confirmAction === 'endMatch'
+            ? 'مسابقهٔ فعلی پایان یابد؟ نتیجهٔ مسابقه ثبت می‌شود و تخته در همان وضعیت می‌ماند.'
+            : 'تخته به وضعیت شروع برگردد؟ حرکات و رسم‌های فعلی پاک می‌شوند.'
+        }
+        confirmLabel={confirmAction === 'endMatch' ? 'پایان مسابقه' : 'شروع دوباره'}
+        busy={confirmBusy}
+        danger={confirmAction === 'resetBoard'}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          if (confirmAction === 'endMatch') void endMatch()
+          else if (confirmAction === 'resetBoard') void resetBoard()
+        }}
       />
 
       <ClassroomLeaveDialog

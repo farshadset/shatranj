@@ -4,12 +4,16 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { faDateTime, faNumber } from '@/components/admin/admin-format'
 import {
+  breakEvenSubscribers,
   capacityStateForLimit,
+  financialVerdict,
+  monthlyPrice,
   priceDeltaPercent,
   scaleAdvice,
   seriesForRange,
   worstCapacityState,
   type CapacityState,
+  type FinancialVerdict,
 } from '@/lib/admin/scale-format'
 import {
   SCALE_SERIES_RANGES,
@@ -28,8 +32,13 @@ import {
 
 const PLAN_LABELS: Record<PaidPlanId, string> = {
   bronze: 'برنزی',
-  silver: 'نقره‌ای',
+  silver: 'نقرهای',
   gold: 'طلایی',
+}
+
+const PLAN_USAGE_LABELS: Record<string, string> = {
+  free: 'رایگان',
+  ...PLAN_LABELS,
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -61,6 +70,27 @@ const CAPACITY_CLASSES: Record<CapacityState, string> = {
   warning: 'border-amber-500/40 bg-amber-500/10 text-amber-200',
   critical: 'border-rose-500/40 bg-rose-500/10 text-rose-200',
   unset: 'border-slate-600/40 bg-slate-600/10 text-slate-300',
+}
+
+const VERDICT_LABELS: Record<FinancialVerdict, string> = {
+  loss: 'ضرر',
+  thin: 'حاشیهٔ کم',
+  healthy: 'سودده',
+  unknown: 'نامشخص',
+}
+
+const VERDICT_TONES: Record<FinancialVerdict, SummaryTone> = {
+  loss: 'danger',
+  thin: 'warning',
+  healthy: 'success',
+  unknown: 'default',
+}
+
+const VERDICT_BADGES: Record<FinancialVerdict, string> = {
+  loss: 'border-rose-500/40 bg-rose-500/10 text-rose-200',
+  thin: 'border-amber-500/40 bg-amber-500/10 text-amber-200',
+  healthy: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200',
+  unknown: 'border-slate-600/40 bg-slate-600/10 text-slate-300',
 }
 
 const SERIES_RANGE_LABELS: Record<ScaleSeriesRange, string> = {
@@ -135,22 +165,34 @@ function CapacityBadge({ state }: { state: CapacityState }) {
   )
 }
 
+type SummaryTone = 'default' | 'danger' | 'warning' | 'success'
+
+const SUMMARY_TONE_STYLES: Record<SummaryTone, { card: string; value: string }> = {
+  default: { card: 'border-slate-800', value: 'text-slate-100' },
+  danger: { card: 'border-rose-700/60', value: 'text-rose-200' },
+  warning: { card: 'border-amber-700/60', value: 'text-amber-200' },
+  success: { card: 'border-emerald-700/60', value: 'text-emerald-200' },
+}
+
 function SummaryCard({
   label,
   value,
   detail,
   badge,
+  tone = 'default',
 }: {
   label: string
   value: string
   detail: string
   badge?: React.ReactNode
+  tone?: SummaryTone
 }) {
+  const styles = SUMMARY_TONE_STYLES[tone]
   return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+    <div className={`rounded-2xl border bg-slate-900/60 p-4 ${styles.card}`}>
       <p className="text-xs font-bold text-slate-400">{label}</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <p className="text-lg font-bold text-slate-100">{value}</p>
+        <p className={`text-lg font-bold ${styles.value}`}>{value}</p>
         {badge}
       </div>
       <p className="mt-1 text-[11px] leading-5 text-slate-500">{detail}</p>
@@ -264,6 +306,11 @@ export function AdminScale({ data }: { data: ScaleData }) {
   const marginPercent =
     currentCost && currentCost > 0 && margin !== null
       ? Math.round((margin / currentCost) * 100)
+      : null
+  const verdict = financialVerdict(margin, currentCost)
+  const breakEven =
+    currentCost !== null && currentCost > 0
+      ? breakEvenSubscribers(currentCost, data.planPrices)
       : null
   const pendingPlans = data.planChanges.filter((change) => change.status === 'pending')
   const recentPlans = data.planChanges.slice(0, 8)
@@ -393,6 +440,14 @@ export function AdminScale({ data }: { data: ScaleData }) {
         <SummaryCard
           label="حاشیهٔ بالقوه"
           value={formatToman(margin)}
+          tone={VERDICT_TONES[verdict]}
+          badge={
+            <span
+              className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${VERDICT_BADGES[verdict]}`}
+            >
+              {VERDICT_LABELS[verdict]}
+            </span>
+          }
           detail={
             marginPercent === null
               ? 'برای محاسبه، هزینهٔ سرور را ثبت و تأیید کنید.'
@@ -417,6 +472,53 @@ export function AdminScale({ data }: { data: ScaleData }) {
             </li>
           ))}
         </ul>
+
+        {breakEven ? (
+          <div className="mt-4 grid gap-2 sm:grid-cols-3" data-testid="admin-scale-break-even">
+            {(['bronze', 'silver', 'gold'] as PaidPlanId[]).map((planId) => (
+              <div
+                key={planId}
+                className="rounded-xl border border-slate-800 bg-slate-950/40 p-3"
+              >
+                <p className="text-[11px] text-slate-500">
+                  سربه‌سر فقط با {PLAN_LABELS[planId]}
+                </p>
+                <p className="mt-1 text-sm font-bold text-slate-200">
+                  {faNumber(breakEven[planId])} مشترک
+                </p>
+                <p className="mt-1 text-[10px] text-slate-500">
+                  هر مشترک: {formatToman(monthlyPrice(data.planPrices[planId]))}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {data.planUsage.length > 0 ? (
+          <div className="mt-4" data-testid="admin-scale-plan-usage">
+            <h3 className="text-xs font-bold text-slate-300">
+              مصرف ۷ روز اخیر به تفکیک پلن
+            </h3>
+            <table className="mt-2 w-full text-xs">
+              <thead>
+                <tr className="text-slate-500">
+                  <th className="py-1 text-right font-normal">پلن</th>
+                  <th className="py-1 text-right font-normal">تحلیل</th>
+                  <th className="py-1 text-right font-normal">کلید</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.planUsage.map((row) => (
+                  <tr key={row.plan} className="border-t border-slate-800/80 text-slate-300">
+                    <td className="py-1.5">{PLAN_USAGE_LABELS[row.plan] ?? row.plan}</td>
+                    <td className="py-1.5">{faNumber(row.analyses)}</td>
+                    <td className="py-1.5">{faNumber(row.keys)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
       </section>
 
       <section className="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">

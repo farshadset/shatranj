@@ -510,6 +510,21 @@ export interface AnalyseOptions {
    * was considered.
    */
   multipvWidth?: number
+  /**
+   * Where this request sits in the engine queue.
+   *
+   * A queue position, not a different answer: the search and its depth are the
+   * same either way. Paid requests go ahead of free ones when the pool is busy,
+   * and the anti-cheat worker, which is background work, stays low.
+   */
+  priority?: 'high' | 'low'
+  /**
+   * The daily engine budget this request is checked against.
+   *
+   * The counter is shared; the ceiling is per plan. Omitted means the
+   * deployment's full budget.
+   */
+  engineBudgetSeconds?: number
 }
 
 /**

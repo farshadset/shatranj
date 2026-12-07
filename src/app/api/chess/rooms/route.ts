@@ -1,4 +1,6 @@
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
+import { requireEngineAccess, resolveViewer } from '@/lib/plans/entitlements'
+import { recordViewerIdentity } from '@/lib/identity/account-links'
 import { asApiError, jsonResponse, parseJson } from '@/lib/chess/http'
 import { MAX_TIME_CONTROL_MINUTES } from '@/lib/chess/time-control'
 
@@ -51,6 +53,13 @@ export async function POST(request: Request): Promise<Response> {
       )
     }
 
+    // A bot game runs live analysis, which is server engine time. Guests and
+    // accounts that never verified through Google are refused before the room is
+    // made, so no cost is paid for a game that would not start.
+    if (botLevelId) {
+      requireEngineAccess(await resolveViewer(request, { clientId }), 'bot')
+    }
+
     const store = getSupabaseRoomService()
     const result = quickMatch
       ? await store.quickMatch({
@@ -72,6 +81,13 @@ export async function POST(request: Request): Promise<Response> {
           correspondence,
           abandonRoomId: abandonRoomId || undefined,
         })
+
+    try {
+      const viewer = await resolveViewer(request, { clientId })
+      await recordViewerIdentity(request, viewer, 'room')
+    } catch (identityError: unknown) {
+      console.warn('[identity] room link skipped', identityError)
+    }
 
     return jsonResponse({
       snapshot: result.snapshot,

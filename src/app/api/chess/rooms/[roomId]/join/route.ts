@@ -1,5 +1,7 @@
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
 import { asApiError, jsonResponse, parseJson, normalizeRoomId } from '@/lib/chess/http'
+import { resolveViewer } from '@/lib/plans/entitlements'
+import { recordViewerIdentity } from '@/lib/identity/account-links'
 
 interface JoinRoomBody {
   name: string
@@ -21,6 +23,15 @@ export async function POST(request: Request, { params }: Params): Promise<Respon
       name: body.name ?? '',
       clientId: typeof body.clientId === 'string' ? body.clientId : undefined,
     })
+
+    try {
+      const viewer = await resolveViewer(request, {
+        clientId: typeof body.clientId === 'string' ? body.clientId : null,
+      })
+      await recordViewerIdentity(request, viewer, 'room')
+    } catch (identityError: unknown) {
+      console.warn('[identity] join link skipped', identityError)
+    }
 
     return jsonResponse({
       snapshot,

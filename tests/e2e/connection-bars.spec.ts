@@ -1,9 +1,20 @@
 import { test, expect, type Page } from '@playwright/test'
 import { requireDataApi } from './data-api-guard'
+import {
+  cleanupGoogleAccounts,
+  signInAsGoogleLinkedAccount,
+} from './helpers/google-account'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 test.beforeAll(requireDataApi);
+
+// Bot games run server-side live analysis, which is closed to guests now.
+test.beforeEach(async ({ page }) => {
+  await signInAsGoogleLinkedAccount(page, 'bars');
+});
+
+test.afterAll(cleanupGoogleAccounts);
 
 /**
  * The four-bar connection marks beside the two names.
@@ -182,8 +193,14 @@ test('the silence rule decides the game like the clock does', async ({ request }
   expect(String(snapshot.drawReason)).toContain('abandoned')
 })
 
-test('a bot game is never settled by the silence rule', async ({ request }) => {
+test('a bot game is never settled by the silence rule', async ({ page, request }) => {
+  // The API request carries the signed-in identity from the page's context:
+  // starting a bot game needs engine access, which a guest no longer has.
+  const cookie = (await page.context().cookies())
+    .map((entry) => `${entry.name}=${entry.value}`)
+    .join('; ')
   const created = await request.post('/api/chess/rooms', {
+    headers: { cookie },
     data: {
       name: `Guest-BotSilence${Date.now()}`,
       timeControlMinutes: 10,

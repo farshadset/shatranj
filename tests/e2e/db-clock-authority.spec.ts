@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test'
 import { requireDataApi } from './data-api-guard'
+import {
+  cleanupGoogleAccounts,
+  signInAsGoogleLinkedAccount,
+} from './helpers/google-account'
 
 /**
  * The clock belongs to the database.
@@ -57,6 +61,8 @@ const cleanupRooms = async () => {
 }
 
 test.beforeAll(requireDataApi)
+
+test.afterAll(cleanupGoogleAccounts)
 test.afterEach(cleanupRooms)
 
 interface SessionPayload {
@@ -288,11 +294,15 @@ test('a move that arrives after the flag does not stand', async () => {
   expect(moves).toHaveLength(1)
 })
 
-test('a bot game has no clock to charge', async () => {
+test('a bot game has no clock to charge', async ({ page }) => {
+  await signInAsGoogleLinkedAccount(page, 'clock')
+  const cookie = (await page.context().cookies())
+    .map((entry) => `${entry.name}=${entry.value}`)
+    .join('; ')
   const base = 'http://127.0.0.1:3001'
   const created = await fetch(`${base}/api/chess/rooms`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', cookie },
     body: JSON.stringify({
       name: 'ربات‌سنج',
       timeControlMinutes: 5,

@@ -42,9 +42,11 @@
     "news:local": "npx tsx scripts/news-local.mts",
     "news:backfill": "npx tsx scripts/backfill-news.mts",
     "news:migrate": "npx tsx scripts/migrate-news-to-supabase.mts",
+    "news:bodies:migrate": "npx tsx scripts/migrate-news-bodies-to-supabase.mts",
     "news:rewrite:probe": "npx tsx src/lib/news/deepseek/rewrite.probe.ts",
     "news:rewrite:store-probe": "npx tsx src/lib/news/deepseek/rewrite-store.probe.ts",
     "deepseek:bridge": "npx tsx scripts/deepseek-bridge.ts",
+    "news:rewrite:all": "npx tsx scripts/rewrite-all-news.mts",
     "anti-cheat:drain": "tsx scripts/drain-analysis-queue.mts"
   },
   "dependencies": {

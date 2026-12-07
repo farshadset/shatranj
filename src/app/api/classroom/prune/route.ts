@@ -1,4 +1,5 @@
 import { asApiError, jsonResponse } from '@/lib/chess/http'
+import { CLASSROOM_IDLE_CLOSE_MINUTES } from '@/lib/classroom/limits'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 
 /**
@@ -16,9 +17,11 @@ import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
  */
 export const dynamic = 'force-dynamic'
 
-const DEFAULT_IDLE_MINUTES = 30
+const DEFAULT_IDLE_MINUTES = CLASSROOM_IDLE_CLOSE_MINUTES
 const BATCH_SIZE = 50
 const MAX_BATCHES = 10
+/** A signal is useful for seconds; keeping it for the room's lifetime is pure growth. */
+const SIGNAL_TTL_MINUTES = 10
 
 function isAuthorised(request: Request): boolean {
   const secret = process.env.CRON_SECRET?.trim()
@@ -81,12 +84,23 @@ export async function GET(request: Request): Promise<Response> {
     console.warn('[classroom-prune] backlog remains; the next sweep continues it')
   }
 
+  const signalCutoff = new Date(Date.now() - SIGNAL_TTL_MINUTES * 60_000).toISOString()
+  const { error: signalError } = await admin
+    .from('classroom_events')
+    .delete()
+    .eq('kind', 'signal')
+    .lt('created_at', signalCutoff)
+  if (signalError) {
+    console.warn('[classroom-prune] signal prune failed', { message: signalError.message })
+  }
+
   return jsonResponse(
     {
       ok: true,
       closedClassrooms: closed,
       classroomPruneBatches: batches,
       classroomIdleMinutes: idleMinutes,
+      signalTtlMinutes: SIGNAL_TTL_MINUTES,
     },
     200,
   )

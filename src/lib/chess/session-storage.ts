@@ -19,6 +19,8 @@ import type { RoomSession } from "@/lib/chess/types";
 export interface StoredSession {
   roomId: string;
   session: RoomSession;
+  /** When the seat was last written; older entries have none and sort last. */
+  savedAt?: number;
 }
 
 export function sessionStorageKey(roomId: string): string {
@@ -44,7 +46,7 @@ export function writeStoredSession(payload: StoredSession): void {
   try {
     window.localStorage.setItem(
       sessionStorageKey(payload.roomId),
-      JSON.stringify(payload),
+      JSON.stringify({ ...payload, savedAt: Date.now() }),
     );
   } catch {
     // A browser refusing to store the seat is not a reason to fail the game; the
@@ -59,6 +61,29 @@ export function clearStoredSession(roomId: string): void {
   } catch {
     // Nothing to do: the key is already unreachable.
   }
+}
+
+/**
+ * Every seat this browser holds, on any room, newest first.
+ *
+ * The online button uses it to take a player back to a game they left instead
+ * of opening a second search beside it.
+ */
+export function listStoredSessions(): StoredSession[] {
+  if (typeof window === "undefined") return [];
+  const sessions: StoredSession[] = [];
+  try {
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (!key?.startsWith(`${SESSION_STORAGE_PREFIX}:`)) continue;
+      const roomId = key.slice(SESSION_STORAGE_PREFIX.length + 1);
+      const stored = roomId ? readStoredSession(roomId) : null;
+      if (stored) sessions.push(stored);
+    }
+  } catch {
+    // A storage that refuses to be listed holds nothing this page can use.
+  }
+  return sessions.sort((left, right) => (right.savedAt ?? 0) - (left.savedAt ?? 0));
 }
 
 /**

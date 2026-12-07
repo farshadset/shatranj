@@ -137,6 +137,27 @@ function ringLocalWaiters(roomId: string): void {
 }
 
 /**
+ * Rings only this process's waiters for an exact key.
+ *
+ * The classroom client holds a local request and never subscribes to a Supabase
+ * broadcast, so its writes must not pay for one. Keeping the local ring separate
+ * from `notifyRoomChanged` is the difference between a database write and a
+ * database write plus an HTTP call nobody is listening to.
+ */
+export function notifyLocalRoomChanged(key: string): void {
+  ringLocalWaiters(key)
+}
+
+/** Rings every local waiter whose key starts with the prefix. */
+export function notifyLocalRoomPrefix(prefix: string): void {
+  const hub = roomWaiters()
+  for (const [key, set] of hub) {
+    if (!key.startsWith(prefix)) continue
+    for (const finish of [...set]) finish(true)
+  }
+}
+
+/**
  * Rings the doorbell for one room.
  *
  * Never throws and never rejects. The result is reported to the console so a

@@ -4,7 +4,7 @@ import { hydrateProfileStore } from '@/lib/profile/persistence'
 import { getUserStore } from '@/lib/profile/user-store'
 import { resolveClientId, resolveOwnerFromQuery } from '@/lib/sync/owner'
 import { readHistory } from '@/lib/history/merge'
-import { resolveViewer } from '@/lib/plans/entitlements'
+import { resolveViewer, type Viewer } from '@/lib/plans/entitlements'
 
 /**
  * Everything the reader has played, on every board, newest first.
@@ -22,14 +22,24 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const params = new URL(request.url).searchParams
     const owner = resolveOwnerFromQuery(params)
+    const clientId = resolveClientId(params.get('clientId'))
 
+    let viewer: Viewer
     if (owner.kind === 'account') {
-      const hydrationError = await hydrateProfileStore()
+      const [hydrationError, sessionUsername, resolvedViewer] = await Promise.all([
+        hydrateProfileStore(),
+        playerSessionUsername(request),
+        resolveViewer(request, { username: owner.username, clientId }),
+      ])
       if (hydrationError) {
         return hydrationError
       }
-      const viewer = await playerSessionUsername(request)
-      if (!getUserStore().canViewGameHistory({ username: owner.username, viewer })) {
+      if (
+        !getUserStore().canViewGameHistory({
+          username: owner.username,
+          viewer: sessionUsername,
+        })
+      ) {
         return jsonResponse(
           {
             error: {
@@ -40,6 +50,9 @@ export async function GET(request: Request): Promise<Response> {
           403
         )
       }
+      viewer = resolvedViewer
+    } else {
+      viewer = await resolveViewer(request, { username: null, clientId })
     }
 
     const rawSource = params.get('source')
@@ -53,11 +66,6 @@ export async function GET(request: Request): Promise<Response> {
 
     const limit = clamp(params.get('limit'), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
     const offset = clamp(params.get('offset'), 0, 0, 100_000)
-    const clientId = resolveClientId(params.get('clientId'))
-    const viewer = await resolveViewer(request, {
-      username: owner.kind === 'account' ? owner.username : null,
-      clientId,
-    })
     const since = historySince(viewer.entitlements.historyMonths)
 
     const history = await readHistory({

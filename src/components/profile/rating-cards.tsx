@@ -268,6 +268,7 @@ export function RatingCard({
   change = 0,
   history = [],
   historyDates = [],
+  flagged = false,
   testId,
   changeTestId,
 }: {
@@ -279,6 +280,7 @@ export function RatingCard({
   change?: number;
   history?: number[];
   historyDates?: string[];
+  flagged?: boolean;
   testId: string;
   changeTestId?: string;
 }) {
@@ -314,12 +316,24 @@ export function RatingCard({
               four-digit rating and a three-digit change there is not room in one
               line, and a nowrap flex would push the chip past the card border. */}
           <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5">
-            <p
-              className="text-base font-bold leading-tight text-slate-100 lg:text-lg"
-              data-testid={testId}
-            >
-              {String(rating)}
-            </p>
+            <span className="flex items-center gap-1">
+              <p
+                className="text-base font-bold leading-tight text-slate-100 lg:text-lg"
+                data-testid={testId}
+              >
+                {String(rating)}
+              </p>
+              {flagged ? (
+                <span
+                  title="در حال بررسی تقلب"
+                  aria-label="در حال بررسی تقلب"
+                  data-testid="profile-rating-flagged"
+                  className="grid h-4 w-4 shrink-0 place-items-center rounded-full border border-amber-400/60 bg-amber-400/10 text-[10px] font-bold leading-none text-amber-300"
+                >
+                  ؟
+                </span>
+              ) : null}
+            </span>
             {change !== 0 ? (
               <div
                 className="flex items-center gap-0.5"
@@ -362,6 +376,7 @@ export function ProfileRatingCard({
   change,
   history,
   historyDates,
+  flagged,
 }: {
   category: RatingCategory;
   rating: number;
@@ -369,6 +384,7 @@ export function ProfileRatingCard({
   change: number;
   history: number[];
   historyDates: string[];
+  flagged?: boolean;
 }) {
   const meta = RATING_CATEGORY_META[category];
   return (
@@ -381,6 +397,7 @@ export function ProfileRatingCard({
       change={change}
       history={history}
       historyDates={historyDates}
+      flagged={flagged}
       testId={`profile-rating-${category}`}
       changeTestId={`profile-rating-change-${category}`}
     />

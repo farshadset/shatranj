@@ -1,5 +1,6 @@
 import http from 'k6/http'
 import { sleep } from 'k6'
+import { Counter, Trend } from 'k6/metrics'
 
 /**
  * Anonymous visitor, no game:
@@ -16,14 +17,34 @@ import { sleep } from 'k6'
  */
 
 const BASE_URL = (__ENV.BASE_URL || 'http://127.0.0.1:3001').replace(/\/+$/, '')
-const PROFILE_USERNAME = (__ENV.PROFILE_USERNAME || '').trim()
+const PROFILE_LIST = (__ENV.PROFILE_USERNAMES || '')
+  .split(',')
+  .map((name) => name.trim())
+  .filter(Boolean)
+const PROFILE_USERNAME = (__ENV.PROFILE_USERNAME || '').trim() || PROFILE_LIST[0] || ''
+const PROFILE_TARGETS =
+  PROFILE_LIST.length > 0 ? PROFILE_LIST : PROFILE_USERNAME ? [PROFILE_USERNAME] : []
+const BODY_CHECKS = __ENV.BODY_CHECKS === '1'
 const TARGET_RPS = Number(__ENV.TARGET_RPS || 10)
 const DURATION = __ENV.DURATION || '2m'
 const REPORT_DIR = (__ENV.REPORT_DIR || 'tests/load/reports').replace(/\/+$/, '')
 const ALLOW_NON_LOCAL = __ENV.ALLOW_NON_LOCAL === '1'
+const BODY_CHECK_FAILED = new Counter('body_check_failed')
 
 // home, profile page, profile overview, profile rating, leaderboard page, leaderboard API
 const REQUESTS_PER_ITERATION = 6
+const STEP_METRIC_NAMES = {
+  home: 'step_home_duration',
+  profile: 'step_profile_duration',
+  'profile-overview': 'step_profile_overview_duration',
+  'profile-rating': 'step_profile_rating_duration',
+  leaderboard: 'step_leaderboard_duration',
+  'leaderboard-api': 'step_leaderboard_api_duration',
+}
+const STEP_METRICS = {}
+for (const [step, name] of Object.entries(STEP_METRIC_NAMES)) {
+  STEP_METRICS[step] = new Trend(name, true)
+}
 const ITERATIONS_PER_MINUTE = Math.round((TARGET_RPS * 60) / REQUESTS_PER_ITERATION)
 const ITERATION_RATE = ITERATIONS_PER_MINUTE / 60
 const ACTUAL_RPS = (ITERATIONS_PER_MINUTE * REQUESTS_PER_ITERATION) / 60
@@ -105,38 +126,53 @@ function checkSetup(name, url) {
 export function setup() {
   assertSafeTarget()
 
-  if (!PROFILE_USERNAME) {
-    throw new Error('PROFILE_USERNAME is required; run tests/load/seed.sh first.')
+  if (PROFILE_TARGETS.length === 0) {
+    throw new Error('PROFILE_USERNAME or PROFILE_USERNAMES is required; run tests/load/seed.sh first.')
   }
   if (!Number.isFinite(TARGET_RPS) || TARGET_RPS <= 0) {
     throw new Error(`TARGET_RPS must be a positive number, got ${__ENV.TARGET_RPS}`)
   }
 
-  const profile = encodeURIComponent(PROFILE_USERNAME)
+  const first = encodeURIComponent(PROFILE_TARGETS[0])
   const home = `${BASE_URL}/`
-  const profilePage = `${BASE_URL}/profile/${profile}`
-  const overview = `${BASE_URL}/api/profile?action=friends&username=${profile}&viewer=loadtest_visitor`
-  const rating = `${BASE_URL}/api/profile/rating?username=${profile}`
+  const profilePage = `${BASE_URL}/profile/${first}`
+  const overview = `${BASE_URL}/api/profile?action=friends&username=${first}&viewer=loadtest_visitor`
+  const rating = `${BASE_URL}/api/profile/rating?username=${first}`
   const leaderboardPage = `${BASE_URL}/clubs`
   const leaderboardApi = `${BASE_URL}/api/clubs`
 
   checkSetup('home', home)
   checkSetup('profile page', profilePage)
   checkSetup('profile overview', overview)
-  const ratingResponse = checkSetup('profile rating', rating)
   checkSetup('leaderboard page', leaderboardPage)
   checkSetup('leaderboard API', leaderboardApi)
 
-  const payload = ratingResponse.json()
-  if (!payload || typeof payload.rating !== 'number') {
-    throw new Error(
-      `Profile ${PROFILE_USERNAME} is not seeded with a rating. Run tests/load/seed.sh.`,
+  // Every target is checked once: a profile that was never seeded returns no
+  // rating, and the rating route then does no category work at all. Without this
+  // loop a partially seeded list would silently make the test cheaper.
+  for (const target of PROFILE_TARGETS) {
+    const response = checkSetup(
+      `profile rating ${target}`,
+      `${BASE_URL}/api/profile/rating?username=${encodeURIComponent(target)}`,
     )
+    const payload = response.json()
+    if (!payload || typeof payload.rating !== 'number') {
+      throw new Error(
+        `Profile ${target} is not seeded with a rating. Run tests/load/seed.sh.`,
+      )
+    }
+    if (BODY_CHECKS && (!Array.isArray(payload.categories) || payload.categories.length === 0)) {
+      throw new Error(
+        `Profile ${target} has no category history. Run tests/load/seed.sh.`,
+      )
+    }
   }
 
   return {
     baseUrl: BASE_URL,
     profile: PROFILE_USERNAME,
+    profiles: PROFILE_TARGETS.length,
+    bodyChecks: BODY_CHECKS,
     targetRps: TARGET_RPS,
     actualRps: ACTUAL_RPS,
     startedAt: new Date().toISOString(),
@@ -161,8 +197,9 @@ export const options = {
     },
   },
   thresholds: {
-    http_req_duration: ['p(95)<500', 'p(99)<1000'],
-    http_req_failed: ['rate<0.01'],
+    'http_req_duration{phase:load}': ['p(95)<500', 'p(99)<1000'],
+    'http_req_failed{phase:load}': ['rate<0.01'],
+    ...(BODY_CHECKS ? { body_check_failed: ['count<1'] } : {}),
   },
 }
 
@@ -171,52 +208,70 @@ const HEADERS = {
   Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
 }
 
+function visit(step, url, kind, validate) {
+  const response = http.get(url, {
+    headers: HEADERS,
+    // Body checks are a correctness mode, not a load mode: reading 12k JSON
+    // bodies in the k6 process would measure k6's parser as much as the server.
+    ...(BODY_CHECKS ? {} : { responseType: 'none' }),
+    tags: { step, kind, phase: 'load' },
+  })
+  STEP_METRICS[step].add(response.timings.duration)
+
+  if (!BODY_CHECKS) return
+  let ok = response.status === 200
+  if (ok && validate) {
+    try {
+      ok = validate(response.json()) === true
+    } catch {
+      ok = false
+    }
+  }
+  if (!ok) BODY_CHECK_FAILED.add(1, { step })
+}
+
 function think() {
   sleep(2 + Math.random() * 3)
 }
 
 export default function () {
-  const profile = encodeURIComponent(PROFILE_USERNAME)
+  const target = PROFILE_TARGETS[Math.floor(Math.random() * PROFILE_TARGETS.length)]
+  const profile = encodeURIComponent(target)
 
-  http.get(`${BASE_URL}/`, {
-    headers: HEADERS,
-    responseType: 'none',
-    tags: { step: 'home', kind: 'page' },
-  })
+  visit('home', `${BASE_URL}/`, 'page')
   think()
 
-  http.get(`${BASE_URL}/profile/${profile}`, {
-    headers: HEADERS,
-    responseType: 'none',
-    tags: { step: 'profile', kind: 'page' },
-  })
+  visit('profile', `${BASE_URL}/profile/${profile}`, 'page')
   think()
 
-  http.get(
+  visit(
+    'profile-overview',
     `${BASE_URL}/api/profile?action=friends&username=${profile}&viewer=loadtest_visitor`,
-    { headers: HEADERS, responseType: 'none', tags: { step: 'profile-overview', kind: 'api' } },
+    'api',
+    (body) => typeof body?.username === 'string',
   )
   think()
 
-  http.get(`${BASE_URL}/api/profile/rating?username=${profile}`, {
-    headers: HEADERS,
-    responseType: 'none',
-    tags: { step: 'profile-rating', kind: 'api' },
-  })
+  visit(
+    'profile-rating',
+    `${BASE_URL}/api/profile/rating?username=${profile}`,
+    'api',
+    (body) =>
+      typeof body?.rating === 'number' &&
+      Array.isArray(body?.categories) &&
+      body.categories.length > 0,
+  )
   think()
 
-  http.get(`${BASE_URL}/clubs`, {
-    headers: HEADERS,
-    responseType: 'none',
-    tags: { step: 'leaderboard', kind: 'page' },
-  })
+  visit('leaderboard', `${BASE_URL}/clubs`, 'page')
   think()
 
-  http.get(`${BASE_URL}/api/clubs`, {
-    headers: HEADERS,
-    responseType: 'none',
-    tags: { step: 'leaderboard-api', kind: 'api' },
-  })
+  visit(
+    'leaderboard-api',
+    `${BASE_URL}/api/clubs`,
+    'api',
+    (body) => Array.isArray(body?.clubs),
+  )
 }
 
 function formatMs(value) {
@@ -228,12 +283,14 @@ function thresholdOk(metric, key) {
 }
 
 export function handleSummary(data) {
-  const duration = data.metrics.http_req_duration?.values ?? {}
-  const failed = data.metrics.http_req_failed?.values ?? {}
+  const durationMetric =
+    data.metrics['http_req_duration{phase:load}'] ?? data.metrics.http_req_duration
+  const failedMetric =
+    data.metrics['http_req_failed{phase:load}'] ?? data.metrics.http_req_failed
+  const duration = durationMetric?.values ?? {}
+  const failed = failedMetric?.values ?? {}
   const requests = data.metrics.http_reqs?.values ?? {}
   const iterations = data.metrics.iterations?.values ?? {}
-  const durationMetric = data.metrics.http_req_duration
-  const failedMetric = data.metrics.http_req_failed
 
   const scenarioIterations = iterations.count ?? 0
   const noIterations = scenarioIterations === 0
@@ -242,10 +299,25 @@ export function handleSummary(data) {
     : Math.max(0, (requests.count ?? 0) - REQUESTS_PER_ITERATION)
   const actualRequestRate = scenarioRequests / DURATION_SECONDS
 
+  const stepLatency = {}
+  for (const [step, name] of Object.entries(STEP_METRIC_NAMES)) {
+    const values = data.metrics[name]?.values ?? {}
+    stepLatency[step] = {
+      p95: values['p(95)'] ?? null,
+      p99: values['p(99)'] ?? null,
+      max: values.max ?? null,
+    }
+  }
+  const slowestStep = Object.entries(stepLatency).sort(
+    (a, b) => (b[1].p99 ?? 0) - (a[1].p99 ?? 0),
+  )[0]
+
   const p95Ok = !noIterations && thresholdOk(durationMetric, 'p(95)<500')
   const p99Ok = !noIterations && thresholdOk(durationMetric, 'p(99)<1000')
   const errorsOk = !noIterations && thresholdOk(failedMetric, 'rate<0.01')
-  const passed = p95Ok && p99Ok && errorsOk
+  const bodyFailures = data.metrics.body_check_failed?.values?.count ?? 0
+  const bodyOk = !BODY_CHECKS || (!noIterations && bodyFailures === 0)
+  const passed = p95Ok && p99Ok && errorsOk && bodyOk
 
   const summary = {
     targetRps: TARGET_RPS,
@@ -253,6 +325,7 @@ export function handleSummary(data) {
     duration: DURATION,
     baseUrl: BASE_URL,
     profile: PROFILE_USERNAME,
+    profiles: PROFILE_TARGETS.length,
     requestsPerIteration: REQUESTS_PER_ITERATION,
     iterationsPerMinute: ITERATIONS_PER_MINUTE,
     durationSeconds: DURATION_SECONDS,
@@ -260,8 +333,14 @@ export function handleSummary(data) {
     requests: scenarioRequests,
     totalRequestsIncludingSetup: requests.count ?? 0,
     actualRequestRate,
-    measuredRequestRate: requests.rate ?? 0,
+    // k6's own rate covers the whole run including gracefulStop, so it is always
+    // lower than the requested rate. actualRequestRate above is the load window.
+    k6MeasuredRateIncludingGracefulStop: requests.rate ?? 0,
     errorRate: failed.rate ?? 0,
+    bodyChecks: {
+      enabled: BODY_CHECKS,
+      failures: bodyFailures,
+    },
     latencyMs: {
       avg: duration.avg ?? null,
       p90: duration['p(90)'] ?? null,
@@ -269,10 +348,12 @@ export function handleSummary(data) {
       p99: duration['p(99)'] ?? null,
       max: duration.max ?? null,
     },
+    stepLatencyMs: stepLatency,
     thresholds: {
       'p(95)<500': p95Ok,
       'p(99)<1000': p99Ok,
       'rate<0.01': errorsOk,
+      ...(BODY_CHECKS ? { 'body checks': bodyOk } : {}),
     },
     passed,
     note: noIterations ? 'no iterations executed; setup failed or every arrival was dropped' : null,
@@ -282,11 +363,20 @@ export function handleSummary(data) {
   const lines = [
     '',
     `visitor load test: ${TARGET_RPS} HTTP req/s for ${DURATION} against ${BASE_URL}`,
-    `profile: ${PROFILE_USERNAME}  requests/visit: ${REQUESTS_PER_ITERATION}  actual: ${ACTUAL_RPS.toFixed(2)} req/s`,
+    `profiles: ${PROFILE_TARGETS.length}  requests/visit: ${REQUESTS_PER_ITERATION}  actual: ${ACTUAL_RPS.toFixed(2)} req/s`,
     `requests: ${summary.requests} scenario, ${summary.totalRequestsIncludingSetup} total incl. setup (${summary.actualRequestRate.toFixed(2)}/s during the ${DURATION_SECONDS}s window)`,
     `p95: ${formatMs(duration['p(95)'])}  ${p95Ok ? 'PASS' : 'FAIL'} (target < 500ms)`,
     `p99: ${formatMs(duration['p(99)'])}  ${p99Ok ? 'PASS' : 'FAIL'} (target < 1000ms)`,
     `errors: ${(summary.errorRate * 100).toFixed(2)}%  ${errorsOk ? 'PASS' : 'FAIL'} (target < 1%)`,
+    ...(BODY_CHECKS
+      ? [
+          `body checks: ${bodyFailures} failed  ${bodyOk ? 'PASS' : 'FAIL'} (target 0)`,
+        ]
+      : []),
+    `slowest step: ${slowestStep?.[0] ?? 'n/a'} p99 ${formatMs(slowestStep?.[1]?.p99)}`,
+    `step p99: ${Object.entries(stepLatency)
+      .map(([step, values]) => `${step} ${formatMs(values.p99)}`)
+      .join('  ')}`,
     `overall: ${passed ? 'PASS' : 'FAIL'}`,
     '',
   ]

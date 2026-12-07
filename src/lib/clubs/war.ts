@@ -645,15 +645,15 @@ async function buildWarState(
   war: WarRow,
   now: Date,
 ): Promise<WarState> {
-  const viewer = await resolveClubViewer(request, { required: false })
-  await settleFinishedMatches(war.id)
-
-  const { data: challengeData, error: challengeError } = await table(
-    'club_war_challenges',
-  )
-    .select('*')
-    .eq('war_id', war.id)
-    .order('created_at', { ascending: true })
+  const [viewer, , challengeResult] = await Promise.all([
+    resolveClubViewer(request, { required: false }),
+    settleFinishedMatches(war.id),
+    table('club_war_challenges')
+      .select('*')
+      .eq('war_id', war.id)
+      .order('created_at', { ascending: true }),
+  ])
+  const { data: challengeData, error: challengeError } = challengeResult
   if (challengeError) throw challengeError
   const challenges = ((challengeData ?? []) as ChallengeRow[]).map(toChallenge)
   const challengeNames = new Map(challenges.map((challenge) => [challenge.id, challenge.name]))
@@ -688,18 +688,43 @@ async function buildWarState(
   }
 
   if (group) {
-    const { data: scoreData, error: scoreError } = await table('club_war_scores')
-      .select('*')
-      .eq('war_id', war.id)
-      .eq('group_id', group.id)
-      .order('points', { ascending: false })
-      .order('wins', { ascending: false })
-      .order('draws', { ascending: false })
-      .order('updated_at', { ascending: true })
-    if (scoreError) throw scoreError
-    const scores = (scoreData ?? []) as ScoreRow[]
+    const [scoreResult, matchResult] = await Promise.all([
+      table('club_war_scores')
+        .select('*')
+        .eq('war_id', war.id)
+        .eq('group_id', group.id)
+        .order('points', { ascending: false })
+        .order('wins', { ascending: false })
+        .order('draws', { ascending: false })
+        .order('updated_at', { ascending: true }),
+      table('club_war_matches')
+        .select('*')
+        .eq('war_id', war.id)
+        .eq('group_id', group.id)
+        .eq('status', 'finished')
+        .order('settled_at', { ascending: false })
+        .limit(12),
+    ])
+    if (scoreResult.error) throw scoreResult.error
+    if (matchResult.error) throw matchResult.error
 
-    groupClubs = await fetchClubsMap(scores.map((score) => score.club_id))
+    const scores = (scoreResult.data ?? []) as ScoreRow[]
+    const matchRows = (matchResult.data ?? []) as MatchRow[]
+
+    const [clubs, warContributors] = await Promise.all([
+      fetchClubsMap([
+        ...scores.map((score) => score.club_id),
+        ...matchRows.flatMap((match) => [match.white_club_id, match.black_club_id]),
+      ]),
+      fetchContributors(
+        war.id,
+        group.id,
+        scores.map((score) => score.club_id),
+      ),
+    ])
+    groupClubs = clubs
+    contributors = warContributors
+
     standings = scores.map((score, index) => {
       const club = groupClubs.get(score.club_id)
       return {
@@ -719,30 +744,10 @@ async function buildWarState(
       }
     })
 
-    contributors = await fetchContributors(
-      war.id,
-      group.id,
-      Array.from(groupClubs.keys()),
-    )
-
-    const { data: matchData, error: matchError } = await table('club_war_matches')
-      .select('*')
-      .eq('war_id', war.id)
-      .eq('group_id', group.id)
-      .eq('status', 'finished')
-      .order('settled_at', { ascending: false })
-      .limit(12)
-    if (matchError) throw matchError
-
-    const matchRows = (matchData ?? []) as MatchRow[]
-    const matchClubMap = await fetchClubsMap([
-      ...Array.from(groupClubs.keys()),
-      ...matchRows.flatMap((match) => [match.white_club_id, match.black_club_id]),
-    ])
     recentMatches = matchRows.map((match) =>
       toMatchView(
         match,
-        matchClubMap,
+        groupClubs,
         challengeNames.get(match.challenge_id) ?? 'چالش',
         viewer?.profileId ?? null,
       ),

@@ -40,7 +40,7 @@ export function AdminSignOut() {
       type="button"
       onClick={() => void handleSignOut()}
       data-testid="admin-signout-btn"
-      className="shrink-0 rounded-full border border-slate-700 px-3 py-2 text-xs font-bold text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
+      className="shrink-0 rounded-[4px] border border-[#3f3b38] bg-[#262626] px-3 py-2 text-xs font-bold text-[#b9b5ae] transition-colors hover:border-[#2F6A66] hover:text-[#E8E2D4]"
     >
       خروج
     </button>

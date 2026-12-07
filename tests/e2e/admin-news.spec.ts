@@ -1,7 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { requireDataApi } from "./data-api-guard";
 
 test.beforeAll(requireDataApi);
@@ -176,33 +175,48 @@ const deleteBody = async (key: string) => {
   });
 };
 
-const originalBodyFile = (key: string): string =>
-  resolve(
-    process.cwd(),
-    ".news-data/bodies",
-    `${createHash("sha1").update(key).digest("hex")}.json`,
+/**
+ * The original (scraped/translated) body, in the table the body store uses when a
+ * database is configured. Written through the REST API rather than the filesystem:
+ * bodies follow the article list into Supabase, so a file on disk is no longer what
+ * the article page reads.
+ */
+const writeOriginalBody = async (key: string, title: string, text: string) => {
+  const { url, headers } = supabase();
+  const response = await fetch(
+    `${url}/rest/v1/news_article_originals?on_conflict=key`,
+    {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json",
+        Prefer: "return=minimal,resolution=merge-duplicates",
+      },
+      body: JSON.stringify([
+        {
+          key,
+          body: {
+            scrapedAt: new Date().toISOString(),
+            title,
+            heroImage: null,
+            blocks: [{ type: "paragraph", text }],
+            byline: null,
+            publishedAt: daysAgo(4),
+          },
+          hero_image: null,
+        },
+      ]),
+    },
   );
-
-const writeOriginalBody = (key: string, title: string, text: string) => {
-  const file = originalBodyFile(key);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(
-    file,
-    JSON.stringify({
-      scrapedAt: new Date().toISOString(),
-      title,
-      heroImage: null,
-      blocks: [{ type: "paragraph", text }],
-      byline: null,
-      publishedAt: daysAgo(4),
-    }),
-    "utf8",
-  );
+  expect(response.ok, await response.text()).toBe(true);
 };
 
-const removeOriginalBody = (key: string) => {
-  const file = originalBodyFile(key);
-  if (existsSync(file)) unlinkSync(file);
+const removeOriginalBody = async (key: string) => {
+  const { url, headers } = supabase();
+  await fetch(
+    `${url}/rest/v1/news_article_originals?key=eq.${encodeURIComponent(key)}`,
+    { method: "DELETE", headers },
+  );
 };
 
 const setApproved = async (key: string, value: string | null) => {
@@ -591,7 +605,7 @@ test("the article version switcher counts the original and rewritten versions", 
   const previousText = `متن نسخهٔ پیشین ${token}.`;
   const currentText = `متن نسخهٔ تازه ${token}.`;
 
-  writeOriginalBody(keys.a, originalTitle, originalText);
+  await writeOriginalBody(keys.a, originalTitle, originalText);
 
   try {
     await page.goto("/admin/news");
@@ -631,7 +645,7 @@ test("the article version switcher counts the original and rewritten versions", 
     await page.getByTestId("news-article-version-next").click();
     await expect(page.getByTestId("news-article-title")).toHaveText(currentTitle);
   } finally {
-    removeOriginalBody(keys.a);
+    await removeOriginalBody(keys.a);
     await deleteBody(keys.a);
   }
 });

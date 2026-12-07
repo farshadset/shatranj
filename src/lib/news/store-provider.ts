@@ -1,6 +1,7 @@
 import { createDiskNewsStore } from './disk-store'
 import { createSupabaseNewsStore } from './supabase-news-store'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
+import { resolveNewsBackend } from './backend'
 import type { NewsStore } from './store'
 
 /**
@@ -24,25 +25,23 @@ import type { NewsStore } from './store'
  * quietly serving a stale file.
  */
 export function getNewsStore(): NewsStore {
-  const forced = process.env.NEWS_STORE?.trim().toLowerCase()
-  if (forced === 'disk') {
-    return createDiskNewsStore()
-  }
-
-  const client = getSupabaseAdmin()
-  if (client) {
+  // The backend decision is shared with the body store, so the list and the bodies it
+  // points at can never end up in two different places. `resolveNewsBackend` also keeps
+  // the "asked for by name and not available" case a loud error rather than a silent
+  // fallback to a disk the next process cannot see.
+  const backend = resolveNewsBackend()
+  if (backend === 'supabase') {
+    const client = getSupabaseAdmin()
+    if (!client) {
+      throw new Error(
+        'Supabase is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.',
+      )
+    }
     return createSupabaseNewsStore(client)
   }
 
-  if (forced === 'supabase') {
-    // Asked for by name and not available. Falling back silently here would be the worst
-    // of both: the deployment would report success while writing news somewhere the next
-    // process cannot see.
-    throw new Error(
-      'NEWS_STORE=supabase but Supabase is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.',
-    )
+  if (!getSupabaseAdmin()) {
+    console.warn('[news] no database configured; keeping news on disk')
   }
-
-  console.warn('[news] no database configured; keeping news on disk')
   return createDiskNewsStore()
 }

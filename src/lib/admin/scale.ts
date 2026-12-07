@@ -197,7 +197,7 @@ export async function getScaleData(): Promise<ScaleData> {
     error: QueryError
   }>
 
-  const [priceResult, changeResult, arvanResult, limitResult, usageResult, seriesResult] =
+  const [priceResult, changeResult, arvanResult, limitResult, usageResult, seriesResult, planUsageResult] =
     await Promise.all([
       admin.from('plan_prices' as never).select(PLAN_PRICE_COLUMNS),
       admin
@@ -213,6 +213,7 @@ export async function getScaleData(): Promise<ScaleData> {
       admin.from('scale_capacity_limits' as never).select(LIMIT_COLUMNS).order('metric'),
       rpc('scale_capacity_usage'),
       rpc('scale_daily_series', { p_days: SCALE_SERIES_MAX_DAYS }),
+      rpc('scale_plan_usage', { p_days: 7 }),
     ])
 
   failQuery('plan_prices', priceResult.error)
@@ -221,6 +222,7 @@ export async function getScaleData(): Promise<ScaleData> {
   failQuery('scale_capacity_limits', limitResult.error)
   failQuery('scale_capacity_usage', usageResult.error)
   failQuery('scale_daily_series', seriesResult.error)
+  failQuery('scale_plan_usage', planUsageResult.error)
 
   const priceRows = ((priceResult.data ?? []) as unknown[]).map((row) =>
     planPriceFromRow(row as Record<string, unknown>),
@@ -249,6 +251,15 @@ export async function getScaleData(): Promise<ScaleData> {
   const series = toSeries(((seriesResult.data ?? []) as unknown[]) as Array<
     Record<string, unknown>
   >)
+  const planUsage = (((planUsageResult.data ?? []) as unknown[]) as Array<
+    Record<string, unknown>
+  >)
+    .map((row) => ({
+      plan: String(row.plan ?? 'free'),
+      analyses: Number(row.analyses ?? 0),
+      keys: Number(row.keys ?? 0),
+    }))
+    .filter((row) => Number.isFinite(row.analyses) && Number.isFinite(row.keys))
 
   const arvanCurrent = arvanHistory.find((snapshot) => snapshot.status === 'approved') ?? null
   const arvanPending = arvanHistory.filter((snapshot) => snapshot.status === 'pending')
@@ -262,6 +273,7 @@ export async function getScaleData(): Promise<ScaleData> {
     limits,
     usage,
     series,
+    planUsage,
     revenuePotentialToman: revenuePotential(planPrices, usage),
     paidProfiles: usage.paid_profiles ?? 0,
     arvanApiConfigured: Boolean(process.env.ARVAN_API_KEY?.trim()),

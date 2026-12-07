@@ -95,7 +95,6 @@ import {
   getGuestName,
   joinRoom,
   makeBotMove,
-  makeEngineBotMove,
   makeMove,
   offerDraw,
   offerRematch,
@@ -4871,12 +4870,15 @@ export function ChessRoom() {
                 engineOptionsForRating(botRatingRef.current),
               );
             } catch (engineError: unknown) {
+              // The server is never asked to search for a bot move: one engine run
+              // per move on the shared host is exactly the cost this rung moved off
+              // it. A device that cannot run the engine gets the scripted opponent
+              // instead, so the game still continues.
               console.warn(
-                "[bot] the in-browser engine is unavailable, asking the server",
+                "[bot] the in-browser engine is unavailable; using a scripted move",
                 engineError,
               );
-              await makeEngineBotMove({ roomId, token });
-              return;
+              picked = chooseScriptedBotMove(position, scriptedProfileFor(botRatingRef.current));
             }
           } else if (tier.engine === "scripted") {
             picked = chooseScriptedBotMove(position, scriptedProfileFor(tier.rating));
@@ -5244,6 +5246,11 @@ export function ChessRoom() {
                     ? (ratings.black?.deviation ?? null)
                     : (ratings.white?.deviation ?? null)
                 }
+                suspicion={
+                  opponentColor === "black"
+                    ? (ratings.black?.suspicion ?? null)
+                    : (ratings.white?.suspicion ?? null)
+                }
                 isBot={botColor !== null && botColor === opponentColor}
                 fen={hydratedSnapshot.fen}
                 moves={hydratedSnapshot.moves}
@@ -5324,6 +5331,11 @@ export function ChessRoom() {
                   playerColor === "white"
                     ? (ratings.white?.deviation ?? null)
                     : (ratings.black?.deviation ?? null)
+                }
+                suspicion={
+                  playerColor === "white"
+                    ? (ratings.white?.suspicion ?? null)
+                    : (ratings.black?.suspicion ?? null)
                 }
                 isBot={botColor !== null && botColor === playerColor}
                 fen={hydratedSnapshot.fen}
@@ -6019,10 +6031,7 @@ export function ChessRoom() {
                     className="mb-2 text-center text-sm font-semibold text-[#f3efe8]"
                     data-testid="leave-guard-message"
                   >
-                    آیا از خروج بازی اطمینان دارید؟
-                  </p>
-                  <p className="mb-4 text-center text-xs text-[#b9b5ae]">
-                    خروج از بازی به منزلهٔ انصراف تلقی می‌شود.
+                    آیا از خروج بازی مطمئنید؟
                   </p>
                   <div className="flex items-center justify-center gap-3">
                     {/* Leaving settles the game first: the resign is sent and the

@@ -194,7 +194,8 @@ export async function POST(request: Request): Promise<Response> {
         {
           error: {
             code: error.code,
-            message: 'تحلیل‌های هم‌زمان به سقف ظرفیت سرور رسیده‌اند. چند لحظه بعد دوباره تلاش کنید.',
+            message:
+              'سرور در این لحظه شلوغ است؛ لطفاً چند لحظه بعد دوباره تلاش کنید. از صبر شما سپاسگزاریم.',
           },
         },
         error.status,

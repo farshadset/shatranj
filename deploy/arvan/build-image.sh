@@ -80,9 +80,16 @@ else
   output_flag="--push"
 fi
 
+npm_cache="${NPM_CACHE_CONTEXT:-$HOME/.npm}"
+if [ ! -d "$npm_cache" ]; then
+  npm_cache="$(mktemp -d)"
+  trap 'rm -rf "$npm_cache"' EXIT
+fi
+
 echo "building web ${image} for linux/amd64; the first one is the slow one"
 docker buildx build \
   --platform linux/amd64 \
+  --build-context "npmcache=$npm_cache" \
   -f docker/web.Dockerfile \
   --build-arg NEXT_PUBLIC_SUPABASE_URL="$supabase_url" \
   --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$supabase_key" \

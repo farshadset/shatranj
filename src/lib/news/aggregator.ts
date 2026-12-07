@@ -18,9 +18,10 @@ import type { FeedItem } from "./feed-parser";
 import { fetchSourceFeed } from "./source-feed";
 import { translateToPersian } from "./translator";
 import { getNewsStore } from "./store-provider";
+import { newsIsLocalOnly } from "./local-mode";
 import { isAllowedImageUrl } from "./image-allowlist";
 import { scrapeArticle } from "./article-scraper";
-import { readArticleBody } from "./body-store";
+import { readArticleHeroImages } from "./body-store";
 
 /** A pause, used where this process must not ask a stranger's server twice at once. */
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -329,15 +330,16 @@ async function buildFeed(): Promise<NewsFeedResult> {
 
   // A headline that came back in English is not a headline this page can show: the list
   // is Persian, and one English line among Persian ones reads as a fault rather than as
-  // news. Nothing is lost by leaving it out — it was never stored, and nothing about it
-  // is cached, so the next refresh asks again and shows it when the answer comes.
+  // news. It is stored anyway, untranslated: the reader's feed drops it until a
+  // translation or a rewrite exists, and storing it is what stops every later refresh
+  // from scraping and translating the same story again.
   const presentable = fresh.filter(
     (article) =>
       article.title !== article.titleOriginal || isPersian(article.title),
   );
   if (presentable.length < fresh.length) {
     console.warn(
-      `[news] ${fresh.length - presentable.length} of ${fresh.length} new articles are still untranslated and will be left out of this refresh`,
+      `[news] ${fresh.length - presentable.length} of ${fresh.length} new articles are still untranslated; stored, but left out of this refresh`,
     );
   }
 
@@ -382,7 +384,7 @@ async function buildFeed(): Promise<NewsFeedResult> {
   // articles, they are just not kept, and the next refresh will translate them again.
   try {
     await newsStore.addArticles(
-      presentable.map((article) => ({
+      fresh.map((article) => ({
         key: article.id,
         title: article.title,
         titleOriginal: article.titleOriginal,
@@ -547,16 +549,14 @@ async function readStoredHeroImages(
   const withoutOne = articles.filter((article) => !article.imageUrl);
   if (withoutOne.length === 0) return heroes;
 
-  await Promise.all(
-    withoutOne.map(async (article) => {
-      // readArticleBody answers null for anything it cannot read, so a missing file and a
-      // broken one are the same case here and neither needs handling.
-      const body = await readArticleBody(article.key);
-      if (body?.heroImage && isAllowedImageUrl(body.heroImage)) {
-        heroes.set(article.key, body.heroImage);
-      }
-    }),
-  );
+  // One read for all of them rather than one per article: the store may be a hosted
+  // database, where a few hundred separate round trips is a page that takes half a
+  // minute. A stored picture the allowlist would refuse is dropped here, so a card
+  // never points a browser at a host this site will not fetch from.
+  const stored = await readArticleHeroImages(withoutOne.map((article) => article.key));
+  for (const [key, heroImage] of stored) {
+    if (isAllowedImageUrl(heroImage)) heroes.set(key, heroImage);
+  }
 
   if (heroes.size > 0) {
     try {
@@ -670,9 +670,31 @@ export async function getNewsDesk(
   };
 }
 
+/** The feed a server with no archive yet can still render: empty, and honest about it. */
+function emptyFeed(): NewsFeedResult {
+  return {
+    articles: [],
+    sources: NEWS_SOURCES,
+    fetchedAt: new Date().toISOString(),
+    stale: false,
+    failedSourceIds: [],
+    newArticleCount: 0,
+    storedCount: 0,
+    hasMore: false,
+  };
+}
+
 export async function getNewsFeed(
   options: { force?: boolean } = {},
 ): Promise<NewsFeedResult> {
+  // On the hosted site the collecting happens on the administrator's laptop, which
+  // writes to this same database. Scraping here as well would mean two machines
+  // translating the same stories and the server's copy winning without a body beside
+  // it, so this process only ever reads what is already stored.
+  if (newsIsLocalOnly()) {
+    return (await storedFeed()) ?? emptyFeed();
+  }
+
   const now = Date.now();
   const isFresh = snapshot !== null && now - snapshot.builtAt < FRESH_FOR_MS;
 

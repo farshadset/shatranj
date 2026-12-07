@@ -24,6 +24,8 @@ function historyAt(warningsIssued: number, daysAgoWarned: number): StoredHistory
     warningsIssued,
     quality: { mean: null, m2: null, samples: 0 },
     lastWarnedAt: new Date(Date.now() - daysAgoWarned * DAY_MS),
+    suspicionMarks: 0,
+    suspicionMarkedUntil: null,
   }
 }
 

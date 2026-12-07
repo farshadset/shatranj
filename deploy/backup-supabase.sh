@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Daily Supabase dump, age-encrypted offsite copy, and a monthly restore test.
+# Supabase dump (daily by default), age-encrypted offsite copy, and a monthly restore test.
 #
 # Runs on the Arvan host, not in the web container: it needs the database password and
 # a disk that survives the container, and `pg_dump` should not compete with a request
@@ -16,6 +16,8 @@
 # Manual run:
 #   /opt/chillichess/deploy/backup-supabase.sh
 set -Eeuo pipefail
+# The dump carries every profile and game: keep new files root-only.
+umask 077
 
 ROOT="${CHILLICHESS_ROOT:-/opt/chillichess}"
 ENV_FILE="${BACKUP_ENV_FILE:-$ROOT/.env.backup}"
@@ -39,6 +41,11 @@ RESTORE_DAY="${BACKUP_RESTORE_TEST_DAY:-1}"
 LOCK_FILE="${BACKUP_LOCK_FILE:-/var/lock/chillichess-backup.lock}"
 OFFSITE_REMOTE="${BACKUP_RCLONE_REMOTE:-}"
 AGE_RECIPIENT="${BACKUP_AGE_RECIPIENT:-}"
+BACKUP_INTERVAL_HOURS="${BACKUP_INTERVAL_HOURS:-24}"
+case "$BACKUP_INTERVAL_HOURS" in
+  ''|*[!0-9]*) die "BACKUP_INTERVAL_HOURS must be a whole number" ;;
+esac
+[ "$BACKUP_INTERVAL_HOURS" -gt 0 ] || die "BACKUP_INTERVAL_HOURS must be at least 1"
 
 : "${SUPABASE_DB_URL:?SUPABASE_DB_URL is not set in $ENV_FILE}"
 command -v docker >/dev/null || die "docker is not installed"
@@ -101,7 +108,11 @@ claim_requested() {
     returning id || '|' || kind;"
 }
 
-claim_daily() {
+claim_scheduled() {
+  # One dump per BACKUP_INTERVAL_HOURS. The interval is the recovery point
+  # objective: at most this much history is lost if the database dies. The
+  # default stays 24 hours; a smaller value buys a tighter RPO without the
+  # hosted plan's paid point-in-time recovery, at the cost of more dumps.
   db_value "insert into public.backup_runs (kind, status, started_at)
     select 'backup', 'running', now()
     where not exists (
@@ -113,7 +124,7 @@ claim_daily() {
       select 1 from public.backup_runs
       where kind = 'backup'
         and status = 'succeeded'
-        and finished_at >= date_trunc('day', now())
+        and finished_at >= now() - make_interval(hours => $BACKUP_INTERVAL_HOURS)
     )
     and not exists (
       select 1 from public.backup_runs
@@ -182,7 +193,7 @@ reap_stale
 
 claim="$(claim_requested)"
 if [ -z "$claim" ]; then
-  claim="$(claim_daily)"
+  claim="$(claim_scheduled)"
 fi
 if [ -z "$claim" ]; then
   claim="$(claim_monthly_restore)"

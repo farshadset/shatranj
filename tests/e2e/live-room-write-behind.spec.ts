@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test'
 import { requireDataApi } from './data-api-guard'
+import {
+  cleanupGoogleAccounts,
+  signInAsGoogleLinkedAccount,
+} from './helpers/google-account'
 
 /**
  * The room a move happens in is memory; the database is the record.
@@ -63,6 +67,8 @@ const cleanupRooms = async () => {
 }
 
 test.beforeAll(requireDataApi)
+
+test.afterAll(cleanupGoogleAccounts)
 test.afterEach(cleanupRooms)
 
 interface SessionPayload {
@@ -313,11 +319,15 @@ test('a resignation while moves are still buffered keeps the moves', async () =>
   expect(String(row?.draw_reason)).toContain('resigned')
 })
 
-test('a row finished outside the process is adopted, not overwritten', async () => {
+test('a row finished outside the process is adopted, not overwritten', async ({ page }) => {
+  await signInAsGoogleLinkedAccount(page, 'adopt')
+  const cookie = (await page.context().cookies())
+    .map((entry) => `${entry.name}=${entry.value}`)
+    .join('; ')
   const base = 'http://127.0.0.1:3001'
   const created = await fetch(`${base}/api/chess/rooms`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', cookie },
     body: JSON.stringify({
       name: 'حافظه',
       timeControlMinutes: 5,
@@ -454,11 +464,15 @@ test('a correspondence game is still mirrored move by move', async () => {
   expect(row?.turn).toBe('black')
 })
 
-test('a bot game is played in memory and mirrored without touching its clock', async () => {
+test('a bot game is played in memory and mirrored without touching its clock', async ({ page }) => {
+  await signInAsGoogleLinkedAccount(page, 'mirror')
+  const cookie = (await page.context().cookies())
+    .map((entry) => `${entry.name}=${entry.value}`)
+    .join('; ')
   const base = 'http://127.0.0.1:3001'
   const created = await fetch(`${base}/api/chess/rooms`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', cookie },
     body: JSON.stringify({
       name: 'حافظه',
       timeControlMinutes: 5,

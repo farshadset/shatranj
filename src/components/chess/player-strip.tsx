@@ -55,6 +55,7 @@ export function PlayerStrip({
   playerId,
   rating,
   deviation,
+  suspicion = null,
   isBot,
   fen,
   moves,
@@ -78,6 +79,8 @@ export function PlayerStrip({
   rating: number | null;
   /** Departure from this seat's own history in standard deviations, null when unjudged. */
   deviation: number | null;
+  /** The stored, temporary review mark for this seat, when one is running. */
+  suspicion?: { marks: number; until: string } | null;
   isBot: boolean;
   /** The current position, for the material this seat has taken. */
   fen: string;
@@ -369,6 +372,7 @@ export function PlayerStrip({
             <RatingSuspicionMark
               deviation={deviation}
               ownRating={testIdPrefix === "own"}
+              suspicion={suspicion}
             />
             {connection ? (
               <ConnectionBars

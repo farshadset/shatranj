@@ -53,7 +53,7 @@ export default async function AdminNewsPage() {
     <AdminShell
       active="news"
       title="مدیریت اخبار"
-      description="خبرهای تازه خودکار جمع و ترجمه می‌شوند. آنچه این‌جا تیک می‌خورد، تنها چیزی است که بازیکنان می‌بینند."
+      description="خبرها از لپ‌تاپ مدیر جمع‌آوری و فرستاده می‌شوند و این‌جا مدیریت می‌شوند. آنچه این‌جا تیک می‌خورد، تنها چیزی است که بازیکنان می‌بینند."
     >
       <div data-testid="admin-news-page">
         <NewsDesk />

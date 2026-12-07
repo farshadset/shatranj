@@ -2,6 +2,7 @@ import {
   classroomNetworkKeyFromRequest,
   findNearbyClassroom,
 } from '@/lib/classroom/classroom-service'
+import { requireClassroomAccount } from '@/lib/classroom/auth'
 import { classroomErrorResponse } from '@/lib/classroom/http'
 
 export const dynamic = 'force-dynamic'
@@ -15,6 +16,7 @@ export const dynamic = 'force-dynamic'
  */
 export async function GET(request: Request): Promise<Response> {
   try {
+    await requireClassroomAccount(request)
     const room = await findNearbyClassroom(classroomNetworkKeyFromRequest(request))
     return Response.json(
       {

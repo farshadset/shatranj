@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useState, type ReactNode } from 'react'
 import { BoardSkinPicker } from '@/components/chess/board-skin-picker'
 import { PieceSkinPicker } from '@/components/chess/piece-skin-picker'
@@ -10,7 +11,19 @@ import {
 } from '@/lib/chess/voice-command'
 import type { SpeechLanguage } from '@/lib/chess/speech-language'
 import { isSpeechSynthesisSupported } from '@/lib/chess/speech-synthesis'
-import { REVIEW_DEPTHS, type ReviewDepth } from '@/lib/chess/review-depth'
+import {
+  clampReviewDepth,
+  REVIEW_DEPTHS,
+  type ReviewDepth,
+} from '@/lib/chess/review-depth'
+
+/** The name of the plan that first unlocks each depth step. */
+const DEPTH_PLAN_LABELS: Record<ReviewDepth, string> = {
+  8: 'رایگان',
+  12: 'برنزی',
+  16: 'نقره‌ای',
+  19: 'طلایی',
+}
 
 /**
  * What the cog icon opens.
@@ -89,8 +102,16 @@ export function GameSettingsPanel({
   // One section at a time: opening another folds the previous one shut, so the panel
   // never grows past the height of the section the reader is actually looking at.
   const [openSection, setOpenSection] = useState<'board' | 'piece' | null>(null)
+  const [lockedDepth, setLockedDepth] = useState<ReviewDepth | null>(null)
   const toggleSection = (section: 'board' | 'piece') =>
     setOpenSection((current) => (current === section ? null : section))
+  const effectiveDepth = clampReviewDepth(reviewDepth, maxReviewDepth)
+  const lockedNotice =
+    lockedDepth === null
+      ? null
+      : REVIEW_DEPTHS.find(
+          (step) => step.depth === lockedDepth && step.depth > maxReviewDepth,
+        ) ?? null
   return (
     <div
       className="max-h-[70vh] overflow-y-auto p-3"
@@ -280,16 +301,20 @@ export function GameSettingsPanel({
           role="radiogroup"
           aria-label="دقت تحلیل بازی"
         >
-          {REVIEW_DEPTHS.filter((step) => step.depth <= maxReviewDepth).map((step) => {
-            const selected = reviewDepth === step.depth
+          {REVIEW_DEPTHS.map((step) => {
+            const locked = step.depth > maxReviewDepth
+            const selected = !locked && effectiveDepth === step.depth
             return (
               <label
                 key={step.depth}
+                aria-disabled={locked}
                 className={[
-                  'block cursor-pointer rounded-[4px] px-1 py-1.5 text-center transition-colors',
-                  selected
-                    ? 'bg-[#57544f] text-[#f0f0f0]'
-                    : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
+                  'block rounded-[4px] px-1 py-1.5 text-center transition-colors',
+                  locked
+                    ? 'cursor-not-allowed bg-[#35322f] text-[#8d8880]'
+                    : selected
+                      ? 'cursor-pointer bg-[#57544f] text-[#f0f0f0]'
+                      : 'cursor-pointer bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
                 ].join(' ')}
               >
                 <input
@@ -297,16 +322,40 @@ export function GameSettingsPanel({
                   name="review-depth"
                   value={step.depth}
                   checked={selected}
-                  onChange={() => onReviewDepthChange(step.depth)}
+                  onChange={() => {
+                    if (locked) {
+                      setLockedDepth(step.depth)
+                      return
+                    }
+                    setLockedDepth(null)
+                    onReviewDepthChange(step.depth)
+                  }}
                   data-testid={`review-depth-${step.depth}`}
                   className="sr-only"
                 />
                 <span className="block text-xs font-semibold">{step.label}</span>
-                <span className="block text-[10px] leading-4 opacity-70">عمق {step.depth}</span>
+                <span className="block text-[10px] leading-4 opacity-70">
+                  عمق {step.depth}
+                  {locked ? ' · ویژه' : ''}
+                </span>
               </label>
             )
           })}
         </div>
+        {lockedNotice ? (
+          <p
+            role="status"
+            data-testid="review-depth-locked-notice"
+            className="mt-2 rounded-[4px] border border-[#5c4a26] bg-[#3a3122] px-2.5 py-2 text-xs leading-5 text-[#e8c98a]"
+          >
+            دقت «{lockedNotice.label}» (عمق {lockedNotice.depth}) با اشتراک{' '}
+            {DEPTH_PLAN_LABELS[lockedNotice.depth]} فعال می‌شود. برای ارتقا به{' '}
+            <Link href="/pricing" className="font-semibold underline hover:text-[#ffd98a]">
+              صفحهٔ قیمت‌ها
+            </Link>{' '}
+            برو.
+          </p>
+        ) : null}
       </div>
 
       {puzzleLevelSlot}

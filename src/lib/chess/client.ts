@@ -224,7 +224,7 @@ export async function createRoom(input: {
   const clientId = buildPlayerIdentity(input.ratingKey)
   const response = await fetch(apiUrl('/api/chess/rooms'), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-browser-id': getClientId() },
     body: JSON.stringify({
       ...input,
       ratingKey: undefined,
@@ -294,7 +294,7 @@ export async function joinRoom(input: {
   const clientId = buildPlayerIdentity(input.ratingKey)
   const response = await fetch(apiUrl(`/api/chess/rooms/${input.roomId}/join`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-browser-id': getClientId() },
     body: JSON.stringify({
       name: input.name,
       clientId,
@@ -345,6 +345,16 @@ export interface RatingSummary {
    * off while the detector is disarmed.
    */
   warningsIssued?: number
+  /**
+   * The temporary review mark, when one is running: an hour the first time, longer
+   * with each repetition. Null once it expires.
+   */
+  suspicion?: {
+    /** How many times the mark has been renewed; higher means a longer window. */
+    marks: number
+    /** ISO timestamp the mark expires. */
+    until: string
+  } | null
 }
 
 /** Both seats' ratings and this browser's result, for the online room UI. */

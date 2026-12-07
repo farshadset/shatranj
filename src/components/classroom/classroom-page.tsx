@@ -1,12 +1,15 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Crown, LogIn, Video } from 'lucide-react'
+import { Crown, LogIn, QrCode, Timer, Video } from 'lucide-react'
 
 import { PageRail } from '@/components/home/page-rail'
+import { ClassroomConfirmDialog } from '@/components/classroom/classroom-confirm-dialog'
+import { ClassroomQrScanDialog } from '@/components/classroom/classroom-qr-scan-dialog'
 import { ClassroomRoomView } from '@/components/classroom/classroom-room'
 import { useClassroom } from '@/hooks/use-classroom'
+import { CLASSROOM_IDLE_CLOSE_MS } from '@/lib/classroom/limits'
 import {
   ClassroomClientError,
   clearStoredClassroomToken,
@@ -14,8 +17,12 @@ import {
   fetchNearbyClassroom,
   joinClassroomRoom,
   joinNearbyClassroom,
+  leaveClassroomRoom,
+  listStoredClassroomRoomIds,
+  peekClassroomRoom,
   readStoredClassroomToken,
   storeClassroomToken,
+  type ClassroomSeatSummary,
 } from '@/lib/classroom/client'
 import { getGuestName } from '@/lib/chess/client'
 import { PROFILE_USERNAME_STORAGE_KEY } from '@/lib/profile/constants'
@@ -24,8 +31,17 @@ function normalizeRoomId(value: string): string {
   return value.trim().toLowerCase()
 }
 
+function formatCountdown(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  const pad = (value: number) =>
+    value.toLocaleString('fa-IR', { minimumIntegerDigits: 2, useGrouping: false })
+  return `${pad(minutes)}:${pad(seconds)}`
+}
+
 const LOBBY_INPUT =
-  'w-full rounded-[4px] border border-[#3f3b38] bg-[#2F2C29] px-3 py-2.5 text-sm text-[#f0f0f0] outline-none transition-colors placeholder:text-[#7e766f] focus:border-[#3A7D78]'
+  'w-full rounded-[4px] border border-[#3f3b38] bg-[#2F2C29] px-3 py-2.5 text-sm text-[#f0f0f0] outline-none transition-colors placeholder:text-[#9f9a92] focus:border-[#3A7D78]'
 const LOBBY_PRIMARY =
   'w-full rounded-[4px] bg-[#2F6A66] px-4 py-2.5 text-sm font-bold text-[#E8E2D4] transition-colors hover:bg-[#3A7D78] disabled:cursor-not-allowed disabled:opacity-60'
 const LOBBY_SECONDARY =
@@ -58,6 +74,12 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [lobbyNotice, setLobbyNotice] = useState<string | null>(null)
+  const [hostedRooms, setHostedRooms] = useState<ClassroomSeatSummary[]>([])
+  const [hostedBusy, setHostedBusy] = useState<string | null>(null)
+  const [pendingClose, setPendingClose] = useState<ClassroomSeatSummary | null>(null)
+  const [scanOpen, setScanOpen] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  const autoClosingRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     const storedName =
@@ -70,10 +92,110 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
   const controller = useClassroom(normalizedRoomId, tokenReady ? token : null)
 
   useEffect(() => {
+    if (!tokenReady || normalizedRoomId) return
+    let stopped = false
+    const scan = async () => {
+      const candidates = listStoredClassroomRoomIds()
+        .map((id) => ({ id, token: readStoredClassroomToken(id) }))
+        .filter((entry): entry is { id: string; token: string } => Boolean(entry.token))
+      const summaries = await Promise.all(
+        candidates.slice(0, 8).map(async (entry) => {
+          try {
+            const summary = await peekClassroomRoom(entry.id, entry.token)
+            return summary.myRole === 'host' ? summary : null
+          } catch (error: unknown) {
+            if (
+              error instanceof ClassroomClientError &&
+              (error.status === 401 || error.status === 404)
+            ) {
+              clearStoredClassroomToken(entry.id)
+            }
+            return null
+          }
+        }),
+      )
+      if (stopped) return
+      setHostedRooms(
+        summaries
+          .filter((entry): entry is ClassroomSeatSummary => entry !== null)
+          .sort((left, right) => right.updatedAt - left.updatedAt),
+      )
+    }
+    void scan()
+    // The prune sweep can close a hosted room while this lobby stays open; a slow
+    // re-peek drops the stale card instead of offering entry to a closed class.
+    const refresh = window.setInterval(() => void scan(), 60_000)
+    return () => {
+      stopped = true
+      window.clearInterval(refresh)
+    }
+  }, [normalizedRoomId, tokenReady])
+
+  useEffect(() => {
+    if (hostedRooms.length === 0) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [hostedRooms.length])
+
+  const closeHostedRoom = useCallback(async (room: ClassroomSeatSummary) => {
+    if (hostedBusy) return
+    const storedToken = readStoredClassroomToken(room.roomId)
+    if (!storedToken) {
+      setHostedRooms((previous) => previous.filter((entry) => entry.roomId !== room.roomId))
+      setPendingClose(null)
+      return
+    }
+    setHostedBusy(room.roomId)
+    setFormError(null)
+    setLobbyNotice(null)
+    try {
+      await leaveClassroomRoom(room.roomId, storedToken, 'close')
+      clearStoredClassroomToken(room.roomId)
+      setHostedRooms((previous) => previous.filter((entry) => entry.roomId !== room.roomId))
+      setLobbyNotice('کلاس بسته شد.')
+    } catch (error: unknown) {
+      if (error instanceof ClassroomClientError && (error.status === 401 || error.status === 404)) {
+        clearStoredClassroomToken(room.roomId)
+        setHostedRooms((previous) => previous.filter((entry) => entry.roomId !== room.roomId))
+        setLobbyNotice('این کلاس از قبل بسته شده بود.')
+      } else {
+        setFormError(
+          error instanceof ClassroomClientError
+            ? error.message
+            : 'بستن کلاس ممکن نشد. دوباره تلاش کنید.',
+        )
+      }
+    } finally {
+      setHostedBusy(null)
+      setPendingClose(null)
+    }
+  }, [hostedBusy])
+
+  /**
+   * The lobby used to wait for the 15-minute prune sweep after the countdown hit
+   * zero, so a refreshed page could still offer a class that was already past its
+   * idle window. The host's stored token is enough to close it now; the sweep stays
+   * as the fallback for a host who is not looking at the lobby.
+   */
+  useEffect(() => {
+    if (hostedBusy) return
+    const expired = hostedRooms.find((room) => {
+      if (room.hostLastSeenAt === null) return false
+      if (room.hostLastSeenAt + CLASSROOM_IDLE_CLOSE_MS > now) return false
+      return !autoClosingRef.current.has(room.roomId)
+    })
+    if (!expired) return
+    autoClosingRef.current.add(expired.roomId)
+    void closeHostedRoom(expired)
+  }, [hostedRooms, hostedBusy, now, closeHostedRoom])
+
+  useEffect(() => {
     if (!token || !controller.error) return
     if (
       controller.errorCode === 'CLASSROOM_UNAUTHORIZED' ||
-      controller.errorCode === 'CLASSROOM_NOT_FOUND'
+      controller.errorCode === 'CLASSROOM_NOT_FOUND' ||
+      controller.errorCode === 'CLASSROOM_BANNED'
     ) {
       clearStoredClassroomToken(normalizedRoomId)
       setToken(null)
@@ -81,6 +203,8 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
         setLobbyNotice(
           'این کلاس بسته شده است. برای ساخت کلاس تازه یا پیوستن به کلاس دیگر، شناسه را وارد کنید.',
         )
+      } else if (controller.errorCode === 'CLASSROOM_BANNED') {
+        setLobbyNotice(controller.error)
       }
     }
   }, [token, controller.error, controller.errorCode, normalizedRoomId])
@@ -189,6 +313,14 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
     [busy, name, router, normalizedRoomId],
   )
 
+  const handleScan = useCallback(
+    (scannedRoomId: string) => {
+      setScanOpen(false)
+      void handleJoin(scannedRoomId)
+    },
+    [handleJoin],
+  )
+
   const left = useCallback(
     (options?: { keepToken?: boolean; notice?: string }) => {
       if (!options?.keepToken) clearStoredClassroomToken(normalizedRoomId)
@@ -206,6 +338,70 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
         ? `/classroom?room=${normalizedRoomId}`
         : `${window.location.origin}/classroom?room=${normalizedRoomId}`,
     [normalizedRoomId],
+  )
+
+  const hostedClassCard = (
+    <section className="flex flex-col rounded-[4px] border border-[#3f5f5b] bg-[#223634]/60 p-4">
+      <h2 className="text-sm font-bold text-[#e8f0ee]">کلاس باز شما</h2>
+      <p className="mt-0.5 text-[11px] leading-5 text-[#a9c4c0]">
+        کلاس شما هنوز بسته نشده است. می‌توانید با همان جایگاه برگردید یا آن را ببندید.
+      </p>
+      <div className="mt-auto space-y-2 pt-3">
+        {hostedRooms.map((hosted) => {
+          const remaining =
+            hosted.hostLastSeenAt === null
+              ? null
+              : hosted.hostLastSeenAt + CLASSROOM_IDLE_CLOSE_MS - now
+          return (
+          <div key={hosted.roomId} className="space-y-1.5">
+            {remaining !== null ? (
+              <p
+                className={`flex items-center gap-1.5 text-sm font-bold ${
+                  remaining > 0 ? 'text-[#a9c4c0]' : 'text-[#f0dca8]'
+                }`}
+              >
+                <Timer className="h-4 w-4 shrink-0" />
+                {remaining > 0
+                  ? `بسته‌شدن خودکار تا ${formatCountdown(remaining)}`
+                  : 'در انتظار بسته شدن خودکار'}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-[#f0f0f0]">
+                  {hosted.title || 'کلاس درس'}
+                </p>
+                <p className="mt-0.5 text-[10px] text-[#9f9a92]">
+                  <span dir="ltr" className="font-mono">
+                    {hosted.roomId}
+                  </span>
+                  {' · '}
+                  {hosted.participantCount.toLocaleString('fa-IR')} نفر حاضر
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => router.push(`/classroom?room=${hosted.roomId}`)}
+                  className="rounded-[4px] bg-[#2F6A66] px-3 py-2 text-[11px] font-bold text-[#E8E2D4] transition-colors hover:bg-[#3A7D78]"
+                >
+                  ورود به کلاس
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingClose(hosted)}
+                  disabled={hostedBusy === hosted.roomId}
+                  className="rounded-[4px] border border-[#6d3535] bg-[#3a2020] px-3 py-2 text-[11px] font-bold text-[#f0b4b4] transition-colors hover:border-[#8f4444] hover:bg-[#472626] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {hostedBusy === hosted.roomId ? 'در حال بستن…' : 'بستن کلاس'}
+                </button>
+              </div>
+            </div>
+          </div>
+          )
+        })}
+      </div>
+    </section>
   )
 
   if (!normalizedRoomId) {
@@ -237,6 +433,27 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
           </div>
         ) : null}
 
+        <ClassroomConfirmDialog
+          open={pendingClose !== null}
+          title="بستن کلاس"
+          message="با بستن کلاس، ارتباط همهٔ دانش‌آموزان قطع می‌شود و تخته و گفتگوهای کلاس از بین می‌روند. این کار قابل بازگشت نیست."
+          confirmLabel="بله، کلاس بسته شود"
+          busy={hostedBusy !== null}
+          danger
+          onCancel={() => {
+            if (!hostedBusy) setPendingClose(null)
+          }}
+          onConfirm={() => {
+            if (pendingClose) void closeHostedRoom(pendingClose)
+          }}
+        />
+
+        <ClassroomQrScanDialog
+          open={scanOpen}
+          onClose={() => setScanOpen(false)}
+          onScan={handleScan}
+        />
+
         <div
           className="mt-5 flex border-b border-[#3A3A3A]"
           role="tablist"
@@ -262,7 +479,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
                 className={[
                   '-mb-px flex-1 border-b-2 whitespace-nowrap px-1 py-2 text-xs font-semibold transition sm:px-2 sm:text-sm',
                   selected
-                    ? 'border-sky-300 text-white'
+                    ? 'border-[#3A7D78] text-[#E8E2D4]'
                     : 'border-transparent text-slate-400 hover:text-slate-200',
                 ].join(' ')}
               >
@@ -279,38 +496,42 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
             aria-labelledby="classroom-tab-online"
             className="mt-5 grid gap-4 lg:grid-cols-2"
           >
-            <section className="flex flex-col rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-4">
-              <div className="flex items-start gap-2">
-                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[4px] bg-[#2F6A66]/25 text-[#E8E2D4]">
-                  <Crown className="h-4 w-4" />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-bold">ساخت کلاس جدید</h2>
-                  <p className="mt-0.5 text-[11px] leading-5 text-[#9f9a92]">
-                    پس از ساخت کلاس، شناسه یا لینک را در اختیار دانش‌آموزان قرار دهید.
-                  </p>
+            {hostedRooms.length > 0 ? (
+              hostedClassCard
+            ) : (
+              <section className="flex flex-col rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-4">
+                <div className="flex items-start gap-2">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[4px] bg-[#2F6A66]/25 text-[#E8E2D4]">
+                    <Crown className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold">ساخت کلاس جدید</h2>
+                    <p className="mt-0.5 text-[11px] leading-5 text-[#9f9a92]">
+                      پس از ساخت کلاس، شناسه یا لینک را در اختیار دانش‌آموزان قرار دهید.
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <div className="mt-auto space-y-3 pt-4">
-                <label className="block">
-                  <span className={LOBBY_LABEL}>عنوان کلاس</span>
-                  <input
-                    value={title}
-                    onChange={(event) => setTitle(event.target.value)}
-                    maxLength={80}
-                    className={LOBBY_INPUT}
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => void handleCreate('online')}
-                  disabled={busy}
-                  className={LOBBY_PRIMARY}
-                >
-                  {busy ? 'در حال ساخت…' : 'ساخت کلاس'}
-                </button>
-              </div>
-            </section>
+                <div className="mt-auto space-y-3 pt-4">
+                  <label className="block">
+                    <span className={LOBBY_LABEL}>عنوان کلاس</span>
+                    <input
+                      value={title}
+                      onChange={(event) => setTitle(event.target.value)}
+                      maxLength={80}
+                      className={LOBBY_INPUT}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void handleCreate('online')}
+                    disabled={busy}
+                    className={LOBBY_PRIMARY}
+                  >
+                    {busy ? 'در حال ساخت…' : 'ساخت کلاس'}
+                  </button>
+                </div>
+              </section>
+            )}
 
             <section className="rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-4">
               <div className="flex items-start gap-2">
@@ -353,38 +574,42 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
             aria-labelledby="classroom-tab-offline"
             className="mt-5 grid gap-4 lg:grid-cols-2"
           >
-            <section className="flex flex-col rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-4">
-              <div className="flex items-start gap-2">
-                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[4px] bg-[#2F6A66]/25 text-[#E8E2D4]">
-                  <Crown className="h-4 w-4" />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-bold">ساخت کلاس آفلاین</h2>
-                  <p className="mt-0.5 text-[11px] leading-5 text-[#9f9a92]">
-                    به یک وای‌فای مشترک متصل شوید و گزینهٔ ساخت کلاس را انتخاب کنید.
-                  </p>
+            {hostedRooms.length > 0 ? (
+              hostedClassCard
+            ) : (
+              <section className="flex flex-col rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-4">
+                <div className="flex items-start gap-2">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[4px] bg-[#2F6A66]/25 text-[#E8E2D4]">
+                    <Crown className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold">ساخت کلاس آفلاین</h2>
+                    <p className="mt-0.5 text-[11px] leading-5 text-[#9f9a92]">
+                      به یک وای‌فای مشترک متصل شوید و گزینهٔ ساخت کلاس را انتخاب کنید.
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <div className="mt-auto space-y-3 pt-4">
-                <label className="block">
-                  <span className={LOBBY_LABEL}>عنوان کلاس</span>
-                  <input
-                    value={title}
-                    onChange={(event) => setTitle(event.target.value)}
-                    maxLength={80}
-                    className={LOBBY_INPUT}
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => void handleCreate('offline')}
-                  disabled={busy}
-                  className={LOBBY_PRIMARY}
-                >
-                  {busy ? 'در حال ساخت…' : 'ساخت کلاس آفلاین'}
-                </button>
-              </div>
-            </section>
+                <div className="mt-auto space-y-3 pt-4">
+                  <label className="block">
+                    <span className={LOBBY_LABEL}>عنوان کلاس</span>
+                    <input
+                      value={title}
+                      onChange={(event) => setTitle(event.target.value)}
+                      maxLength={80}
+                      className={LOBBY_INPUT}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void handleCreate('offline')}
+                    disabled={busy}
+                    className={LOBBY_PRIMARY}
+                  >
+                    {busy ? 'در حال ساخت…' : 'ساخت کلاس آفلاین'}
+                  </button>
+                </div>
+              </section>
+            )}
 
             <section className="flex flex-col rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-4">
               <div className="flex items-start gap-2">
@@ -399,6 +624,17 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
                 </div>
               </div>
               <div className="mt-auto space-y-3 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setScanOpen(true)}
+                  disabled={busy}
+                  className={LOBBY_SECONDARY}
+                >
+                  <span className="flex items-center justify-center gap-1.5">
+                    <QrCode className="h-4 w-4" />
+                    اسکن QR کلاس
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleJoinNearby()}
@@ -445,6 +681,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
           <ClassroomRoomView
             session={controller.session}
             controller={controller}
+            roomToken={token}
             onLeft={left}
           />
         </main>
@@ -457,7 +694,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
       <LobbyShell>
         <div className="mx-auto w-full max-w-md rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-5">
           <p className="text-sm font-bold text-[#c8c4bd]">در حال اتصال به کلاس…</p>
-          <p className="mt-1 break-all font-mono text-[11px] text-[#7e766f]" dir="ltr">
+          <p className="mt-1 break-all font-mono text-[11px] text-[#9f9a92]" dir="ltr">
             {roomLink}
           </p>
         </div>
@@ -495,6 +732,11 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
             {normalizedRoomId}
           </span>
         </p>
+        {lobbyNotice ? (
+          <p className="mt-3 rounded-[4px] border border-[#3f5f5b] bg-[#223634] px-3 py-2 text-xs leading-6 text-[#c8e0dc]">
+            {lobbyNotice}
+          </p>
+        ) : null}
         {formError ? (
           <p className="mt-3 rounded-[4px] border border-[#7a3b3b] bg-[#3a2020] px-3 py-2 text-xs text-[#f0b4b4]">
             {formError}

@@ -13,7 +13,8 @@ import {
 import { applyFreeMove, type FreeMove } from '@/lib/chess/free-moves'
 import { classifyByExpectedPoints, expectedWinChance, type MoveClass } from '@/lib/chess/anti-cheat/review'
 import { Chess, type Square } from 'chess.js'
-import { resolveViewer } from '@/lib/plans/entitlements'
+import { requireEngineAccess, resolveViewer } from '@/lib/plans/entitlements'
+import { trackLiveTask } from '@/lib/server/live-activity'
 
 interface BestMoveBody {
   fen: string
@@ -112,6 +113,13 @@ function toOpinion(
 }
 
 export async function POST(request: Request): Promise<Response> {
+  // Counted for the admin dashboard while the search runs: the key is the second
+  // kind of heavy work the server does for a reader, and a number that only ever
+  // appears after the answer would tell the panel nothing about load.
+  return trackLiveTask('key', () => handleKeyRequest(request))
+}
+
+async function handleKeyRequest(request: Request): Promise<Response> {
   try {
     const body = await parseJson<BestMoveBody>(request)
     const fen = typeof body.fen === 'string' ? body.fen : ''
@@ -142,6 +150,9 @@ export async function POST(request: Request): Promise<Response> {
        engine. Eighteen is where the answers were still matching sixteen's on every
        position measured, so nothing is lost by stopping there. */
     const viewer = await resolveViewer(request)
+    // The key is a server search: guests and accounts that never verified
+    // through Google are refused here rather than after the engine has run.
+    requireEngineAccess(viewer, 'key')
     const asked = Number.isFinite(body.depth) ? Number(body.depth) : 16
     const depth = Math.max(
       1,

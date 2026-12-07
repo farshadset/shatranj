@@ -533,13 +533,21 @@ export async function analysePositions(
   fens: string[],
   depth = 8,
   width?: number,
+  options: { priority?: 'high' | 'low'; budgetSeconds?: number } = {},
 ): Promise<Array<EngineMove | null>> {
   if (!isSearchable() || fens.length === 0) return fens.map(() => null)
 
   const pool = await getSharedEnginePool()
   if (pool?.usable) {
     try {
-      return await analysePositionsPooled(pool, fens, depth, width)
+      return await analysePositionsPooled(
+        pool,
+        fens,
+        depth,
+        width,
+        options.priority ?? 'low',
+        options.budgetSeconds,
+      )
     } catch (error: unknown) {
       if (error instanceof EngineBusyError) throw error
       if (error instanceof EnginePoolUnavailableError) {
@@ -569,6 +577,8 @@ async function analysePositionsPooled(
   fens: string[],
   depth: number,
   width: number | undefined,
+  priority: 'high' | 'low',
+  budgetSeconds: number | undefined,
 ): Promise<Array<EngineMove | null>> {
   const out: Array<EngineMove | null> = new Array(fens.length).fill(null)
   let nextIndex = 0
@@ -592,7 +602,7 @@ async function analysePositionsPooled(
 
         if (index % BUDGET_READ_EVERY === 0) {
           try {
-            await assertEngineBudgetAvailable()
+            await assertEngineBudgetAvailable(budgetSeconds)
           } catch (error: unknown) {
             failure = error
             return
@@ -604,7 +614,7 @@ async function analysePositionsPooled(
           const result = (await pool.run(
             'search',
             { fen: fens[index], depth, width },
-            { priority: 'low', timeoutMs: SEARCH_TIMEOUT },
+            { priority, timeoutMs: SEARCH_TIMEOUT },
           )) as PooledSearchResult
           out[index] = toEngineMove(result)
         } catch (error: unknown) {

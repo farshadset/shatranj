@@ -1,4 +1,8 @@
 import { suggestStockfishBotMove } from '@/lib/chess/stockfish-bot'
+import {
+  assertEngineBudgetAvailable,
+  chargeEngineSearch,
+} from '@/lib/chess/analysis/engine-budget'
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
 import { asApiError, jsonResponse, normalizeRoomId, parseJson } from '@/lib/chess/http'
 
@@ -32,7 +36,18 @@ export async function POST(
       token: body.token ?? '',
     })
 
-    const chosen = await suggestStockfishBotMove(turn.fen, turn.rating)
+    // The browser normally picks this move itself; this route is the fallback for a
+    // device that cannot run the engine. It shares the day's engine allowance like
+    // every other server search, so a client that calls it directly cannot turn it
+    // into unbounded CPU on the shared host.
+    await assertEngineBudgetAvailable()
+    const startedAt = Date.now()
+    let chosen: string | null
+    try {
+      chosen = await suggestStockfishBotMove(turn.fen, turn.rating)
+    } finally {
+      await chargeEngineSearch((Date.now() - startedAt) / 1000)
+    }
     // A finished position has no move to offer. The game state already says so,
     // and answering with one would fail for a reason the caller cannot act on.
     if (!chosen) {

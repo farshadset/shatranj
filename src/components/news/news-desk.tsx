@@ -74,6 +74,8 @@ interface DeskResponse {
   draftCount: number;
   limit: number;
   offset: number;
+  /** The server refuses to scrape by itself; the laptop's bridge has to do it. */
+  localOnly?: boolean;
   sources: DeskSource[];
 }
 
@@ -241,6 +243,7 @@ export function NewsDesk() {
   }, [data, offset, pageSize]);
 
   const articles = data?.articles ?? [];
+  const localOnly = data?.localOnly === true;
   const publishedCount = data?.publishedCount ?? 0;
   const draftCount = data?.draftCount ?? 0;
   const totalMatching = data?.total ?? 0;
@@ -677,7 +680,7 @@ export function NewsDesk() {
           <button
             type="button"
             onClick={() => void runBackfill()}
-            disabled={scrape?.running === true}
+            disabled={scrape?.running === true || (localOnly && !bridge)}
             data-testid="news-desk-scrape-btn"
             className="rounded-xl bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -687,7 +690,11 @@ export function NewsDesk() {
             className="text-[10px] text-slate-500"
             data-testid="news-desk-scrape-target"
           >
-            {bridge ? "اجرا روی لپ‌تاپ" : "اجرا روی سرور"}
+            {bridge
+              ? "اجرا روی لپ‌تاپ"
+              : localOnly
+                ? "فقط از لپ‌تاپ — پل را وصل کنید"
+                : "اجرا روی سرور"}
           </span>
           {scrape?.running ? (
             <span
@@ -709,11 +716,11 @@ export function NewsDesk() {
                   archives already held. Said plainly, so a stored month is not mistaken
                   for a lost one. */}
               {scrape.remaining > 0
-                ? `متوقف شد — ${persianNumber(scrape.completed)} خبر اضافه شد و ${persianNumber(scrape.remaining)} مانده${scrape.skipped > 0 ? `؛ ${persianNumber(scrape.skipped)} مورد ترجمه نشد` : ""}؛ دوباره تلاش کن.`
+                ? `متوقف شد — ${persianNumber(scrape.completed)} خبر اضافه شد و ${persianNumber(scrape.remaining)} مانده${scrape.skipped > 0 ? `؛ ${persianNumber(scrape.skipped)} مورد بدون ترجمه ذخیره شد` : ""}؛ دوباره تلاش کن.`
                 : scrape.completed > 0
-                  ? `تمام شد — ${persianNumber(scrape.completed)} خبر به پیش‌نویس‌ها اضافه شد${scrape.skipped > 0 ? `؛ ${persianNumber(scrape.skipped)} مورد ترجمه نشد و ذخیره نشد` : ""}`
+                  ? `تمام شد — ${persianNumber(scrape.completed)} خبر به پیش‌نویس‌ها اضافه شد${scrape.skipped > 0 ? `؛ ${persianNumber(scrape.skipped)} مورد بدون ترجمه ذخیره شد` : ""}`
                   : scrape.skipped > 0
-                    ? `${persianNumber(scrape.skipped)} مورد ترجمه نشد و ذخیره نشد؛ خبر تازهٔ دیگری نبود.`
+                    ? `${persianNumber(scrape.skipped)} مورد بدون ترجمه ذخیره شد؛ خبر تازهٔ دیگری نبود.`
                     : scrape.sources.some((entry) => entry.error)
                       ? "چیزی ذخیره نشد؛ بعضی منابع پاسخ ندادند — وضعیت هر منبع را ببین."
                       : "چیز تازه‌ای نبود — خبرهای ۶ ماه اخیر قبلاً ذخیره شده‌اند."}
@@ -1060,7 +1067,7 @@ export function NewsDesk() {
 
                   {untranslated ? (
                     <p className="rounded-lg bg-amber-500/10 px-2 py-1 text-[11px] leading-5 text-amber-300">
-                      ترجمه نشده — اسکرپ بعدی دوباره ترجمه را امتحان می‌کند.
+                      ترجمه نشده — ذخیره شده و بازنویسی فارسی‌اش می‌کند.
                     </p>
                   ) : null}
 

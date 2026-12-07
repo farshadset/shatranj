@@ -1,5 +1,9 @@
 import { jsonResponse, normalizeRoomId } from '@/lib/chess/http'
-import { readGame, readRating } from '@/lib/chess/supabase-game-store'
+import {
+  readGame,
+  readRating,
+  readSeatRatingKeys,
+} from '@/lib/chess/supabase-game-store'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 
 // A rating changes the moment a game finishes. Without this the response is
@@ -34,8 +38,8 @@ export async function GET(
       return jsonResponse({ error: { code: 'ROOM_NOT_FOUND', message: 'Room not found.' } }, 404)
     }
 
-    // The seat identity is the client id recorded when the player sat down.
-    const seats = await readSeatIdentities(roomId)
+    // The seat identity is the rating identity recorded when the player sat down.
+    const seats = await readSeatRatingKeys(roomId)
 
     const [white, black] = await Promise.all([
       seats.white ? readRating(seats.white) : Promise.resolve(null),
@@ -100,8 +104,13 @@ async function readSuspicion(
   seatKey: string | null,
   roomId: string,
   color: 'white' | 'black'
-): Promise<{ flagged: boolean; deviation: number | null; warningsIssued: number }> {
-  const empty = { flagged: false, deviation: null, warningsIssued: 0 }
+): Promise<{
+  flagged: boolean
+  deviation: number | null
+  warningsIssued: number
+  suspicion: { marks: number; until: string } | null
+}> {
+  const empty = { flagged: false, deviation: null, warningsIssued: 0, suspicion: null }
   if (!seatKey) return empty
   const admin = getSupabaseAdmin()
   if (!admin) return empty
@@ -124,10 +133,19 @@ async function readSuspicion(
           ? data.white_deviation
           : data.black_deviation) ?? null
 
+    // The temporary mark outlives the room: first an hour, then longer with each
+    // repeat. The client draws it while it is still running, so the window is
+    // sent as an absolute timestamp rather than as a remaining count.
+    const markedUntil = history.suspicionMarkedUntil
+    const marked = markedUntil !== null && markedUntil.getTime() > Date.now()
+
     return {
       flagged: deviation !== null && deviation >= DISPLAY_DEVIATION,
       deviation,
-      warningsIssued: history.warningsIssued
+      warningsIssued: history.warningsIssued,
+      suspicion: marked
+        ? { marks: history.suspicionMarks, until: markedUntil.toISOString() }
+        : null,
     }
   } catch {
     // Before the anti-cheat migrations exist this table is absent, and the ratings poll
@@ -150,21 +168,3 @@ const DISPLAY_DEVIATION = 1
 
 /** Three, which honest play reached far less often than one in the same measurement. */
 const DISPLAY_REPEATED_DEVIATION = 3
-
-async function readSeatIdentities(
-  roomId: string
-): Promise<{ white: string | null; black: string | null }> {
-  const admin = getSupabaseAdmin()
-  if (!admin) return { white: null, black: null }
-  const { data } = await admin
-    .from('game_sessions')
-    .select('color, client_id')
-    .eq('room_id', roomId)
-  const rows = (data ?? []) as Array<{ color: string | null; client_id: string | null }>
-  const pick = (color: 'white' | 'black') => {
-    const raw = rows.find((row) => row.color === color)?.client_id?.trim()
-    if (!raw) return null
-    return raw.startsWith('u:') || raw.startsWith('g:') ? raw : `g:${raw}`
-  }
-  return { white: pick('white'), black: pick('black') }
-}

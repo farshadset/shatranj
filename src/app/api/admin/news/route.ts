@@ -3,6 +3,7 @@ import { jsonResponse } from '@/lib/chess/http'
 import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
 import { getNewsStore } from '@/lib/news/store-provider'
 import { getNewsDesk, invalidateNewsFeed } from '@/lib/news/aggregator'
+import { newsIsLocalOnly } from '@/lib/news/local-mode'
 import { NEWS_SOURCES } from '@/lib/news/sources'
 
 /**
@@ -84,6 +85,9 @@ export async function GET(request: Request): Promise<Response> {
         draftCount: page.draftCount,
         limit,
         offset,
+        // Whether this server refuses to scrape by itself. The desk uses it to say
+        // where a backfill would run instead of offering a button that cannot.
+        localOnly: newsIsLocalOnly(),
         sources: NEWS_SOURCES.map((source) => ({
           id: source.id,
           label: source.label,

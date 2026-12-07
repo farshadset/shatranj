@@ -79,7 +79,10 @@ export async function analyseGame(
     },
     search: async (fens, engineDepth, multipvWidth) => {
       try {
-        return await analysePositions(fens, engineDepth, multipvWidth)
+        return await analysePositions(fens, engineDepth, multipvWidth, {
+          priority: options.priority ?? 'low',
+          budgetSeconds: options.engineBudgetSeconds,
+        })
       } catch (error: unknown) {
         if (error instanceof EngineBusyError) throw error
         if (engineFailure === null) {

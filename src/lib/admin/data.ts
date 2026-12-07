@@ -1,6 +1,8 @@
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { isAdminConfigured } from '@/lib/admin/session'
 import { formatLobbyTimeControl } from '@/lib/chess/time-control'
+import { ENGINE_DAILY_BUDGET_SECONDS } from '@/lib/chess/analysis/engine-budget'
+import { liveTaskCount, reviewActivity } from '@/lib/server/live-activity'
 import type { Json } from '@/lib/profile/database.types'
 
 /**
@@ -53,12 +55,16 @@ export type Overview = {
     draw: number
     timeout: number
     activeWithBot: number
+    /** Every finished or running game against the Maia bot, not only active ones. */
+    withBot: number
   }
   sessionsLastFiveMinutes: number
   onlineUsers: number
   puzzleActive: number
   profiles: number
   guestRatings: number
+  /** Rows in `imported_games`: Lichess and chess.com history, not site games. */
+  importedGames: number
   newsDrafts: number
   cheat: {
     reports: number
@@ -81,12 +87,56 @@ export type Overview = {
     label: string
     games: number
   }> | null
+  /** Games created per day for the last seven days, oldest first. */
+  activityLast7Days: Array<{
+    date: string
+    label: string
+    games: number
+  }>
+  /**
+   * Heavy work in flight on this server process right now: full-game reviews and
+   * best-move key searches. Read from the process-shared counters, not the database,
+   * so they are per web container rather than site-wide.
+   */
+  live: {
+    analysesRunning: number
+    analysesQueued: number
+    keysRunning: number
+  }
+  /** Classrooms with someone present right now; null when the table cannot be read. */
+  classrooms: {
+    rooms: number
+    people: number
+  } | null
+  /** Browser errors reported in the last 24 hours; null when the table cannot be read. */
+  clientErrors24h: number | null
+  /** The newest backup row, or whether the table could be read at all. */
+  backups: {
+    readable: boolean
+    latest: BackupRun | null
+  }
+  /**
+   * Engine seconds spent today against the deployment's daily cap.
+   *
+   * Null when the counter could not be read. This is the number that decides how
+   * many reviews the site can still serve today, so it belongs on the dashboard
+   * next to the live counts rather than in a log.
+   */
+  engineSeconds: {
+    spent: number
+    budget: number
+  } | null
 }
 
 export async function getOverview(): Promise<Overview> {
   const admin = requireClient()
 
   const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString()
+  const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+  // The classroom's own presence window: a participant counts as in the room for 45
+  // seconds after their last heartbeat, so a room with one is a class actually being
+  // held rather than a row somebody left behind.
+  const classroomPresenceCutoff = new Date(Date.now() - 45 * 1000).toISOString()
 
   // Every read below goes into `Promise.all` as a live request — not `count(await ...)`,
   // because an `await` inside the array literal runs before `Promise.all` is called at
@@ -99,6 +149,17 @@ export async function getOverview(): Promise<Overview> {
     Promise.resolve(build).then((query) => query.count ?? 0)
   const countOfQueryOrZero = (build: PromiseLike<{ count: number | null }>): Promise<number> =>
     countOfQuery(build).catch(() => 0)
+  const countOrNull = async (
+    build: PromiseLike<{ count: number | null; error?: { message: string } | null }>,
+  ): Promise<number | null> => {
+    try {
+      const query = await build
+      if (query.error) return null
+      return query.count ?? 0
+    } catch {
+      return null
+    }
+  }
 
   const [
     total,
@@ -108,16 +169,22 @@ export async function getOverview(): Promise<Overview> {
     draw,
     timeout,
     activeWithBot,
+    botGames,
     sessions,
     onlineUsers,
     puzzleActive,
     profiles,
     guests,
+    importedGames,
     newsDrafts,
     cheatReports,
     flaggedAnalyses,
     usageResult,
     controlsResult,
+    clientErrors24h,
+    latestBackupResult,
+    classroomPresenceResult,
+    engineSecondsResult,
   ] = await Promise.all([
     countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true })),
     countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'waiting')),
@@ -130,6 +197,12 @@ export async function getOverview(): Promise<Overview> {
         .from('games')
         .select('room_id', { count: 'exact', head: true })
         .eq('status', 'active')
+        .eq('opponent_is_bot', true),
+    ),
+    countOfQuery(
+      admin
+        .from('games')
+        .select('room_id', { count: 'exact', head: true })
         .eq('opponent_is_bot', true),
     ),
     countOfQuery(
@@ -152,6 +225,9 @@ export async function getOverview(): Promise<Overview> {
     ),
     countOfQuery(admin.from('profiles').select('id', { count: 'exact', head: true })),
     countOfQuery(admin.from('game_sessions').select('client_id', { count: 'exact', head: true })),
+    countOfQueryOrZero(
+      admin.from('imported_games' as never).select('id', { count: 'exact', head: true }),
+    ),
     // Each name gets the table it says: news drafts from `news_articles`, cheat reports
     // from `cheat_reports`, flagged analyses from `game_strength_analyses`. The block as
     // first written had these queries rotated one position against the names — the news
@@ -183,12 +259,65 @@ export async function getOverview(): Promise<Overview> {
       data: Array<Record<string, unknown>> | null
       error: { message: string } | null
     }>,
+    countOrNull(
+      admin
+        .from('client_events')
+        .select('id', { count: 'exact', head: true })
+        .gte('created_at', dayAgo),
+    ),
+    admin
+      .from('backup_runs' as never)
+      .select(
+        'id,kind,status,requested_at,started_at,finished_at,duration_ms,size_bytes,checksum_sha256,file_path,offsite,error,details',
+      )
+      .order('requested_at', { ascending: false })
+      .limit(1),
+    // One row per open tab, so this stays small: only tabs that polled in the last
+    // 45 seconds come back, and the room ids are folded into a count below.
+    admin
+      .from('classroom_participants')
+      .select('room_id')
+      .gte('last_seen_at', classroomPresenceCutoff),
+    // Seconds of engine search already spent today. The RPC is the one the
+    // engine budget itself reads before each search.
+    (admin.rpc('read_engine_seconds' as never) as unknown) as Promise<{
+      data: unknown
+      error: { message: string } | null
+    }>,
   ])
 
   const { data: settingsRow, error: settingsError } = await admin
     .from('anti_cheat_settings' as never)
     .select('armed')
   if (settingsError) throw new AdminDataUnavailableError(settingsError.message)
+
+  // Seven small counts in one parallel round trip: enough for the dashboard's
+  // activity shape without reading every recent game row into the server.
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const activityDays = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(today)
+    day.setDate(day.getDate() - (6 - index))
+    return day
+  })
+  const activityCounts = await Promise.all(
+    activityDays.map((day) => {
+      const end = new Date(day)
+      end.setDate(end.getDate() + 1)
+      return countOfQuery(
+        admin
+          .from('games')
+          .select('room_id', { count: 'exact', head: true })
+          .gte('created_at', day.toISOString())
+          .lt('created_at', end.toISOString()),
+      )
+    }),
+  )
+  const activityLast7Days = activityDays.map((day, index) => ({
+    date: day.toISOString(),
+    label: day.toLocaleDateString('fa-IR', { weekday: 'short' }),
+    games: activityCounts[index] ?? 0,
+  }))
 
   // The beacon's counters, with the migration's absence reported as "unknown" rather
   // than as two zeroes: a card that reads 0 while the table is not there lies about
@@ -217,6 +346,33 @@ export async function getOverview(): Promise<Overview> {
       }))
     : null
 
+  const latestBackupRows = ((latestBackupResult.data ?? []) as unknown) as BackupRunRow[]
+  const backups: Overview['backups'] = latestBackupResult.error
+    ? { readable: false, latest: null }
+    : {
+        readable: true,
+        latest: latestBackupRows[0] ? toBackupRun(latestBackupRows[0]) : null,
+      }
+
+  // The counter is a numeric column and may arrive as a string; a read failure
+  // is reported as unknown rather than as zero spent.
+  const engineSpent = Number(engineSecondsResult.data)
+  const engineSeconds: Overview['engineSeconds'] =
+    engineSecondsResult.error || !Number.isFinite(engineSpent)
+      ? null
+      : { spent: Math.round(engineSpent), budget: ENGINE_DAILY_BUDGET_SECONDS }
+
+  const classroomRows = classroomPresenceResult.data
+  const classrooms: Overview['classrooms'] =
+    classroomPresenceResult.error || !Array.isArray(classroomRows)
+      ? null
+      : {
+          rooms: new Set(classroomRows.map((row) => row.room_id)).size,
+          people: classroomRows.length,
+        }
+
+  const analyses = reviewActivity()
+
   return {
     games: {
       total,
@@ -226,12 +382,14 @@ export async function getOverview(): Promise<Overview> {
       draw,
       timeout,
       activeWithBot,
+      withBot: botGames,
     },
     sessionsLastFiveMinutes: sessions,
     onlineUsers: onlineUsers || 0,
     puzzleActive: puzzleActive || 0,
     profiles,
     guestRatings: guests,
+    importedGames,
     newsDrafts,
     cheat: {
       reports: cheatReports,
@@ -244,6 +402,16 @@ export async function getOverview(): Promise<Overview> {
       bestMoveKey: usageOf('best-move.key'),
     },
     popularTimeControls,
+    activityLast7Days,
+    live: {
+      analysesRunning: analyses.active,
+      analysesQueued: analyses.queued,
+      keysRunning: liveTaskCount('key'),
+    },
+    classrooms,
+    clientErrors24h,
+    backups,
+    engineSeconds,
   }
 }
 

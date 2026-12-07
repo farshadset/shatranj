@@ -6,7 +6,21 @@
 FROM node:22-bookworm-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+# The lockfile mixes registry hosts, and a stalled tarball has failed this layer
+# twice on the Arvan route. `build-image.sh` passes the laptop's populated npm cache
+# as a named context; seed the persistent layer cache once and install offline.
+# Other builders that do not pass `npmcache` get an empty context and fall back to
+# the registry with retries.
+RUN --mount=type=bind,from=npmcache,target=/npm-cache,ro \
+    --mount=type=cache,target=/root/.npm \
+    if [ -d /npm-cache/_cacache ]; then cp -a /npm-cache/. /root/.npm/; fi \
+    && npm config set fund false audit false \
+    && if [ -d /root/.npm/_cacache ]; then \
+         npm ci --offline; \
+       else \
+         npm ci --fetch-retries=5 --fetch-retry-mintimeout=10000 \
+           --fetch-retry-maxtimeout=60000 --fetch-timeout=300000; \
+       fi
 
 FROM node:22-bookworm-slim AS builder
 WORKDIR /app

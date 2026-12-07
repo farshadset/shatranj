@@ -32,6 +32,8 @@ export interface PlanEntitlements {
   /** Null means the whole history; a number is how many months back it may read. */
   historyMonths: number | null
   autoSync: boolean
+  /** How many people (the coach included) may sit in one classroom. */
+  classroomParticipants: number
 }
 
 const PLAN_LABELS: Record<PlanId, string> = {
@@ -52,6 +54,7 @@ const FREE_ENTITLEMENTS: PlanEntitlements = {
   importGames: 0,
   historyMonths: 12,
   autoSync: false,
+  classroomParticipants: 8,
 }
 
 const FREE_GOOGLE_ENTITLEMENTS: PlanEntitlements = {
@@ -74,24 +77,35 @@ const PAID_ENTITLEMENTS: Record<Exclude<PlanId, 'free'>, PlanEntitlements> = {
     importGames: 1000,
     historyMonths: null,
     autoSync: false,
+    classroomParticipants: 15,
   },
   silver: {
     id: 'silver',
     label: PLAN_LABELS.silver,
-    analysisPerDay: 10,
-    keysPerDay: 10,
+    // Cut from ten: a full-depth review is minutes of one core on the Arvan
+    // server, so ten a day per subscriber was more CPU than the box has. The
+    // difference between the plans is now depth, sync and classroom seats, not
+    // an analysis count nobody can actually be served.
+    analysisPerDay: 6,
+    keysPerDay: 6,
     maxReviewDepth: 16,
     maxKeyDepth: 16,
     syncAccounts: 1,
     importGames: 'all',
     historyMonths: null,
     autoSync: true,
+    classroomParticipants: 25,
   },
   gold: {
     id: 'gold',
     label: PLAN_LABELS.gold,
-    analysisPerDay: 30,
-    keysPerDay: 30,
+    // Cut from thirty, for the same reason as silver: the daily count is a
+    // promise about engine time, and thirty deep reviews a day is hours of the
+    // one core. Then from ten to eight as the price rose: depth nineteen is the
+    // most expensive step the engine has, so the top plan carries the tightest
+    // engine count and leads on depth, two synced accounts and forty seats.
+    analysisPerDay: 8,
+    keysPerDay: 8,
     maxReviewDepth: 19,
     // The live key's route caps its own search at eighteen, so a deeper number
     // here would promise an answer the engine cannot finish inside its timeout.
@@ -100,6 +114,7 @@ const PAID_ENTITLEMENTS: Record<Exclude<PlanId, 'free'>, PlanEntitlements> = {
     importGames: 'all',
     historyMonths: null,
     autoSync: true,
+    classroomParticipants: 40,
   },
 }
 
@@ -218,6 +233,30 @@ export async function resolveViewer(
   }
 }
 
+/**
+ * Whether this viewer may spend the server's engine at all.
+ *
+ * A paid plan, or a free account linked to Google. Guests and accounts that
+ * signed up with a name and password only keep the browser's engine, which costs
+ * the server nothing; the server's engine is the one costly thing the site gives
+ * away, and an identity that is free to create and impossible to verify is what
+ * makes it farmable.
+ */
+export function engineAccessFor(viewer: Viewer): boolean {
+  return viewer.plan !== 'free' || viewer.google
+}
+
+/** The refusal a route returns when the viewer has no engine access. */
+export function requireEngineAccess(viewer: Viewer, feature: string): void {
+  if (engineAccessFor(viewer)) return
+  throw new ChessApiError(
+    403,
+    'ENGINE_REQUIRES_GOOGLE',
+    'برای استفاده از تحلیل سرور و بازی با ربات باید با گوگل وارد شوید.',
+    { details: { feature } }
+  )
+}
+
 function quotaMessage(
   feature: QuotaFeature,
   entitlements: PlanEntitlements,
@@ -245,6 +284,9 @@ export async function consumeQuota(
   feature: QuotaFeature,
   options?: { eventId?: string | null }
 ): Promise<ConsumeQuotaResult> {
+  // Checked before the counter: an identity with no engine access is refused
+  // whether or not it still has quota left.
+  requireEngineAccess(viewer, feature)
   const limit =
     feature === 'analysis' ? viewer.entitlements.analysisPerDay : viewer.entitlements.keysPerDay
   const admin = getSupabaseAdmin()

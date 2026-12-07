@@ -6,6 +6,7 @@ import { scrapeArticle } from '@/lib/news/article-scraper'
 import { translateToPersian } from '@/lib/news/translator'
 import { isAllowedImageUrl } from '@/lib/news/image-allowlist'
 import { invalidateNewsFeed } from '@/lib/news/aggregator'
+import { newsIsLocalOnly } from '@/lib/news/local-mode'
 import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
 import { cookies } from 'next/headers'
 
@@ -27,6 +28,15 @@ export const dynamic = 'force-dynamic'
 async function loadBody(key: string, sourceId: string, cardImageUrl: string | null) {
   const existing = await readArticleBody(key)
   if (existing) return { body: existing, wasCached: true }
+
+  // The hosted server does not scrape: the story's body is written to the shared
+  // database by the laptop's bridge, and a page that fetched the publisher itself
+  // would be doing the collecting work in the place it was deliberately moved from.
+  // The caller renders the "body unavailable" state, which still has the headline,
+  // the source and a link out.
+  if (newsIsLocalOnly()) {
+    throw new Error('the article body has not been sent from the laptop yet')
+  }
 
   const scraped = await scrapeArticle(key, sourceId)
   const body: StoredArticleBody = {
@@ -154,6 +164,10 @@ const translating = new Set<string>()
  * than never.
  */
 function translateInBackground(key: string, body: StoredArticleBody): void {
+  // Translating is collecting work: on the hosted site the laptop has already done it
+  // and stored the result, so an untranslated body here is one the laptop has not sent
+  // yet, not an invitation to ask the translator from this machine.
+  if (newsIsLocalOnly()) return
   if (translating.has(key)) return
   translating.add(key)
 
