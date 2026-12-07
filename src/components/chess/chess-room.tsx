@@ -95,6 +95,7 @@ import {
   getGuestName,
   joinRoom,
   makeBotMove,
+  makeEngineBotMove,
   makeMove,
   offerDraw,
   offerRematch,
@@ -4870,15 +4871,24 @@ export function ChessRoom() {
                 engineOptionsForRating(botRatingRef.current),
               );
             } catch (engineError: unknown) {
-              // The server is never asked to search for a bot move: one engine run
-              // per move on the shared host is exactly the cost this rung moved off
-              // it. A device that cannot run the engine gets the scripted opponent
-              // instead, so the game still continues.
+              // The browser is the first choice, but a device that cannot run it
+              // must still meet the rung's real strength: ask the server for the
+              // same search. The route shares the day's engine allowance, so the
+              // fallback is bounded like every other server search.
               console.warn(
-                "[bot] the in-browser engine is unavailable; using a scripted move",
+                "[bot] the in-browser engine is unavailable, asking the server",
                 engineError,
               );
-              picked = chooseScriptedBotMove(position, scriptedProfileFor(botRatingRef.current));
+              try {
+                await makeEngineBotMove({ roomId, token });
+                return;
+              } catch (serverError: unknown) {
+                console.warn(
+                  "[bot] the server engine is unavailable too; using a scripted move",
+                  serverError,
+                );
+                picked = chooseScriptedBotMove(position, scriptedProfileFor(botRatingRef.current));
+              }
             }
           } else if (tier.engine === "scripted") {
             picked = chooseScriptedBotMove(position, scriptedProfileFor(tier.rating));

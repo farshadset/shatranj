@@ -116,11 +116,13 @@ async function fetchArticleHtmlInBrowser(pageUrl: string): Promise<string> {
   try {
     await client.connect()
     await client.send('Page.enable')
+    // `readyState` reaching 'complete' is not the signal to trust: ad-loaded pages can
+    // stay 'interactive' for minutes while the article itself is already in the DOM.
     let html = ''
-    for (let waited = 0; waited < 30_000; waited += 1_000) {
-      const ready = await client.evaluate<string>('document.readyState')
+    for (let waited = 0; waited < 20_000; waited += 1_000) {
       html = await client.evaluate<string>('document.documentElement?.outerHTML ?? ""')
-      if (ready === 'complete' && html.length > 0) break
+      const textLength = await client.evaluate<number>('document.body?.innerText.length ?? 0')
+      if (textLength > 400) break
       await new Promise((resolve) => setTimeout(resolve, 1_000))
     }
     if (!html) throw new Error('The page returned no HTML')
@@ -145,7 +147,10 @@ async function articleBodyFor(
   step: (message: string) => void,
 ): Promise<StoredArticleBody> {
   const existing = await readArticleBody(article.key)
-  if (existing && existing.blocks.length > 0) return existing
+  if (existing && existing.blocks.length > 0) {
+    console.info(`[rewrite] ${article.key}: cached body (${existing.blocks.length} blocks)`)
+    return existing
+  }
 
   step('خواندن صفحهٔ خبر...')
   try {
@@ -153,6 +158,7 @@ async function articleBodyFor(
     if (scraped.blocks.length === 0) {
       throw new Error('متن کامل خبر از صفحهٔ منبع خوانده نشد.')
     }
+    console.info(`[rewrite] ${article.key}: scraped ${scraped.blocks.length} blocks`)
     const body = {
       scrapedAt: new Date().toISOString(),
       title: scraped.title,
