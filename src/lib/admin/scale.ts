@@ -213,7 +213,7 @@ export async function getScaleData(): Promise<ScaleData> {
       admin.from('scale_capacity_limits' as never).select(LIMIT_COLUMNS).order('metric'),
       rpc('scale_capacity_usage'),
       rpc('scale_daily_series', { p_days: SCALE_SERIES_MAX_DAYS }),
-      rpc('scale_plan_usage', { p_days: 7 }),
+      rpc('scale_plan_usage', { p_days: 30 }),
     ])
 
   failQuery('plan_prices', priceResult.error)

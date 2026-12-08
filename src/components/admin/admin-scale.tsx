@@ -6,6 +6,7 @@ import { faDateTime, faNumber } from '@/components/admin/admin-format'
 import {
   breakEvenSubscribers,
   capacityStateForLimit,
+  estimatePlanEngineSeconds,
   financialVerdict,
   monthlyPrice,
   priceDeltaPercent,
@@ -497,7 +498,7 @@ export function AdminScale({ data }: { data: ScaleData }) {
         {data.planUsage.length > 0 ? (
           <div className="mt-4" data-testid="admin-scale-plan-usage">
             <h3 className="text-xs font-bold text-slate-300">
-              مصرف ۷ روز اخیر به تفکیک پلن
+              مصرف ۳۰ روز اخیر به تفکیک پلن
             </h3>
             <table className="mt-2 w-full text-xs">
               <thead>
@@ -505,18 +506,32 @@ export function AdminScale({ data }: { data: ScaleData }) {
                   <th className="py-1 text-right font-normal">پلن</th>
                   <th className="py-1 text-right font-normal">تحلیل</th>
                   <th className="py-1 text-right font-normal">کلید</th>
+                  <th className="py-1 text-right font-normal">تخمین ثانیهٔ موتور</th>
                 </tr>
               </thead>
               <tbody>
-                {data.planUsage.map((row) => (
-                  <tr key={row.plan} className="border-t border-slate-800/80 text-slate-300">
-                    <td className="py-1.5">{PLAN_USAGE_LABELS[row.plan] ?? row.plan}</td>
-                    <td className="py-1.5">{faNumber(row.analyses)}</td>
-                    <td className="py-1.5">{faNumber(row.keys)}</td>
-                  </tr>
-                ))}
+                {data.planUsage.map((row) => {
+                  const estimate = estimatePlanEngineSeconds(row.plan, row.analyses)
+                  return (
+                    <tr
+                      key={row.plan}
+                      className="border-t border-slate-800/80 text-slate-300"
+                    >
+                      <td className="py-1.5">{PLAN_USAGE_LABELS[row.plan] ?? row.plan}</td>
+                      <td className="py-1.5">{faNumber(row.analyses)}</td>
+                      <td className="py-1.5">{faNumber(row.keys)}</td>
+                      <td className="py-1.5">
+                        {estimate === null ? '—' : `${faNumber(estimate)} ثانیه`}
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
+            <p className="mt-2 text-[10px] leading-5 text-slate-500">
+              تخمین: ۶۰ حرکت در هر بازی × هزینهٔ اندازه‌گیری‌شده در عمق مجاز هر پلن؛ برای
+              برنامه‌ریزی ظرفیت است، نه صورتحساب.
+            </p>
           </div>
         ) : null}
       </section>

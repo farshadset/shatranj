@@ -13,6 +13,10 @@ import {
   type PaidPlanId,
   type PlanPrice,
 } from '@/lib/plans/prices'
+import {
+  estimatedSecondsPerPly,
+  type ReviewDepth,
+} from '@/lib/chess/review-depth'
 
 export type CapacityState = 'ok' | 'warning' | 'critical' | 'unset'
 
@@ -67,6 +71,34 @@ export function breakEvenSubscribers(
     counts[planId] = Math.ceil(monthlyCostToman / monthly)
   }
   return counts
+}
+
+/**
+ * The deepest step each plan may run, mirroring `entitlements.ts`.
+ *
+ * Duplicated on purpose: that module is server-only (it reads profiles and the
+ * session secret), while this estimate is drawn in the admin's browser. A drift
+ * here only makes the estimate wrong, never a permission.
+ */
+const PLAN_ESTIMATE_DEPTHS: Record<string, ReviewDepth> = {
+  free: 8,
+  bronze: 12,
+  silver: 16,
+  gold: 19,
+}
+
+/** A typical finished game, in plies, for the estimate below. */
+const ESTIMATE_GAME_PLIES = 60
+
+/**
+ * Roughly how many engine seconds a plan's analyses cost, from the measured
+ * seconds-per-ply table. An estimate for planning, not a bill: the actual depth
+ * can step down for a long game, and keys are not counted here.
+ */
+export function estimatePlanEngineSeconds(plan: string, analyses: number): number | null {
+  const depth = PLAN_ESTIMATE_DEPTHS[plan]
+  if (!depth || !Number.isFinite(analyses) || analyses <= 0) return null
+  return Math.round(analyses * ESTIMATE_GAME_PLIES * estimatedSecondsPerPly(depth))
 }
 
 const METRIC_ADVICE: Record<CapacityLimitMetric, string> = {

@@ -21,9 +21,7 @@ import { GameSettingsPanel } from "@/components/chess/game-settings-panel";
 import { WaitingPanel } from "@/components/chess/waiting-panel";
 import { useBoardSkin } from "@/lib/chess/board-skin-preference";
 import { usePieceSkin } from "@/lib/chess/piece-skin-preference";
-import { useReviewDepth } from "@/hooks/use-review-depth";
 import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
-import { clampReviewDepth } from "@/lib/chess/review-depth";
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from "@/lib/chess/board-skins";
 import { usePremovePreference } from "@/lib/chess/premove-preference";
 import { premoveTargets } from "@/lib/chess/premove-targets";
@@ -757,18 +755,13 @@ export function ChessRoom() {
   // The piece set, chosen the same way and remembered the same way: the board skin is
   // about how this browser draws a game, and the pieces are part of that.
   const { skinId: pieceSkinId, setSkinId: setPieceSkinId } = usePieceSkin()
-  // How deep the review of a finished game searches, read from and written to the
-  // same browser-wide preference the analysis page serves the review from. The plan
-  // ceiling comes from the server, but the live pass uses the free ceiling until that
-  // answer arrives so a slow lookup cannot spend a deeper search than the reader bought.
+  // How deep the live review searches: the plan's own ceiling, from the server. The
+  // free ceiling is used until that answer arrives so a slow lookup cannot spend a
+  // deeper search than the reader bought. The finished-game review is chosen on the
+  // server now, so there is no stored depth preference left to read here.
   const { entitlements: planEntitlements } = usePlanEntitlements()
   const isFreePlan = (planEntitlements?.plan ?? "free") === "free"
-  const planMaxReviewDepth = planEntitlements?.maxReviewDepth ?? 19
-  const { depth: reviewDepth, setDepth: setReviewDepth } = useReviewDepth(planMaxReviewDepth)
-  const liveReviewDepth = clampReviewDepth(
-    reviewDepth,
-    planEntitlements?.maxReviewDepth ?? 8,
-  )
+  const liveReviewDepth = planEntitlements?.maxReviewDepth ?? 8
   // The same scheme the board is being drawn with, resolved here so the piece previews
   // can sit on its real squares. Falls back rather than throwing: an id nothing matches
   // should still produce a panel, and the board below already has its own fallback.
@@ -1081,6 +1074,8 @@ export function ChessRoom() {
   const botRetryTimerRef = useRef<number | null>(null);
   /** Bumped when a retry timer fires, because the snapshot it needs is unchanged. */
   const [botRetryTick, setBotRetryTick] = useState(0);
+  /** True while a retry is waiting, so the bot's seat can say it is still trying. */
+  const [botRetrying, setBotRetrying] = useState(false);
   /** Read at move time rather than captured, so a rating that arrives later is used. */
   const botRatingRef = useRef(1500);
   const playerRatingRef = useRef(1500);
@@ -4790,13 +4785,16 @@ export function ChessRoom() {
    */
   const scheduleBotRetry = useCallback(() => {
     if (botRetryTimerRef.current !== null) return;
+    setBotRetrying(true);
     botRetryTimerRef.current = window.setTimeout(() => {
       botRetryTimerRef.current = null;
+      setBotRetrying(false);
       setBotRetryTick((tick) => tick + 1);
     }, BOT_RETRY_DELAY_MS);
   }, []);
 
   const clearBotRetry = useCallback(() => {
+    setBotRetrying(false);
     if (botRetryTimerRef.current === null) return;
     window.clearTimeout(botRetryTimerRef.current);
     botRetryTimerRef.current = null;
@@ -4883,11 +4881,12 @@ export function ChessRoom() {
                 await makeEngineBotMove({ roomId, token });
                 return;
               } catch (serverError: unknown) {
-                console.warn(
-                  "[bot] the server engine is unavailable too; using a scripted move",
-                  serverError,
-                );
-                picked = chooseScriptedBotMove(position, scriptedProfileFor(botRatingRef.current));
+                // Both engines failed. Never downgrade the rung to the scripted
+                // opponent: that would play weaker than the level the page shows.
+                // Retry the real search after a pause instead.
+                console.warn("[bot] no engine answered, will retry", serverError);
+                scheduleBotRetry();
+                return;
               }
             }
           } else if (tier.engine === "scripted") {
@@ -5359,6 +5358,9 @@ export function ChessRoom() {
                 profileHref={seatProfileHref(playerColor)}
                 showClock={!isBotGame}
                 connection={ownConnection}
+                statusNote={
+                  botRetrying ? "اتصال به سرور برقرار نشد؛ تلاش دوباره…" : null
+                }
               />
               {isPremoveQueueActive ? (
                 <div
@@ -5970,9 +5972,6 @@ export function ChessRoom() {
                   onSelectPieceSkin={setPieceSkinId}
                   boardLight={activeBoardSkin.light}
                   boardDark={activeBoardSkin.dark}
-                  reviewDepth={reviewDepth}
-                  onReviewDepthChange={setReviewDepth}
-                  maxReviewDepth={planEntitlements?.maxReviewDepth ?? 19}
                 />
               </div>
             ) : null}

@@ -24,11 +24,7 @@ import {
   QuotaLimitDialog,
   type QuotaNotice,
 } from "@/components/analysis/quota-limit-dialog";
-import {
-  clampReviewDepth,
-  effectiveReviewDepth,
-  readPreferredReviewDepth,
-} from "@/lib/chess/review-depth";
+import { effectiveReviewDepth } from "@/lib/chess/review-depth";
 import {
   readClientReview,
   writeClientReview,
@@ -688,10 +684,9 @@ export function GameAnalysisView({
     setLoading(true);
     setError(null);
 
-    const requestedDepth = clampReviewDepth(
-      readPreferredReviewDepth(),
-      entitlements.maxReviewDepth,
-    );
+    // The server chooses the depth from the plan and the game itself; this is the
+    // ceiling it will start from, used here to key the browser-side cache the same way.
+    const requestedDepth = entitlements.maxReviewDepth;
 
     if (gameSource) {
       // The review of a watched game: no token, because games from history are owned

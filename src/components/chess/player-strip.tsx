@@ -70,6 +70,7 @@ export function PlayerStrip({
   variationToggle = null,
   showClock = true,
   connection = null,
+  statusNote = null,
 }: {
   /** The seat this tag describes. */
   color: PlayerColor;
@@ -162,6 +163,14 @@ export function PlayerStrip({
    * because bars that only ever mean "unknown" are not information.
    */
   connection?: ConnectionState | null;
+  /**
+   * A short line about why this seat is not answering, when the page knows.
+   *
+   * Used by the room while the bot's move is being retried: the player sees that
+   * something is being attempted instead of a board that silently waits, and the
+   * wording points at the connection rather than at the site being broken.
+   */
+  statusNote?: string | null;
 }) {
   /* The scroll box the history runs in, so the reader can be kept at the freshest
      move: the answer grows one ply at a time and the newest move is the one they are
@@ -380,6 +389,15 @@ export function PlayerStrip({
                 isOwn={testIdPrefix === "own"}
                 testId={`${testIdPrefix}-connection`}
               />
+            ) : null}
+            {statusNote ? (
+              <span
+                className="shrink-0 animate-pulse rounded-[3px] bg-[#3a3122] px-1.5 py-0.5 text-[10px] font-semibold leading-4 text-[#e8c98a]"
+                role="status"
+                data-testid={`${testIdPrefix}-status-note`}
+              >
+                {statusNote}
+              </span>
             ) : null}
             {result ? (
               <ResultLabel result={result} testIdPrefix={testIdPrefix} />

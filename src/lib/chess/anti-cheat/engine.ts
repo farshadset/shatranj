@@ -476,7 +476,7 @@ async function pooledMove(
     return (await pool.run(
       'move',
       { fen, options: options as unknown as Record<string, unknown> },
-      { priority: 'high', timeoutMs: options.movetimeMs + MOVE_SEARCH_GRACE_MS },
+      { priority: 'low', timeoutMs: options.movetimeMs + MOVE_SEARCH_GRACE_MS },
     )) as { uci: string | null }
   } catch (error: unknown) {
     if (error instanceof EngineBusyError) throw error

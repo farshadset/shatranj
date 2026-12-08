@@ -5,15 +5,14 @@ import { showAppToast } from "@/components/ui/app-toast"
 
 /**
  * The PWA's one client-side piece: it registers the service worker and turns
- * Chrome's `beforeinstallprompt` into an install banner.
+ * Chrome's `beforeinstallprompt` into an install card.
  *
- * The banner is mobile-only, which is where an install prompt is an actual
- * question: on a desktop the site is already a tab, and Chrome's own install
- * entry (the address-bar icon) says the same thing without a banner. So from
- * `md` up the prompt is left alone entirely: no `preventDefault()`, no banner,
- * no dismissal state. iOS Safari fires no such event either way, which is the
- * correct behaviour rather than an omission; that scenario would need its own
- * instructions card.
+ * The card is mobile-only, which is where an install prompt is an actual
+ * question: on a desktop the site is already a tab. It is shown on every visit
+ * until the app is installed, with an explicit «بعداً» for the current page load
+ * only (nothing is remembered between visits). iOS Safari fires no install event,
+ * so there the card explains the Share → Add to Home Screen route instead of
+ * pretending it can install on its own.
  *
  * Registration is skipped in dev on purpose: the worker would cache dev
  * chunks, which is another path to the stale-`.next`-serves-old-code wound
@@ -25,14 +24,29 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>
 }
 
-const DISMISS_KEY = "pwa-install-dismissed"
+function isStandalone(): boolean {
+  if (typeof window === "undefined") return false
+  return (
+    window.matchMedia("(display-mode: standalone)").matches ||
+    Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone)
+  )
+}
+
+function isIos(): boolean {
+  if (typeof navigator === "undefined") return false
+  return /iphone|ipad|ipod/i.test(navigator.userAgent)
+}
 
 export function PwaClient() {
   const [promptEvent, setPromptEvent] = useState<BeforeInstallPromptEvent | null>(null)
   const [visible, setVisible] = useState(false)
   const [mobile, setMobile] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
+  const [standalone, setStandalone] = useState(false)
+  const [ios, setIos] = useState(false)
+  const [showInstructions, setShowInstructions] = useState(false)
   // Read by the prompt handler without re-subscribing it on every breakpoint
-  // change; the banner itself re-renders from `mobile`.
+  // change; the card itself re-renders from `mobile`.
   const mobileRef = useRef(false)
 
   useEffect(() => {
@@ -42,6 +56,8 @@ export function PwaClient() {
       setMobile(query.matches)
     }
     sync()
+    setStandalone(isStandalone())
+    setIos(isIos())
     query.addEventListener("change", sync)
     return () => query.removeEventListener("change", sync)
   }, [])
@@ -67,27 +83,19 @@ export function PwaClient() {
   }, [])
 
   useEffect(() => {
-    const isStandalone = () =>
-      // Safari's standalone lives on navigator.standalone; Chrome answers to
-      // the display-mode query. Either one means an install already happened.
-      window.matchMedia("(display-mode: standalone)").matches ||
-      Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone)
-
     const handler = (event: Event) => {
       // On a wide screen the browser already offers its own install entry, so
-      // the event is not intercepted and the banner never appears there.
-      if (!mobileRef.current) {
+      // the event is not intercepted and the card never appears there.
+      if (!mobileRef.current || isStandalone()) {
         return
       }
       event.preventDefault()
-      if (window.sessionStorage.getItem(DISMISS_KEY) === "1" || isStandalone()) {
-        return
-      }
       setPromptEvent(event as BeforeInstallPromptEvent)
     }
 
     const installed = () => {
       setPromptEvent(null)
+      setStandalone(true)
       showAppToast("چیلی‌چس نصب شد.", "success")
     }
 
@@ -100,15 +108,13 @@ export function PwaClient() {
     }
   }, [])
 
-  const dismiss = () => {
-    // The dismissal outlives the tab so a reader who closes the banner is not
-    // nagged again on every opening until they finally accept.
-    window.sessionStorage.setItem(DISMISS_KEY, "1")
-    setPromptEvent(null)
-  }
+  // A dismissal lasts this page load only: the next visit asks again.
+  const dismiss = () => setDismissed(true)
 
   const install = async () => {
     if (!promptEvent) {
+      // iOS has no install event; the only honest answer is the manual route.
+      setShowInstructions(true)
       return
     }
     await promptEvent.prompt()
@@ -121,10 +127,11 @@ export function PwaClient() {
   }
 
   // Render-gated behind `visible` so the server pass and the first client pass
-  // agree (the event can only arrive after hydration anyway). `mobile` is false
-  // until the matchMedia effect runs, which is the same first client pass, so a
-  // desktop never paints the banner even for a frame.
-  if (!visible || !mobile || !promptEvent) {
+  // agree (the platform checks can only run after hydration).
+  if (!visible || !mobile || standalone || dismissed) {
+    return null
+  }
+  if (!promptEvent && !ios) {
     return null
   }
 
@@ -145,40 +152,33 @@ export function PwaClient() {
           style={{ backgroundImage: "url('/icons/pwa/icon-192.png')" }}
         />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-[#1E1E1E]">Install chillichess</p>
-          <p className="text-xs text-[#5b564d]">نصب روی موبایل.</p>
+          <p className="text-sm font-bold text-[#1E1E1E]">نسخهٔ موبایل چیلی‌چس</p>
+          <p className="text-xs leading-5 text-[#5b564d]">
+            {showInstructions
+              ? "در Safari دکمهٔ اشتراک‌گذاری (Share) را بزن و «Add to Home Screen» را انتخاب کن."
+              : "برای تجربهٔ بهتر، اپ را نصب کن."}
+          </p>
         </div>
-        <button
-          type="button"
-          onClick={install}
-          aria-label="نصب"
-          data-testid="pwa-install-confirm"
-          className="shrink-0 rounded-lg bg-[#3A7D78] p-2 text-white transition hover:bg-[#2f6864]"
-        >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            className="h-5 w-5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+        <div className="flex shrink-0 flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={install}
+            aria-label="نصب"
+            data-testid="pwa-install-confirm"
+            className="rounded-lg bg-[#3A7D78] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#2f6864]"
           >
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <path d="m7 10 5 5 5-5" />
-            <path d="M12 15V3" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          onClick={dismiss}
-          aria-label="بستن"
-          data-testid="pwa-install-dismiss"
-          className="absolute -right-3 -top-3 z-10 shrink-0 rounded-full border border-[#bdb6a8] bg-[#E8E2D4] px-2 text-xs font-bold leading-5 text-[#5b564d] transition hover:border-[#8a8377] hover:text-[#1E1E1E]"
-        >
-          ×
-        </button>
+            نصب
+          </button>
+          <button
+            type="button"
+            onClick={dismiss}
+            aria-label="بعداً"
+            data-testid="pwa-install-dismiss"
+            className="rounded-lg border border-[#bdb6a8] px-3 py-1 text-xs font-semibold text-[#5b564d] transition hover:border-[#8a8377] hover:text-[#1E1E1E]"
+          >
+            بعداً
+          </button>
+        </div>
       </div>
     </div>
   )

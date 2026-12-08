@@ -6,15 +6,12 @@ import {
   getGameAnalysisCached,
 } from '@/lib/chess/analysis/review-service'
 import { EngineBusyError } from '@/lib/chess/anti-cheat/engine'
-import {
-  clampReviewDepth,
-  effectiveReviewDepth,
-  normalizeReviewDepth,
-} from '@/lib/chess/review-depth'
+import { autoReviewDepth } from '@/lib/chess/review-depth'
 import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
 import {
   ENGINE_DAILY_BUDGET_SECONDS,
   ENGINE_FREE_DAILY_BUDGET_SECONDS,
+  engineSecondsRemaining,
 } from '@/lib/chess/analysis/engine-budget'
 import { TaskLimitError } from '@/lib/server/task-limiter'
 
@@ -112,17 +109,22 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
       )
     }
 
-    // The depth is the reader's choice, not the caller's guess: an unknown or absent
-    // value falls back to the default, and a game longer than the choice can afford
-    // within this deployment's function budget is reviewed a step shallower instead of
-    // being killed mid-search. The depth actually used travels with the answer, so a
-    // reader comparing visits can see which search produced which verdict.
+    // The depth is the server's choice now, not a request parameter: the plan's
+    // ceiling, stepped down until the game's length and the day's remaining
+    // engine seconds both fit. The depth actually used travels with the answer.
     const viewer = await resolveViewer(request, {
       clientId: request.nextUrl.searchParams.get('clientId'),
     })
-    const requestedDepth = normalizeReviewDepth(request.nextUrl.searchParams.get('depth'))
-    const planDepth = clampReviewDepth(requestedDepth, viewer.entitlements.maxReviewDepth)
-    const reviewDepth = effectiveReviewDepth(planDepth, snapshot.moves?.length ?? 0)
+    const budgetSeconds =
+      viewer.plan === 'free'
+        ? ENGINE_FREE_DAILY_BUDGET_SECONDS
+        : ENGINE_DAILY_BUDGET_SECONDS
+    const remainingEngineSeconds = await engineSecondsRemaining(budgetSeconds)
+    const reviewDepth = autoReviewDepth({
+      planMaxDepth: viewer.entitlements.maxReviewDepth,
+      plies: snapshot.moves?.length ?? 0,
+      remainingEngineSeconds,
+    })
     const rawEventId = (request.nextUrl.searchParams.get('eventId') ?? '').trim()
     const eventId = rawEventId.length > 0 && rawEventId.length <= 80 ? rawEventId : null
     // Every click spends one, stored review or not: the page is the unit the plan
@@ -136,10 +138,7 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
       // waits in line rather than losing its quota. The budget ceiling keeps a
       // free share reserved for paid plans instead of one shared daily cap.
       priority: viewer.plan === 'free' ? 'low' : 'high',
-      engineBudgetSeconds:
-        viewer.plan === 'free'
-          ? ENGINE_FREE_DAILY_BUDGET_SECONDS
-          : ENGINE_DAILY_BUDGET_SECONDS,
+      engineBudgetSeconds: budgetSeconds,
     })
 
     return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)

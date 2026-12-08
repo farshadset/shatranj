@@ -54,6 +54,7 @@ export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
   { id: 'news', label: 'اخبار', tab: 'news', href: '/news' },
   { id: 'profile', label: 'پروفایل', tab: 'profile' },
   { id: 'pricing', label: 'قیمت', tab: 'home', href: '/pricing' },
+  { id: 'rules', label: 'قوانین', tab: 'home', href: '/rules' },
   // Last, and last on purpose: it is the one destination that is about the site rather
   // than about playing, so it belongs below everything a player came here to do.
   { id: 'about', label: 'درباره ما', tab: 'home', href: '/about' },

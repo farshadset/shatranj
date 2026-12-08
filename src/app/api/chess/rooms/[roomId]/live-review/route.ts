@@ -4,7 +4,7 @@ import { precomputeLiveEval } from '@/lib/chess/analysis/live-eval'
 import { asApiError, jsonResponse, normalizeRoomId, parseJson } from '@/lib/chess/http'
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
 import { requireEngineAccess, resolveViewer } from '@/lib/plans/entitlements'
-import { clampReviewDepth, normalizeReviewDepth } from '@/lib/chess/review-depth'
+import { autoReviewDepth } from '@/lib/chess/review-depth'
 
 /**
  * One position of a live game, searched and written to the review cache.
@@ -88,15 +88,12 @@ export async function POST(request: NextRequest, { params }: Params): Promise<Re
 
     const viewer = await resolveViewer(request)
     requireEngineAccess(viewer, 'analysis')
-    // The depth the review will actually ask for, capped by the plan. A free plan can
-    // only read depth eight back, so searching deeper would be work the review never
-    // uses; a paid plan may warm sixteen or nineteen. An older client that sends no
-    // depth gets the plan's own ceiling.
-    const requestedDepth =
-      typeof body.depth === 'number' || typeof body.depth === 'string'
-        ? normalizeReviewDepth(body.depth)
-        : viewer.entitlements.maxReviewDepth
-    const depth = clampReviewDepth(requestedDepth, viewer.entitlements.maxReviewDepth)
+    // The depth is the server's choice, from the plan's ceiling and the game's
+    // length. A depth an older client still sends is ignored.
+    const depth = autoReviewDepth({
+      planMaxDepth: viewer.entitlements.maxReviewDepth,
+      plies: snapshot.moves.length,
+    })
     await precomputeLiveEval(roomId, ply, depth)
 
     return jsonResponse({ ok: true, ply, depth }, 200)

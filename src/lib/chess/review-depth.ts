@@ -61,6 +61,14 @@ const SECONDS_PER_PLY: { [depth in ReviewDepth]: number } = {
 }
 
 /**
+ * The measured cost of one ply at a depth, for capacity estimates rather than
+ * billing: the review route charges real seconds, this only plans with them.
+ */
+export function estimatedSecondsPerPly(depth: ReviewDepth): number {
+  return SECONDS_PER_PLY[depth]
+}
+
+/**
  * The depth a review of a game with `plies` moves should run at.
  *
  * The reader's choice is served whenever the plies fit in the budget at that depth;
@@ -102,6 +110,31 @@ export function clampReviewDepth(requested: number, maxDepth: number): ReviewDep
     if (step.depth <= maxDepth) allowed = step.depth
   }
   return normalized <= allowed ? normalized : allowed
+}
+
+/**
+ * The step the server picks when the reader does not: the plan's own ceiling,
+ * stepped down until the game's length and the day's remaining engine seconds
+ * both fit. The plan ceiling is the first thing every limit is applied to, so a
+ * free request can never start from a paid step.
+ */
+export function autoReviewDepth(input: {
+  planMaxDepth: number
+  plies: number
+  remainingEngineSeconds?: number | null
+}): ReviewDepth {
+  const plies = Math.max(1, Math.round(input.plies) || 1)
+  let current = clampReviewDepth(input.planMaxDepth, input.planMaxDepth)
+  current = effectiveReviewDepth(current, plies)
+
+  const remaining = input.remainingEngineSeconds
+  if (typeof remaining === 'number' && Number.isFinite(remaining)) {
+    while (current !== REVIEW_DEPTHS[0].depth && plies * SECONDS_PER_PLY[current] > remaining) {
+      const index = REVIEW_DEPTHS.findIndex((step) => step.depth === current)
+      current = REVIEW_DEPTHS[Math.max(0, index - 1)].depth
+    }
+  }
+  return current
 }
 
 /**

@@ -12,15 +12,12 @@ import {
   type ReviewOutcome,
 } from '@/lib/chess/analysis/review-service'
 import { readGame } from '@/lib/chess/supabase-game-store'
-import {
-  clampReviewDepth,
-  effectiveReviewDepth,
-  normalizeReviewDepth,
-} from '@/lib/chess/review-depth'
+import { autoReviewDepth } from '@/lib/chess/review-depth'
 import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
 import {
   ENGINE_DAILY_BUDGET_SECONDS,
   ENGINE_FREE_DAILY_BUDGET_SECONDS,
+  engineSecondsRemaining,
 } from '@/lib/chess/analysis/engine-budget'
 
 /**
@@ -109,8 +106,14 @@ export async function GET(request: Request): Promise<Response> {
       }
     }
 
-    const requestedDepth = normalizeReviewDepth(params.get('depth'))
-    const planDepth = clampReviewDepth(requestedDepth, viewer.entitlements.maxReviewDepth)
+    // The server picks the depth: the plan's ceiling, stepped down until the
+    // game's length and the day's remaining engine seconds both fit. An older
+    // client may still send a depth; it is ignored on purpose.
+    const budgetSeconds =
+      viewer.plan === 'free'
+        ? ENGINE_FREE_DAILY_BUDGET_SECONDS
+        : ENGINE_DAILY_BUDGET_SECONDS
+    const remainingEngineSeconds = await engineSecondsRemaining(budgetSeconds)
 
     /**
      * A game of ours is reviewed under its room id, whichever page asked.
@@ -139,7 +142,11 @@ export async function GET(request: Request): Promise<Response> {
           409
         )
       }
-      const reviewDepth = effectiveReviewDepth(planDepth, plies)
+      const reviewDepth = autoReviewDepth({
+        planMaxDepth: viewer.entitlements.maxReviewDepth,
+        plies,
+        remainingEngineSeconds,
+      })
       // Every click spends one, stored review or not: the page is the unit the plan
       // sells, not the engine pass. A browser review that already spent it under this
       // event id makes this call free instead of a second charge.
@@ -153,10 +160,7 @@ export async function GET(request: Request): Promise<Response> {
         },
         engineDepth: reviewDepth,
         priority: viewer.plan === 'free' ? 'low' : 'high',
-        engineBudgetSeconds:
-          viewer.plan === 'free'
-            ? ENGINE_FREE_DAILY_BUDGET_SECONDS
-            : ENGINE_DAILY_BUDGET_SECONDS,
+        engineBudgetSeconds: budgetSeconds,
       })
       return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)
     }
@@ -182,7 +186,11 @@ export async function GET(request: Request): Promise<Response> {
       )
     }
 
-    const reviewDepth = effectiveReviewDepth(planDepth, game.moves.length)
+    const reviewDepth = autoReviewDepth({
+      planMaxDepth: viewer.entitlements.maxReviewDepth,
+      plies: game.moves.length,
+      remainingEngineSeconds,
+    })
     const reviewKey = reviewKeyOf(board, gameId)
 
     // A provider's PGN is all there is: its result header decides the outcome, and the
@@ -204,10 +212,7 @@ export async function GET(request: Request): Promise<Response> {
       // Paid requests go first when the engine pool is busy, and keep a reserved
       // share of the daily engine seconds.
       priority: viewer.plan === 'free' ? 'low' : 'high',
-      engineBudgetSeconds:
-        viewer.plan === 'free'
-          ? ENGINE_FREE_DAILY_BUDGET_SECONDS
-          : ENGINE_DAILY_BUDGET_SECONDS,
+      engineBudgetSeconds: budgetSeconds,
       game: {
         roomId: reviewKey,
         startFen: game.startFen,
