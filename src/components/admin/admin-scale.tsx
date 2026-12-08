@@ -532,6 +532,16 @@ export function AdminScale({ data }: { data: ScaleData }) {
               تخمین: ۶۰ حرکت در هر بازی × هزینهٔ اندازه‌گیری‌شده در عمق مجاز هر پلن؛ برای
               برنامه‌ریزی ظرفیت است، نه صورتحساب.
             </p>
+            <p className="mt-2 text-[11px] leading-5 text-slate-400" data-testid="admin-scale-engine-cache">
+              کش موتور (از آخرین ری‌استارت): نرخ برخورد{' '}
+              <span className="font-bold text-slate-200">
+                {faNumber(data.engineCache.hitRate)}٪
+              </span>{' '}
+              · {faNumber(data.engineCache.hits)} برخورد از{' '}
+              {faNumber(data.engineCache.hits + data.engineCache.misses)} جست‌وجو · از
+              حافظه {faNumber(data.engineCache.memoryHits)} · از عمق بیشتر{' '}
+              {faNumber(data.engineCache.deeperHits)}
+            </p>
           </div>
         ) : null}
       </section>

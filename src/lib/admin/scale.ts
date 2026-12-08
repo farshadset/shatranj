@@ -1,5 +1,6 @@
 import type { Json } from '@/lib/profile/database.types'
 import { AdminDataUnavailableError, requireClient } from '@/lib/admin/data'
+import { engineCacheStats } from '@/lib/chess/analysis/engine-answer-store'
 import {
   CAPACITY_LIMIT_METRICS,
   SCALE_SERIES_MAX_DAYS,
@@ -274,6 +275,7 @@ export async function getScaleData(): Promise<ScaleData> {
     usage,
     series,
     planUsage,
+    engineCache: engineCacheStats(),
     revenuePotentialToman: revenuePotential(planPrices, usage),
     paidProfiles: usage.paid_profiles ?? 0,
     arvanApiConfigured: Boolean(process.env.ARVAN_API_KEY?.trim()),

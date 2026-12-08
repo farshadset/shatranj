@@ -94,6 +94,14 @@ export type PlanUsageRow = {
   keys: number
 }
 
+export type EngineCacheStats = {
+  hits: number
+  misses: number
+  memoryHits: number
+  deeperHits: number
+  hitRate: number
+}
+
 export type ScaleData = {
   planPrices: Record<PaidPlanId, PlanPrice>
   planChanges: PlanPriceChange[]
@@ -104,6 +112,7 @@ export type ScaleData = {
   usage: CapacityUsage
   series: ScaleSeriesPoint[]
   planUsage: PlanUsageRow[]
+  engineCache: EngineCacheStats
   revenuePotentialToman: number
   paidProfiles: number
   arvanApiConfigured: boolean

@@ -77,35 +77,131 @@ function admin() {
   return getSupabaseAdmin()
 }
 
+/**
+ * A small in-process LRU in front of the table.
+ *
+ * The table is one round trip away; the same review asks about dozens of positions,
+ * and the same opening comes back in game after game. Keeping the newest few hundred
+ * answers in memory turns those repeats into a map lookup without growing without
+ * bound. It is per process and dies with it, which is fine: it is a shortcut, not a
+ * source of truth.
+ */
+const MEMORY_LIMIT = 400
+const memory = new Map<string, EngineAnswer>()
+
+function memoryKey(fen: string, identity: AnswerIdentity): string {
+  return `${positionKey(fen)}|${identity.engineDepth}|${identity.engineVariant}|${
+    identity.answerVersion ?? ANSWER_VERSION
+  }`
+}
+
+function memoryGet(key: string): EngineAnswer | null {
+  const hit = memory.get(key)
+  if (!hit) return null
+  memory.delete(key)
+  memory.set(key, hit)
+  return hit
+}
+
+function memorySet(key: string, answer: EngineAnswer): void {
+  memory.delete(key)
+  memory.set(key, answer)
+  if (memory.size > MEMORY_LIMIT) {
+    const oldest = memory.keys().next().value
+    if (oldest !== undefined) memory.delete(oldest)
+  }
+}
+
+/**
+ * Hits and misses since this process started.
+ *
+ * Read by the scale page to answer the only question that matters about the cache:
+ * how much of the searching it actually removes. Reset by a deploy, so it is a
+ * current reading rather than a lifetime total.
+ */
+const cacheStats = { hits: 0, misses: 0, memoryHits: 0, deeperHits: 0 }
+
+export function engineCacheStats(): {
+  hits: number
+  misses: number
+  memoryHits: number
+  deeperHits: number
+  hitRate: number
+} {
+  const total = cacheStats.hits + cacheStats.misses
+  return {
+    ...cacheStats,
+    hitRate: total === 0 ? 0 : Math.round((cacheStats.hits / total) * 100),
+  }
+}
+
+function noteLookup(found: boolean, fromMemory: boolean, deeper: boolean): void {
+  if (found) {
+    cacheStats.hits += 1
+    if (fromMemory) cacheStats.memoryHits += 1
+    if (deeper) cacheStats.deeperHits += 1
+  } else {
+    cacheStats.misses += 1
+  }
+  const total = cacheStats.hits + cacheStats.misses
+  if (total > 0 && total % 100 === 0) {
+    const stats = engineCacheStats()
+    console.info('[engine-cache]', {
+      lookups: total,
+      hitRate: `${stats.hitRate}%`,
+      memoryHits: stats.memoryHits,
+      deeperHits: stats.deeperHits,
+    })
+  }
+}
+
 /** The stored answer for a position, or null when there is nothing usable. */
 export async function readCachedAnswer(
   fen: string,
   identity: AnswerIdentity
 ): Promise<EngineAnswer | null> {
+  const key = memoryKey(fen, identity)
+  const fromMemory = memoryGet(key)
+  if (fromMemory) {
+    noteLookup(true, true, false)
+    return fromMemory
+  }
+
   const client = admin()
-  if (!client) return null
+  if (!client) {
+    noteLookup(false, false, false)
+    return null
+  }
 
   try {
     const { data, error } = await client
       .from('engine_answers')
-      .select('san, uci, cp, top_moves')
+      .select('san, uci, cp, top_moves, engine_depth')
       .eq('position_key', positionKey(fen))
-      .eq('engine_depth', identity.engineDepth)
+      .gte('engine_depth', identity.engineDepth)
       .eq('engine_variant', identity.engineVariant)
       .eq('answer_version', identity.answerVersion ?? ANSWER_VERSION)
-      // Newest row rather than `maybeSingle`, so a duplicate left by a racing write is
-      // a wasted row rather than a failed read.
+      // The nearest depth at or above the one asked for: a deeper answer is a
+      // better answer to the same question, while a shallower one is not.
+      .order('engine_depth', { ascending: true })
       .order('computed_at', { ascending: false })
       .limit(1)
     const row = (data ?? [])[0]
-    if (error || !row) return null
-    return {
+    if (error || !row) {
+      noteLookup(false, false, false)
+      return null
+    }
+    const answer: EngineAnswer = {
       san: row.san,
       uci: row.uci,
       cp: row.cp,
       topMoves: (row.top_moves ?? []) as EngineAnswer['topMoves'],
     }
+    memorySet(key, answer)
+    noteLookup(true, false, Number(row.engine_depth) > identity.engineDepth)
+    return answer
   } catch {
+    noteLookup(false, false, false)
     return null
   }
 }
@@ -115,16 +211,30 @@ export async function readCachedAnswers(
   fens: string[],
   identity: AnswerIdentity
 ): Promise<Map<string, EngineAnswer>> {
-  const client = admin()
   const answers = new Map<string, EngineAnswer>()
-  if (!client) return answers
-
   const unique = [...new Set(fens)]
+  const pending: string[] = []
+  for (const fen of unique) {
+    const hit = memoryGet(memoryKey(fen, identity))
+    if (hit) {
+      answers.set(fen, hit)
+      noteLookup(true, true, false)
+    } else {
+      pending.push(fen)
+    }
+  }
+
+  const client = admin()
+  if (!client) {
+    for (const fen of pending) noteLookup(false, false, false)
+    return answers
+  }
+
   try {
     // Chunked because PostgREST carries the `in` filter in the URL, and a long game
     // would otherwise make a query too long for the request line.
-    for (let start = 0; start < unique.length; start += 100) {
-      const chunk = unique.slice(start, start + 100)
+    for (let start = 0; start < pending.length; start += 100) {
+      const chunk = pending.slice(start, start + 100)
       const { data, error } = await client
         .from('engine_answers')
         .select('fen, san, uci, cp, top_moves')
@@ -134,18 +244,21 @@ export async function readCachedAnswers(
         .eq('answer_version', identity.answerVersion ?? ANSWER_VERSION)
       if (error) continue
       for (const row of data ?? []) {
-        if (!unique.includes(row.fen)) continue
-        answers.set(row.fen, {
+        if (!chunk.includes(row.fen)) continue
+        const answer: EngineAnswer = {
           san: row.san,
           uci: row.uci,
           cp: row.cp,
           topMoves: (row.top_moves ?? []) as EngineAnswer['topMoves'],
-        })
+        }
+        answers.set(row.fen, answer)
+        memorySet(memoryKey(row.fen, identity), answer)
       }
     }
   } catch {
     // A cache that cannot be read is a cache that has no answers. The caller searches.
   }
+  for (const fen of pending) noteLookup(answers.has(fen), false, false)
   return answers
 }
 
@@ -155,6 +268,7 @@ export async function writeCachedAnswer(
   answer: EngineAnswer,
   identity: AnswerIdentity
 ): Promise<void> {
+  memorySet(memoryKey(fen, identity), answer)
   const client = admin()
   if (!client) return
 
