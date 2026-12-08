@@ -8,6 +8,7 @@ import { Chess, Square } from "chess.js";
 import { ChessBoard } from "../chess/chess-board";
 import { PlayerStrip } from "../chess/player-strip";
 import { AnalysisMoveList } from "./analysis-move-list";
+import { CoachPanel } from "./coach-panel";
 import { AccuracyOverview, AnalysisTakeaways } from "./analysis-summary";
 import { EvaluationBar } from "./evaluation-bar";
 import { GameArcChart, toArcData } from "./game-arc-chart";
@@ -24,7 +25,7 @@ import {
   QuotaLimitDialog,
   type QuotaNotice,
 } from "@/components/analysis/quota-limit-dialog";
-import { effectiveReviewDepth } from "@/lib/chess/review-depth";
+import { effectiveReviewDepth, REVIEW_DEPTHS } from "@/lib/chess/review-depth";
 import {
   readClientReview,
   writeClientReview,
@@ -65,6 +66,11 @@ import type {
   RoomSnapshot,
 } from "@/lib/chess/types";
 import type { MoveClass } from "@/lib/chess/anti-cheat/review";
+import { coachIntro, coachLine } from "@/lib/coach/commentary";
+import { useCoachPreference } from "@/lib/coach/preference";
+import { situationAt } from "@/lib/coach/situation";
+import { openingAt } from "@/lib/coach/openings";
+import { markNote } from "@/lib/chess/lesson-marking";
 import { readStoredSession } from "@/lib/chess/session-storage";
 import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
 import { botSeatLabel } from "@/lib/chess/bot-ladder";
@@ -397,10 +403,33 @@ export function GameAnalysisView({
    * this is shown on the free plan once the wait is clearly longer than a warm
    * search - it says where the request stands, and never changes what was promised.
    */
-  const [queueHint, setQueueHint] = useState(false);
   const [quotaNotice, setQuotaNotice] = useState<QuotaNotice | null>(null);
   const { entitlements } = usePlanEntitlements();
   const engineAskDepth = Math.min(18, entitlements?.maxKeyDepth ?? 8);
+  /**
+   * How many steps below the plan's ceiling the reader asked to go.
+   *
+   * The server picks the depth; this only ever lowers it, one step per press, so a
+   * reader in a hurry can trade quality for time without a depth number in sight.
+   * A change restarts the review effect below, which aborts the request in flight.
+   */
+  const [fastSteps, setFastSteps] = useState(0);
+  const planDepthIndex = entitlements
+    ? REVIEW_DEPTHS.findIndex((step) => step.depth === entitlements.maxReviewDepth)
+    : -1;
+  const canGoFaster = planDepthIndex > fastSteps;
+
+  // A review nobody answers within this window steps itself down one level, so a
+  // long wait shortens on its own; the reader can still jump straight to the
+  // fastest step with the button. Each step restarts the review, and the answers
+  // already searched are reused from the cache, so the restart is not wasted work.
+  useEffect(() => {
+    if (!loading || !canGoFaster) return;
+    const timer = window.setTimeout(() => {
+      setFastSteps((steps) => steps + 1);
+    }, 30_000);
+    return () => window.clearTimeout(timer);
+  }, [loading, canGoFaster, fastSteps]);
 
   /**
    * The moves on their own, read without waiting for the engine.
@@ -685,8 +714,15 @@ export function GameAnalysisView({
     setError(null);
 
     // The server chooses the depth from the plan and the game itself; this is the
-    // ceiling it will start from, used here to key the browser-side cache the same way.
-    const requestedDepth = entitlements.maxReviewDepth;
+    // ceiling it will start from, lowered by the reader's «سریع‌تر» presses and also
+    // used to key the browser-side cache so both halves of the review agree.
+    const requestedDepth =
+      REVIEW_DEPTHS[
+        Math.max(
+          0,
+          (planDepthIndex < 0 ? REVIEW_DEPTHS.length - 1 : planDepthIndex) - fastSteps,
+        )
+      ].depth;
 
     if (gameSource) {
       // The review of a watched game: no token, because games from history are owned
@@ -1060,7 +1096,7 @@ export function GameAnalysisView({
       controller.abort();
       if (abortRef.current === controller) abortRef.current = null;
     };
-  }, [roomId, gameSource, entitlements]);
+  }, [roomId, gameSource, entitlements, fastSteps]);
 
   /**
    * The timeline's last instalment, paid before the review takes the screen.
@@ -1611,6 +1647,59 @@ export function GameAnalysisView({
     return allMoves[step - 1] ?? null;
   }, [allMoves, step]);
 
+  /**
+   * The coach's reading of the move being looked at, and the squares it names.
+   *
+   * The line is derived from the move alone plus a seed of game, coach and ply, so
+   * walking back and forth over the same move always gives back the same sentence.
+   * The marks are the same ones a lesson puts on a board: the sentence names moves
+   * in notation, and marking them is how the reader connects the words to squares
+   * without hunting for them.
+   */
+  const { coachId, setCoachId } = useCoachPreference();
+  const coachMover = currentMove
+    ? currentMove.color === "white"
+      ? (analysis?.white.name ?? "")
+      : (analysis?.black.name ?? "")
+    : "";
+  const coachGameKey =
+    roomId || (gameSource ? `${gameSource.source}/${gameSource.gameId}` : "review");
+  const coachIndex = currentMove
+    ? allMoves.findIndex((move) => move.ply === currentMove.ply)
+    : -1;
+  const coachSituation = useMemo(
+    () => (coachIndex >= 0 ? situationAt(allMoves, coachIndex) : undefined),
+    [allMoves, coachIndex],
+  );
+  const coachOpening = useMemo(
+    () =>
+      coachIndex >= 0
+        ? openingAt(allMoves.slice(0, coachIndex + 1).map((move) => move.san))
+        : null,
+    [allMoves, coachIndex],
+  );
+  const coachText = useMemo(() => {
+    if (!currentMove || coachIndex < 0) return coachIntro(coachId);
+    return coachLine(coachId, {
+      move: currentMove,
+      mover: coachMover,
+      gameKey: coachGameKey,
+      history: allMoves.slice(0, coachIndex),
+      situation: coachSituation,
+      opening: coachOpening,
+    });
+  }, [
+    coachId,
+    currentMove,
+    coachMover,
+    coachGameKey,
+    allMoves,
+    coachIndex,
+    coachSituation,
+    coachOpening,
+  ]);
+  const coachMarks = useMemo(() => markNote(coachText), [coachText]);
+
   const currentEvalCp = currentMove ? currentMove.evalAfterCp : 0;
 
   /**
@@ -2140,15 +2229,6 @@ export function GameAnalysisView({
     abortRef.current?.abort();
   }, []);
 
-  useEffect(() => {
-    if (!loading || entitlements?.plan !== "free") {
-      setQueueHint(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setQueueHint(true), 10_000);
-    return () => window.clearTimeout(timer);
-  }, [loading, entitlements?.plan]);
-
   const cancelLink = (
     <a
       href={backHref}
@@ -2158,6 +2238,19 @@ export function GameAnalysisView({
       لغو تحلیل
     </a>
   );
+
+  // One press is the whole offer: it drops to the fastest step (the plan's index
+  // is the number of steps above depth eight) and the button then disappears.
+  const fastButton = canGoFaster ? (
+    <button
+      type="button"
+      onClick={() => setFastSteps(planDepthIndex < 0 ? REVIEW_DEPTHS.length - 1 : planDepthIndex)}
+      data-testid="analysis-faster"
+      className="shrink-0 rounded-[4px] border border-[#4a4744] px-2.5 py-1 text-xs font-medium text-[#d9d4cd] transition-colors hover:border-[#5c5852] hover:bg-[#403d39] hover:text-[#f0f0f0]"
+    >
+      سریع‌تر
+    </button>
+  ) : null;
 
   if (loading) {
     // With no moves to show, there is nothing to replay and a board with no pieces on it
@@ -2171,19 +2264,12 @@ export function GameAnalysisView({
               className="text-sm text-[#b9b5ae]"
               data-testid="analysis-loading"
             >
-              در حال تحلیل بازی با موتور… اولین بار برای هر بازی ممکن است چند
-              دقیقه طول بکشد.
+              در حال تحلیل بازی.
             </p>
-            {queueHint ? (
-              <p
-                className="max-w-md text-center text-xs leading-6 text-[#7e766f]"
-                data-testid="analysis-queued-hint"
-              >
-                سرور کمی شلوغ است و تحلیل شما در صف انجام می‌شود. از صبر شما
-                سپاسگزاریم.
-              </p>
-            ) : null}
-            {cancelLink}
+            <div className="flex items-center gap-2">
+              {fastButton}
+              {cancelLink}
+            </div>
           </div>
         </main>
       );
@@ -2231,7 +2317,10 @@ export function GameAnalysisView({
                   {playedMovesInGame} از {totalMovesInGame}
                 </span>
               </h1>
-              {cancelLink}
+              <div className="flex shrink-0 items-center gap-2">
+                {fastButton}
+                {cancelLink}
+              </div>
             </div>
             {/* One thin rule under the row, which is the whole header: the bar is the
                 timeline and the line above it is the status. The paragraph that used to
@@ -2398,6 +2487,12 @@ export function GameAnalysisView({
               })}
             </div>
 
+            {/* Above the tab content rather than inside one tab: the coach has
+                something to say about whichever move is on the board, and the move
+                stays selected while the reader switches between the reading of the
+                game and the list it came from. */}
+            <CoachPanel coachId={coachId} onChange={setCoachId} line={coachText} />
+
             <div
               id="analysis-sidebar-panel"
               role="tabpanel"
@@ -2541,6 +2636,11 @@ export function GameAnalysisView({
                        arrow when the board stops showing that move — and it follows the
                        reader's own line when they play one. */
                     moveClassBadge={boardMoveBadge}
+                    /* The squares the coach's sentence names, marked the way a lesson
+                       marks them: the played move and the engine's alternative are
+                       written in notation, so both light up as the reader reads. */
+                    markedSquares={coachMarks.squares}
+                    namedPieceSquares={coachMarks.pieceSquares}
                     perspective={perspective}
                     selectedSquare={selectedSquare}
                     highlightedMoves={legalTargets}

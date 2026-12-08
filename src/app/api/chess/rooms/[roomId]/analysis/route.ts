@@ -6,7 +6,11 @@ import {
   getGameAnalysisCached,
 } from '@/lib/chess/analysis/review-service'
 import { EngineBusyError } from '@/lib/chess/anti-cheat/engine'
-import { autoReviewDepth } from '@/lib/chess/review-depth'
+import {
+  autoReviewDepth,
+  clampReviewDepth,
+  normalizeReviewDepth,
+} from '@/lib/chess/review-depth'
 import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
 import {
   ENGINE_DAILY_BUDGET_SECONDS,
@@ -120,11 +124,18 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
         ? ENGINE_FREE_DAILY_BUDGET_SECONDS
         : ENGINE_DAILY_BUDGET_SECONDS
     const remainingEngineSeconds = await engineSecondsRemaining(budgetSeconds)
-    const reviewDepth = autoReviewDepth({
+    const autoDepth = autoReviewDepth({
       planMaxDepth: viewer.entitlements.maxReviewDepth,
       plies: snapshot.moves?.length ?? 0,
       remainingEngineSeconds,
     })
+    // A client may ask for a faster pass; it can only lower the depth the server
+    // already chose, never raise it above the plan or the day's allowance.
+    const depthHint = request.nextUrl.searchParams.get('depth')
+    const reviewDepth =
+      depthHint === null
+        ? autoDepth
+        : clampReviewDepth(normalizeReviewDepth(depthHint), autoDepth)
     const rawEventId = (request.nextUrl.searchParams.get('eventId') ?? '').trim()
     const eventId = rawEventId.length > 0 && rawEventId.length <= 80 ? rawEventId : null
     // Every click spends one, stored review or not: the page is the unit the plan

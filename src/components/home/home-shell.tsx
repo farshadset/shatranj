@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { UserPlus } from "lucide-react";
 import {
   cancelLobbyRoom,
@@ -21,6 +22,7 @@ import {
 import { ChessApiError } from "@/lib/chess/api-error";
 import { PuzzleContent } from "@/components/puzzle/puzzle-content";
 import { GoogleSignInButton } from "@/components/auth/google-sign-in-button";
+import { PhoneAuthForm } from "@/components/auth/phone-auth-form";
 import { useRecaptcha } from "@/components/auth/use-recaptcha";
 import {
   dismissAppToast,
@@ -137,6 +139,8 @@ interface ApiResponse {
   joinedAt?: number;
   /** False for a Google-created account, which has no password yet. */
   hasPassword?: boolean;
+  /** The signed-in account's verified phone, masked; null when it has none. */
+  phone?: string | null;
   /** The signed-in account's own stance on who may see it online. */
   presenceVisibility?: "everyone" | "friends" | "nobody";
   /** The signed-in account's stance on who may read its game history. */
@@ -810,6 +814,103 @@ function notificationBody(notification: NotificationItem): string {
   return notification.message.startsWith(prefix)
     ? notification.message.slice(prefix.length)
     : notification.message;
+}
+
+/** How long a username-only account has to attach Gmail or a phone. */
+const ACCOUNT_LINK_DEADLINE_MS = 14 * 24 * 60 * 60 * 1000;
+
+function accountLinkDeadline(createdAt: number): string {
+  return new Date(createdAt + ACCOUNT_LINK_DEADLINE_MS).toLocaleDateString("fa-IR");
+}
+
+function AccountLinkNotificationCard({
+  notification,
+  onOpen,
+}: {
+  notification: NotificationItem;
+  onOpen: () => void;
+}) {
+  return (
+    <div
+      data-testid={`notification-item-${notification.id}`}
+      className="w-full rounded-xl border border-amber-300/40 bg-amber-400/[0.07] px-3 py-2 text-right text-slate-100"
+    >
+      <p className="text-sm leading-6">{notification.message}</p>
+      <p className="mt-1 text-xs text-slate-400">
+        مهلت تکمیل حساب: تا {accountLinkDeadline(notification.createdAt)}
+      </p>
+      <button
+        type="button"
+        onClick={onOpen}
+        data-testid={`notification-complete-${notification.id}`}
+        className="mt-2 rounded-md border border-amber-300/50 bg-amber-400/10 px-2 py-1 text-xs font-semibold text-amber-200 transition hover:bg-amber-400/20"
+      >
+        تکمیل حساب
+      </button>
+    </div>
+  );
+}
+
+function AccountLinkPrompt({
+  onClose,
+  onBound,
+}: {
+  onClose: () => void;
+  onBound: (maskedPhone: string) => void;
+}) {
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#13131C]/70 px-4"
+      data-testid="account-link-prompt"
+    >
+      <div className="w-full max-w-sm space-y-4 rounded-2xl border border-[#2b3536] bg-[#13131C] p-4 shadow-xl">
+        <div className="flex items-start justify-between gap-3">
+          <h3 className="text-sm font-bold text-[#f0f0f0]">تکمیل حساب کاربری</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            data-testid="account-link-dismiss"
+            className="rounded-md border border-[#3c484a] px-2 py-1 text-xs text-[#e8e8e8] transition hover:bg-[#283233]"
+          >
+            بعداً
+          </button>
+        </div>
+        <p className="text-xs leading-6 text-slate-300">
+          حساب شما هنوز به Gmail یا شماره موبایل متصل نیست. با توجه به ارتقای
+          سامانه ورود، لطفاً تا پایان مهلت اعلام‌شده یکی از آن‌ها را اضافه کنید؛
+          در غیر این صورت دسترسی شما به این اکانت محدود خواهد شد.
+        </p>
+        <div className="grid gap-2">
+          <a
+            href="/api/auth/google/start?intent=link&next=%2F%3Ftab%3Dprofile"
+            data-testid="account-link-google"
+            className="flex min-h-[42px] items-center justify-center rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 text-sm font-semibold text-slate-100 transition hover:bg-[#333333]"
+          >
+            افزودن Gmail
+          </a>
+          {phoneOpen ? (
+            <div className="rounded-xl border border-[#2b3536] p-3">
+              <PhoneAuthForm mode="bind" onBound={onBound} submitLabel="ارسال کد تایید" />
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPhoneOpen(true)}
+              data-testid="account-link-phone"
+              className="flex min-h-[42px] items-center justify-center rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 text-sm font-semibold text-slate-100 transition hover:bg-[#333333]"
+            >
+              افزودن شماره موبایل
+            </button>
+          )}
+        </div>
+        <p className="text-[11px] leading-5 text-slate-500">
+          با اتصال Gmail یا شماره موبایل، ورود به حساب امن‌تر می‌شود و امکان
+          بازیابی حساب وجود خواهد داشت.
+        </p>
+      </div>
+    </div>
+  );
 }
 
 function formatNotificationTime(timestamp: number): string {
@@ -1950,6 +2051,14 @@ interface ProfileContentProps {
   ) => void;
   /** True when a reCAPTCHA site key is configured for this build. */
   recaptchaEnabled: boolean;
+  /** A verified phone finished sign-in or signup. */
+  onPhoneAuthenticated: (username: string, created: boolean) => void;
+  /** The signed-in account's verified phone, masked; null when it has none. */
+  maskedPhone: string | null;
+  /** A phone was attached to the signed-in account. */
+  onPhoneBound: (maskedPhone: string) => void;
+  /** Opens the account-completion prompt (attach Gmail or a phone). */
+  onOpenAccountLink: () => void;
 }
 
 function KeyIcon() {
@@ -1989,6 +2098,8 @@ function AccountManagementPanel({
   hasPassword,
   onChangePassword,
   onSetPassword,
+  maskedPhone,
+  onPhoneBound,
   isSubmitting,
 }: {
   profileName: string;
@@ -2013,6 +2124,8 @@ function AccountManagementPanel({
   hasPassword: boolean;
   onChangePassword: () => void;
   onSetPassword: () => void;
+  maskedPhone: string | null;
+  onPhoneBound: (maskedPhone: string) => void;
   isSubmitting: boolean;
 }) {
   const [draft, setDraft] = useState("");
@@ -2021,12 +2134,12 @@ function AccountManagementPanel({
   const [isSaving, setIsSaving] = useState(false);
   /** One section open at a time, accordion-style: opening one closes the other. */
   const [openSection, setOpenSection] = useState<
-    "name" | "password" | "avatar" | "presence" | "history" | null
+    "name" | "password" | "phone" | "avatar" | "presence" | "history" | null
   >(
     null,
   );
   const toggleSection = (
-    section: "name" | "password" | "avatar" | "presence" | "history",
+    section: "name" | "password" | "phone" | "avatar" | "presence" | "history",
   ) => setOpenSection((current) => (current === section ? null : section));
   /** The picked file and the square preview a resizer has already drawn from it. */
   const avatarInputRef = useRef<HTMLInputElement>(null);
@@ -2631,7 +2744,46 @@ function AccountManagementPanel({
           </button>
         </div>
       ) : null}
+
+      <button
+        type="button"
+        onClick={() => toggleSection("phone")}
+        aria-expanded={openSection === "phone"}
+        data-testid="profile-account-phone"
+        className="flex w-full items-center gap-3 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-3 text-right text-[#f0f0f0] transition hover:border-[#CBD5E1] hover:bg-[#262626]"
+      >
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#2A2A2A] text-slate-300">
+          <PhoneIcon />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+          {maskedPhone ? `شماره موبایل: ${maskedPhone}` : "افزودن شماره موبایل"}
+        </span>
+      </button>
+      {openSection === "phone" ? (
+        <div
+          className="space-y-3 rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] p-3"
+          data-testid="profile-account-phone-form"
+        >
+          <p className="text-xs leading-5 text-slate-400">
+            {maskedPhone
+              ? "برای جایگزینی، شماره جدید را تایید کنید."
+              : "با تایید شماره موبایل می‌توانید بعداً با پیامک وارد شوید."}
+          </p>
+          <PhoneAuthForm mode="bind" onBound={onPhoneBound} submitLabel="ارسال کد تایید" />
+        </div>
+      ) : null}
     </section>
+  );
+}
+
+function PhoneIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
+      <path
+        d="M7 2h10a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Zm2 2v13h6V4H9Zm2 15.5h2v1h-2v-1Z"
+        fill="currentColor"
+      />
+    </svg>
   );
 }
 
@@ -2654,13 +2806,8 @@ function ProfileContent(props: ProfileContentProps) {
     profileName,
     draftName,
     password,
-    confirmPassword,
     onDraftNameChange,
     onPasswordChange,
-    onConfirmPasswordChange,
-    usernameCheckStatus,
-    usernameSuggestions,
-    onPickSuggestion,
     onSubmit,
     isSubmitting,
     currentPassword,
@@ -2706,15 +2853,18 @@ function ProfileContent(props: ProfileContentProps) {
     gameHistoryVisibility,
     onGameHistoryVisibilityChange,
     recaptchaEnabled,
+    onPhoneAuthenticated,
+    maskedPhone,
+    onPhoneBound,
+    onOpenAccountLink,
   } = props;
 
   const isRegisterMode = mode === "register";
-  // Live password checks: the dot beside each field turns green the instant the
-  // rule holds, so the player learns whether the entry is valid while typing
-  // rather than from the submit handler's error.
-  const passwordIsStandard = password.length >= 6;
-  const confirmMatches =
-    confirmPassword.length > 0 && confirmPassword === password;
+  // Which of the two login shapes is showing: the password form or the SMS one.
+  const [phoneLoginOpen, setPhoneLoginOpen] = useState(false);
+  useEffect(() => {
+    setPhoneLoginOpen(false);
+  }, [mode]);
   // The tabs swap content of very different heights, so the section jumps.
   // The standard cure is anchoring the pane's top and animating its bottom:
   // a wrapper keeps an explicit height measured off the pane (a ResizeObserver
@@ -3339,7 +3489,14 @@ function ProfileContent(props: ProfileContentProps) {
               </p>
             ) : (
               <div className="space-y-2" data-testid="notifications-list">
-                {notifications.map((notification) => (
+                {notifications.map((notification) =>
+                  notification.type === "account_link_required" ? (
+                    <AccountLinkNotificationCard
+                      key={notification.id}
+                      notification={notification}
+                      onOpen={onOpenAccountLink}
+                    />
+                  ) : (
                   <div
                     key={notification.id}
                     onClick={() => {
@@ -3437,6 +3594,8 @@ function ProfileContent(props: ProfileContentProps) {
               hasPassword={hasPassword}
               onChangePassword={onChangePassword}
               onSetPassword={onSetPassword}
+              maskedPhone={maskedPhone}
+              onPhoneBound={onPhoneBound}
               isSubmitting={isSubmitting}
             />
             ) : null}
@@ -3481,148 +3640,76 @@ function ProfileContent(props: ProfileContentProps) {
           ثبت‌نام
         </button>
       </div>
-      <label className="block space-y-2">
-        <span className="text-sm text-slate-300">نام اکانت</span>
-        <input
-          value={draftName}
-          onChange={(event) => onDraftNameChange(event.target.value)}
-          data-testid="profile-name-input"
-          maxLength={USERNAME_MAX_LENGTH}
-          className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-sm text-slate-100 outline-none ring-sky-300/60 transition placeholder:text-slate-100/40 focus:ring-2"
-          placeholder="username"
-          dir="ltr"
+      {isRegisterMode ? (
+        <PhoneAuthForm mode="register" onAuthenticated={onPhoneAuthenticated} />
+      ) : phoneLoginOpen ? (
+        <PhoneAuthForm
+          mode="login"
+          onAuthenticated={onPhoneAuthenticated}
+          onCancel={() => setPhoneLoginOpen(false)}
         />
-      </label>
-      {isRegisterMode && usernameCheckStatus !== "idle" ? (
-        <div className="space-y-2" data-testid="profile-username-status">
-          {usernameCheckStatus === "checking" ? (
-            <p className="text-xs text-slate-400">
-              در حال بررسی آزاد بودن نام…
-            </p>
-          ) : usernameCheckStatus === "available" ? (
-            <p className="text-xs text-emerald-300">این نام اکانت آزاد است.</p>
-          ) : (
-            <div className="space-y-2">
-              <p className="text-xs text-rose-300">
-                این نام اکانت قبلاً ثبت شده است. یکی از این‌ها را انتخاب کنید:
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {usernameSuggestions.map((suggestion) => (
-                  <button
-                    key={suggestion}
-                    type="button"
-                    onClick={() => onPickSuggestion(suggestion)}
-                    data-testid={`profile-username-suggestion-${suggestion}`}
-                    dir="ltr"
-                    className="rounded-full border border-emerald-300/50 bg-emerald-400/10 px-3 py-1 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-400/20"
-                  >
-                    {suggestion}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      ) : null}
-      <label className="block space-y-2">
-        <span className="text-sm text-slate-300">رمز عبور</span>
-        <input
-          type="password"
-          dir="ltr"
-          value={password}
-          onChange={(event) => onPasswordChange(event.target.value)}
-          data-testid="profile-password-input"
-          className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-left text-sm text-slate-100 outline-none ring-sky-300/60 transition placeholder:text-slate-100/40 focus:ring-2"
-          placeholder="password"
-        />
-      </label>
-      {isRegisterMode ? (
-        <p
-          className={[
-            "flex items-center gap-2 text-xs transition-colors",
-            passwordIsStandard ? "text-emerald-300" : "text-slate-400",
-          ].join(" ")}
-          data-testid="profile-password-length-rule"
-          aria-live="polite"
-        >
-          <span
-            aria-hidden="true"
-            className={[
-              "h-2 w-2 shrink-0 rounded-full border transition-colors",
-              passwordIsStandard
-                ? "border-emerald-400 bg-emerald-400"
-                : "border-slate-500 bg-transparent",
-            ].join(" ")}
-          />
-          حداقل ۶ کاراکتر
-        </p>
-      ) : null}
-      {isRegisterMode ? (
-        <label className="block space-y-2">
-          <span className="text-sm text-slate-300">تکرار رمز عبور</span>
-          <input
-            type="password"
-            dir="ltr"
-            value={confirmPassword}
-            onChange={(event) => onConfirmPasswordChange(event.target.value)}
-            data-testid="profile-confirm-password-input"
-            className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-left text-sm text-slate-100 outline-none ring-sky-300/60 transition placeholder:text-slate-100/40 focus:ring-2"
-            placeholder="repeatpassword"
-          />
-        </label>
-      ) : null}
-      {isRegisterMode ? (
-        <p
-          className={[
-            "flex items-center gap-2 text-xs transition-colors",
-            confirmMatches
-              ? "text-emerald-300"
-              : confirmPassword.length > 0
-                ? "text-rose-300"
-                : "text-slate-400",
-          ].join(" ")}
-          data-testid="profile-confirm-password-rule"
-          aria-live="polite"
-        >
-          <span
-            aria-hidden="true"
-            className={[
-              "h-2 w-2 shrink-0 rounded-full border transition-colors",
-              confirmMatches
-                ? "border-emerald-400 bg-emerald-400"
-                : confirmPassword.length > 0
-                  ? "border-rose-400 bg-rose-400"
-                  : "border-slate-500 bg-transparent",
-            ].join(" ")}
-          />
-          {confirmMatches
-            ? "تکرار رمز عبور درست است."
-            : confirmPassword.length > 0
-              ? "تکرار رمز عبور یکسان نیست."
-              : "تکرار رمز عبور را وارد کنید."}
-        </p>
-      ) : null}
-      <button
-        type="button"
-        onClick={onSubmit}
-        disabled={isSubmitting}
-        data-testid={
-          isRegisterMode ? "profile-register-btn" : "profile-login-btn"
-        }
-        className="flex min-h-[48px] w-full items-center justify-center rounded-[13px] border border-[#67e8f9]/40 bg-[linear-gradient(145deg,#22d3ee,#0e7490)] px-4 text-[14px] font-semibold text-slate-950 shadow-[inset_0_1px_rgba(255,255,255,0.22),0_5px_18px_rgba(8,145,178,0.35)] transition hover:-translate-y-0.5 hover:brightness-[1.12] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:brightness-100"
-      >
-        {isSubmitting
-          ? "در حال پردازش..."
-          : isRegisterMode
-            ? "ثبت‌نام"
-            : "ورود"}
-      </button>
+      ) : (
+        <>
+          <label className="block space-y-2">
+            <span className="text-sm text-slate-300">نام اکانت</span>
+            <input
+              value={draftName}
+              onChange={(event) => onDraftNameChange(event.target.value)}
+              data-testid="profile-name-input"
+              maxLength={USERNAME_MAX_LENGTH}
+              className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-sm text-slate-100 outline-none ring-sky-300/60 transition placeholder:text-slate-100/40 focus:ring-2"
+              placeholder="username"
+              dir="ltr"
+            />
+          </label>
+          <label className="block space-y-2">
+            <span className="text-sm text-slate-300">رمز عبور</span>
+            <input
+              type="password"
+              dir="ltr"
+              value={password}
+              onChange={(event) => onPasswordChange(event.target.value)}
+              data-testid="profile-password-input"
+              className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-left text-sm text-slate-100 outline-none ring-sky-300/60 transition placeholder:text-slate-100/40 focus:ring-2"
+              placeholder="password"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={onSubmit}
+            disabled={isSubmitting}
+            data-testid="profile-login-btn"
+            className="flex min-h-[48px] w-full items-center justify-center rounded-[13px] border border-[#67e8f9]/40 bg-[linear-gradient(145deg,#22d3ee,#0e7490)] px-4 text-[14px] font-semibold text-slate-950 shadow-[inset_0_1px_rgba(255,255,255,0.22),0_5px_18px_rgba(8,145,178,0.35)] transition hover:-translate-y-0.5 hover:brightness-[1.12] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:brightness-100"
+          >
+            {isSubmitting ? "در حال پردازش..." : "ورود"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPhoneLoginOpen(true)}
+            data-testid="profile-phone-login-btn"
+            className="w-full text-center text-xs text-slate-400 underline-offset-4 transition hover:text-slate-200 hover:underline"
+          >
+            ورود با پیامک
+          </button>
+        </>
+      )}
       <div className="flex items-center gap-3 py-1" aria-hidden="true">
         <span className="h-px flex-1 bg-[#3A3A3A]" />
         <span className="text-xs text-slate-500">یا</span>
         <span className="h-px flex-1 bg-[#3A3A3A]" />
       </div>
       <GoogleSignInButton />
+      <p className="text-center text-[11px] leading-5 text-slate-500">
+        با ادامه،{" "}
+        <Link href="/terms" className="text-slate-400 underline-offset-2 hover:underline">
+          شرایط خرید
+        </Link>{" "}
+        و{" "}
+        <Link href="/privacy" className="text-slate-400 underline-offset-2 hover:underline">
+          حریم خصوصی
+        </Link>{" "}
+        را می‌پذیری.
+      </p>
       {recaptchaEnabled ? (
         <p className="text-center text-[11px] leading-5 text-slate-500">
           این فرم با reCAPTCHA محافظت می‌شود؛{" "}
@@ -3654,8 +3741,8 @@ function ProfileContent(props: ProfileContentProps) {
         className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-sm font-semibold text-slate-200 transition hover:bg-[#333333] hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
       >
         {isStartingOnline
-          ? "در حال ورود به عنوان مهمان..."
-          : "ورود به عنوان مهمان"}
+          ? "در حال ادامه به عنوان مهمان..."
+          : "ادامه به عنوان مهمان"}
       </button>
       {profileName ? (
         <p
@@ -3692,6 +3779,8 @@ const GOOGLE_AUTH_ERROR_MESSAGES: Record<string, string> = {
   google_persistence: "ذخیره اطلاعات ورود انجام نشد. کمی بعد دوباره تلاش کنید.",
   google_session: "نشست ورود ساخته نشد. دوباره تلاش کنید.",
   google_failed: "ورود با گوگل انجام نشد. دوباره تلاش کنید.",
+  google_already_linked: "این حساب گوگل به حساب کاربری دیگری وصل است.",
+  google_profile_has_link: "برای این حساب قبلاً یک گوگل ثبت شده است.",
 };
 
 export function HomeShell({
@@ -3788,6 +3877,10 @@ export function HomeShell({
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   /** A Google-created account has no password yet, so the same row offers to set one. */
   const [hasPassword, setHasPassword] = useState(true);
+  /** The signed-in account's verified phone, masked; null when it has none. */
+  const [maskedPhone, setMaskedPhone] = useState<string | null>(null);
+  /** The attach-Gmail-or-phone prompt, opened from a notice or a notification. */
+  const [accountLinkOpen, setAccountLinkOpen] = useState(false);
   const [friends, setFriends] = useState<string[]>([]);
   // When the signed-in account joined. Read with the friends overview, which is the
   // response already carrying the account's own facts home.
@@ -3917,6 +4010,8 @@ export function HomeShell({
     setPresenceVisibility("everyone");
     setGameHistoryVisibility("everyone");
     setHasPassword(true);
+    setMaskedPhone(null);
+    setAccountLinkOpen(false);
     setIncomingRequests([]);
     setOutgoingRequests([]);
     setIncomingRequestCount(0);
@@ -3977,6 +4072,7 @@ export function HomeShell({
         if (typeof payload.hasPassword === "boolean") {
           setHasPassword(payload.hasPassword);
         }
+        setMaskedPhone(typeof payload.phone === "string" ? payload.phone : null);
         if (
           payload.presenceVisibility === "everyone" ||
           payload.presenceVisibility === "friends" ||
@@ -4057,6 +4153,33 @@ export function HomeShell({
         );
         setNotifications(nextNotifications);
         setNotificationUnreadCount(payload.unreadCount ?? 0);
+
+        // The account-completion prompt shows once per session, on the first
+        // poll that finds the notice unread; the notice itself stays in the
+        // list until Gmail or a phone is attached.
+        const needsLink = nextNotifications.some(
+          (notification) =>
+            notification.type === "account_link_required" && !notification.read,
+        );
+        if (needsLink) {
+          const promptKey = `account-link-prompt:${normalized.toLowerCase()}`;
+          let alreadyShown = false;
+          try {
+            alreadyShown = sessionStorage.getItem(promptKey) === "1";
+          } catch {
+            // Storage can be denied; showing the prompt every poll would be
+            // worse than showing it once too often, so treat it as shown.
+            alreadyShown = true;
+          }
+          if (!alreadyShown) {
+            try {
+              sessionStorage.setItem(promptKey, "1");
+            } catch {
+              // ignored, as above
+            }
+            setAccountLinkOpen(true);
+          }
+        }
         return true;
       } catch {
         if (!silent) {
@@ -4239,6 +4362,24 @@ export function HomeShell({
           "ورود با گوگل انجام نشد. دوباره تلاش کنید.",
       );
       params.delete("auth_error");
+      const query = params.toString();
+      window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+      );
+      return;
+    }
+
+    if (auth === "google-linked") {
+      // The Google identity was attached to the account already signed in;
+      // the session did not change, only the account's links did.
+      showAppToast("Gmail به حساب شما اضافه شد.");
+      const linkedName = localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY) ?? "";
+      if (linkedName) {
+        void loadNotifications(linkedName, true);
+      }
+      params.delete("auth");
       const query = params.toString();
       window.history.replaceState(
         null,
@@ -5437,6 +5578,51 @@ export function HomeShell({
     setUsernameSuggestions([]);
   }, []);
 
+  /**
+   * Everything that happens once a session exists, whichever door it came
+   * through: password login, SMS login or a phone signup.
+   */
+  const completeAuthSuccess = async (
+    savedName: string,
+    options: { created: boolean; viaPhone: boolean },
+  ) => {
+    clearClientEntitlements();
+    localStorage.setItem(PROFILE_USERNAME_STORAGE_KEY, savedName);
+    setProfileName(savedName);
+    setDraftName(savedName);
+    setIsGuestMode(false);
+    setIsAuthenticated(true);
+    if (options.created) {
+      // A just-made account has no rated games by construction. Saying so now
+      // closes the window where a click on a clock started a game before the
+      // summary read answered, which skipped the strength question the first
+      // game is supposed to ask.
+      setRatingCategories([]);
+      setRatingSummaryLoaded(true);
+    }
+    // A phone-created account has no password; the friends overview that
+    // follows reads the true value back for every account.
+    if (!options.viaPhone) {
+      setHasPassword(true);
+    }
+    setActiveTab("profile");
+    setPassword("");
+    setConfirmPassword("");
+    // The form is gone once the account is in: leaving `auth=login` in the
+    // address would make a refresh reopen a form that has already been answered.
+    const address = new URL(window.location.href);
+    if (address.searchParams.has("auth")) {
+      address.searchParams.delete("auth");
+      window.history.replaceState(null, "", address);
+    }
+    setFriendSearchQuery("");
+    setFriendSearchResults([]);
+    await loadFriendsOverview(savedName, true);
+    showAppToast(
+      options.created ? "ثبت نام با موفقیت انجام شد." : "ورود با موفقیت انجام شد.",
+    );
+  };
+
   const handleSubmitAuth = async () => {
     const normalized = draftName.trim();
     if (normalized.length < 3) {
@@ -5511,45 +5697,31 @@ export function HomeShell({
       }
 
       const savedName = payload.user?.username ?? normalized;
-      clearClientEntitlements();
-      localStorage.setItem(PROFILE_USERNAME_STORAGE_KEY, savedName);
-      setProfileName(savedName);
-      setDraftName(savedName);
-      setIsGuestMode(false);
-      setIsAuthenticated(true);
-      if (profileMode === "register") {
-        // A just-made account has no rated games by construction. Saying so now
-        // closes the window where a click on a clock started a game before the
-        // summary read answered, which skipped the strength question the first
-        // game is supposed to ask.
-        setRatingCategories([]);
-        setRatingSummaryLoaded(true);
-      }
-      setHasPassword(true);
-      setActiveTab("profile");
-      setPassword("");
-      setConfirmPassword("");
-      // The form is gone once the account is in: leaving `auth=login` in the
-      // address would make a refresh reopen a form that has already been answered.
-      const address = new URL(window.location.href);
-      if (address.searchParams.has("auth")) {
-        address.searchParams.delete("auth");
-        window.history.replaceState(null, "", address);
-      }
-      setFriendSearchQuery("");
-      setFriendSearchResults([]);
-      await loadFriendsOverview(savedName, true);
-      showAppToast(
-        profileMode === "register"
-          ? "ثبت نام با موفقیت انجام شد."
-          : "ورود با موفقیت انجام شد.",
-      );
+      await completeAuthSuccess(savedName, {
+        created: profileMode === "register",
+        viaPhone: false,
+      });
     } catch {
       showAppToast("خطا در ارتباط با سرور پروفایل.");
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  const handlePhoneAuthenticated = (username: string, created: boolean) => {
+    void completeAuthSuccess(username, { created, viaPhone: true });
+  };
+
+  const handlePhoneBound = (masked: string) => {
+    setMaskedPhone(masked);
+    setAccountLinkOpen(false);
+    showAppToast("شماره موبایل به حساب شما اضافه شد.");
+    if (profileName.trim()) {
+      void loadNotifications(profileName.trim(), true);
+    }
+  };
+
+  const handleOpenAccountLink = () => setAccountLinkOpen(true);
 
   const handleChangePassword = async () => {
     if (!profileName.trim()) {
@@ -6263,6 +6435,10 @@ export function HomeShell({
               gameHistoryVisibility={gameHistoryVisibility}
               onGameHistoryVisibilityChange={handleGameHistoryVisibilityChange}
               recaptchaEnabled={recaptchaEnabled}
+              onPhoneAuthenticated={handlePhoneAuthenticated}
+              maskedPhone={maskedPhone}
+              onPhoneBound={handlePhoneBound}
+              onOpenAccountLink={() => setAccountLinkOpen(true)}
             />
           ) : null}
 
@@ -6271,6 +6447,12 @@ export function HomeShell({
               ratingKey={isAuthenticated ? ratingKey : null}
               playerName={profileName.trim() || guestName || "مهمان"}
               onLeave={handlePuzzleLeave}
+            />
+          ) : null}
+          {accountLinkOpen && isAuthenticated ? (
+            <AccountLinkPrompt
+              onClose={() => setAccountLinkOpen(false)}
+              onBound={handlePhoneBound}
             />
           ) : null}
           {isInviteModalOpen ? (

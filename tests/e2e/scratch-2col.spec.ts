@@ -1,13 +1,9 @@
 import { test, expect } from '@playwright/test'
+import { registerUserViaApi } from './register-via-api'
 
 test('scratch: two-column account rows', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.goto('/?tab=profile')
-  await page.getByTestId('profile-mode-register').click()
-  await page.getByTestId('profile-name-input').fill(`g${Date.now()}`)
-  await page.getByTestId('profile-password-input').fill('farzad82')
-  await page.getByTestId('profile-confirm-password-input').fill('farzad82')
-  await page.getByTestId('profile-register-btn').click()
+  await registerUserViaApi(page, `g${Date.now()}`, 'farzad82')
   await expect(page.getByTestId('profile-username-value')).toBeVisible({ timeout: 60_000 })
   await page.waitForTimeout(900)
 

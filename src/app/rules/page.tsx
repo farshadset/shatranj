@@ -34,6 +34,27 @@ export default function RulesPage() {
           </Link>
         </header>
 
+        <div className="mt-4 flex flex-wrap gap-2 text-xs">
+          <Link
+            href="/privacy"
+            className="rounded-full border border-[#3A3A3A] bg-[#1B1B1B] px-3 py-1.5 text-slate-300 transition hover:border-cyan-400/60 hover:text-cyan-200"
+          >
+            حریم خصوصی
+          </Link>
+          <Link
+            href="/terms"
+            className="rounded-full border border-[#3A3A3A] bg-[#1B1B1B] px-3 py-1.5 text-slate-300 transition hover:border-cyan-400/60 hover:text-cyan-200"
+          >
+            شرایط خرید و بازگشت وجه
+          </Link>
+          <Link
+            href="/contact"
+            className="rounded-full border border-[#3A3A3A] bg-[#1B1B1B] px-3 py-1.5 text-slate-300 transition hover:border-cyan-400/60 hover:text-cyan-200"
+          >
+            تماس با ما
+          </Link>
+        </div>
+
         <section className="mt-6 space-y-3">
           <h2 className="text-base font-bold text-slate-100">حساب کاربری</h2>
           <p className="text-sm leading-7 text-slate-400">
@@ -67,7 +88,8 @@ export default function RulesPage() {
           <p className="text-sm leading-7 text-slate-400">
             عمق تحلیل را کاربر انتخاب نمی‌کند: سرور آن را از سقف پلن، طول بازی و بودجهٔ
             باقی‌ماندهٔ روز انتخاب می‌کند و همیشه عمیق‌ترین عمقی که در آن شرایط ممکن است
-            را اجرا می‌کند.
+            را اجرا می‌کند. اگر حین تحلیل عجله داشته باشی، می‌توانی «سریع‌تر» را بزنی تا
+            یک پله از عمق کم شود.
           </p>
           <p className="text-sm leading-7 text-slate-400">
             قیمت‌های فعلی در صفحهٔ «قیمت» است و ممکن است با تغییر پلن‌ها عوض شود.

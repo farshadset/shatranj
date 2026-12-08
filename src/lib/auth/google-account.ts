@@ -169,6 +169,56 @@ export interface GoogleSignInResult {
   created: boolean
 }
 
+/**
+ * Attaches a Google identity to the account that is already signed in.
+ *
+ * Refuses to move a Google account that is linked elsewhere, and refuses to
+ * replace a different Google account already linked here: linking must never
+ * be a way to take over either side.
+ */
+export async function linkGoogleIdentityToProfile(
+  identity: GoogleIdentity,
+  username: string,
+): Promise<void> {
+  const normalized = username.trim().toLowerCase()
+  const profile = await findProfileByNormalized(normalized)
+  if (!profile) {
+    throw new GoogleAuthError('google_profile', 'حساب کاربری پیدا نشد.', 404)
+  }
+
+  const linked = await findLinkedAccount(identity.subject)
+  if (linked && linked.profile_id !== profile.id) {
+    throw new GoogleAuthError(
+      'google_already_linked',
+      'این حساب گوگل به حساب کاربری دیگری وصل است.',
+      409,
+    )
+  }
+
+  const client = getSupabaseAdmin()
+  if (!client) {
+    throw new GoogleAuthError('google_persistence', 'ارتباط با پایگاه داده برقرار نشد.', 503)
+  }
+  const { data: existing, error: existingError } = await client
+    .from('oauth_accounts')
+    .select('subject')
+    .eq('provider', 'google')
+    .eq('profile_id', profile.id)
+    .maybeSingle()
+  if (existingError) {
+    throw new GoogleAuthError('google_persistence', 'ارتباط با پایگاه داده برقرار نشد.', 503)
+  }
+  if (existing && existing.subject !== identity.subject) {
+    throw new GoogleAuthError(
+      'google_profile_has_link',
+      'برای این حساب یک گوگل دیگر ثبت شده است.',
+      409,
+    )
+  }
+
+  await writeLinkedAccount(identity, profile)
+}
+
 export async function signInWithGoogleIdentity(
   identity: GoogleIdentity,
 ): Promise<GoogleSignInResult> {

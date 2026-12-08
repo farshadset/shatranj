@@ -38,6 +38,7 @@ import { EvaluationBar } from '@/components/analysis/evaluation-bar'
 import { CapturedPieces } from '@/components/chess/captured-pieces'
 import { ConnectionBars, type ConnectionState } from '@/components/chess/connection-bars'
 import { MoveList } from '@/components/chess/move-list'
+import { ChatReportButton } from '@/components/chat/chat-report-button'
 import { MoveNavButton, MoveNavIcon } from '@/components/chess/move-nav'
 import { ClassroomBoard } from '@/components/classroom/classroom-board'
 import { ClassroomConfirmDialog } from '@/components/classroom/classroom-confirm-dialog'
@@ -1612,6 +1613,15 @@ export function ClassroomRoomView({
                             </p>
                           ) : null}
                           <p className="whitespace-pre-wrap break-words">{text}</p>
+                          {!mine ? (
+                            <ChatReportButton
+                              scope="classroom"
+                              roomId={room.roomId}
+                              messageId={String(event.id)}
+                              reportedUsername={event.senderName ?? undefined}
+                              excerpt={text}
+                            />
+                          ) : null}
                         </div>
                       )
                     })
@@ -1653,6 +1663,10 @@ export function ClassroomRoomView({
 
             {tab === 'call' ? (
               <div className="p-3">
+                <p className="mb-2 rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] px-2.5 py-2 text-[10px] leading-5 text-[#9f9a92]">
+                  صدای شما فقط به‌صورت هم‌زمان برای اعضای همین کلاس پخش می‌شود و
+                  تماس ضبط یا ذخیره نمی‌شود. با پیوستن، این پخش هم‌زمان را می‌پذیرید.
+                </p>
                 {!media.inCall ? (
                   <div className="rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-3">
                     <p className="text-sm font-semibold text-[#f0f0f0]">
@@ -1736,6 +1750,9 @@ export function ClassroomRoomView({
                         خروج
                       </button>
                     </div>
+                    <p className="mt-1.5 text-center text-[10px] text-[#9f9a92]">
+                      تماس ضبط یا ذخیره نمی‌شود.
+                    </p>
                   </>
                 )}
               </div>

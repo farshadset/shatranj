@@ -38,6 +38,14 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+/**
+ * Pauses carry a random spread on purpose: a fixed 2000 ms cadence is itself a bot
+ * signature, while a human's timing is never the same twice.
+ */
+function jitteredDelay(base: number, spread: number): Promise<void> {
+  return delay(base + Math.floor(Math.random() * spread))
+}
+
 const BLOCKED_PATTERN =
   /(rate limit|too many requests|try again later|unusual traffic|verify you.?re human|captcha|شما ربات|درخواست‌های بیش از حد|درخواست بیش از حد|بسیار زیاد|بعداً دوباره|بعدا دوباره)/i
 
@@ -255,7 +263,12 @@ export class DeepSeekBrowserRewriter {
         return true;
       })()`,
     )
-    await this.requireClient().send('Input.insertText', { text: prompt })
+    // One insertText for the whole prompt is instant and machine-perfect; typing it in
+    // pieces with uneven pauses looks like a person pasting and correcting.
+    for (const piece of prompt.match(/[\s\S]{1,400}/g) ?? [prompt]) {
+      await this.requireClient().send('Input.insertText', { text: piece })
+      await jitteredDelay(60, 240)
+    }
 
     let hasText = await this.requireClient().evaluate<boolean>(
       `(() => {
@@ -369,7 +382,7 @@ export class DeepSeekBrowserRewriter {
     let ticks = 0
 
     while (Date.now() < deadline) {
-      await delay(2000)
+      await jitteredDelay(1700, 800)
       ticks += 1
       if (ticks % 5 === 0) await this.keepAwake()
 
@@ -438,7 +451,7 @@ export class DeepSeekBrowserRewriter {
           } else {
             bodies.push(parseBodyResponse(response))
           }
-          if (chunks.length > 1) await delay(2500)
+          if (chunks.length > 1) await jitteredDelay(1800, 2400)
         }
 
         const body = normalizePersianText(bodies.join('\n\n'))

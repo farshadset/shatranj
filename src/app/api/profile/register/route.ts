@@ -6,6 +6,7 @@ import {
   consumeRegistrationBudget,
   tooManyRequests,
 } from '@/lib/security/rate-limit'
+import { passwordSignupRefusal } from '@/lib/auth/password-signup'
 
 interface RegisterBody {
   username: string
@@ -15,6 +16,8 @@ interface RegisterBody {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const refusal = passwordSignupRefusal()
+  if (refusal) return refusal
   try {
     let body: RegisterBody
     try {

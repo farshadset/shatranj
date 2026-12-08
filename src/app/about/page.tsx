@@ -134,6 +134,58 @@ export default function AboutPage() {
           </ul>
         </section>
 
+        {/* The engine and model licences. GPL asks for the licence and the source
+            to travel with the binaries served from public/engine and public/models. */}
+        <section className="mt-10" data-testid="about-engine-credits">
+          <h2 className="text-base font-bold text-slate-100">موتور و مدل هوش مصنوعی</h2>
+          <p className="mt-2 text-sm leading-7 text-slate-400">
+            ربات‌های تمرینی با مدل Maia بازی می‌کنند و تحلیل سطح بالا و بازی
+            ربات‌های قوی‌تر با موتور Stockfish انجام می‌شود. هر دو نرم‌افزار
+            آزاد و تحت پروانهٔ GNU GPL منتشر شده‌اند و متن کامل پروانه همراه
+            فایل‌هایشان در مخزن سایت (<code className="text-slate-400">public/engine</code> و{' '}
+            <code className="text-slate-400">public/models</code>) موجود است.
+          </p>
+          <ul className="mt-4 space-y-3">
+            <li className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+              <span className="block text-sm font-bold text-slate-200">Maia</span>
+              <span className="mt-0.5 block text-xs leading-5 text-slate-400">
+                وزن‌های مدل عصبی شطرنج · GPL-3.0-or-later ·{' '}
+                <a
+                  href="https://github.com/CSSLab/maia-chess"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-cyan-300 underline underline-offset-4 hover:text-cyan-200"
+                >
+                  پروژهٔ Maia
+                </a>
+              </span>
+            </li>
+            <li className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+              <span className="block text-sm font-bold text-slate-200">Stockfish (WebAssembly)</span>
+              <span className="mt-0.5 block text-xs leading-5 text-slate-400">
+                موتور شطرنج · GPL-3.0 ·{' '}
+                <a
+                  href="https://github.com/official-stockfish/Stockfish"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-cyan-300 underline underline-offset-4 hover:text-cyan-200"
+                >
+                  Stockfish
+                </a>{' '}
+                و{' '}
+                <a
+                  href="https://github.com/nmrugg/stockfish.js"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-cyan-300 underline underline-offset-4 hover:text-cyan-200"
+                >
+                  نسخهٔ WASM
+                </a>
+              </span>
+            </li>
+          </ul>
+        </section>
+
         <footer className="mt-10 border-t border-slate-800 pt-5 text-xs leading-6 text-slate-500">
           <p>© ۱۴۰۵ ChilliChess</p>
           <p className="mt-1">

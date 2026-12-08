@@ -100,31 +100,29 @@ export function AdminLogin({
   const [rememberMe, setRememberMe] = useState(false)
   const [originalTemplate, setOriginalTemplate] = useState<TemplateType | null>(null)
 
-  // Load saved credentials from localStorage on component mount
+  // Only the remembered username is restored. A password is never written to
+  // storage, and an older build that did write one is cleared here.
   useEffect(() => {
+    localStorage.removeItem('admin_password')
     const savedUsername = localStorage.getItem('admin_username')
-    const savedPassword = localStorage.getItem('admin_password')
     const savedRememberMe = localStorage.getItem('admin_remember_me')
     
-    if (savedUsername && savedPassword && savedRememberMe === 'true') {
+    if (savedUsername && savedRememberMe === 'true') {
       setUsername(savedUsername)
-      setPassword(savedPassword)
       setRememberMe(true)
     }
   }, [])
 
-  // Save credentials to localStorage
-  const saveCredentials = (username: string, password: string) => {
+  // The username may be remembered; the password never is.
+  const saveCredentials = (username: string) => {
     if (rememberMe) {
       localStorage.setItem('admin_username', username)
-      localStorage.setItem('admin_password', password)
       localStorage.setItem('admin_remember_me', 'true')
     } else {
-      // Clear saved credentials if remember me is unchecked
       localStorage.removeItem('admin_username')
-      localStorage.removeItem('admin_password')
       localStorage.setItem('admin_remember_me', 'false')
     }
+    localStorage.removeItem('admin_password')
   }
 
   // Clear saved credentials
@@ -137,17 +135,28 @@ export function AdminLogin({
     setRememberMe(false)
   }
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (username === 'retro' && password === 'majid') {
-      // Save credentials if remember me is checked
-      saveCredentials(username, password)
-      
+    setError('')
+    try {
+      const response = await fetch('/api/admin/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      })
+      if (!response.ok) {
+        setError(
+          response.status === 429
+            ? 'تلاش‌های زیاد؛ کمی بعد دوباره امتحان کنید'
+            : 'رمز عبور اشتباه است'
+        )
+        return
+      }
+      saveCredentials(username)
       onLogin(true)
       setShowLoginModal(false)
-      setError('')
-    } else {
-      setError('نام کاربری یا رمز عبور اشتباه است')
+    } catch {
+      setError('ارتباط با سرور برقرار نشد')
     }
   }
 

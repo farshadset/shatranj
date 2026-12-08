@@ -1,5 +1,6 @@
 import { expect, test, type Browser } from '@playwright/test'
 import { envValue } from './helpers/admin'
+import { registerUserViaApi } from './register-via-api'
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:3001'
 const username = `guard${Date.now() % 100000}`
@@ -11,13 +12,7 @@ async function register(browser: Browser, name: string): Promise<string> {
   const context = await browser.newContext({ baseURL: BASE })
   const page = await context.newPage()
   try {
-    await page.goto('/?tab=profile', { waitUntil: 'domcontentloaded' })
-    await page.getByTestId('profile-mode-register').click()
-    await page.getByTestId('profile-name-input').fill(name)
-    await page.getByTestId('profile-password-input').fill(password)
-    await page.getByTestId('profile-confirm-password-input').fill(password)
-    await page.getByTestId('profile-register-btn').click()
-    await expect(page.getByTestId('profile-username-value')).toContainText(name)
+    await registerUserViaApi(page, name, password)
     const session = (await context.cookies(BASE)).find(
       (item) => item.name === 'chilli-player',
     )

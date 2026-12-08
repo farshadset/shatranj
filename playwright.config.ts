@@ -27,6 +27,10 @@ export default defineConfig({
       port: 3001,
       timeout: 120_000,
       reuseExistingServer: !process.env.CI,
+      // The signup form sends an SMS code; in tests it must not spend real
+      // credit, and the code has to be readable, so the server echoes it
+      // instead of sending it (inert when NODE_ENV=production).
+      env: { PHONE_OTP_DEBUG: '1' },
     },
   ],
   projects: [

@@ -15,8 +15,8 @@ export const PAID_PLAN_IDS: PaidPlanId[] = ['bronze', 'silver', 'gold']
 export const DEFAULT_PLAN_PRICES: Record<PaidPlanId, PlanPrice> = {
   bronze: {
     planId: 'bronze',
-    monthlyToman: 149000,
-    yearlyToman: 119200,
+    monthlyToman: 249000,
+    yearlyToman: 199200,
     discountPercent: 0,
     discountNote: null,
     discountEndsAt: null,
@@ -24,8 +24,8 @@ export const DEFAULT_PLAN_PRICES: Record<PaidPlanId, PlanPrice> = {
   },
   silver: {
     planId: 'silver',
-    monthlyToman: 299000,
-    yearlyToman: 239200,
+    monthlyToman: 399000,
+    yearlyToman: 319200,
     discountPercent: 0,
     discountNote: null,
     discountEndsAt: null,
@@ -33,8 +33,8 @@ export const DEFAULT_PLAN_PRICES: Record<PaidPlanId, PlanPrice> = {
   },
   gold: {
     planId: 'gold',
-    monthlyToman: 499000,
-    yearlyToman: 399200,
+    monthlyToman: 599000,
+    yearlyToman: 479200,
     discountPercent: 0,
     discountNote: null,
     discountEndsAt: null,

@@ -1,4 +1,4 @@
-import { signInWithGoogleIdentity } from '@/lib/auth/google-account'
+import { linkGoogleIdentityToProfile, signInWithGoogleIdentity } from '@/lib/auth/google-account'
 import {
   exchangeGoogleCode,
   getGoogleOAuthConfig,
@@ -10,6 +10,7 @@ import {
   consumeGoogleAttempt,
 } from '@/lib/auth/oauth-state'
 import { attachPlayerSession, isPlayerSessionConfigured } from '@/lib/auth/session'
+import { playerSessionUsername } from '@/lib/auth/player-session-guard'
 import { safeNextPath } from '@/lib/admin/next-path'
 
 export const dynamic = 'force-dynamic'
@@ -72,6 +73,21 @@ export async function GET(request: Request): Promise<Response> {
       config,
       nonce: attempt.nonce,
     })
+
+    if (attempt.linkUsername) {
+      // The attempt cookie is unsigned, so the session cookie is the boundary:
+      // the Google account is attached only to the account signed in right now.
+      const session = await playerSessionUsername(request)
+      if (!session || session.trim().toLowerCase() !== attempt.linkUsername.trim().toLowerCase()) {
+        return failure('google_session')
+      }
+      await linkGoogleIdentityToProfile(identity, session)
+      const next = safeNextPath(attempt.next, '/?tab=profile')
+      const response = redirect(withQuery(next, 'auth', 'google-linked'))
+      response.headers.append('Set-Cookie', clearGoogleAttemptCookie())
+      return response
+    }
+
     const result = await signInWithGoogleIdentity(identity)
 
     const next = safeNextPath(attempt.next, '/?tab=profile')

@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type TouchEvent,
+} from "react";
+
 import Image from "next/image";
 import Link from "next/link";
 
@@ -110,10 +118,51 @@ const FREE_PLAN = {
 const TOP_NAV_LINKS = [
   { label: "خانه", href: "/" },
   { label: "پازل", href: "/?tab=puzzle" },
-  { label: "آموزش", href: "/learn" },
+  { label: "کلاس درس", href: "/classroom" },
   { label: "اخبار", href: "/news" },
   { label: "قیمت", href: "/pricing", active: true },
 ];
+
+/**
+ * The width where the paid plans stop being a row and become a swipeable deck.
+ *
+ * Kept the same as the `min-[900px]` classes that turn the section into a
+ * three-column grid: one breakpoint for the layout and this hook, so they can
+ * never disagree about which view is on screen.
+ */
+const STACK_MEDIA_QUERY = "(max-width: 899px)";
+
+/** How far a finger must travel before the deck deals the next card. */
+const SWIPE_THRESHOLD_PX = 48;
+
+/** A short, fast swipe counts even when it travels less than the threshold. */
+const FLICK_MIN_DISTANCE_PX = 24;
+const FLICK_MAX_DURATION_MS = 280;
+
+/** The card pulls much less at the ends, so the deck feels finite, not broken. */
+const EDGE_RESISTANCE = 0.3;
+
+function useStackView(): boolean {
+  const [isStack, setIsStack] = useState(false);
+
+  useEffect(() => {
+    const query = window.matchMedia(STACK_MEDIA_QUERY);
+    const sync = () => setIsStack(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
+
+  return isStack;
+}
+
+interface TouchStart {
+  x: number;
+  y: number;
+  at: number;
+  dragX: number;
+  horizontal: boolean | null;
+}
 
 function formatToman(value: number): string {
   return toPersianDigits(value.toLocaleString("en-US")).replace(/,/g, "٬");
@@ -127,10 +176,265 @@ export function PricingPage({
   discountCodes: PublicDiscountCode[];
 }) {
   const pricesAvailable = prices !== null;
+  const isStack = useStackView();
+  const [activePlan, setActivePlan] = useState(0);
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const touchStart = useRef<TouchStart | null>(null);
+  const settleFrame = useRef<number | null>(null);
+
+  const cancelSettle = () => {
+    if (settleFrame.current !== null) {
+      cancelAnimationFrame(settleFrame.current);
+      settleFrame.current = null;
+    }
+  };
+
+  // The transition is switched off while the finger is down so the card can
+  // track it exactly. Re-arm it in one commit and only then move the cards:
+  // restoring the transition and changing the transform in the same style
+  // recalculation starts no transition at all, so the card would teleport
+  // under its neighbour instead of sliding under it.
+  const settleDeck = (nextPlan?: number) => {
+    setDragging(false);
+    const finish = () => {
+      settleFrame.current = null;
+      setDragX(0);
+      if (nextPlan !== undefined) setActivePlan(nextPlan);
+    };
+    settleFrame.current = requestAnimationFrame(() => {
+      settleFrame.current = requestAnimationFrame(finish);
+    });
+  };
+
+  useEffect(() => () => {
+    if (settleFrame.current !== null) {
+      cancelAnimationFrame(settleFrame.current);
+    }
+  }, []);
 
   const handlePaidPlan = () => {
     showAppToast(
       "پرداخت آنلاین به‌زودی فعال می‌شود؛ برای فعال‌سازی طرح پیش از راه‌اندازی با پشتیبانی تماس بگیرید.",
+    );
+  };
+
+  const handleTouchStart = (event: TouchEvent<HTMLElement>) => {
+    if (!isStack) return;
+    cancelSettle();
+    const touch = event.touches[0];
+    touchStart.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      at: Date.now(),
+      dragX: 0,
+      horizontal: null,
+    };
+  };
+
+  const handleTouchMove = (event: TouchEvent<HTMLElement>) => {
+    const start = touchStart.current;
+    if (!start) return;
+    const touch = event.touches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+
+    // Wait for a few pixels before deciding: a mostly vertical move is the page
+    // scrolling, and once the gesture is called vertical it stays vertical.
+    if (start.horizontal === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      start.horizontal = Math.abs(dx) > Math.abs(dy);
+      if (start.horizontal) setDragging(true);
+    }
+    if (!start.horizontal) return;
+
+    start.dragX = dx;
+    const atEdge =
+      (dx < 0 && activePlan === PLANS.length - 1) ||
+      (dx > 0 && activePlan === 0);
+    setDragX(atEdge ? dx * EDGE_RESISTANCE : dx);
+  };
+
+  const handleTouchEnd = () => {
+    const start = touchStart.current;
+    touchStart.current = null;
+    if (!start || !start.horizontal) {
+      setDragging(false);
+      setDragX(0);
+      return;
+    }
+
+    const dx = start.dragX;
+    const flick =
+      Math.abs(dx) >= FLICK_MIN_DISTANCE_PX &&
+      Date.now() - start.at <= FLICK_MAX_DURATION_MS;
+
+    let nextPlan = activePlan;
+    if (dx <= -SWIPE_THRESHOLD_PX || (flick && dx < 0)) {
+      nextPlan = Math.min(PLANS.length - 1, activePlan + 1);
+    } else if (dx >= SWIPE_THRESHOLD_PX || (flick && dx > 0)) {
+      nextPlan = Math.max(0, activePlan - 1);
+    }
+
+    settleDeck(nextPlan);
+  };
+
+  // A cancelled gesture (system gesture, another finger) settles the deck where
+  // it is without treating the interruption as a swipe.
+  const handleTouchCancel = () => {
+    const start = touchStart.current;
+    touchStart.current = null;
+    if (!start || !start.horizontal) {
+      setDragging(false);
+      setDragX(0);
+      return;
+    }
+    settleDeck();
+  };
+
+  // One card markup for both views: on the phone the CSS fans the three in a
+  // single grid cell, the active card in front and its neighbours peeking from
+  // the sides; from 900px up the same elements are the three grid columns.
+  const renderPlanCard = (plan: PricingPlan, index: number) => {
+    const storedPrice = prices?.[plan.planId] ?? null;
+    const discountActive = storedPrice
+      ? isDiscountActive(storedPrice)
+      : false;
+    const discountPercent = storedPrice && discountActive
+      ? storedPrice.discountPercent
+      : 0;
+    const basePrice = storedPrice ? storedPrice.monthlyToman : 0;
+    const price = storedPrice
+      ? effectiveToman(basePrice, discountPercent)
+      : null;
+
+    const depth = Math.abs(index - activePlan);
+    const isActive = index === activePlan;
+    const buried = isStack && !isActive;
+    // Neighbours peek out on their own side so the deck reads as three cards
+    // even when the middle plan is the one on top: left and right of it.
+    const shift = Math.sign(index - activePlan) * (depth === 1 ? 16 : 24);
+    const scale = depth === 0 ? 1 : depth === 1 ? 0.97 : 0.92;
+
+    return (
+      <article
+        key={plan.id}
+        data-testid={`pricing-plan-${plan.id}`}
+        data-active={isActive}
+        aria-hidden={buried || undefined}
+        style={
+          {
+            zIndex: PLANS.length - depth,
+            "--card-shift": `${shift}%`,
+            "--card-scale": scale,
+            // Only the card under the finger follows it; the others stay put.
+            "--drag-x": isActive ? `${dragX}px` : "0px",
+          } as CSSProperties
+        }
+        className={[
+          "pricing-stack-card relative flex h-full flex-col overflow-hidden rounded-3xl border p-[29px] pb-[25px] backdrop-blur-[16px] min-[900px]:min-h-[448px]",
+          plan.featured
+            ? "border-[rgba(255,194,55,0.62)] bg-[linear-gradient(145deg,rgba(57,54,48,0.9),rgba(24,24,26,0.96)_54%,rgba(28,27,25,0.94))] shadow-[0_0_0_1px_rgba(255,196,58,0.125),0_18px_65px_rgba(0,0,0,0.533),0_0_36px_rgba(232,169,39,0.086),inset_0_1px_rgba(255,255,255,0.2)] min-[900px]:-translate-y-1"
+            : "border-white/[0.14] bg-[linear-gradient(145deg,rgba(39,40,45,0.88),rgba(17,18,21,0.94)_58%,rgba(23,24,28,0.9))] shadow-[0_20px_55px_rgba(0,0,0,0.28),inset_0_1px_rgba(255,255,255,0.07)]",
+        ].join(" ")}
+      >
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-[120px] left-[20%] h-[160px] w-[240px] bg-white opacity-[0.06] blur-[55px]"
+        />
+
+        {plan.featured ? (
+          <span className="absolute left-[25px] top-[24px] rounded-[22px] border border-[#d99e18] bg-[#29251a] px-3 py-2 text-[12px] font-bold leading-[1.2] text-[#ffbf18]">
+            ★
+            <span className="ms-1 font-[550] text-white">
+              محبوب‌ترین
+            </span>
+          </span>
+        ) : null}
+
+        <h2 className="mb-[17px] text-[21px] font-[550] leading-[1.2] text-[#e3e3e6]">
+          {plan.name}
+        </h2>
+
+        <p className="mb-[15px] flex flex-wrap items-baseline gap-[7px]">
+          {storedPrice && discountPercent > 0 ? (
+            <span className="text-[15px] text-[#898a91] line-through">
+              {formatToman(basePrice)}
+            </span>
+          ) : null}
+          {price === null ? (
+            <span className="text-[24px] font-[650] leading-[1.3] text-[#a7a8ae]">
+              قیمت در دسترس نیست
+            </span>
+          ) : (
+            <>
+              <strong className="text-[clamp(34px,3.2vw,47px)] font-[650] leading-[1.2] tracking-[-1.7px] text-[#f5f5f6] max-[900px]:text-[43px]">
+                {formatToman(price)}
+              </strong>
+              <span className="text-[14px] text-[#898a91]">
+                تومان / ماه
+              </span>
+            </>
+          )}
+        </p>
+
+        {storedPrice && discountPercent > 0 ? (
+          <p className="mb-3 text-[12px] font-semibold text-[#f3c34f]">
+            {toPersianDigits(String(discountPercent))}٪ تخفیف
+            {storedPrice.discountNote ? ` · ${storedPrice.discountNote}` : ""}
+          </p>
+        ) : null}
+
+        <p className="mb-[19px] min-h-[47px] text-[15px] leading-[1.55] text-[#b9b9bf]">
+          {plan.tagline[0]}{" "}
+          <br className="max-[900px]:hidden" />
+          {plan.tagline[1]}
+        </p>
+
+        <button
+          type="button"
+          onClick={handlePaidPlan}
+          disabled={!storedPrice}
+          tabIndex={buried ? -1 : undefined}
+          data-testid={`pricing-cta-${plan.id}`}
+          className={[
+            "flex min-h-[48px] w-full items-center justify-center rounded-[13px] px-4 text-[14px] font-semibold transition hover:-translate-y-0.5 hover:brightness-[1.12] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:brightness-100",
+            plan.featured
+              ? "border border-[#ffda5a] bg-[linear-gradient(110deg,#ffcb32,#ffad05)] text-[#17130a] shadow-[0_6px_22px_rgba(245,173,25,0.188),inset_0_1px_rgba(255,255,255,0.533)]"
+              : "border border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_5px_15px_rgba(0,0,0,0.2)]",
+          ].join(" ")}
+        >
+          {storedPrice ? plan.cta : "قیمت در دسترس نیست"}
+        </button>
+
+        <div className="mb-[18px] mt-[25px] flex items-center gap-3 text-[11px] font-normal leading-[1.2] tracking-[2px] text-[#85868d]">
+          <span className="h-px flex-1 bg-[linear-gradient(90deg,rgba(255,255,255,0.165),transparent)]" />
+          <span>امکانات</span>
+          <span className="h-px flex-1 bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.165))]" />
+        </div>
+
+        <ul className="grid gap-[14px]">
+          {plan.features.map((feature) => (
+            <li
+              key={feature}
+              className="flex items-center gap-[13px] text-[14px] leading-[1.2] text-[#c6c6cb]"
+            >
+              <span
+                aria-hidden="true"
+                className={[
+                  "grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[12px] font-bold leading-none",
+                  plan.featured
+                    ? "border-[#e9a900] bg-[#292316] text-[#ffbf18]"
+                    : "border-[#777980] bg-[linear-gradient(145deg,#55575d,#292a2e)] text-[#e6e7e9]",
+                ].join(" ")}
+              >
+                ✓
+              </span>
+              <span>{feature}</span>
+            </li>
+          ))}
+        </ul>
+      </article>
     );
   };
 
@@ -251,132 +555,40 @@ export function PricingPage({
           <PublicDiscountCodes codes={discountCodes} period="monthly" />
 
           <section
-            className="mx-auto mt-10 grid w-full max-w-[520px] gap-[18px] min-[900px]:max-w-[1110px] min-[900px]:grid-cols-3 min-[900px]:items-stretch min-[900px]:gap-[22px]"
+            className={[
+              "pricing-stack mx-auto mt-10 grid w-full max-w-[520px] touch-pan-y gap-[18px] overflow-x-clip min-[900px]:max-w-[1110px] min-[900px]:grid-cols-3 min-[900px]:items-stretch min-[900px]:gap-[22px]",
+              dragging ? "pricing-stack--dragging" : "",
+            ].join(" ")}
             aria-label="طرح‌های قیمت"
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleTouchCancel}
           >
-            {PLANS.map((plan) => {
-              const storedPrice = prices?.[plan.planId] ?? null;
-              const discountActive = storedPrice
-                ? isDiscountActive(storedPrice)
-                : false;
-              const discountPercent = storedPrice && discountActive
-                ? storedPrice.discountPercent
-                : 0;
-              const basePrice = storedPrice ? storedPrice.monthlyToman : 0;
-              const price = storedPrice
-                ? effectiveToman(basePrice, discountPercent)
-                : null;
-
-              return (
-                <article
-                  key={plan.id}
-                  data-testid={`pricing-plan-${plan.id}`}
-                  className={[
-                    "relative flex h-full flex-col overflow-hidden rounded-3xl border p-[29px] pb-[25px] backdrop-blur-[16px] min-[900px]:min-h-[448px]",
-                    plan.featured
-                      ? "border-[rgba(255,194,55,0.62)] bg-[linear-gradient(145deg,rgba(57,54,48,0.9),rgba(24,24,26,0.96)_54%,rgba(28,27,25,0.94))] shadow-[0_0_0_1px_rgba(255,196,58,0.125),0_18px_65px_rgba(0,0,0,0.533),0_0_36px_rgba(232,169,39,0.086),inset_0_1px_rgba(255,255,255,0.2)] min-[900px]:-translate-y-1"
-                      : "border-white/[0.14] bg-[linear-gradient(145deg,rgba(39,40,45,0.88),rgba(17,18,21,0.94)_58%,rgba(23,24,28,0.9))] shadow-[0_20px_55px_rgba(0,0,0,0.28),inset_0_1px_rgba(255,255,255,0.07)]",
-                  ].join(" ")}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -top-[120px] left-[20%] h-[160px] w-[240px] bg-white opacity-[0.06] blur-[55px]"
-                  />
-
-                  {plan.featured ? (
-                    <span className="absolute left-[25px] top-[24px] rounded-[22px] border border-[#d99e18] bg-[#29251a] px-3 py-2 text-[12px] font-bold leading-[1.2] text-[#ffbf18]">
-                      ★
-                      <span className="ms-1 font-[550] text-white">
-                        محبوب‌ترین
-                      </span>
-                    </span>
-                  ) : null}
-
-                  <h2 className="mb-[17px] text-[21px] font-[550] leading-[1.2] text-[#e3e3e6]">
-                    {plan.name}
-                  </h2>
-
-                  <p className="mb-[15px] flex flex-wrap items-baseline gap-[7px]">
-                    {storedPrice && discountPercent > 0 ? (
-                      <span className="text-[15px] text-[#898a91] line-through">
-                        {formatToman(basePrice)}
-                      </span>
-                    ) : null}
-                    {price === null ? (
-                      <span className="text-[24px] font-[650] leading-[1.3] text-[#a7a8ae]">
-                        قیمت در دسترس نیست
-                      </span>
-                    ) : (
-                      <>
-                        <strong className="text-[clamp(34px,3.2vw,47px)] font-[650] leading-[1.2] tracking-[-1.7px] text-[#f5f5f6] max-[900px]:text-[43px]">
-                          {formatToman(price)}
-                        </strong>
-                        <span className="text-[14px] text-[#898a91]">
-                          تومان / ماه
-                        </span>
-                      </>
-                    )}
-                  </p>
-
-                  {storedPrice && discountPercent > 0 ? (
-                    <p className="mb-3 text-[12px] font-semibold text-[#f3c34f]">
-                      {toPersianDigits(String(discountPercent))}٪ تخفیف
-                      {storedPrice.discountNote ? ` · ${storedPrice.discountNote}` : ""}
-                    </p>
-                  ) : null}
-
-                  <p className="mb-[19px] min-h-[47px] text-[15px] leading-[1.55] text-[#b9b9bf]">
-                    {plan.tagline[0]}{" "}
-                    <br className="max-[900px]:hidden" />
-                    {plan.tagline[1]}
-                  </p>
-
-                  <button
-                    type="button"
-                    onClick={handlePaidPlan}
-                    disabled={!storedPrice}
-                    data-testid={`pricing-cta-${plan.id}`}
-                    className={[
-                      "flex min-h-[48px] w-full items-center justify-center rounded-[13px] px-4 text-[14px] font-semibold transition hover:-translate-y-0.5 hover:brightness-[1.12] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:brightness-100",
-                      plan.featured
-                        ? "border border-[#ffda5a] bg-[linear-gradient(110deg,#ffcb32,#ffad05)] text-[#17130a] shadow-[0_6px_22px_rgba(245,173,25,0.188),inset_0_1px_rgba(255,255,255,0.533)]"
-                        : "border border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_5px_15px_rgba(0,0,0,0.2)]",
-                    ].join(" ")}
-                  >
-                    {storedPrice ? plan.cta : "قیمت در دسترس نیست"}
-                  </button>
-
-                  <div className="mb-[18px] mt-[25px] flex items-center gap-3 text-[11px] font-normal leading-[1.2] tracking-[2px] text-[#85868d]">
-                    <span className="h-px flex-1 bg-[linear-gradient(90deg,rgba(255,255,255,0.165),transparent)]" />
-                    <span>امکانات</span>
-                    <span className="h-px flex-1 bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.165))]" />
-                  </div>
-
-                  <ul className="grid gap-[14px]">
-                    {plan.features.map((feature) => (
-                      <li
-                        key={feature}
-                        className="flex items-center gap-[13px] text-[14px] leading-[1.2] text-[#c6c6cb]"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={[
-                            "grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[12px] font-bold leading-none",
-                            plan.featured
-                              ? "border-[#e9a900] bg-[#292316] text-[#ffbf18]"
-                              : "border-[#777980] bg-[linear-gradient(145deg,#55575d,#292a2e)] text-[#e6e7e9]",
-                          ].join(" ")}
-                        >
-                          ✓
-                        </span>
-                        <span>{feature}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </article>
-              );
-            })}
+            {PLANS.map(renderPlanCard)}
           </section>
+
+          <div
+            className="mt-5 flex items-center justify-center gap-2 min-[900px]:hidden"
+            aria-label="انتخاب طرح قیمت"
+          >
+            {PLANS.map((plan, index) => (
+              <button
+                key={plan.id}
+                type="button"
+                onClick={() => setActivePlan(index)}
+                aria-label={`نمایش طرح ${plan.name}`}
+                aria-current={index === activePlan ? "true" : undefined}
+                data-testid={`pricing-dot-${plan.id}`}
+                className={[
+                  "h-2.5 rounded-full transition-all duration-300",
+                  index === activePlan
+                    ? "w-7 bg-[#ffbf18]"
+                    : "w-2.5 bg-white/20 hover:bg-white/35",
+                ].join(" ")}
+              />
+            ))}
+          </div>
 
           <section
             className="mx-auto mt-[18px] w-full max-w-[520px] min-[900px]:max-w-[1110px]"
@@ -395,9 +607,6 @@ export function PricingPage({
                 <div className="min-w-0">
                   <h2 className="flex flex-wrap items-center gap-2 text-[21px] font-[550] leading-[1.2] text-[#e3e3e6]">
                     {FREE_PLAN.name}
-                    <span className="rounded-[22px] border border-white/[0.12] bg-white/[0.04] px-3 py-1 text-[11px] font-bold leading-[1.2] text-[#c9c9cf]">
-                      رایگان
-                    </span>
                   </h2>
                   <p className="mt-[10px] text-[15px] leading-[1.55] text-[#b9b9bf]">
                     {FREE_PLAN.tagline}
@@ -448,6 +657,20 @@ export function PricingPage({
 
           <footer className="mx-auto mt-10 flex max-w-5xl flex-col items-center justify-between gap-2 border-t border-white/[0.07] pt-5 text-xs text-[#686a71] sm:flex-row">
             <span className="font-semibold text-[#a5a6ac]">♞ ChilliChess</span>
+            <nav className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+              <Link href="/rules" className="transition hover:text-[#a5a6ac]">
+                قوانین
+              </Link>
+              <Link href="/privacy" className="transition hover:text-[#a5a6ac]">
+                حریم خصوصی
+              </Link>
+              <Link href="/terms" className="transition hover:text-[#a5a6ac]">
+                شرایط خرید و بازگشت وجه
+              </Link>
+              <Link href="/contact" className="transition hover:text-[#a5a6ac]">
+                تماس
+              </Link>
+            </nav>
             <span>هر حرکتی مهم است.</span>
           </footer>
         </div>

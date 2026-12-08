@@ -8,7 +8,7 @@ test.use({ ...devices['iPhone 13'] })
 const BAR = 'rgb(20, 20, 20)'
 
 test('the bar keeps one background on every page', async ({ page }) => {
-  for (const route of ['/personal', '/bot', '/?tab=puzzle', '/?tab=profile', '/about', '/learn', '/sync']) {
+  for (const route of ['/personal', '/bot', '/?tab=puzzle', '/?tab=profile', '/about', '/sync']) {
     await page.goto(route, { waitUntil: 'domcontentloaded' })
     // the home page reads `?tab=` on the client, so the bar settles a beat after load
     const panel = page.locator(PANEL)

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { requireDataApi } from './data-api-guard'
+import { registerUserViaApi } from './register-via-api'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -278,13 +279,7 @@ const registerUser = async (targetPage: Page, username: string, password = 'secr
       })
     })
     .toBe('ok')
-  await navToTab(targetPage, 'profile')
-  await targetPage.getByTestId('profile-mode-register').click()
-  await targetPage.getByTestId('profile-name-input').fill(username)
-  await targetPage.getByTestId('profile-password-input').fill(password)
-  await targetPage.getByTestId('profile-confirm-password-input').fill(password)
-  await targetPage.getByTestId('profile-register-btn').click()
-  await expect(targetPage.getByTestId('profile-username-value')).toContainText(username)
+  await registerUserViaApi(targetPage, username, password)
   await navToTab(targetPage, 'home')
 }
 
@@ -371,11 +366,17 @@ test.describe('Home actions and profile registration', () => {
     roomIdOf(page)
   })
 
-  test('a registration sent before the storage answer still goes through', async ({
+  test('a login sent before the storage answer still goes through', async ({
     page,
   }) => {
     const user = `early-${String(Date.now()).slice(-8)}`
     trackedProfiles.add(user)
+
+    // The account exists already; the form under test is login.
+    const created = await page.request.post('/api/profile/register', {
+      data: { username: user, password: 'secret123', confirmPassword: 'secret123' },
+    })
+    expect(created.ok()).toBeTruthy()
 
     // Hold the health answer the page asks for at mount. The form used to keep
     // that one answer forever, so a reader who submitted inside this window was
@@ -389,11 +390,9 @@ test.describe('Home actions and profile registration', () => {
     await page.evaluate(() => localStorage.clear())
     await page.reload()
     await navToTab(page, 'profile')
-    await page.getByTestId('profile-mode-register').click()
     await page.getByTestId('profile-name-input').fill(user)
     await page.getByTestId('profile-password-input').fill('secret123')
-    await page.getByTestId('profile-confirm-password-input').fill('secret123')
-    await page.getByTestId('profile-register-btn').click()
+    await page.getByTestId('profile-login-btn').click()
 
     await expect(page.getByTestId('profile-username-value')).toContainText(user, {
       timeout: 30_000,

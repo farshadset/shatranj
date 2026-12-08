@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 
 import { ClubsPage } from '@/components/clubs/clubs-page'
+import { SwipeBackHome } from '@/components/clubs/swipe-back-home'
 
 export const metadata: Metadata = {
   title: 'باشگاه‌ها | چیلی‌چس',
@@ -11,5 +12,9 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic'
 
 export default function ClubsRoute() {
-  return <ClubsPage />
+  return (
+    <SwipeBackHome>
+      <ClubsPage />
+    </SwipeBackHome>
+  )
 }

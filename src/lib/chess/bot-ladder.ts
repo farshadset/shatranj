@@ -35,25 +35,15 @@
  *
  * ## Where the names come from
  *
- * Every rung below 2600 carries a first name and nothing else. They are the
- * ladder's own, not borrowed: a rung named after a person claims something about
- * that person, and there is no person to claim anything about at 300 or at 3800.
- * A first name says only what a name says — this is somebody, not a machine, and
- * not a particular anybody — which is the one claim the site can keep.
+ * Every rung carries a first name and nothing else. They are the ladder's own,
+ * not borrowed: a rung named after a person claims something about that person,
+ * and there is no person to claim anything about at 300 or at 3800. A first name
+ * says only what a name says — this is somebody, not a machine, and not a
+ * particular anybody — which is the one claim the site can keep.
  *
- * From 2600 the rung names a real player, and `fideRating` carries that player's
- * FIDE rating from the October 2026 list. The rung and that rating are not the
- * same number, and the ladder steps by a round number the player reads as the
- * strength while the name refers to somebody rated elsewhere; pretending the two
- * were one would be the same lie as the engine one.
- *
- * The picker does not print the FIDE rating. The rung is what a game is played at
- * and the only number the ladder acts on, so it is the one on the card; the
- * rating stays in the data because it is the claim behind the name, and because
- * it is what tells a named rung from a drawn one.
- *
- * Above 2900 the names go back to first names, because nobody plays at 3000 and a
- * name that implied otherwise would make the ladder harder to trust, not easier.
+ * The rungs above 2550 used to carry real players' full names, their FIDE
+ * ratings and likenesses. They no longer do: a strong rung is a strength, not a
+ * statement about somebody who never agreed to be on this ladder.
  */
 
 /** Which engine plays a tier. */
@@ -70,17 +60,13 @@ export interface BotTier {
   id: string
   rating: number
   label: string
-  /** The FIDE rating behind the name, when the tier borrows a real player's. */
-  fideRating?: number
   /** What the name refers to, shown under the label. */
   note?: string
   /**
-   * The player's photograph, when there is one to use.
+   * The rung's portrait, when one was drawn for it.
    *
-   * Absent for every rung that names nobody, and for one that does: Shamsiddin
-   * Vakhidov is on the ladder and Commons has no freely licensed photograph of
-   * him, so that rung falls through to the drawn portrait. See
-   * `public/bot-faces/CREDITS.md`.
+   * Absent for every rung that has none: `botFaceFor` then falls through to the
+   * drawing derived from the rating. No rung wears a real person's likeness.
    *
    * The rung's own drawing is not named here — it is at a path derived from the
    * rating, so that adding a rung cannot leave it without one.
@@ -140,7 +126,6 @@ function engineFor(rating: number): BotEngine {
 interface TierSeed {
   rating: number
   label: string
-  fideRating?: number
   note?: string
   face?: string
 }
@@ -186,63 +171,15 @@ const TIER_SEEDS: TierSeed[] = [
   { rating: 2500, label: 'جمشید', face: '/bot-faces/2500.jpg' },
   { rating: 2550, label: 'حامد', face: '/bot-faces/2550.jpg' },
 
-  // The named rungs. `fideRating` is the October 2026 FIDE list, and it is not
-  // the rung: the rung is the round number the ladder steps by, and the two are
-  // shown together rather than one being quietly rounded into the other.
-  {
-    rating: 2600,
-    label: 'محجوب',
-    face: '/bot-faces/2600.jpg',
-    // Unverified: the player has not been rated recently enough to be on the
-    // current list, so no FIDE rating is claimed for this rung.
-    note: 'رکورد جهانی بازی همزمان با ۵۰۰ حریف',
-  },
-  {
-    rating: 2650,
-    label: 'وحیدوف',
-    fideRating: 2649,
-    // A generated portrait rather than a photograph of the player. It used to be the one
-    // named rung with no picture at all, and fell through to a drawn face while the five
-    // rungs either side of it wore one — which read as the site not knowing who this was,
-    // rather than as the site choosing not to guess. See public/bot-faces/CREDITS.md.
-    face: '/bot-faces/2650.jpg',
-    note: 'ریتینگ رسمی FIDE، رده‌بندی اکتبر ۲۰۲۶',
-  },
-  {
-    rating: 2700,
-    label: 'مقصودلو',
-    fideRating: 2705,
-    face: '/bot-faces/2700.jpg',
-    note: 'قهرمان جهان نوجوانان',
-  },
-  {
-    rating: 2750,
-    label: 'طباطبایی',
-    fideRating: 2728,
-    face: '/bot-faces/2750.jpg',
-    note: 'ریتینگ رسمی FIDE، رده‌بندی اکتبر ۲۰۲۶',
-  },
-  {
-    rating: 2800,
-    label: 'فیروزجا',
-    fideRating: 2757,
-    face: '/bot-faces/2800.jpg',
-    note: 'جوان‌ترین بازیکن تاریخ که به ۲۸۰۰ رسید',
-  },
-  {
-    rating: 2850,
-    label: 'ناکامورا',
-    fideRating: 2792,
-    face: '/bot-faces/2850.jpg',
-    note: 'ریتینگ رسمی FIDE، رده‌بندی اکتبر ۲۰۲۶',
-  },
-  {
-    rating: 2900,
-    label: 'کارلسن',
-    fideRating: 2823,
-    face: '/bot-faces/2900.jpg',
-    note: 'رتبهٔ اول جهان — ریتینگ رسمی FIDE، اکتبر ۲۰۲۶',
-  },
+  // The top rungs. A first name, a note about the rung rather than about a
+  // person, and the drawn portrait `botFaceFor` derives from the rating.
+  { rating: 2600, label: 'مرتضی', note: 'حریف تمرینی سطح بالا' },
+  { rating: 2650, label: 'شمس‌الدین', note: 'حریف تمرینی سطح بالا' },
+  { rating: 2700, label: 'پرهام', note: 'حریف تمرینی سطح بالا' },
+  { rating: 2750, label: 'امین‌رضا', note: 'حریف تمرینی سطح بالا' },
+  { rating: 2800, label: 'علیرضا', note: 'حریف تمرینی سطح بالا' },
+  { rating: 2850, label: 'هیکارو', note: 'حریف تمرینی سطح بالا' },
+  { rating: 2900, label: 'مگنوس', note: 'حریف تمرینی سطح بالا' },
 
   // Beyond anyone, and so named as people rather than as claims: there is nobody
   // to borrow a name from at 3100, and a first name is the only claim the ladder
@@ -261,7 +198,6 @@ export const BOT_TIERS: BotTier[] = TIER_SEEDS.map((seed) => {
     id: String(seed.rating),
     rating: seed.rating,
     label: seed.label,
-    ...(seed.fideRating !== undefined ? { fideRating: seed.fideRating } : {}),
     ...(seed.note !== undefined ? { note: seed.note } : {}),
     ...(seed.face !== undefined ? { face: seed.face } : {}),
     engine,
@@ -381,8 +317,8 @@ export const BOT_OPPONENT_MARKER = 'ربات شطرنج'
 /**
  * How the opponent is named in the room row.
  *
- * The tier's own name, not the marker alone: a player who picked Carlsen should
- * see Carlsen in the history, and a player who picked «تازه‌قدم» should see that.
+ * The tier's own name, not the marker alone: a player who picked «مگنوس» should
+ * see «مگنوس» in the history, and a player who picked «تازه‌قدم» should see that.
  * The marker stays in front so the seat is still never mistaken for a person at a
  * desk on a page that has no picture to say it with.
  */

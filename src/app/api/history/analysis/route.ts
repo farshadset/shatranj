@@ -12,7 +12,11 @@ import {
   type ReviewOutcome,
 } from '@/lib/chess/analysis/review-service'
 import { readGame } from '@/lib/chess/supabase-game-store'
-import { autoReviewDepth } from '@/lib/chess/review-depth'
+import {
+  autoReviewDepth,
+  clampReviewDepth,
+  normalizeReviewDepth,
+} from '@/lib/chess/review-depth'
 import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
 import {
   ENGINE_DAILY_BUDGET_SECONDS,
@@ -114,6 +118,10 @@ export async function GET(request: Request): Promise<Response> {
         ? ENGINE_FREE_DAILY_BUDGET_SECONDS
         : ENGINE_DAILY_BUDGET_SECONDS
     const remainingEngineSeconds = await engineSecondsRemaining(budgetSeconds)
+    // A client hint can only make the review faster, never deeper than the server's
+    // own choice from the plan, the game's length and the day's allowance.
+    const depthHintParam = params.get('depth')
+    const depthHint = depthHintParam === null ? null : normalizeReviewDepth(depthHintParam)
 
     /**
      * A game of ours is reviewed under its room id, whichever page asked.
@@ -142,11 +150,13 @@ export async function GET(request: Request): Promise<Response> {
           409
         )
       }
-      const reviewDepth = autoReviewDepth({
+      const autoDepth = autoReviewDepth({
         planMaxDepth: viewer.entitlements.maxReviewDepth,
         plies,
         remainingEngineSeconds,
       })
+      const reviewDepth =
+        depthHint === null ? autoDepth : clampReviewDepth(depthHint, autoDepth)
       // Every click spends one, stored review or not: the page is the unit the plan
       // sells, not the engine pass. A browser review that already spent it under this
       // event id makes this call free instead of a second charge.
@@ -186,11 +196,13 @@ export async function GET(request: Request): Promise<Response> {
       )
     }
 
-    const reviewDepth = autoReviewDepth({
+    const autoDepth = autoReviewDepth({
       planMaxDepth: viewer.entitlements.maxReviewDepth,
       plies: game.moves.length,
       remainingEngineSeconds,
     })
+    const reviewDepth =
+      depthHint === null ? autoDepth : clampReviewDepth(depthHint, autoDepth)
     const reviewKey = reviewKeyOf(board, gameId)
 
     // A provider's PGN is all there is: its result header decides the outcome, and the

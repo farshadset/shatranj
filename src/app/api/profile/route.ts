@@ -8,6 +8,7 @@ import {
   withProfileUserRead,
 } from '@/lib/profile/persistence'
 import { guardCredentialAuth } from '@/lib/auth/login-guard'
+import { passwordSignupRefusal } from '@/lib/auth/password-signup'
 import { remapOAuthAccountsOnRename } from '@/lib/auth/google-account'
 import { attachPlayerSession } from '@/lib/auth/session'
 import {
@@ -28,6 +29,9 @@ import {
   listDiscountNotifications,
   markDiscountNotificationsRead,
 } from '@/lib/discounts/service'
+import { findPhoneForProfile } from '@/lib/auth/phone-account'
+import { maskPhone } from '@/lib/auth/phone'
+import { stableProfileId } from '@/lib/profile/profile-id'
 
 type JsonRecord = Record<string, unknown>
 const PROFILE_STORE_URL = process.env.PROFILE_STORE_URL?.trim() ?? ''
@@ -186,7 +190,7 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   if (action === 'friends') {
-    return handleFriends(searchParams)
+    return handleFriends(searchParams, request)
   }
 
   return withProfileStoreLock(() => handleGet(action, searchParams))
@@ -257,7 +261,10 @@ async function handleNotifications(
   )
 }
 
-async function handleFriends(searchParams: URLSearchParams): Promise<Response> {
+async function handleFriends(
+  searchParams: URLSearchParams,
+  request: Request,
+): Promise<Response> {
   try {
     const username = searchParams.get('username') ?? ''
     // `viewer` present means this is a look at someone else's account. The
@@ -273,6 +280,16 @@ async function handleFriends(searchParams: URLSearchParams): Promise<Response> {
     )
     if (result instanceof Response) {
       return result
+    }
+
+    // The phone is part of one's own account view only; a visitor never sees it.
+    const sessionUsername = await playerSessionUsername(request)
+    if (
+      sessionUsername &&
+      sessionUsername.trim().toLowerCase() === username.trim().toLowerCase()
+    ) {
+      const phone = await findPhoneForProfile(stableProfileId(username.trim().toLowerCase()))
+      return Response.json({ ...result, phone: phone ? maskPhone(phone) : null }, { status: 200 })
     }
     return Response.json(result, { status: 200 })
   } catch (error: unknown) {
@@ -340,6 +357,10 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   if (action === 'register') {
+    const refusal = passwordSignupRefusal()
+    if (refusal) {
+      return refusal
+    }
     const budget = consumeRegistrationBudget({ scope: 'register', request })
     if (!budget.allowed) {
       return tooManyRequests(budget)

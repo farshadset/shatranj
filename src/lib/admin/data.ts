@@ -1,5 +1,6 @@
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { isAdminConfigured } from '@/lib/admin/session'
+import { audienceWindows } from '@/lib/admin/audience-windows'
 import { formatLobbyTimeControl } from '@/lib/chess/time-control'
 import { ENGINE_DAILY_BUDGET_SECONDS } from '@/lib/chess/analysis/engine-budget'
 import { liveTaskCount, reviewActivity } from '@/lib/server/live-activity'
@@ -94,6 +95,21 @@ export type Overview = {
     games: number
   }>
   /**
+   * One row per time window: distinct people seen online, accounts created and
+   * accounts bought. A metric is null when its source could not be read, which is
+   * not the same as zero.
+   */
+  audience: Array<{
+    id: string
+    label: string
+    description: string
+    online: number | null
+    signups: number | null
+    purchases: number | null
+  }>
+  /** Accounts on a paid plan right now. */
+  paidProfiles: number
+  /**
    * Heavy work in flight on this server process right now: full-game reviews and
    * best-move key searches. Read from the process-shared counters, not the database,
    * so they are per web container rather than site-wide.
@@ -133,6 +149,7 @@ export async function getOverview(): Promise<Overview> {
 
   const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString()
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+  const windows = audienceWindows()
   // The classroom's own presence window: a participant counts as in the room for 45
   // seconds after their last heartbeat, so a room with one is a class actually being
   // held rather than a row somebody left behind.
@@ -185,6 +202,8 @@ export async function getOverview(): Promise<Overview> {
     latestBackupResult,
     classroomPresenceResult,
     engineSecondsResult,
+    paidProfiles,
+    audienceResult,
   ] = await Promise.all([
     countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true })),
     countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'waiting')),
@@ -284,6 +303,24 @@ export async function getOverview(): Promise<Overview> {
       data: unknown
       error: { message: string } | null
     }>,
+    countOfQuery(
+      admin
+        .from('profiles')
+        .select('id', { count: 'exact', head: true })
+        .in('plan', ['bronze', 'silver', 'gold']),
+    ),
+    // Distinct online browsers, signups and purchases per window, counted in
+    // one SQL call: PostgREST can count rows but not distinct values, and nine
+    // windows of three metrics would otherwise be twenty-seven round trips.
+    ((admin.rpc as unknown) as (
+      fn: string,
+      args: Record<string, unknown>,
+    ) => Promise<{
+      data: Array<Record<string, unknown>> | null
+      error: { message: string } | null
+    }>)('admin_audience_counts', {
+      p_windows: windows.map(({ id, since, until }) => ({ id, since, until })),
+    }),
   ])
 
   const { data: settingsRow, error: settingsError } = await admin
@@ -371,6 +408,33 @@ export async function getOverview(): Promise<Overview> {
           people: classroomRows.length,
         }
 
+  // The audience matrix. Online and signups come back per window from the SQL
+  // call; a failed call leaves both as dashes rather than nine zeroes that would
+  // claim nobody ever showed up.
+  const audienceRows = audienceResult.data ?? []
+  if (audienceResult.error) {
+    console.warn(
+      '[admin/overview] admin_audience_counts unreadable',
+      audienceResult.error.message,
+    )
+  }
+  const audienceByWindow = new Map(
+    audienceRows.map((row) => [String(row.window_id ?? ''), row]),
+  )
+  const audience: Overview['audience'] = windows.map((window) => {
+    const row = audienceByWindow.get(window.id)
+    const read = (metric: string): number | null =>
+      audienceResult.error || !row ? null : Number(row[metric] ?? 0)
+    return {
+      id: window.id,
+      label: window.label,
+      description: window.description,
+      online: read('online'),
+      signups: read('signups'),
+      purchases: read('purchases'),
+    }
+  })
+
   const analyses = reviewActivity()
 
   return {
@@ -403,6 +467,8 @@ export async function getOverview(): Promise<Overview> {
     },
     popularTimeControls,
     activityLast7Days,
+    audience,
+    paidProfiles,
     live: {
       analysesRunning: analyses.active,
       analysesQueued: analyses.queued,
@@ -1087,7 +1153,6 @@ export type AdminClientEventRow = {
   route: string | null
   roomId: string | null
   clientId: string | null
-  userAgent: string | null
   detail: Json
 }
 
@@ -1133,7 +1198,7 @@ export async function getClientEvents(days: number): Promise<ClientEventSummary>
   const { data, error, count } = await admin
     .from('client_events')
     .select(
-      'id,created_at,source,kind,name,fingerprint,message,stack,route,room_id,client_id,user_agent,detail',
+      'id,created_at,source,kind,name,fingerprint,message,stack,route,room_id,client_id,detail',
       { count: 'exact' }
     )
     .gte('created_at', since)
@@ -1153,7 +1218,6 @@ export async function getClientEvents(days: number): Promise<ClientEventSummary>
     route: string | null
     room_id: string | null
     client_id: string | null
-    user_agent: string | null
     detail: Json
   }>).map((row) => ({
     id: row.id,
@@ -1167,7 +1231,6 @@ export async function getClientEvents(days: number): Promise<ClientEventSummary>
     route: row.route,
     roomId: row.room_id,
     clientId: row.client_id,
-    userAgent: row.user_agent,
     detail: row.detail,
   }))
 

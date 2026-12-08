@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 
 import { pieceImagesFor } from '@/lib/chess/piece-skins'
 import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
@@ -94,6 +94,25 @@ function HistoryCell({ ply, index, active, onSelect }: HistoryCellProps) {
  */
 export function LessonHistory({ plies, furthest, activePly, onSelect }: LessonHistoryProps) {
   const reached = plies.slice(0, furthest)
+  const rowsRef = useRef<HTMLDivElement | null>(null)
+
+  /**
+   * Keeps the move being shown inside the list's own scroll box.
+   *
+   * A line long enough to overflow would otherwise leave the active row below
+   * the fold while the board above moved on, and the reader would have to
+   * chase it. Only the list scrolls: the page itself must not jump while
+   * someone is stepping through moves.
+   */
+  useEffect(() => {
+    const container = rowsRef.current
+    const active = container?.querySelector('[aria-current="true"]')
+    if (!container || !(active instanceof HTMLElement)) return
+    const box = container.getBoundingClientRect()
+    const row = active.getBoundingClientRect()
+    if (row.top < box.top) container.scrollTop += row.top - box.top
+    else if (row.bottom > box.bottom) container.scrollTop += row.bottom - box.bottom
+  }, [activePly, reached.length])
 
   const rounds: Array<{
     number: number
@@ -111,14 +130,20 @@ export function LessonHistory({ plies, furthest, activePly, onSelect }: LessonHi
 
   return (
     <section
-      className="flex w-full flex-col overflow-hidden bg-[#1e1e1e] lg:h-full lg:min-h-0"
+      className="flex w-full flex-col overflow-hidden rounded-[6px] border border-[#3a3a3a] bg-[#1e1e1e] lg:h-full lg:min-h-0"
       data-testid="learn-history"
     >
-      <h2 className="sr-only">تاریخچه‌ی بازی</h2>
+      <div className="flex shrink-0 items-center justify-between border-b border-[#2f2c29] px-3 py-2">
+        <h2 className="text-xs font-bold text-slate-300">حرکت‌ها</h2>
+        <span className="text-[10px] text-[#7e766f]">برای پریدن، روی هر حرکت بزنید</span>
+      </div>
 
       {reached.length === 0 ? (
-        <div className="px-3 py-4 text-center text-sm text-[#7e766f]" data-testid="learn-history-empty">
-          هنوز حرکتی انجام نشده.
+        <div className="px-3 py-6 text-center" data-testid="learn-history-empty">
+          <p className="text-sm text-[#7e766f]">هنوز حرکتی انجام نشده.</p>
+          <p className="mt-1 text-[11px] leading-5 text-[#5f5952]">
+            با اولین حرکت، خط بازی اینجا نوشته می‌شود.
+          </p>
         </div>
       ) : (
         <>
@@ -132,6 +157,7 @@ export function LessonHistory({ plies, furthest, activePly, onSelect }: LessonHi
           </div>
 
           <div
+            ref={rowsRef}
             className="max-h-[38vh] overflow-y-auto px-1 pb-1 lg:max-h-none lg:min-h-0 lg:flex-1"
             data-testid="learn-history-rows"
           >

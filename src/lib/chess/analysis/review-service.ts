@@ -213,6 +213,11 @@ async function computeAnalysis(
     engineBudgetSeconds,
   })
 
+  const [whiteRating, blackRating] = await Promise.all([
+    ratingFor(game.whiteKey),
+    ratingFor(game.blackKey),
+  ])
+
   const review = buildReview(
     analysis,
     game.startFen,
@@ -221,13 +226,9 @@ async function computeAnalysis(
       fromSquare: move.fromSquare,
       toSquare: move.toSquare,
     })),
-    { white: game.whiteName, black: game.blackName }
+    { white: game.whiteName, black: game.blackName },
+    { whiteRating, blackRating }
   )
-
-  const [whiteRating, blackRating] = await Promise.all([
-    ratingFor(game.whiteKey),
-    ratingFor(game.blackKey),
-  ])
 
   const botColor = botColorOf(game.opponentIsBot, game.whiteName, game.blackName)
 

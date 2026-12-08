@@ -12,6 +12,25 @@
  * dependency.
  */
 
+/**
+ * The voices to settle for when the requested language is not installed.
+ *
+ * Persian text is Arabic script, so an Urdu or Arabic voice pronounces the letters
+ * with an accent instead of handing it to an English voice that reads it as
+ * gibberish. Urdu first: it keeps پ چ ژ گ, which Arabic lacks.
+ */
+const SCRIPT_FALLBACKS = ['ur', 'ar']
+
+function findVoice(lang: string): SpeechSynthesisVoice | undefined {
+  const voices = window.speechSynthesis.getVoices()
+  const match = (prefix: string) =>
+    voices.find((voice) =>
+      voice.lang.replace('_', '-').toLowerCase().startsWith(prefix),
+    )
+  return match(lang.split('-')[0]?.toLowerCase() ?? '') ??
+    SCRIPT_FALLBACKS.map(match).find((voice) => voice !== undefined)
+}
+
 export interface SpeechSynthesisUtteranceLike {
   text: string
   lang: string
@@ -32,6 +51,14 @@ export function isSpeechSynthesisSupported(): boolean {
 }
 
 /**
+ * Counts utterances so a deferred one can tell it has been superseded.
+ *
+ * iOS Safari needs the speak() call a tick after cancel(), and a user who taps stop
+ * in that tick must not hear the sentence anyway.
+ */
+let speechGeneration = 0
+
+/**
  * Cancels whatever is being said.
  *
  * Needed before every utterance. Speech synthesis queues: two moves in quick
@@ -41,6 +68,7 @@ export function isSpeechSynthesisSupported(): boolean {
  */
 export function stopSpeaking(): void {
   if (!isSpeechSynthesisSupported()) return
+  speechGeneration += 1
   try {
     window.speechSynthesis.cancel()
   } catch {
@@ -54,8 +82,14 @@ export function stopSpeaking(): void {
  * Returns whether it was asked to, so a caller can tell "the browser has no voices"
  * from "it spoke" — the first is worth telling somebody, the second is not.
  */
-export function speak(text: string, lang: string, rate = 1): boolean {
+export function speak(
+  text: string,
+  lang: string,
+  rate = 1,
+  onDone?: () => void,
+): boolean {
   if (!isSpeechSynthesisSupported()) return false
+  const synth = window.speechSynthesis
   const utterance = new window.SpeechSynthesisUtterance(text)
   utterance.lang = lang
   // A little under ordinary pace. A chess move is four or five words, and read at
@@ -63,9 +97,37 @@ export function speak(text: string, lang: string, rate = 1): boolean {
   utterance.rate = rate
   utterance.pitch = 1
   utterance.volume = 1
-  stopSpeaking()
+
+  // Android ships several voices and will otherwise pick by lang alone; matching the
+  // language prefix explicitly is what makes 'fa-IR' find a Persian voice there.
+  const voice = findVoice(lang)
+  if (voice) utterance.voice = voice
+
+  // Fired on both endings: a browser that fails to load a voice must still let the
+  // caller clear its "speaking" state, or the button stays stuck on stop.
+  if (onDone) {
+    utterance.onend = onDone
+    utterance.onerror = onDone
+  }
+
+  const generation = ++speechGeneration
   try {
-    window.speechSynthesis.speak(utterance)
+    if (synth.speaking || synth.pending) {
+      synth.cancel()
+      // iOS Safari silently drops an utterance queued in the same tick as a cancel;
+      // one tick later it speaks. The generation check drops it if stop was tapped
+      // meanwhile.
+      window.setTimeout(() => {
+        if (generation !== speechGeneration) return
+        try {
+          synth.speak(utterance)
+        } catch {
+          onDone?.()
+        }
+      }, 0)
+    } else {
+      synth.speak(utterance)
+    }
     return true
   } catch {
     return false

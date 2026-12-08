@@ -16,7 +16,8 @@ type NotificationType =
   | "friend_removed"
   | "game_invite_received"
   | "game_invite_accepted"
-  | "game_invite_rejected";
+  | "game_invite_rejected"
+  | "account_link_required";
 
 type GameInviteStatus = "pending";
 
@@ -554,6 +555,9 @@ export class UserStore {
     type: NotificationType,
     actorUsername: string,
   ): string {
+    if (type === "account_link_required") {
+      return "حساب شما هنوز به Gmail یا شماره موبایل متصل نیست. با توجه به ارتقای سامانه ورود، لطفاً تا پایان مهلت اعلام‌شده از بخش «حساب کاربری»، Gmail یا شماره موبایل خود را به این حساب اضافه کنید؛ در غیر این صورت دسترسی شما به این اکانت محدود خواهد شد.";
+    }
     if (type === "friend_request_received") {
       return `${actorUsername} برای شما درخواست دوستی فرستاد.`;
     }
@@ -728,19 +732,28 @@ export class UserStore {
    * never match, so a Google-created name cannot be claimed with a password.
    */
   createOAuthUser(input: { username: string }): { username: string } {
-    const username = input.username.trim();
-    const validationMessage = usernameValidationMessage(username);
+    return this.createPasswordlessUser(input.username)
+  }
+
+  /** A phone-verified account: same shape as OAuth, empty password hash. */
+  createPhoneUser(input: { username: string }): { username: string } {
+    return this.createPasswordlessUser(input.username)
+  }
+
+  private createPasswordlessUser(rawUsername: string): { username: string } {
+    const username = rawUsername.trim()
+    const validationMessage = usernameValidationMessage(username)
     if (validationMessage) {
-      throw new ProfileApiError(400, "INVALID_USERNAME", validationMessage);
+      throw new ProfileApiError(400, "INVALID_USERNAME", validationMessage)
     }
 
-    const normalized = normalizeUsername(username);
+    const normalized = normalizeUsername(username)
     if (this.usersByName.has(normalized)) {
       throw new ProfileApiError(
         409,
         "USERNAME_TAKEN",
         "این نام کاربری قبلاً ثبت شده است.",
-      );
+      )
     }
 
     this.usersByName.set(normalized, {
@@ -755,10 +768,10 @@ export class UserStore {
       outgoingRequests: [],
       incomingGameInvites: [],
       notifications: [],
-    });
-    this.profileIdToUsername = null;
+    })
+    this.profileIdToUsername = null
 
-    return { username };
+    return { username }
   }
 
   login(input: { username: string; password: string }): { username: string } {

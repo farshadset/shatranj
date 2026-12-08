@@ -23,6 +23,8 @@ export type ApiRateScope =
   | 'classroom-action'
   | 'classroom-turn'
   | 'appeal-submit'
+  | 'chat-report'
+  | 'account-delete'
 
 interface ScopeLimits {
   perIp: number
@@ -75,6 +77,18 @@ const LIMITS: Record<ApiRateScope, ScopeLimits> = {
     blockMs: 5 * MINUTE,
   },
   'appeal-submit': {
+    perIp: 5,
+    perIdentity: 3,
+    windowMs: 60 * MINUTE,
+    blockMs: 30 * MINUTE,
+  },
+  'chat-report': {
+    perIp: 20,
+    perIdentity: 10,
+    windowMs: 60 * MINUTE,
+    blockMs: 10 * MINUTE,
+  },
+  'account-delete': {
     perIp: 5,
     perIdentity: 3,
     windowMs: 60 * MINUTE,

@@ -16,6 +16,7 @@ import { isSpeechRecognitionSupported } from "@/lib/chess/speech-recognition";
 import { isSpeechSynthesisSupported } from "@/lib/chess/speech-synthesis";
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from "@/lib/chess/board-skins";
 import { PuzzleLevelSelect } from "@/components/puzzle/puzzle-level-select";
+import { AccountDeletionPanel } from "@/components/settings/account-deletion-panel";
 import { usePuzzleStartLevel } from "@/lib/chess/puzzle-level-preference";
 import { PROFILE_USERNAME_STORAGE_KEY } from "@/lib/profile/constants";
 import { fetchRatingKey } from "@/lib/profile/rating-key";
@@ -159,6 +160,14 @@ export function SettingsView() {
               </div>
             }
           />
+        </section>
+
+        <section
+          className="mt-4 rounded-2xl border border-[#5b2c2c] bg-[#1B1B1B] p-4"
+          data-testid="settings-account-section"
+        >
+          <h2 className="text-base font-semibold text-white">حساب کاربری</h2>
+          <AccountDeletionPanel />
         </section>
       </div>
     </main>

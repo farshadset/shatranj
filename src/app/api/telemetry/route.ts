@@ -191,7 +191,6 @@ export async function POST(request: Request): Promise<Response> {
     return jsonResponse({ error: { code: 'RATE_LIMITED', message: 'Too many events.' } }, 429)
   }
 
-  const userAgent = clip(request.headers.get('user-agent'), 300)
   const rows: Array<{
     source: 'client'
     kind: string
@@ -202,7 +201,6 @@ export async function POST(request: Request): Promise<Response> {
     route: string | null
     room_id: string | null
     client_id: string | null
-    user_agent: string | null
     detail: Json
   }> = []
 
@@ -231,7 +229,6 @@ export async function POST(request: Request): Promise<Response> {
       route,
       room_id: roomId,
       client_id: clientId,
-      user_agent: userAgent,
       detail: (detail ?? {}) as Json,
     })
   }

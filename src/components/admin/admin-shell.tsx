@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import {
   Activity,
+  BookOpen,
   DatabaseBackup,
   Gauge,
   Inbox,
@@ -51,6 +52,7 @@ const GROUPS: Array<{ label: string; items: AdminNavItem[] }> = [
   {
     label: 'محتوا',
     items: [
+      { href: '/admin/learn', id: 'learn', label: 'آموزش', icon: BookOpen },
       { href: '/admin/news', id: 'news', label: 'اخبار', icon: Newspaper },
       { href: '/admin/discounts', id: 'discounts', label: 'تخفیف‌ها', icon: Percent },
       { href: '/admin/clubs', id: 'clubs', label: 'باشگاه‌ها', icon: Trophy },

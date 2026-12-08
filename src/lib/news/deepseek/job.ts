@@ -101,18 +101,39 @@ const CHROME_DEBUG_PORT = 9222
 
 /**
  * Reads one article through the debug Chrome when the publisher blocks a plain fetch
- * (chess.com and the Guardian answer a server-side request with 403). The tab exists
- * only for this page and is closed again; the DeepSeek tab is untouched.
+ * (chess.com and the Guardian answer a server-side request with 403). The tab is created
+ * in the background - it never steals focus - exists only for this page and is closed
+ * again; the DeepSeek tab is untouched.
  */
 async function fetchArticleHtmlInBrowser(pageUrl: string): Promise<string> {
-  const endpoint = `http://127.0.0.1:${CHROME_DEBUG_PORT}/json/new?${encodeURIComponent(pageUrl)}`
-  let created = await fetch(endpoint, { method: 'PUT' })
-  if (created.status === 405) created = await fetch(endpoint)
-  if (!created.ok) throw new Error(`Chrome refused to open the page (${created.status})`)
-  const tab = (await created.json()) as { id: string; webSocketDebuggerUrl?: string }
-  if (!tab.webSocketDebuggerUrl) throw new Error('The new tab has no debugger socket')
+  const version = (await (
+    await fetch(`http://127.0.0.1:${CHROME_DEBUG_PORT}/json/version`)
+  ).json()) as { webSocketDebuggerUrl?: string }
+  if (!version.webSocketDebuggerUrl) throw new Error('Chrome exposes no browser socket')
+  const browser = new CDPClient(version.webSocketDebuggerUrl)
+  await browser.connect()
+  let targetId = ''
+  try {
+    const created = await browser.send<{ targetId: string }>('Target.createTarget', {
+      url: pageUrl,
+      background: true,
+    })
+    targetId = created.targetId
+  } finally {
+    browser.close()
+  }
 
-  const client = new CDPClient(tab.webSocketDebuggerUrl)
+  let webSocketDebuggerUrl = ''
+  for (let attempt = 0; attempt < 20 && !webSocketDebuggerUrl; attempt += 1) {
+    const tabs = (await (
+      await fetch(`http://127.0.0.1:${CHROME_DEBUG_PORT}/json`)
+    ).json()) as Array<{ id: string; webSocketDebuggerUrl?: string }>
+    webSocketDebuggerUrl = tabs.find((tab) => tab.id === targetId)?.webSocketDebuggerUrl ?? ''
+    if (!webSocketDebuggerUrl) await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  if (!webSocketDebuggerUrl) throw new Error('The background tab has no debugger socket')
+
+  const client = new CDPClient(webSocketDebuggerUrl)
   try {
     await client.connect()
     await client.send('Page.enable')
@@ -129,7 +150,7 @@ async function fetchArticleHtmlInBrowser(pageUrl: string): Promise<string> {
     return html
   } finally {
     client.close()
-    await fetch(`http://127.0.0.1:${CHROME_DEBUG_PORT}/json/close/${tab.id}`).catch(
+    await fetch(`http://127.0.0.1:${CHROME_DEBUG_PORT}/json/close/${targetId}`).catch(
       () => undefined,
     )
   }
@@ -147,7 +168,9 @@ async function articleBodyFor(
   step: (message: string) => void,
 ): Promise<StoredArticleBody> {
   const existing = await readArticleBody(article.key)
-  if (existing && existing.blocks.length > 0) {
+  // A stub stored by an old run (a consent page, a teaser) must not shadow a real
+  // scrape forever: anything under a few paragraphs is treated as absent.
+  if (existing && existing.blocks.length > 0 && blocksToText(existing.blocks).trim().length >= 400) {
     console.info(`[rewrite] ${article.key}: cached body (${existing.blocks.length} blocks)`)
     return existing
   }
@@ -170,13 +193,26 @@ async function articleBodyFor(
     await writeArticleBody(article.key, body)
     return body
   } catch (error) {
+    console.info(
+      `[rewrite] ${article.key}: plain scrape failed - ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    )
     // The publisher may still be readable by a real browser, which the debug Chrome on
     // this laptop is. Only what it also refuses is left to the teaser fallback below.
     step('خواندن صفحهٔ خبر از مرورگر...')
     const viaBrowser = await fetchArticleHtmlInBrowser(article.link)
       .then((html) => extractArticle(html, article.link, article.sourceId))
-      .catch(() => null)
+      .catch((browserError: unknown) => {
+        console.info(
+          `[rewrite] ${article.key}: browser scrape failed - ${
+            browserError instanceof Error ? browserError.message : String(browserError)
+          }`,
+        )
+        return null
+      })
     if (viaBrowser && viaBrowser.blocks.length > 0) {
+      console.info(`[rewrite] ${article.key}: browser scraped ${viaBrowser.blocks.length} blocks`)
       const body = {
         scrapedAt: new Date().toISOString(),
         title: viaBrowser.title,
@@ -195,6 +231,7 @@ async function articleBodyFor(
     // cannot open. The full body is still kept if it ever arrives. Without a teaser
     // there is nothing original to send, so the failure stands.
     if (article.summary.trim().length >= 40) {
+      console.info(`[rewrite] ${article.key}: falling back to the feed teaser`)
       step('صفحهٔ منبع در دسترس نبود؛ بازنویسی از خلاصهٔ خبر...')
       return {
         scrapedAt: new Date().toISOString(),
@@ -244,14 +281,42 @@ async function runJob(job: RewriteJob, keys: string[]): Promise<void> {
           throw new Error('متن کامل خبر کوتاه‌تر از آن است که بازنویسی شود.')
         }
 
-        const rewritten = await rewriter.rewrite({
-          title: article.title,
-          // The scraped page title is the real original headline; the feed's copy is
-          // only a fallback when the page could not be read.
-          titleOriginal: body.title || article.titleOriginal,
-          summary: article.summary,
-          body: bodyText,
-        })
+        let rewritten
+        try {
+          rewritten = await rewriter.rewrite({
+            title: article.title,
+            // The scraped page title is the real original headline; the feed's copy is
+            // only a fallback when the page could not be read.
+            titleOriginal: body.title || article.titleOriginal,
+            summary: article.summary,
+            body: bodyText,
+          })
+        } catch (error) {
+          // A page with no prose - a video post, a shop page - can only be rewritten to
+          // a fraction of its boilerplate, so the completeness floor rejects it on every
+          // run and the article never gets a rewrite. The feed teaser is the actual news
+          // text in that case: one more attempt from it, and only then the failure stands.
+          const message = error instanceof Error ? error.message : String(error)
+          const teaser = article.summary.trim()
+          if (
+            message !== 'The rewritten body is too short' ||
+            teaser.length < 40 ||
+            bodyText.trim() === teaser
+          ) {
+            throw error
+          }
+          console.info(`[rewrite] ${key}: the page had no usable prose; trying the feed teaser`)
+          rewritten = await rewriter.rewrite({
+            title: article.title,
+            titleOriginal: article.titleOriginal,
+            summary: article.summary,
+            body: teaser,
+          })
+        }
+        console.info(
+          `[rewrite] ${key}: ${bodyText.length} -> ${rewritten.body.length} chars ` +
+            `(${rewritten.chunks} chunks, ${Math.round((rewritten.body.length / bodyText.length) * 100)}%)`,
+        )
 
         await store.saveRewrite({
           key,
@@ -289,7 +354,11 @@ async function runJob(job: RewriteJob, keys: string[]): Promise<void> {
       job.currentTitle = null
       if (job.done < job.total) {
         job.step = 'فاصلهٔ کوتاه پیش از خبر بعدی...'
-        await new Promise((resolve) => setTimeout(resolve, 2500))
+        // Uneven, human-length pauses: a constant interval is a bot signature, and the
+        // anti-bot challenge is what a too-regular cadence earns.
+        await new Promise((resolve) =>
+          setTimeout(resolve, 4_000 + Math.floor(Math.random() * 8_000)),
+        )
       }
     }
 

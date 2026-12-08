@@ -17,7 +17,6 @@ import { Chess, type Square } from 'chess.js'
 
 import { ChessBoard } from '@/components/chess/chess-board'
 import { LessonHistory } from '@/components/learn/lesson-history'
-import { PageRail } from '@/components/home/page-rail'
 import { LESSONS, type Lesson } from '@/data/lessons'
 import { markNote } from '@/lib/chess/lesson-marking'
 import { playMoveSound } from '@/lib/sound/sound-effects'
@@ -397,6 +396,37 @@ export function LearnContent() {
     [handColor, highlights, isPractising, nextStep, ply, plies, position, rejected, selectedSquare]
   )
 
+  /**
+   * The arrow keys walk the line, the way they walk a game in the room.
+   *
+   * A lesson is read move by move, and reaching for the buttons between every
+   * move is the slowest part of reading one. Keys are only taken outside a
+   * field, so typing in the search box or tabbing through the controls still
+   * does what it looks like it does.
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      const next =
+        event.key === 'ArrowLeft'
+          ? ply - 1
+          : event.key === 'ArrowRight'
+            ? ply + 1
+            : event.key === 'Home'
+              ? 0
+              : event.key === 'End'
+                ? plies.length
+                : null
+      if (next === null) return
+      event.preventDefault()
+      goToPly(next)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [goToPly, ply, plies.length])
+
   const description = current ? lesson.steps[ply - 1].note : lesson.intro
 
   /**
@@ -453,15 +483,11 @@ export function LearnContent() {
   }, [current, isPractising, marked, position, showMarks])
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#1e1e1e] text-[#f0f0f0] lg:flex-row lg:bg-[#262626]">
-      <PageRail activeDestinationId="learn" />
-
-      {/* `font-sans` rather than a style on the page: the Tailwind config already points
-          that utility at the Estedad variable the layout declares, so the lessons are set
-          in Persian without a second copy of the font-family written here. The rail is
-          left outside it on purpose — it is the same navigation every other page shows. */}
-      <div className="mx-auto w-full max-w-6xl px-4 py-6 font-sans">
-        <div className="grid gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
+    /* `font-sans` rather than a style on the page: the Tailwind config already points
+       that utility at the Estedad variable the layout declares, so the lessons are set
+       in Persian without a second copy of the font-family written here. */
+    <div className="w-full font-sans">
+      <div className="grid gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
           <aside className="order-2 space-y-3 lg:order-1">
             <h1 className="px-1 text-sm font-bold text-slate-300">آموزش</h1>
             <div className="relative">
@@ -588,7 +614,7 @@ export function LearnContent() {
           <section className="order-1 min-w-0 space-y-3 lg:order-2">
             <header className="rounded-[6px] border border-[#3a3a3a] bg-[#1e1e1e] p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-base font-bold text-[#f0f0f0]" data-testid="learn-title">
+                <h2 className="text-lg font-bold text-[#f0f0f0]" data-testid="learn-title">
                   {lesson.name}
                 </h2>
                 <span className="flex items-center gap-2 text-xs text-slate-400">
@@ -614,6 +640,38 @@ export function LearnContent() {
                   ) : null}
                   {lesson.side === 'white' ? 'پیشایش سفید' : 'دفاع سیاه'}
                 </span>
+              </div>
+              {/* The same catalogue as the sidebar, as a dropdown. On a phone the
+                  sidebar sits under the whole board and the history, so changing
+                  lesson would otherwise mean scrolling past everything to get back
+                  to the top of the next one. */}
+              <div className="mt-3 lg:hidden">
+                <label
+                  htmlFor="learn-lesson-picker"
+                  className="mb-1 block text-[11px] font-bold text-slate-400"
+                >
+                  انتخاب درس
+                </label>
+                <select
+                  id="learn-lesson-picker"
+                  value={lesson.id}
+                  onChange={(event) => chooseLesson(event.target.value)}
+                  data-testid="learn-lesson-picker"
+                  className="w-full rounded-lg border border-[#3a3a3a] bg-[#1e1e1e] px-3 py-2 text-sm text-slate-200 focus:border-teal-300/70 focus:outline-none"
+                >
+                  {(['white', 'black'] as const).map((side) => (
+                    <optgroup
+                      key={side}
+                      label={side === 'white' ? 'پیشایش‌های سفید' : 'دفاع‌های سیاه'}
+                    >
+                      {LESSONS.filter((entry) => entry.side === side).map((entry) => (
+                        <option key={entry.id} value={entry.id}>
+                          {entry.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
               </div>
               {/* The introduction is the lesson too, so it goes when the reader starts playing the
                 line themselves. */}
@@ -660,7 +718,11 @@ export function LearnContent() {
             <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">
               <div className="min-w-0 space-y-3">
             <div className="rounded-[6px] border border-[#3a3a3a] bg-[#1e1e1e] p-3">
-              <div style={{ maxWidth: 'min(100%, calc(100dvh - 430px))' }} className="me-auto">
+              {/* The board takes what the viewport has left once the rest of the
+                  page is on screen, but never less than a playable square: a short
+                  landscape window would otherwise compute a negative width and
+                  the board would vanish. */}
+              <div style={{ maxWidth: 'clamp(240px, calc(100dvh - 430px), 100%)' }} className="me-auto">
                 <ChessBoard
                   fen={current ? current.fen : startFen}
                   lastMove={current ? current.lastMove : null}
@@ -690,13 +752,13 @@ export function LearnContent() {
                 <NavButton
                   onClick={() => goToPly(0)}
                   disabled={ply === 0}
-                  title="حرکت اول"
+                  title="حرکت اول (Home)"
                   icon={<MoveNavIcon name="first" />}
                 />
                 <NavButton
                   onClick={() => goToPly(ply - 1)}
                   disabled={ply === 0}
-                  title="حرکت قبلی"
+                  title="حرکت قبلی (کلید ←)"
                   icon={<MoveNavIcon name="prev" />}
                 />
                 <NavButton
@@ -709,13 +771,13 @@ export function LearnContent() {
                 <NavButton
                   onClick={() => goToPly(ply + 1)}
                   disabled={isAtEnd || isPractising}
-                  title="حرکت بعدی"
+                  title="حرکت بعدی (کلید →)"
                   icon={<MoveNavIcon name="next" />}
                 />
                 <NavButton
                   onClick={() => goToPly(plies.length)}
                   disabled={isAtEnd || isPractising}
-                  title="حرکت آخر"
+                  title="حرکت آخر (End)"
                   icon={<MoveNavIcon name="last" />}
                 />
               </div>
@@ -803,7 +865,7 @@ export function LearnContent() {
                   'شروع آموزش'
                 )}
               </h3>
-              <p className="mt-2 text-sm leading-7 text-slate-200">
+              <p className="mt-2 text-sm leading-7 text-slate-200" aria-live="polite">
                 {/* The sentence, cut at every piece and every square it names. Cut only
                     when the reader asks for it, so the words and the squares on the board
                     are marked together or not at all — and neither is shown at all while
@@ -852,7 +914,6 @@ export function LearnContent() {
             </div>
           </section>
         </div>
-      </div>
-    </main>
+    </div>
   )
 }

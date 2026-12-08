@@ -238,7 +238,8 @@ function findSoundSacrifice(
   after: Chess,
   ply: { isTopMove?: boolean | null; secondBestCp?: number | null },
   winBefore: number,
-  winAfter: number
+  winAfter: number,
+  rating: number | null
 ): string | null {
   // Only the engine's own move, or one it rated next to it, can be brilliant — the
   // caller has already established that by only asking about best and excellent.
@@ -248,12 +249,21 @@ function findSoundSacrifice(
      against what it was worth before. Using the board rather than a piece list means
      en-passant captures and promotions are counted correctly. */
   const loss = materialBalance(before) - materialBalance(after)
-  if (loss < PIECE_VALUES.knight) return null
+  // Chess.com's model is more generous to newer players. Their mapping is not
+  // published, so this is a stated approximation, not their algorithm: below the
+  // rating below, a pawn counts as a sacrifice and the position may give up a
+  // little more before the move stops counting as holding.
+  const newerPlayer = rating !== null && rating < BRILLIANT_NEWER_PLAYER_RATING
+  const minSacrifice = newerPlayer ? PIECE_VALUES.pawn : PIECE_VALUES.knight
+  const holdsTolerance = newerPlayer
+    ? BRILLIANT_NEWER_PLAYER_TOLERANCE
+    : BRILLIANT_HOLDS_TOLERANCE
+  if (loss < minSacrifice) return null
 
   /* "You should not be in a bad position after a Brilliant move": the sacrifice is
      allowed to cost something, but the position it produced still has to be worth about
      what the position it was played in was worth. */
-  if (winAfter < winBefore - BRILLIANT_HOLDS_TOLERANCE) return null
+  if (winAfter < winBefore - holdsTolerance) return null
 
   /* "You should not be completely winning even if you hadn't found the move": in a
      position that was already won, finding the move changed nothing, and a move that
@@ -282,6 +292,16 @@ const ALREADY_WON = 0.95
  * sacrifice still paid for itself.
  */
 const BRILLIANT_HOLDS_TOLERANCE = 0.02
+
+/**
+ * The rating under which the brilliant check is relaxed, and by how much.
+ *
+ * A heuristic standing in for Chess.com's unpublished rating term: a newer player
+ * is allowed a pawn sacrifice and a slightly worse resulting position. It is
+ * deliberately one step, not a curve nobody could calibrate.
+ */
+const BRILLIANT_NEWER_PLAYER_RATING = 1400
+const BRILLIANT_NEWER_PLAYER_TOLERANCE = 0.05
 
 /**
  * Whether the move brought about the mate.
@@ -580,6 +600,9 @@ function opponentErroredBefore(ply: number, pointsLostByPly: Map<number, number>
 export interface ReviewOptions {
   /** The engine's own strength. */
   engineElo?: number
+  /** The seats' own ratings, for the brilliant check's generosity. */
+  whiteRating?: number | null
+  blackRating?: number | null
 }
 
 export interface GameReview {
@@ -734,7 +757,8 @@ export function buildReview(
             positionAfter,
             ply,
             before,
-            after
+            after,
+            color === 'white' ? options.whiteRating ?? null : options.blackRating ?? null
           )
           if (sacrifice) {
             moveClass = 'brilliant'

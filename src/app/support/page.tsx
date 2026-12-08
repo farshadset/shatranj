@@ -79,6 +79,17 @@ export default function SupportPage() {
             می‌کنید و توضیح کوتاه مشکل را بنویسید. اگر پیام خطایی دیدید یا صفحه
             عجیب شد، یک عکس هم ضمیمه کنید.
           </p>
+          <p className="mt-3 text-xs leading-6 text-slate-500">
+            پیگیری سفارش، لغو و بازگشت وجه در{' '}
+            <Link href="/terms" className="text-cyan-300 transition hover:text-cyan-200">
+              شرایط خرید
+            </Link>{' '}
+            و اطلاعات فروشنده و راه‌های تماس در{' '}
+            <Link href="/contact" className="text-cyan-300 transition hover:text-cyan-200">
+              تماس با ما
+            </Link>{' '}
+            آمده است.
+          </p>
         </section>
 
         <section

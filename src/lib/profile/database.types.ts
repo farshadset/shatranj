@@ -52,7 +52,6 @@ export type Database = {
           route: string | null
           source: string
           stack: string | null
-          user_agent: string | null
         }
         Insert: {
           client_id?: string | null
@@ -67,7 +66,6 @@ export type Database = {
           route?: string | null
           source?: string
           stack?: string | null
-          user_agent?: string | null
         }
         Update: {
           client_id?: string | null
@@ -82,7 +80,6 @@ export type Database = {
           route?: string | null
           source?: string
           stack?: string | null
-          user_agent?: string | null
         }
         Relationships: []
       }

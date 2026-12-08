@@ -18,6 +18,7 @@ import {
   useDismissOnOutside,
 } from "@/components/chess/board-skin-picker";
 import { GameSettingsPanel } from "@/components/chess/game-settings-panel";
+import { ChatReportButton } from "@/components/chat/chat-report-button";
 import { WaitingPanel } from "@/components/chess/waiting-panel";
 import { useBoardSkin } from "@/lib/chess/board-skin-preference";
 import { usePieceSkin } from "@/lib/chess/piece-skin-preference";
@@ -52,6 +53,12 @@ import { BotWinModal, type BotWinStarStatus } from "./bot-win-modal";
 import { GameOverModal } from "./game-over-modal";
 import { EvaluationBar } from "@/components/analysis/evaluation-bar";
 import type { LiveEval } from "@/lib/chess/analysis/live-eval-core";
+import { CoachPanel } from "@/components/analysis/coach-panel";
+import { coachIntro, coachLine } from "@/lib/coach/commentary";
+import { useCoachPreference } from "@/lib/coach/preference";
+import { situationAt } from "@/lib/coach/situation";
+import { openingAt } from "@/lib/coach/openings";
+import type { AnalysisMove } from "@/lib/chess/analysis/types";
 import {
   browserEngineUnavailable,
   markBrowserEngineUnavailable,
@@ -917,6 +924,15 @@ export function ChessRoom() {
   const [reviewMoveIndex, setReviewMoveIndex] = useState<number | null>(null);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [liveEval, setLiveEval] = useState<LiveEval | null>(null);
+  const { coachId, setCoachId } = useCoachPreference();
+  /**
+   * The reader's own classified moves in this bot game, newest last.
+   *
+   * `liveEval` is overwritten by the bot's reply within a second, so the coach
+   * keeps the answers that were the reader's: it talks about what they did, not
+   * about what the bot answered.
+   */
+  const [coachHistory, setCoachHistory] = useState<LiveEval[]>([]);
   const [browserEngineReady, setBrowserEngineReady] = useState(false);
   const liveEvalRequestRef = useRef<string | null>(null);
   /**
@@ -2099,6 +2115,7 @@ export function ChessRoom() {
       setReviewMoveIndex(null);
       setIsAutoPlaying(false);
       setLiveEval(null);
+      setCoachHistory([]);
       liveEvalRequestRef.current = null;
       setEvalByPly({});
       reviewEvalRequestRef.current = null;
@@ -4331,6 +4348,13 @@ export function ChessRoom() {
             ? previous
             : body,
         );
+        if (body.played.color === session?.color) {
+          setCoachHistory((previous) =>
+            previous.some((entry) => entry.ply === body.ply)
+              ? previous
+              : [...previous, body],
+          );
+        }
       } catch (error) {
         console.warn("[ChessRoom] live review failed", error);
         if (liveEvalRequestRef.current === key) {
@@ -4349,6 +4373,68 @@ export function ChessRoom() {
     session?.token,
     showLiveEval,
   ]);
+
+  /**
+   * The live answers turned into the shape the coach reads, oldest first.
+   *
+   * Only the fields a sentence can use are filled: the move list supplies the
+   * squares the asides name, and the rest comes from the engine's answer. The
+   * time spent is left at zero because the room does not record it per ply.
+   */
+  const coachMoves = useMemo<AnalysisMove[]>(
+    () =>
+      coachHistory.map((entry) => {
+        const played = hydratedSnapshot?.moves[entry.ply - 1];
+        return {
+          ply: entry.ply,
+          san: entry.played.san,
+          from: played?.from ?? "",
+          to: played?.to ?? "",
+          piece: entry.played.san[0]?.toLowerCase() ?? "",
+          color: entry.played.color,
+          class: entry.played.class,
+          expectedPointsLost: entry.played.expectedPointsLost,
+          cpLoss: entry.played.cpLoss,
+          isBestMove: entry.played.isBestMove,
+          bestMoveSan: entry.played.isBestMove ? null : entry.bestMoveSan,
+          bestMoveFrom: null,
+          bestMoveTo: null,
+          note: null,
+          evalBeforeCp: entry.evalBeforeCp,
+          evalAfterCp: entry.evaluationCp,
+          thinkMs: 0,
+        };
+      }),
+    [coachHistory, hydratedSnapshot],
+  );
+
+  /**
+   * What the coach says about the reader's latest move.
+   *
+   * The situation and the opening come from the stored move list rather than
+   * from the live answer, so a mate or a repetition is read off the position
+   * exactly as the post-game review reads it.
+   */
+  const coachMove = coachMoves[coachMoves.length - 1] ?? null;
+  const coachText = useMemo(() => {
+    if (!coachMove) return coachIntro(coachId);
+    const seat =
+      coachMove.color === "white"
+        ? hydratedSnapshot?.players.white
+        : hydratedSnapshot?.players.black;
+    return coachLine(coachId, {
+      move: coachMove,
+      mover: seat?.name ?? "",
+      gameKey: hydratedSnapshot?.roomId ?? "bot",
+      history: coachMoves.slice(0, -1),
+      situation: situationAt(hydratedSnapshot?.moves ?? [], coachMove.ply - 1),
+      opening: openingAt(
+        (hydratedSnapshot?.moves ?? [])
+          .slice(0, coachMove.ply)
+          .map((move) => move.san),
+      ),
+    });
+  }, [coachId, coachMove, coachMoves, hydratedSnapshot]);
 
   const reviewRoomId = hydratedSnapshot?.roomId ?? null;
   const reviewMoveCount = hydratedSnapshot?.moves.length ?? 0;
@@ -5771,7 +5857,10 @@ export function ChessRoom() {
                    )}
                 </div>
               </div>
-              {hasChat && sidebarTab === "chat" ? (
+              {isBotGame ? (
+                <CoachPanel coachId={coachId} onChange={setCoachId} line={coachText} />
+              ) : null}
+            {hasChat && sidebarTab === "chat" ? (
                 <div className="space-y-3 p-3" data-testid="chat-panel">
                   <div
                     ref={chatListRef}
@@ -5822,6 +5911,15 @@ export function ChessRoom() {
                               <p className="mt-1 text-xs text-[#7e766f]">
                                 {formatChatMessageTime(message.createdAt)}
                               </p>
+                              {!isMine ? (
+                                <ChatReportButton
+                                  scope="game"
+                                  roomId={hydratedSnapshot?.roomId ?? ""}
+                                  messageId={message.id}
+                                  reportedUsername={message.senderName}
+                                  excerpt={message.value}
+                                />
+                              ) : null}
                             </div>
                           </div>
                         );

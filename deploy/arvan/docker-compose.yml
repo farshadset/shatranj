@@ -12,7 +12,8 @@
 # The server never builds either image. Build and ship them from the laptop first;
 # see AGENTS.md and deploy/arvan/README.md.
 #
-# Ports 80 and 443 are the only ones published.
+# Ports 80 and 443 are the only ones published by the gateway; coturn runs on the
+# host network with 3478 (udp/tcp), 5349 (tcp, TLS) and a small UDP relay range.
 
 name: chillichess
 
@@ -98,6 +99,44 @@ services:
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
+
+  # Relays classroom audio only when the free direct/STUN path fails (symmetric NAT,
+  # blocked UDP). The browser fetches a short-lived credential from
+  # /api/classroom/rooms/<room>/turn, signed with TURN_STATIC_AUTH_SECRET, so no static
+  # TURN password ships in the bundle. Host networking because the relay range is a
+  # wide UDP range that a bridge mapping would turn into thousands of iptables rules.
+  # ufw on the server must also allow 3478/tcp+udp, 5349/tcp and the relay range.
+  coturn:
+    image: ${COTURN_IMAGE:-coturn/coturn:4.6.2}
+    container_name: chillichess-coturn
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_STATIC_AUTH_SECRET:-}
+      - --realm=chillichess.ir
+      - --listening-port=3478
+      - --tls-listening-port=5349
+      - --min-port=49160
+      - --max-port=49260
+      - --cert=/etc/coturn/certs/origin.crt
+      - --pkey=/etc/coturn/certs/origin.key
+      - --fingerprint
+      - --stale-nonce=600
+      - --no-cli
+      - --no-multicast-peers
+      # Behind 1:1 NAT nothing is reachable on the address coturn sees on its
+      # interface; uncomment with the public IPv4 in that case.
+      # - --external-ip=193.176.243.70
+    volumes:
+      # The same Let's Encrypt pair nginx terminates with; turns: on 5349 is the
+      # fallback for networks that drop plain UDP.
+      - /etc/chillichess/certs:/etc/coturn/certs:ro
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
 
   # Replaces the scheduled jobs: analyse, prune, and the background import worker. The
   # anti-cheat and import queues are claimed row by row in the database, and closing a

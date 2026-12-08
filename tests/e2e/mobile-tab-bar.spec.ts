@@ -1,6 +1,6 @@
 import { test, expect, devices } from '@playwright/test'
 
-const ROUTES = ['/', '/about', '/bot', '/learn', '/offline', '/personal', '/sync', '/game/local/x', '/analysis']
+const ROUTES = ['/', '/about', '/bot', '/offline', '/personal', '/sync', '/game/local/x', '/analysis']
 
 test.use({ ...devices['iPhone 13'] })
 

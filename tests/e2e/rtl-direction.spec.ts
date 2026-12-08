@@ -85,7 +85,7 @@ test.describe('rtl direction', () => {
     //
     // The news page went without it, so a reader who came to it from the rail lost
     // the one control every other page offers: a way back that costs nothing.
-    for (const path of ['/news', '/bot', '/learn']) {
+    for (const path of ['/news', '/bot']) {
       await page.goto(path)
       await expect(page.getByTestId('home-sidebar')).toBeVisible()
     }

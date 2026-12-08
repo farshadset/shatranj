@@ -48,7 +48,6 @@ export interface SidebarDestination {
 export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
   { id: 'game', label: 'خانه', tab: 'home' },
   { id: 'puzzle', label: 'پازل', tab: 'puzzle' },
-  { id: 'learn', label: 'آموزش', tab: 'home', href: '/learn' },
   { id: 'classroom', label: 'کلاس درس', tab: 'home', href: '/classroom' },
   { id: 'clubs', label: 'باشگاه', tab: 'home', href: '/clubs' },
   { id: 'news', label: 'اخبار', tab: 'news', href: '/news' },
@@ -115,8 +114,7 @@ const DRAWN_ICONS: Record<
   string,
   { src: string; canvasWidth: number; canvasHeight: number; drawnPx: number }
 > = {
-  learn: { src: '/icons/nav/learn.png', canvasWidth: 806, canvasHeight: 1080, drawnPx: 514 },
-  classroom: { src: '/icons/nav/classroom.svg', canvasWidth: 64, canvasHeight: 64, drawnPx: 52 },
+  classroom: { src: '/icons/nav/learn.png', canvasWidth: 806, canvasHeight: 1080, drawnPx: 514 },
   clubs: { src: '/icons/nav/clubs.svg', canvasWidth: 64, canvasHeight: 64, drawnPx: 54 },
   news: { src: '/icons/nav/news.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 352 },
   profile: { src: '/icons/nav/profile.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 273 },
@@ -424,6 +422,23 @@ export function HomeSidebar({
             </button>
           </>
         )}
+        <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-2 pb-1 pt-2 text-[10px] text-slate-500">
+          <Link href="/rules" className="transition hover:text-slate-300">
+            قوانین
+          </Link>
+          <span aria-hidden="true">·</span>
+          <Link href="/privacy" className="transition hover:text-slate-300">
+            حریم خصوصی
+          </Link>
+          <span aria-hidden="true">·</span>
+          <Link href="/contact" className="transition hover:text-slate-300">
+            تماس
+          </Link>
+          <span aria-hidden="true">·</span>
+          <Link href="/terms" className="transition hover:text-slate-300">
+            بازگشت وجه
+          </Link>
+        </div>
       </div>
     </nav>
   )

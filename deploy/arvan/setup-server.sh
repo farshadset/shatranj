@@ -34,12 +34,17 @@ if ! swapon --show | grep -q .; then
 fi
 
 # Docker publishes ports through its own iptables rules and walks around ufw, which is
-# why the compose file only publishes 80 and 443.
+# why the compose file only publishes 80 and 443. coturn runs on the host network, so
+# its TURN ports are ordinary host ports and ufw is what guards them.
 ufw default deny incoming
 ufw default allow outgoing
 ufw limit 22/tcp
 ufw allow 80/tcp
 ufw allow 443/tcp
+ufw allow 3478/tcp
+ufw allow 3478/udp
+ufw allow 5349/tcp
+ufw allow 49160:49260/udp
 ufw --force enable
 
 systemctl enable --now fail2ban

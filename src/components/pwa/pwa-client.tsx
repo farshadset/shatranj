@@ -152,11 +152,11 @@ export function PwaClient() {
           style={{ backgroundImage: "url('/icons/pwa/icon-192.png')" }}
         />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-[#1E1E1E]">نسخهٔ موبایل چیلی‌چس</p>
+          <p className="text-sm font-bold text-[#1E1E1E]">نسخه مبایل</p>
           <p className="text-xs leading-5 text-[#5b564d]">
             {showInstructions
               ? "در Safari دکمهٔ اشتراک‌گذاری (Share) را بزن و «Add to Home Screen» را انتخاب کن."
-              : "برای تجربهٔ بهتر، اپ را نصب کن."}
+              : "برای تجربهٔ بهتر، نصب کنید."}
           </p>
         </div>
         <div className="flex shrink-0 flex-col gap-1.5">

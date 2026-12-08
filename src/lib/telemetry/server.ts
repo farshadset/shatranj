@@ -60,7 +60,6 @@ export function recordServerError(value: unknown, origin: string): void {
         route: null,
         room_id: null,
         client_id: null,
-        user_agent: null,
         detail: { pid: process.pid, origin },
       }),
     })

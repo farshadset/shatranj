@@ -23,6 +23,8 @@ export interface GoogleAttempt {
   next: string
   redirectUri: string
   createdAt: number
+  /** Set when this attempt is "attach Gmail to the signed-in account", not a sign-in. */
+  linkUsername?: string
 }
 
 function randomUrlSafe(bytes: number): string {
@@ -36,6 +38,7 @@ export function codeChallengeForVerifier(codeVerifier: string): string {
 export function createGoogleAttempt(input: {
   next: string
   redirectUri: string
+  linkUsername?: string
   now?: number
 }): GoogleAttempt & { codeChallenge: string } {
   const codeVerifier = randomUrlSafe(48)
@@ -46,6 +49,7 @@ export function createGoogleAttempt(input: {
     next: input.next,
     redirectUri: input.redirectUri,
     createdAt: input.now ?? Date.now(),
+    ...(input.linkUsername ? { linkUsername: input.linkUsername } : {}),
     codeChallenge: codeChallengeForVerifier(codeVerifier),
   }
 }
@@ -63,7 +67,8 @@ function decodeGoogleAttempt(value: string): GoogleAttempt | null {
       typeof parsed.nonce !== 'string' ||
       typeof parsed.next !== 'string' ||
       typeof parsed.redirectUri !== 'string' ||
-      typeof parsed.createdAt !== 'number'
+      typeof parsed.createdAt !== 'number' ||
+      (parsed.linkUsername !== undefined && typeof parsed.linkUsername !== 'string')
     ) {
       return null
     }

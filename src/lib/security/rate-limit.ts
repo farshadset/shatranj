@@ -6,6 +6,9 @@ export type CredentialScope =
   | 'change-password'
   | 'admin-login'
   | 'discount-validate'
+  | 'phone-start'
+  | 'phone-verify'
+  | 'phone-complete'
 
 interface ScopeLimits {
   perIp: number
@@ -46,6 +49,26 @@ const LIMITS: Record<CredentialScope, ScopeLimits> = {
     perIdentity: 20,
     windowMs: 15 * MINUTE,
     blockMs: 15 * MINUTE,
+  },
+  // One OTP request is one paid SMS, so the per-identity budget is the strict
+  // one; the table in phone-otp.ts enforces the same cap again in the database.
+  'phone-start': {
+    perIp: 20,
+    perIdentity: 5,
+    windowMs: 15 * MINUTE,
+    blockMs: 15 * MINUTE,
+  },
+  'phone-verify': {
+    perIp: 40,
+    perIdentity: 10,
+    windowMs: 15 * MINUTE,
+    blockMs: 15 * MINUTE,
+  },
+  'phone-complete': {
+    perIp: 20,
+    perIdentity: 0,
+    windowMs: 60 * MINUTE,
+    blockMs: 60 * MINUTE,
   },
 }
 
