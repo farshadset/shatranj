@@ -135,12 +135,35 @@ const STACK_MEDIA_QUERY = "(max-width: 899px)";
 /** How far a finger must travel before the deck deals the next card. */
 const SWIPE_THRESHOLD_PX = 48;
 
+/** A gesture must clear this before it is called horizontal at all. */
+const DRAG_DEAD_ZONE_PX = 8;
+
 /** A short, fast swipe counts even when it travels less than the threshold. */
 const FLICK_MIN_DISTANCE_PX = 24;
 const FLICK_MAX_DURATION_MS = 280;
 
 /** The card pulls much less at the ends, so the deck feels finite, not broken. */
 const EDGE_RESISTANCE = 0.3;
+
+/** An edge pull stops here long before the card could leave the viewport. */
+const EDGE_MAX_PX = 24;
+
+/**
+ * How far the active card is allowed to travel under the neighbour it is
+ * swiping towards. The card is 76% of its container, so even on the narrowest
+ * phone it keeps ~34px of margin on each side; 32px never leaves the box.
+ */
+const MAX_TUCK_PX = 32;
+
+/**
+ * What a neighbour shows while it is peeled over the active card: its 15%
+ * peek. The fan's 16% shift and 0.97 scale put that very line on the active
+ * card's edge, so the clip is invisible until it starts opening.
+ */
+const PEEL_HIDDEN_PERCENT = 85;
+
+/** Long enough for the 320ms settle to finish before the peel is torn down. */
+const PEEL_CLEAR_MS = 380;
 
 function useStackView(): boolean {
   const [isStack, setIsStack] = useState(false);
@@ -164,6 +187,23 @@ interface TouchStart {
   horizontal: boolean | null;
 }
 
+/**
+ * The neighbour card currently being peeled over the active card.
+ *
+ * `side` is +1 when it sits to the right of the active plan and -1 when it
+ * sits to the left; `open` runs from 0 (only its peek is visible, the state at
+ * rest) to 1 (fully uncovered and painted above the active card). `outgoing`
+ * is the card being dealt away: it stays above its new peers until the settle
+ * ends, because dropping it to their level mid-flight would let the third card
+ * paint over it in the sliver the incoming card has not covered yet.
+ */
+interface Peel {
+  cardIndex: number;
+  side: 1 | -1;
+  open: number;
+  outgoing: number | null;
+}
+
 function formatToman(value: number): string {
   return toPersianDigits(value.toLocaleString("en-US")).replace(/,/g, "٬");
 }
@@ -180,8 +220,10 @@ export function PricingPage({
   const [activePlan, setActivePlan] = useState(0);
   const [dragX, setDragX] = useState(0);
   const [dragging, setDragging] = useState(false);
+  const [peel, setPeel] = useState<Peel | null>(null);
   const touchStart = useRef<TouchStart | null>(null);
   const settleFrame = useRef<number | null>(null);
+  const peelClearTimer = useRef<number | null>(null);
 
   const cancelSettle = () => {
     if (settleFrame.current !== null) {
@@ -190,17 +232,51 @@ export function PricingPage({
     }
   };
 
+  const cancelPeelClear = () => {
+    if (peelClearTimer.current !== null) {
+      window.clearTimeout(peelClearTimer.current);
+      peelClearTimer.current = null;
+    }
+  };
+
+  // Keep the peeled card above the active card until its clip has finished
+  // closing; dropping it earlier would pop its whole face back over the deck.
+  // A gesture in progress defers the teardown, because clearing mid-drag would
+  // drop that same card behind the active one all at once.
+  const schedulePeelClear = () => {
+    cancelPeelClear();
+    peelClearTimer.current = window.setTimeout(() => {
+      peelClearTimer.current = null;
+      if (touchStart.current !== null) {
+        schedulePeelClear();
+        return;
+      }
+      setPeel(null);
+    }, PEEL_CLEAR_MS);
+  };
+
   // The transition is switched off while the finger is down so the card can
   // track it exactly. Re-arm it in one commit and only then move the cards:
   // restoring the transition and changing the transform in the same style
   // recalculation starts no transition at all, so the card would teleport
-  // under its neighbour instead of sliding under it.
-  const settleDeck = (nextPlan?: number) => {
+  // under its neighbour instead of sliding under it. The peeled card's clip
+  // opens (on a commit) or closes (on a cancel) in the same move.
+  const settleDeck = (nextPlan: number) => {
     setDragging(false);
     const finish = () => {
       settleFrame.current = null;
       setDragX(0);
-      if (nextPlan !== undefined) setActivePlan(nextPlan);
+      setActivePlan(nextPlan);
+      setPeel((current) => {
+        if (!current) return null;
+        const committed = nextPlan !== activePlan;
+        return {
+          ...current,
+          open: committed ? 1 : 0,
+          outgoing: committed ? activePlan : null,
+        };
+      });
+      schedulePeelClear();
     };
     settleFrame.current = requestAnimationFrame(() => {
       settleFrame.current = requestAnimationFrame(finish);
@@ -210,6 +286,9 @@ export function PricingPage({
   useEffect(() => () => {
     if (settleFrame.current !== null) {
       cancelAnimationFrame(settleFrame.current);
+    }
+    if (peelClearTimer.current !== null) {
+      window.clearTimeout(peelClearTimer.current);
     }
   }, []);
 
@@ -242,17 +321,40 @@ export function PricingPage({
     // Wait for a few pixels before deciding: a mostly vertical move is the page
     // scrolling, and once the gesture is called vertical it stays vertical.
     if (start.horizontal === null) {
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (
+        Math.abs(dx) < DRAG_DEAD_ZONE_PX &&
+        Math.abs(dy) < DRAG_DEAD_ZONE_PX
+      ) {
+        return;
+      }
       start.horizontal = Math.abs(dx) > Math.abs(dy);
-      if (start.horizontal) setDragging(true);
+      if (start.horizontal) {
+        setDragging(true);
+        cancelPeelClear();
+      }
     }
     if (!start.horizontal) return;
 
     start.dragX = dx;
-    const atEdge =
-      (dx < 0 && activePlan === PLANS.length - 1) ||
-      (dx > 0 && activePlan === 0);
-    setDragX(atEdge ? dx * EDGE_RESISTANCE : dx);
+    const direction: 1 | -1 = dx >= 0 ? 1 : -1;
+    const neighbour = activePlan + direction;
+
+    if (neighbour < 0 || neighbour >= PLANS.length) {
+      setPeel(null);
+      setDragX(direction * Math.min(Math.abs(dx) * EDGE_RESISTANCE, EDGE_MAX_PX));
+      return;
+    }
+
+    // The touched card tucks under its neighbour from the very first pixels,
+    // but only as far as MAX_TUCK_PX; the neighbour peels open over it at the
+    // same pace, so the card is already underneath when the finger lifts.
+    const travel = Math.max(0, Math.abs(dx) - DRAG_DEAD_ZONE_PX);
+    const open = Math.min(
+      1,
+      travel / (SWIPE_THRESHOLD_PX - DRAG_DEAD_ZONE_PX),
+    );
+    setPeel({ cardIndex: neighbour, side: direction, open, outgoing: null });
+    setDragX(direction * Math.min(Math.abs(dx), MAX_TUCK_PX));
   };
 
   const handleTouchEnd = () => {
@@ -265,18 +367,17 @@ export function PricingPage({
     }
 
     const dx = start.dragX;
+    const direction: 1 | -1 = dx >= 0 ? 1 : -1;
+    const neighbour = activePlan + direction;
+    const towardsCard = neighbour >= 0 && neighbour < PLANS.length;
     const flick =
       Math.abs(dx) >= FLICK_MIN_DISTANCE_PX &&
       Date.now() - start.at <= FLICK_MAX_DURATION_MS;
+    const passed = Math.abs(dx) >= SWIPE_THRESHOLD_PX || flick;
 
-    let nextPlan = activePlan;
-    if (dx <= -SWIPE_THRESHOLD_PX || (flick && dx < 0)) {
-      nextPlan = Math.min(PLANS.length - 1, activePlan + 1);
-    } else if (dx >= SWIPE_THRESHOLD_PX || (flick && dx > 0)) {
-      nextPlan = Math.max(0, activePlan - 1);
-    }
-
-    settleDeck(nextPlan);
+    // Dragging towards the right reveals the card fanned to the right; the
+    // touched card is the one that goes under it.
+    settleDeck(towardsCard && passed ? neighbour : activePlan);
   };
 
   // A cancelled gesture (system gesture, another finger) settles the deck where
@@ -289,7 +390,7 @@ export function PricingPage({
       setDragX(0);
       return;
     }
-    settleDeck();
+    settleDeck(activePlan);
   };
 
   // One card markup for both views: on the phone the CSS fans the three in a
@@ -316,6 +417,21 @@ export function PricingPage({
     const shift = Math.sign(index - activePlan) * (depth === 1 ? 16 : 24);
     const scale = depth === 0 ? 1 : depth === 1 ? 0.97 : 0.92;
 
+    // The card being swiped towards is lifted above the active card while the
+    // finger is down, but clipped to exactly the 15% peek that was already
+    // visible, so the z change itself draws nothing. As the finger moves its
+    // clip opens over the active card, which is simultaneously tucking under
+    // it; by the time the finger lifts the old card is already underneath, so
+    // the settle has no z-order jump left to make.
+    const peelClip =
+      peel && peel.cardIndex === index
+        ? peel.side === 1
+          ? `inset(0 0 0 ${(1 - peel.open) * PEEL_HIDDEN_PERCENT}%)`
+          : `inset(0 ${(1 - peel.open) * PEEL_HIDDEN_PERCENT}% 0 0)`
+        : undefined;
+    const peelsOver = peel !== null && peel.cardIndex === index;
+    const beingDealtAway = peel !== null && peel.outgoing === index;
+
     return (
       <article
         key={plan.id}
@@ -324,7 +440,12 @@ export function PricingPage({
         aria-hidden={buried || undefined}
         style={
           {
-            zIndex: PLANS.length - depth,
+            zIndex: peelsOver
+              ? PLANS.length + 1
+              : beingDealtAway
+                ? PLANS.length
+                : PLANS.length - depth,
+            clipPath: peelClip,
             "--card-shift": `${shift}%`,
             "--card-scale": scale,
             // Only the card under the finger follows it; the others stay put.

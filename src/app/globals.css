@@ -1458,7 +1458,9 @@ body {
   .pricing-stack-card {
     transform: translateX(var(--card-shift, 0%)) translateX(var(--drag-x, 0px))
       scale(var(--card-scale, 1));
-    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition:
+      transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+      clip-path 320ms cubic-bezier(0.22, 1, 0.36, 1);
     will-change: transform;
   }
 
