@@ -1,14 +1,13 @@
 #!/bin/sh
-# Scheduled jobs for a self-hosted deployment, in place of Vercel's `crons`.
+# Scheduled jobs for this deployment.
 #
 #   analyse  every 15 minutes   drains a small batch of the anti-cheat queue
 #   prune    every 6 hours      closes games that ran out of time or were abandoned
 #   classroom every 15 minutes  closes classes whose coach has been gone a while
 #   imports  every minute       queues due daily catch-ups, then runs one import
 #
-# Vercel Hobby could only run these once a day, which is why `vercel.json` has them at
-# 03:00 and 04:17. Off Vercel there is no such limit, and a queue drained every quarter
-# of an hour means a cheat warning reaches the player while the game is still fresh.
+# A queue drained every quarter of an hour means a cheat warning reaches the
+# player while the game is still fresh.
 #
 # The import worker is separate because an import can take longer than the interval the
 # other ticks keep: its request is one long read-and-write, and running it on the

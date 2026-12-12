@@ -9,12 +9,19 @@ import type {
 export class ClubClientError extends Error {
   code: string
   status: number
+  suggestions: string[]
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    suggestions: string[] = [],
+  ) {
     super(message)
     this.name = 'ClubClientError'
     this.status = status
     this.code = code
+    this.suggestions = suggestions
   }
 }
 
@@ -37,12 +44,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     const error = (payload as
-      | { error?: { code?: string; message?: string } }
+      | { error?: { code?: string; message?: string; suggestions?: string[] } }
       | null)?.error
     throw new ClubClientError(
       response.status,
       error?.code ?? 'INTERNAL_ERROR',
       error?.message ?? 'درخواست انجام نشد.',
+      Array.isArray(error?.suggestions) ? error.suggestions : [],
     )
   }
 

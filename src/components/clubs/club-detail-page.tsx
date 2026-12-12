@@ -20,8 +20,9 @@ import {
   X,
 } from 'lucide-react'
 
+import { IranSearchIcon } from '@/components/clubs/iran-search-icon'
 import { ClubPageShell } from '@/components/clubs/club-shell'
-import { ClubEmblem, EmblemPicker } from '@/components/clubs/club-emblem'
+import { EmblemArtwork, EmblemPicker } from '@/components/clubs/club-emblem'
 import { ClubLayersEditor } from '@/components/clubs/club-layers-editor'
 import type { ClubThemeId } from '@/components/clubs/club-theme-switcher'
 import {
@@ -34,12 +35,18 @@ import {
   transferClubLeadership,
   updateClub,
 } from '@/lib/clubs/client'
-import { CLUB_MEMBER_CAP, type ClubEmblem as EmblemId } from '@/lib/clubs/rules'
+import {
+  CLUB_DESCRIPTION_MAX,
+  CLUB_MEMBER_CAP,
+  CLUB_NAME_MAX,
+  CLUB_TAG_MAX,
+  type ClubEmblem as EmblemId,
+} from '@/lib/clubs/rules'
 import type { ClubDetail, ClubMemberView } from '@/lib/clubs/types'
 
 const inputClass =
   'club-input w-full rounded-xl border px-3 py-2.5 text-sm outline-none transition'
-const labelClass = 'club-label block space-y-1.5 text-xs font-bold'
+const labelClass = 'club-label block space-y-2 text-xs font-bold'
 const primaryButton =
   'club-btn-primary inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-black transition disabled:cursor-not-allowed disabled:opacity-50'
 const secondaryButton =
@@ -260,11 +267,23 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
           </div>
         ) : (
           <div className={glassPanel} data-club-layer-root="club">
-            <div className="club-rule hidden flex-wrap items-center justify-between gap-2 border-b px-4 py-3 lg:flex lg:px-6">
-              <Link href="/clubs/war" className={primaryButton}>
-                <Swords className="h-4 w-4" />
-                جنگ باشگاه‌ها
-              </Link>
+            <div className="club-rule flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 lg:px-6">
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/clubs/war"
+                  className="club-btn-primary inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-black transition disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  جنگ باشگاه‌ها
+                </Link>
+                <Link
+                  href="/clubs"
+                  aria-label="دیدن همهٔ باشگاه‌ها"
+                  title="همهٔ باشگاه‌ها"
+                  className="club-gold-icon inline-flex h-8 w-8 items-center justify-center rounded-full transition hover:scale-105"
+                >
+                  <IranSearchIcon className="h-5 w-5" />
+                </Link>
+              </div>
             </div>
 
             <div className="relative px-4 py-6 lg:px-8 lg:py-8">
@@ -276,45 +295,95 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
 
               <header dir="ltr" className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1.75fr)] gap-x-3 text-center lg:grid-cols-3 lg:min-h-[370px] lg:gap-x-8">
                 <div className="relative">
-                  <div className="relative left-1/2 z-10 -mt-[45px] w-[220px] -translate-x-[55%] sm:w-60 lg:-mt-[140px] lg:w-[380px] lg:-translate-x-1/2 lg:origin-top lg:scale-[1.1356]">
-                    <Image
-                      src="/club-banner.png?v=2"
-                      alt=""
-                      width={806}
-                      height={1080}
-                      aria-hidden="true"
-                      data-club-layer="banner"
-                      className="pointer-events-none h-auto w-full select-none drop-shadow-[0_12px_24px_rgba(0,0,0,0.45)]"
-                    />
-                    <span
-                      data-club-layer="emblem"
-                      className="club-emblem-stitched absolute left-[17%] top-[14%] flex h-24 w-24 origin-top-left scale-[1.54] items-center justify-center sm:scale-[1.68] lg:scale-[2.724]"
-                    >
-                      <ClubEmblem emblem={club.emblem} size="lg" plain />
-                    </span>
-                    <div className="absolute left-[52%] top-[50.5%] -translate-x-1/2">
-                      <span
+                  {/* The flag is drawn in two pieces: the cloth (top 90% of the
+                      artwork) keeps its aspect ratio, and the pole below it (a
+                      uniform strip in the PNG) stretches to the bottom of the row,
+                      so a long description never leaves the pole floating. The
+                      height calc cancels the negative top margin and adds what
+                      the members box puts after the row: 40px on mobile (28px
+                      heading + 12px heading margin) and 64px at lg (24px section
+                      margin on top of the same heading), plus the 1.1356 scale
+                      at lg. So the pole tip always lands on the members box's
+                      top edge, not on the heading that sits between them. */}
+                  <div className="pointer-events-none relative left-1/2 z-10 -mt-[107px] flex h-[calc(100%_+_147px)] w-[220px] -translate-x-[55%] flex-col drop-shadow-[0_12px_24px_rgba(0,0,0,0.45)] sm:-mt-[90px] sm:h-[calc(100%_+_130px)] sm:w-60 lg:-mt-[144px] lg:h-[calc((100%_+_208px)/1.1356)] lg:w-[380px] lg:-translate-x-1/2 lg:origin-top lg:scale-[1.1356]">
+                    <div className="relative aspect-[806/972] w-full shrink-0 overflow-hidden">
+                      {/* The marker sits on the box, not on the 11px text: the layout
+                          editor (`club-layers-editor.tsx`, Cmd+Shift+L) drags whatever
+                          carries `data-club-layer`, and a tag the size of its letters
+                          could not be grabbed. The box is centred on the anchor with a
+                          negative margin rather than a transform, so what the editor
+                          bakes is only what it moved. Position is the one saved from
+                          the editor run at 575px: left 51%, top 60.7% of the banner,
+                          i.e. 67.44% of the cloth clip. */}
+                      <Image
+                        src="/club-banner.png?v=4"
+                        alt=""
+                        width={806}
+                        height={1080}
+                        aria-hidden="true"
+                        data-club-layer="banner"
+                        className="pointer-events-none h-auto w-full select-none"
+                      />
+                      {/* Centred on the flag cloth, sized relative to the banner.
+                          Same box and negative margins as the tag below. The
+                          translates are the nudges saved from the layout editor
+                          (`club-layers-editor.tsx`, Cmd+Shift+L): 3px/-6px at
+                          835px and 4px/-10px at 1052px, so the emblem sits
+                          exactly on the spots picked there. */}
+                      <div
+                        data-club-layer="emblem"
+                        className="pointer-events-auto absolute left-1/2 top-[53.33%] -ml-7 -mt-7 h-14 w-14 translate-x-[3px] -translate-y-1.5 drop-shadow-[0_8px_18px_rgba(0,0,0,0.5)] sm:-ml-8 sm:-mt-8 sm:h-16 sm:w-16 lg:-ml-12 lg:-mt-12 lg:h-24 lg:w-24 lg:translate-x-1 lg:-translate-y-2.5"
+                      >
+                        <EmblemArtwork
+                          emblem={club.emblem}
+                          className="pointer-events-none h-full w-full select-none object-contain"
+                        />
+                      </div>
+                      <div
                         data-club-layer="tag"
+                        className="pointer-events-auto absolute left-[51%] top-[67.44%] -ml-12 flex min-h-10 min-w-24 items-start justify-center"
+                      >
+                      <span
                         className="text-[11px] font-bold text-[color:var(--club-chip-text)]"
                         dir="ltr"
                       >
                         {club.tag}
                       </span>
+                      </div>
+                    </div>
+                    {/* The pole strip of the same artwork, stretched vertically (the
+                        strip is uniform, so no detail is lost) to keep its tip on the
+                        bottom edge of the row. 1000% shows exactly the bottom tenth of
+                        the image, the part the cloth clip above cuts off. */}
+                    <div className="relative flex-1 overflow-hidden">
+                      <Image
+                        src="/club-banner.png?v=4"
+                        alt=""
+                        width={806}
+                        height={1080}
+                        aria-hidden="true"
+                        draggable={false}
+                        className="pointer-events-none absolute bottom-0 left-0 h-[1000%] w-full select-none"
+                      />
                     </div>
                   </div>
                 </div>
                 <div dir="rtl" className="col-span-1 lg:col-span-2">
                   <h1
                     data-club-layer="title"
-                    className="club-title bg-clip-text text-2xl font-black leading-tight text-transparent min-[360px]:text-3xl lg:text-5xl"
+                    className="club-title bg-clip-text text-2xl font-black leading-tight text-transparent break-words [overflow-wrap:anywhere] min-[360px]:text-3xl lg:text-5xl"
                   >
                     {club.name}
                   </h1>
+                  {/* Always in the flow, even with no description: the space of one
+                      line is reserved so the stats below do not jump when a club
+                      clears its text, and the reader is not shown an empty gap
+                      opening and closing between visits. */}
                   <p
                     data-club-layer="description"
-                    className="club-soft mx-auto mt-3 max-w-2xl text-[11px] leading-6 lg:text-xs"
+                    className="club-soft mx-auto mt-3 min-h-6 max-w-2xl text-[11px] font-bold leading-6 break-words [overflow-wrap:anywhere] lg:text-sm !text-white"
                   >
-                    {club.description || 'این باشگاه توضیحی ننوشته است.'}
+                    {club.description}
                   </p>
 
                   <ClubStats club={club} />
@@ -479,13 +548,10 @@ function MembersHeading({
   return (
     <div
       data-club-layer="members-heading"
-      className="mb-3 hidden flex-wrap items-center justify-between gap-2 lg:flex"
+      className="mb-3 flex flex-wrap items-center justify-between gap-2"
     >
-      <div className="flex items-center gap-2">
+      <div className="ms-2 flex items-center gap-2">
         <h2 className="club-gold flex items-center gap-2 text-sm font-black lg:text-base">
-          <span className="club-icon-chip flex h-8 w-8 items-center justify-center rounded-full border">
-            <Users className="h-4 w-4" />
-          </span>
           اعضای باشگاه
         </h2>
         {isLeader && onOpenManagement ? (
@@ -494,18 +560,12 @@ function MembersHeading({
             onClick={onOpenManagement}
             aria-label="مدیریت باشگاه"
             title="مدیریت باشگاه"
-            className="club-btn-ghost flex h-8 w-8 items-center justify-center rounded-full border transition"
+            className="club-gold-icon flex h-7 w-7 items-center justify-center rounded-full transition hover:scale-105"
           >
-            <Pencil className="h-4 w-4" />
+            <Pencil className="h-3.5 w-3.5" />
           </button>
         ) : null}
       </div>
-      <Link
-        href="/clubs"
-        className="club-gold text-sm font-black transition hover:text-[#fff2c4] lg:text-base"
-      >
-        همهٔ باشگاه‌ها
-      </Link>
     </div>
   )
 }
@@ -533,10 +593,10 @@ function ClubStats({ club }: { club: ClubDetail }) {
               alt=""
               width={1024}
               height={1024}
-              className="mx-auto h-16 w-auto max-w-full scale-[1.04] drop-shadow-[0_8px_16px_rgba(0,0,0,0.35)] transition duration-200 group-hover:scale-105 group-active:scale-95 sm:h-24 lg:h-32 lg:scale-100"
+              className="mx-auto h-16 w-16 max-w-none scale-[1.04] drop-shadow-[0_8px_16px_rgba(0,0,0,0.35)] transition duration-200 group-hover:scale-105 group-active:scale-95 sm:h-24 sm:w-24 lg:h-32 lg:w-32 lg:scale-100"
             />
             <p
-              className="club-gold mt-1 font-mono text-xs font-black sm:text-sm"
+              className="club-gold mt-1 text-xs font-bold sm:text-sm"
               dir="ltr"
             >
               {club.rating.toLocaleString('fa-IR')}
@@ -557,10 +617,10 @@ function ClubStats({ club }: { club: ClubDetail }) {
               alt=""
               width={1024}
               height={1024}
-              className="mx-auto h-16 w-auto max-w-full scale-[1.04] drop-shadow-[0_8px_16px_rgba(0,0,0,0.35)] transition duration-200 group-hover:scale-105 group-active:scale-95 sm:h-24 lg:h-32 lg:scale-100"
+              className="mx-auto h-16 w-16 max-w-none scale-[1.04] drop-shadow-[0_8px_16px_rgba(0,0,0,0.35)] transition duration-200 group-hover:scale-105 group-active:scale-95 sm:h-24 sm:w-24 lg:h-32 lg:w-32 lg:scale-100"
             />
             <p
-              className="club-gold mt-1 font-mono text-xs font-black sm:text-sm"
+              className="club-gold mt-1 text-xs font-bold sm:text-sm"
               dir="ltr"
             >
               {club.warPoints.toLocaleString('fa-IR')}
@@ -715,7 +775,7 @@ function MembersCard({
               style={{ background: 'transparent' }}
             >
               <span className="h-1.5 w-1.5 rounded-full bg-[#74dd6f]" />
-              {club.onlineMemberCount.toLocaleString('fa-IR')} نفر آنلاین
+              {club.onlineMemberCount.toLocaleString('fa-IR')} آنلاین
             </span>
           ) : null}
           {theme === 'travian' ? (
@@ -952,13 +1012,19 @@ function MemberRow({
           aria-label={isSelf ? 'توضیح امتیاز شما' : `توضیح امتیاز ${member.username}`}
           aria-haspopup="dialog"
           aria-expanded={ratingInfoOpen}
-          className="club-muted flex cursor-pointer items-center gap-1 text-[11px] transition hover:text-[#f3d27a]"
+          className="club-muted group flex cursor-pointer flex-col items-center gap-0.5 text-[11px] transition hover:text-[#f3d27a]"
         >
-          امتیاز{' '}
+          <Image
+            src="/images/clubs/emtiaz-jang.png"
+            alt=""
+            width={1024}
+            height={1024}
+            aria-hidden="true"
+            className="h-8 w-8 max-w-none rotate-0 object-contain transition-transform duration-200 group-hover:-rotate-[8deg]"
+          />
           <span className="club-gold font-bold">
             {member.rating.toLocaleString('fa-IR')}
           </span>
-          <Info className="h-3 w-3 opacity-70" />
         </button>
         {isLeader && member.role !== 'leader' ? (
           <button
@@ -998,7 +1064,7 @@ function MemberAvatar({
         : 'h-10 w-10 text-xs'
   return (
     <span
-      className={`club-avatar relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border font-black ${box}`}
+      className={`club-avatar relative flex shrink-0 items-center justify-center overflow-hidden rounded-xl border font-black ${box}`}
     >
       <span className="absolute inset-0 flex items-center justify-center">
         {member.username.slice(0, 1)}
@@ -1316,6 +1382,7 @@ function EditClubForm({
   const [emblem, setEmblem] = useState<EmblemId>(club.emblem)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [suggestions, setSuggestions] = useState<string[]>([])
 
   const submit = useCallback(
     async (event: FormEvent) => {
@@ -1323,6 +1390,7 @@ function EditClubForm({
       if (busy) return
       setBusy(true)
       setError(null)
+      setSuggestions([])
       try {
         await updateClub(club.id, {
           name: name.trim(),
@@ -1337,6 +1405,9 @@ function EditClubForm({
             ? saveError.message
             : 'ذخیرهٔ تغییرات ممکن نشد.',
         )
+        if (saveError instanceof ClubClientError) {
+          setSuggestions(saveError.suggestions)
+        }
       } finally {
         setBusy(false)
       }
@@ -1347,43 +1418,77 @@ function EditClubForm({
   return (
     <form
       onSubmit={submit}
-      className="club-subtle mt-3 space-y-2 rounded-xl border p-3"
+      className="club-subtle mt-3 space-y-4 rounded-xl border p-3"
     >
       {error ? (
         <p className="club-error rounded-lg border px-2 py-1.5 text-[11px]">
           {error}
         </p>
       ) : null}
+      {suggestions.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="club-muted text-[10px]">نام‌های آزاد:</span>
+          {suggestions.map((suggestion) => (
+            <button
+              key={suggestion}
+              type="button"
+              onClick={() => {
+                setName(suggestion)
+                setSuggestions([])
+                setError(null)
+              }}
+              className="club-chip rounded-full border px-2.5 py-1 text-[11px] font-bold transition hover:brightness-110"
+            >
+              {suggestion}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <label className={labelClass}>
         نام
         <input
           value={name}
-          onChange={(event) => setName(event.target.value)}
-          maxLength={40}
+          onChange={(event) => {
+            setName(event.target.value)
+            setSuggestions([])
+          }}
+          maxLength={CLUB_NAME_MAX}
           className={inputClass}
           required
         />
+        <span className="club-muted block text-[10px] font-normal">
+          {name.length.toLocaleString('fa-IR')} /{' '}
+          {CLUB_NAME_MAX.toLocaleString('fa-IR')}
+        </span>
       </label>
       <label className={labelClass}>
         تگ
         <input
           value={tag}
           onChange={(event) => setTag(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-          maxLength={6}
+          maxLength={CLUB_TAG_MAX}
           dir="ltr"
           className={inputClass}
           required
         />
+        <span className="club-muted block text-[10px] font-normal">
+          {tag.length.toLocaleString('fa-IR')} /{' '}
+          {CLUB_TAG_MAX.toLocaleString('fa-IR')}
+        </span>
       </label>
       <label className={labelClass}>
         توضیح
         <textarea
           value={description}
           onChange={(event) => setDescription(event.target.value)}
-          maxLength={240}
+          maxLength={CLUB_DESCRIPTION_MAX}
           rows={2}
           className={inputClass}
         />
+        <span className="club-muted block text-[10px] font-normal">
+          {description.length.toLocaleString('fa-IR')} /{' '}
+          {CLUB_DESCRIPTION_MAX.toLocaleString('fa-IR')}
+        </span>
       </label>
       <div className={labelClass}>
         نشان

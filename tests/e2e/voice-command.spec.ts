@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test'
 
 import {
+  classifyVoicePhrase,
+  parseVoiceChoice,
   parseVoiceMove,
   parseVoiceIntent,
   parseVoiceCommand,
@@ -9,6 +11,11 @@ import {
   VOICE_COMMAND_EXAMPLES_EN,
   type VoiceParseFailure,
 } from '@/lib/chess/voice-command'
+import {
+  clearVoiceStyleMemory,
+  rememberVoicePhrase,
+  voiceStylePreferences,
+} from '@/lib/chess/voice-style-memory'
 
 /**
  * What a player says to the board.
@@ -68,6 +75,14 @@ test.describe('voice commands', () => {
     // ۴ is Persian four; ٤ is the Arabic-Indic four some engines return instead.
     expect(parseVoiceMove('پیاده به b۴')?.to).toBe('b4')
     expect(parseVoiceMove('پیاده به b٤')?.to).toBe('b4')
+  })
+
+  test('reads the origin as well as the destination, the way a disambiguation is said', () => {
+    // The sentence a player says after the board asked "which knight?": the
+    // destination alone was ambiguous, the origin settles it.
+    expect(parseVoiceMove('اسب f3 به e5')).toEqual({ piece: 'n', to: 'e5', from: 'f3' })
+    expect(parseVoiceMove('knight f3 to e5')).toEqual({ piece: 'n', to: 'e5', from: 'f3' })
+    expect(parseVoiceMove('از f3 اسب به e5')).toEqual({ piece: 'n', to: 'e5', from: 'f3' })
   })
 
   test('takes the last square named as the destination when both are given', () => {
@@ -338,6 +353,84 @@ test.describe('voice commands', () => {
 
     for (const [phrase, expected] of cases) {
       expect(parseVoiceMove(phrase), phrase).toEqual(expected)
+    }
+  })
+
+  test('reads a letter answer in both languages', () => {
+    const labels = ['a', 'b']
+    expect(parseVoiceChoice('a', labels)).toBe('a')
+    expect(parseVoiceChoice('الف', labels)).toBe('a')
+    expect(parseVoiceChoice('بی', labels)).toBe('b')
+    expect(parseVoiceChoice('گزینه b', labels)).toBe('b')
+    expect(parseVoiceChoice('دوم', labels)).toBe('b')
+    expect(parseVoiceChoice('second', labels)).toBe('b')
+    // A letter that is not on the board, or a whole move, is not an answer.
+    expect(parseVoiceChoice('a', ['b', 'c'])).toBeNull()
+    expect(parseVoiceChoice('اسب e5', labels)).toBeNull()
+    expect(parseVoiceChoice('', labels)).toBeNull()
+  })
+
+  test('classifies how a phrase was said', () => {
+    expect(classifyVoicePhrase('اسب به e5')).toEqual(
+      expect.arrayContaining(['lang:fa', 'square:latin', 'order:piece-first', 'link:to']),
+    )
+    expect(classifyVoicePhrase('knight to e5')).toEqual(
+      expect.arrayContaining(['lang:en', 'square:latin', 'order:piece-first', 'link:to']),
+    )
+    // A Persian connector with an English piece name, and the other way round.
+    expect(classifyVoicePhrase('rook به b7')).toContain('lang:mixed')
+    expect(classifyVoicePhrase('فیل to a6')).toContain('lang:mixed')
+    expect(classifyVoicePhrase('اسب ای پنج')).toEqual(
+      expect.arrayContaining(['square:fa-letter', 'square:rank-word']),
+    )
+    expect(classifyVoicePhrase('اسب از f3 به e5')).toContain('link:from-to')
+    expect(classifyVoicePhrase('e5 اسب')).toContain('order:square-first')
+  })
+
+  test('learns which file «ای» means and which square comes first', () => {
+    const data = new Map<string, string>()
+    ;(globalThis as { localStorage?: Storage }).localStorage = {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => void data.set(key, value),
+      removeItem: (key: string) => void data.delete(key),
+      clear: () => data.clear(),
+      key: () => null,
+      length: 0,
+    } as Storage
+    try {
+      clearVoiceStyleMemory()
+      expect(voiceStylePreferences()).toEqual({})
+
+      // This player says the origin first.
+      rememberVoicePhrase('اسب f3 به e5', { from: 'f3', to: 'e5' })
+      rememberVoicePhrase('اسب d3 به e5', { from: 'd3', to: 'e5' })
+      expect(voiceStylePreferences().originFirst).toBe(true)
+
+      // A bare pair is now read in the learned order; another player can still be
+      // read the other way by handing the parser the opposite preference.
+      expect(parseVoiceMove('اسب e5 f3', voiceStylePreferences())).toEqual({
+        piece: 'n',
+        to: 'f3',
+        from: 'e5',
+      })
+      expect(parseVoiceMove('اسب e5 f3', { originFirst: false })).toEqual({
+        piece: 'n',
+        to: 'e5',
+        from: 'f3',
+      })
+
+      // Two moves where «ای» turned out to be the a-file.
+      rememberVoicePhrase('اسب ای پنج', { from: 'f3', to: 'a5' })
+      rememberVoicePhrase('اسب ای پنج', { from: 'd3', to: 'a5' })
+      expect(voiceStylePreferences().eeFile).toBe('a')
+      expect(parseVoiceMove('اسب ای پنج', voiceStylePreferences())?.to).toBe('a5')
+      // The documented default stays e until something is learned.
+      expect(parseVoiceMove('اسب ای پنج')?.to).toBe('e5')
+
+      clearVoiceStyleMemory()
+      expect(voiceStylePreferences()).toEqual({})
+    } finally {
+      delete (globalThis as { localStorage?: Storage }).localStorage
     }
   })
 

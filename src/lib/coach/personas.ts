@@ -1,13 +1,11 @@
 /**
  * The coaches a review can be read with.
  *
- * Three of them, and they differ in what they do with the same fact rather than in
- * how loudly they say it. The engine has already decided the facts of a move before
- * any of this runs — its class, its cost and the move it preferred — so a coach is
- * only a voice: the professor explains the principle behind the verdict, the
- * competitor says what it cost and what to do about it, and the companion keeps the
- * reader in the game. A fourth voice that was the first three with different
- * adjectives would be a costume, not a coach.
+ * One for now, آرش, and the voice is what he is: the engine has already decided the
+ * facts of a move before any of this runs — its class, its cost and the move it
+ * preferred — so a coach only puts them into words a player can use. He is kept as a
+ * list rather than a single object because the picker and the preference iterate over
+ * it, and another voice would be another entry, not a rewrite of the panel.
  *
  * The colour and the initial are the whole portrait. A room's avatars are generated
  * the same way, from an id the seat carries, and a coach is not a person with a
@@ -15,7 +13,7 @@
  * stock face would be a claim that somebody said this.
  */
 
-export type CoachId = 'ostad' | 'arash' | 'mehrava'
+export type CoachId = 'arash'
 
 export interface CoachPersona {
   id: CoachId
@@ -35,31 +33,13 @@ export interface CoachPersona {
 
 export const COACHES: CoachPersona[] = [
   {
-    id: 'ostad',
-    name: 'استاد پارسا',
-    title: 'معلم اصول',
-    tagline: 'آرام و تحلیلی؛ همیشه «چرا» را می‌گوید.',
-    traits: ['توضیح چرایی', 'نام بردن اصل', 'پیشنهاد جایگزین'],
-    color: '#7f9bb3',
-    initial: 'پ',
-  },
-  {
     id: 'arash',
     name: 'آرش',
-    title: 'مربی رقابتی',
-    tagline: 'رکه و تند؛ نتیجه رو می‌خواد و تعارف نداره.',
-    traits: ['لحن صریح', 'تمرکز روی نتیجه', 'بدون تعارف'],
+    title: 'مربی بازی',
+    tagline: 'دقیق و سازنده؛ اشتباه را نشان می‌دهد و راه جبرانش را می‌گوید.',
+    traits: ['تحلیل روشن', 'پیشنهاد جایگزین', 'تمرکز روی یادگیری'],
     color: '#c96f4a',
-    initial: 'ت',
-  },
-  {
-    id: 'mehrava',
-    name: 'مهرآوا',
-    title: 'همراه مهربان',
-    tagline: 'ساده و تشویق‌گر؛ قدم بعدی رو نشون می‌ده.',
-    traits: ['زبان ساده', 'تشویق', 'تمرکز روی قدم بعدی'],
-    color: '#7fa86a',
-    initial: 'م',
+    initial: 'آ',
   },
 ]
 

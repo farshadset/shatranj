@@ -1,5 +1,6 @@
 import { asApiError, jsonResponse, parseJson } from '@/lib/chess/http'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
+import puzzles from '@/data/puzzles.json'
 import {
   DEFAULT_STORED_PUZZLE_RATING,
   PuzzleStoreUnavailableError,
@@ -51,6 +52,26 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 /**
+ * The catalogue, by id, as the server knows it.
+ *
+ * The same JSON the browser loads, read here so the puzzle's own rating and
+ * deviation come from the catalogue rather than from the caller. A client could
+ * otherwise claim an easy puzzle was a hard one, or the reverse.
+ */
+interface CatalogueEntry {
+  id: string
+  rating: number
+  ratingDeviation?: number
+}
+
+const CATALOGUE_BY_ID = new Map<string, CatalogueEntry>(
+  (puzzles as { puzzles: CatalogueEntry[] }).puzzles.map((entry) => [entry.id, entry])
+)
+
+/** Used when a catalogue entry carries no deviation of its own. */
+const FALLBACK_PUZZLE_DEVIATION = 80
+
+/**
  * Records the outcome of one puzzle and returns the rating that resulted.
  *
  * The database decides whether the rating actually moves: only the first attempt
@@ -58,28 +79,20 @@ export async function GET(request: Request): Promise<Response> {
  * anything. The response therefore carries `applied`, which the client uses to
  * decide whether to announce a change.
  *
- * The puzzle's own rating and deviation are sent by the client because the
- * catalogue is a static JSON bundle shipped to the browser, not a table. That
- * means a determined caller could claim a puzzle is 600-rated, so this route
- * bounds both values to the range the catalogue actually spans. Being able to
- * understate your own difficulty is not worth a second source of truth for a
- * casual rating.
+ * The puzzle's rating and deviation are read from the catalogue by id on the
+ * server: what the caller sends about the puzzle's difficulty is ignored.
  */
 export async function POST(request: Request): Promise<Response> {
   try {
     const body = await parseJson<{
       playerKey?: string
       puzzleId?: string
-      puzzleRating?: number
-      puzzleDeviation?: number
       solved?: boolean
       hintUsed?: boolean
     }>(request)
 
     const playerKey = (body.playerKey ?? '').trim()
     const puzzleId = (body.puzzleId ?? '').trim()
-    const puzzleRating = Number(body.puzzleRating)
-    const puzzleDeviation = Number(body.puzzleDeviation)
 
     if (playerKey.length < 3) {
       return jsonResponse({ error: { code: 'INVALID_PLAYER_KEY', message: 'playerKey is required.' } }, 400)
@@ -87,15 +100,12 @@ export async function POST(request: Request): Promise<Response> {
     if (puzzleId.length < 2 || puzzleId.length > 32) {
       return jsonResponse({ error: { code: 'INVALID_PUZZLE', message: 'puzzleId is required.' } }, 400)
     }
-    // The catalogue spans 610 to 2796. Allowing a little more on each side means a
-    // regenerated catalogue cannot be rejected for being slightly wider, while a
-    // caller claiming an absurd difficulty still is.
-    if (!Number.isFinite(puzzleRating) || puzzleRating < 400 || puzzleRating > 3200) {
-      return jsonResponse({ error: { code: 'INVALID_PUZZLE_RATING', message: 'puzzleRating is out of range.' } }, 400)
+    const puzzle = CATALOGUE_BY_ID.get(puzzleId)
+    if (!puzzle) {
+      return jsonResponse({ error: { code: 'INVALID_PUZZLE', message: 'unknown puzzle id.' } }, 400)
     }
-    if (!Number.isFinite(puzzleDeviation) || puzzleDeviation < 20 || puzzleDeviation > 400) {
-      return jsonResponse({ error: { code: 'INVALID_PUZZLE_DEVIATION', message: 'puzzleDeviation is out of range.' } }, 400)
-    }
+    const puzzleRating = puzzle.rating
+    const puzzleDeviation = puzzle.ratingDeviation ?? FALLBACK_PUZZLE_DEVIATION
 
     if (!getSupabaseAdmin()) {
       return jsonResponse({ ok: false, reason: 'PERSISTENCE_UNAVAILABLE' }, 200)

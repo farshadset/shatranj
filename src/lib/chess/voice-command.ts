@@ -41,6 +41,28 @@ export interface VoiceMoveIntent {
 }
 
 /**
+ * What this player's own way of speaking says about two readings of the same words.
+ *
+ * Read from the browser's style memory and handed in rather than looked up here: the
+ * parser stays a pure function of its input, and a test can ask both questions of the
+ * same sentence without a browser.
+ */
+export interface VoicePreferences {
+  /**
+   * Which file «ای» means. A fa-IR recogniser returns it for both a and e, and no
+   * amount of listening tells them apart; this is the one guess that can be learned
+   * from which moves the player then actually makes.
+   */
+  eeFile?: 'a' | 'e'
+  /**
+   * In a command with two squares and no from/to word, is the first one the origin?
+   * True is the usual reading ("f3 e5"); a player who says the destination first is
+   * learned from the sentences where they did name both.
+   */
+  originFirst?: boolean
+}
+
+/**
  * A real castling command, which has no destination square to read.
  *
  * "auto" is the player saying only "castle" or "قلعه کن" without naming a side. The
@@ -210,7 +232,10 @@ function roleBefore(words: string[], index: number): 'from' | 'to' | null {
 }
 
 /** Every square named in the text, in the order it was said. */
-function findSquares(words: string[]): SquareMatch[] {
+function findSquares(
+  words: string[],
+  preferences: VoicePreferences = {},
+): SquareMatch[] {
   const found: SquareMatch[] = []
   const consumed = new Set<number>()
 
@@ -235,7 +260,13 @@ function findSquares(words: string[]): SquareMatch[] {
   // Said as two words: "بی چهار", "b 4", "a six".
   for (let index = 0; index + 1 < words.length; index += 1) {
     if (consumed.has(index) || consumed.has(index + 1)) continue
-    const file = FILE_WORDS[words[index]]
+    const fileWord = words[index]
+    // «ای» is both a and e in Persian; the remembered file wins over the
+    // documented default, which is e because a has other spellings.
+    const file =
+      fileWord === 'ای'
+        ? preferences.eeFile ?? FILE_WORDS[fileWord]
+        : FILE_WORDS[fileWord]
     const rank = RANK_WORDS[words[index + 1]]
     if (!file || !rank) continue
     found.push({
@@ -286,7 +317,11 @@ function findPiece(words: string[]): PieceMatch | null {
   return best
 }
 
-function buildIntent(piece: VoicePiece, squares: SquareMatch[]): VoiceMoveIntent {
+function buildIntent(
+  piece: VoicePiece,
+  squares: SquareMatch[],
+  preferences: VoicePreferences = {},
+): VoiceMoveIntent {
   // The same square can be said twice — "a6 (a-6)" is how an example is written down,
   // and a player repeating themselves does the same thing out loud. One square is one
   // destination, not a move from a square to itself.
@@ -305,12 +340,12 @@ function buildIntent(piece: VoicePiece, squares: SquareMatch[]): VoiceMoveIntent
   }
 
   // No usable connectors: the last square named is where the piece is going. This is
-  // how "از c4 به a6" and "c4 a6" both end up as c4 -> a6.
-  return {
-    piece,
-    from: unique[0].square,
-    to: unique[unique.length - 1].square,
-  }
+  // how "از c4 به a6" and "c4 a6" both end up as c4 -> a6. A player who consistently
+  // says the destination first is the exception the style memory carries.
+  const originFirst = preferences.originFirst ?? true
+  return originFirst
+    ? { piece, from: unique[0].square, to: unique[unique.length - 1].square }
+    : { piece, from: unique[unique.length - 1].square, to: unique[0].square }
 }
 
 const CASTLE_WORDS = new Set(['castle', 'castling', 'قلعه'])
@@ -425,7 +460,10 @@ const FAILURE_MESSAGE: Record<VoiceParseFailure, string> = {
  * `heard` is the part of the phrase that was actually about a move, so a sentence
  * with a greeting around it does not get shown back to the player whole.
  */
-export function parseVoiceCommand(phrase: string): VoiceParseResult {
+export function parseVoiceCommand(
+  phrase: string,
+  preferences: VoicePreferences = {},
+): VoiceParseResult {
   const text = normalise(phrase)
   if (!text) return { ok: false, reason: 'empty' }
 
@@ -443,14 +481,18 @@ export function parseVoiceCommand(phrase: string): VoiceParseResult {
   const piece = findPiece(words)
   if (!piece) return { ok: false, reason: 'no-piece' }
 
-  const squares = findSquares(words)
+  const squares = findSquares(words, preferences)
   if (squares.length === 0) return { ok: false, reason: 'no-square' }
 
   const start = Math.min(piece.index, squares[0].index)
   const end = Math.max(piece.index, squares[squares.length - 1].end)
   const heard = words.slice(start, end + 1).join(' ')
 
-  return { ok: true, intent: buildIntent(piece.piece, squares), heard }
+  return {
+    ok: true,
+    intent: buildIntent(piece.piece, squares, preferences),
+    heard,
+  }
 }
 
 /** What to show for a phrase that was not understood. Empty for the quiet cases. */
@@ -464,8 +506,11 @@ export function voiceFailureMessage(reason: VoiceParseFailure): string {
  * The quiet wrapper around `parseVoiceCommand`, for the caller that does not care why
  * and wants nothing to say when it did not work.
  */
-export function parseVoiceMove(phrase: string): VoiceMoveIntent | null {
-  const result = parseVoiceCommand(phrase)
+export function parseVoiceMove(
+  phrase: string,
+  preferences: VoicePreferences = {},
+): VoiceMoveIntent | null {
+  const result = parseVoiceCommand(phrase, preferences)
   return result.ok && !('castle' in result.intent) ? result.intent : null
 }
 
@@ -476,9 +521,200 @@ export function parseVoiceMove(phrase: string): VoiceMoveIntent | null {
  * this is the wider door for the microphone, which also has to accept a castling
  * command that names no destination.
  */
-export function parseVoiceIntent(phrase: string): VoiceIntent | null {
-  const result = parseVoiceCommand(phrase)
+export function parseVoiceIntent(
+  phrase: string,
+  preferences: VoicePreferences = {},
+): VoiceIntent | null {
+  const result = parseVoiceCommand(phrase, preferences)
   return result.ok ? result.intent : null
+}
+
+/**
+ * The letter a player said, when the board is waiting for one.
+ *
+ * The board asks "which knight?" and draws a letter over each candidate, so the
+ * answer is a letter and nothing else. It is read through the same file names the
+ * square parser uses ("بی" is b, "ای" is e) because that is how a Persian
+ * recogniser spells a Latin letter, plus the ordinals a player reaches for instead
+ * ("اول", "دومی", "first", "two"). Fillers such as "گزینه" are dropped first; a
+ * phrase with anything else left in it is a move being repeated, not a choice, so
+ * this returns null and the caller parses it as one.
+ */
+const CHOICE_FILLERS = new Set([
+  'گزینه', 'انتخاب', 'حرف', 'مهره', 'شماره', 'را', 'رو',
+  'option', 'letter', 'piece', 'number', 'the', 'choose', 'pick',
+])
+
+const CHOICE_LABEL_WORDS: Record<string, string> = {
+  a: 'a', الف: 'a', آ: 'a',
+  b: 'b', بی: 'b', ب: 'b', bee: 'b',
+  c: 'c', سی: 'c', see: 'c',
+  d: 'd', دی: 'd', dee: 'd',
+  e: 'e', ای: 'e', ee: 'e',
+  f: 'f', اف: 'f', فی: 'f', eff: 'f',
+  g: 'g', جی: 'g', gee: 'g',
+  h: 'h', اچ: 'h', هاچ: 'h', aych: 'h',
+}
+
+const CHOICE_ORDINALS: Record<string, number> = {
+  اول: 0, اولی: 0, یک: 0, one: 0, first: 0,
+  دوم: 1, دومی: 1, دو: 1, two: 1, second: 1,
+  سوم: 2, سومی: 2, سه: 2, three: 2, third: 2,
+  چهارم: 3, چهارمی: 3, چهار: 3, four: 3, fourth: 3,
+  پنجم: 4, پنجمی: 4, پنج: 4, five: 4, fifth: 4,
+  ششم: 5, ششمی: 5, شش: 5, six: 5, sixth: 5,
+  هفتم: 6, هفتمی: 6, هفت: 6, seven: 6, seventh: 6,
+  هشتم: 7, هشتمی: 7, هشت: 7, eight: 7, eighth: 7,
+}
+
+export function parseVoiceChoice(
+  phrase: string,
+  labels: readonly string[],
+): string | null {
+  if (labels.length === 0) return null
+  const words = normalise(phrase)
+    .split(' ')
+    .filter((word) => word && !CHOICE_FILLERS.has(word))
+  if (words.length !== 1) return null
+
+  const [word] = words
+  const label = CHOICE_LABEL_WORDS[word]
+  if (label && labels.includes(label)) return label
+
+  const ordinal = CHOICE_ORDINALS[word]
+  if (ordinal !== undefined && labels[ordinal]) return labels[ordinal]
+  return null
+}
+
+/**
+ * A way of speaking the parser can recognise, as a label rather than a sentence.
+ *
+ * The parser accepts all of these at once, so this is not what decides a move. It is
+ * what lets the browser learn which ones a player actually uses: the counts decide
+ * the two guesses that cannot be read from the words (the file «ای» means, and the
+ * order of two bare squares) and are otherwise a description of the player's habits.
+ */
+export type VoicePattern =
+  | 'lang:fa'
+  | 'lang:en'
+  | 'lang:mixed'
+  | 'tone:formal'
+  | 'tone:colloquial'
+  | 'square:latin'
+  | 'square:fa-letter'
+  | 'square:rank-word'
+  | 'order:piece-first'
+  | 'order:square-first'
+  | 'link:from-to'
+  | 'link:to'
+  | 'link:none'
+
+const FA_MARKER_WORDS = new Set([
+  'به', 'از', 'رو', 'برو', 'بره', 'ببر', 'بزن', 'بگیر', 'بذار', 'بگذار',
+  'خانه', 'خونه', 'مربع', 'حرکت', 'کن', 'بده', 'جلو', 'عقب', 'چپ', 'راست',
+  'بالا', 'پایین', 'سمت', 'روی', 'انتخاب', 'انتقال', 'قرار',
+])
+const EN_MARKER_WORDS = new Set([
+  'to', 'from', 'move', 'go', 'goes', 'get', 'put', 'place', 'send', 'bring',
+  'push', 'hit', 'take', 'capture', 'catch', 'forward', 'backward', 'left',
+  'right', 'up', 'down', 'now', 'square', 'house', 'toward', 'towards', 'on',
+  'at', 'into', 'the', 'please', 'check', 'mate',
+])
+const COLLOQUIAL_WORDS = new Set([
+  'بره', 'ببر', 'بزن', 'بگیر', 'بذار', 'بگذار', 'رو', 'کن', 'بده', 'جلو', 'عقب',
+])
+const FORMAL_WORDS = new Set(['حرکت', 'انتقال', 'قرار', 'خانه', 'مربع'])
+
+/** Whether the piece word that was matched is written in Persian or Latin. */
+function pieceLanguage(words: string[]): 'fa' | 'en' | null {
+  for (const entry of PIECE_WORDS) {
+    for (const word of entry.words) {
+      if (words.some((token) => isPieceWord(token, word))) {
+        return /[\u0600-\u06FF]/.test(word) ? 'fa' : 'en'
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * The styles present in one phrase.
+ *
+ * Deliberately about how it was said, not what it meant: the same move can arrive as
+ * formal Persian, colloquial Persian, English or a mix, and with the square written
+ * in Latin, named in Persian letters or spelled with a rank word. Counting those is
+ * how "this player mostly speaks like this" is learned.
+ */
+export function classifyVoicePhrase(phrase: string): VoicePattern[] {
+  const text = normalise(phrase)
+  if (!text) return []
+  const words = text.split(' ').filter(Boolean)
+  const patterns: VoicePattern[] = []
+
+  // The connectors say which language the sentence is built in, and the piece
+  // word says which one it borrowed for its vocabulary: "rook به b7" is mixed
+  // even though only the Persian connector appears in the marker list.
+  const languages = new Set<'fa' | 'en'>()
+  if (words.some((word) => FA_MARKER_WORDS.has(word))) languages.add('fa')
+  if (words.some((word) => EN_MARKER_WORDS.has(word))) languages.add('en')
+  const pieceLang = pieceLanguage(words)
+  if (pieceLang) languages.add(pieceLang)
+  if (languages.size > 1) patterns.push('lang:mixed')
+  else if (languages.has('fa')) patterns.push('lang:fa')
+  else if (languages.has('en')) patterns.push('lang:en')
+
+  if (words.some((word) => COLLOQUIAL_WORDS.has(word))) patterns.push('tone:colloquial')
+  else if (words.some((word) => FORMAL_WORDS.has(word))) patterns.push('tone:formal')
+
+  let latin = false
+  let faLetter = false
+  let rankWord = false
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]
+    if (word.length === 2 && isSquareFile(word[0]) && isSquareRank(word[1])) {
+      latin = true
+      continue
+    }
+    const rank = words[index + 1]
+    if (!rank || !FILE_WORDS[word] || !RANK_WORDS[rank]) continue
+    if (/^[a-h]$/.test(word)) latin = true
+    else faLetter = true
+    if (!/^[1-8]$/.test(rank)) rankWord = true
+  }
+  if (latin) patterns.push('square:latin')
+  if (faLetter) patterns.push('square:fa-letter')
+  if (rankWord) patterns.push('square:rank-word')
+
+  const piece = findPiece(words)
+  const squares = findSquares(words)
+  if (piece && squares.length > 0) {
+    patterns.push(
+      piece.index < squares[0].index ? 'order:piece-first' : 'order:square-first',
+    )
+  }
+
+  const hasFrom = words.some((word) => FROM_CONNECTORS.has(word))
+  const hasTo = words.some((word) => TO_CONNECTORS.has(word))
+  patterns.push(
+    hasFrom && hasTo ? 'link:from-to' : hasTo ? 'link:to' : 'link:none',
+  )
+
+  return patterns
+}
+
+/**
+ * The squares a phrase names, in the order they were said.
+ *
+ * Exported for the style memory, which compares this order with the move that was
+ * actually made to learn whether the player says the origin or the destination
+ * first.
+ */
+export function voiceSquareSequence(
+  phrase: string,
+  preferences: VoicePreferences = {},
+): Square[] {
+  const words = normalise(phrase).split(' ').filter(Boolean)
+  return findSquares(words, preferences).map((match) => match.square)
 }
 
 /**

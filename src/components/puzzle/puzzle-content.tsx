@@ -117,17 +117,15 @@ const DIFFICULTIES: Difficulty[] = [
 ]
 
 /**
- * The one rating shown under a band's label.
+ * The rating span shown under a band's label.
  *
- * A reader comparing "0–1199" against their own rating has to subtract in their
- * head, and the zero edge of the easier band reads as empty rather than as
- * easy. Each bounded band instead shows a single rounded midpoint of its span
- * (the band edges continue to drive the picker itself); the open band keeps
- * "2400+" because it has no midpoint to round.
+ * The span itself, not a midpoint: the picker serves the whole band, and a
+ * midpoint reads as an exact level the tab does not promise. The open band is
+ * written as "2400+" because it has no top edge.
  */
 function difficultyRatingHint(difficulty: Difficulty): string {
   if (difficulty.max === Infinity) return `${difficulty.min}+`
-  return `${Math.round(((difficulty.min + difficulty.max + 1) / 2) / 100) * 100}`
+  return `${difficulty.min}–${difficulty.max}`
 }
 
 /**
@@ -139,9 +137,6 @@ function difficultyRatingHint(difficulty: Difficulty): string {
  */
 const FALLBACK_PLAYER_RATING = DEFAULT_PUZZLE_RATING
 
-/** Used when a puzzle somehow arrives without its own deviation. */
-const FALLBACK_PUZZLE_DEVIATION = 80
-
 /**
  * Label for a difficulty, for the empty-state message. "all" has no fixed band:
  * its window follows the player's own rating, which is why it needs its own name
@@ -150,28 +145,6 @@ const FALLBACK_PUZZLE_DEVIATION = 80
 function difficultyLabel(id: PuzzleDifficultyId): string {
   if (id === 'all') return ALL_DIFFICULTIES_LABEL
   return DIFFICULTIES.find((entry) => entry.id === id)?.label ?? ALL_DIFFICULTIES_LABEL
-}
-
-const PROMOTION_LABELS: Record<PromotionPiece, string> = {
-  q: 'وزیر',
-  r: 'رخ',
-  b: 'فیل',
-  n: 'اسب',
-}
-
-const PROMOTION_ICON_BY_COLOR: Record<'w' | 'b', Record<PromotionPiece, string>> = {
-  w: {
-    q: '/chess/pieces/cburnett/wQ.svg',
-    r: '/chess/pieces/cburnett/wR.svg',
-    b: '/chess/pieces/cburnett/wB.svg',
-    n: '/chess/pieces/cburnett/wN.svg',
-  },
-  b: {
-    q: '/chess/pieces/cburnett/bQ.svg',
-    r: '/chess/pieces/cburnett/bR.svg',
-    b: '/chess/pieces/cburnett/bB.svg',
-    n: '/chess/pieces/cburnett/bN.svg',
-  },
 }
 
 const THEME_LABELS: Record<string, string> = {
@@ -1253,8 +1226,6 @@ export function PuzzleContent({
           const payload = await submitPuzzleAttempt({
             playerKey: buildPlayerIdentity(ratingKey),
             puzzleId: current.id,
-            puzzleRating: current.rating,
-            puzzleDeviation: current.ratingDeviation ?? FALLBACK_PUZZLE_DEVIATION,
             solved,
             // Chess.com's rule: a hint means the solver did not find the move, so
             // the attempt is scored as a miss even when the puzzle is then solved.
@@ -2037,6 +2008,22 @@ export function PuzzleContent({
           solvedSquare={solvedSquare}
           onSquareClick={handleSquareClick}
           disabled={status === 'won' || status === 'revealed'}
+          /* The same column the online room draws, on the square the pawn
+             arrived on, rather than the picker panel that used to sit under the
+             board: the choice belongs to the move, and the panel moved it away
+             from the board and showed the pieces in a grid where the size and
+             colour the player knew did not match. */
+          promotionPrompt={
+            pendingPromotion
+              ? {
+                  to: pendingPromotion.to,
+                  color: solverColor === 'w' ? 'white' : 'black',
+                  options: pendingPromotion.options,
+                  onSelect: (piece) => handlePromotionChoice(piece),
+                  onCancel: () => resetBoardState(),
+                }
+              : null
+          }
         />
 
         {/* The solved dialog, centred over the board. It appears the moment the
@@ -2115,30 +2102,6 @@ export function PuzzleContent({
             when something is in it is not one panel. On the phone the strip closes
             the panel, under the buttons. */}
         <div className="rounded-b-[4px] bg-[#1E1E1E] pb-3">
-        {pendingPromotion ? (
-          <div className="mt-3 rounded-xl border border-slate-700 bg-slate-800/60 p-3">
-            <p className="mb-2 text-sm font-semibold text-slate-100">انتخاب مهره ارتقا</p>
-            <div dir="ltr" className="grid grid-cols-4 gap-2">
-              {pendingPromotion.options.map((promotion) => (
-                <button
-                  key={promotion}
-                  type="button"
-                  onClick={() => handlePromotionChoice(promotion)}
-                  data-testid={`puzzle-promotion-${promotion}`}
-                  aria-label={PROMOTION_LABELS[promotion]}
-                  className="flex items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-2 py-2 transition hover:bg-cyan-500/20"
-                >
-                  <img
-                    src={PROMOTION_ICON_BY_COLOR[solverColor][promotion]}
-                    alt={PROMOTION_LABELS[promotion]}
-                    className="h-8 w-8"
-                  />
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
         {/* Nothing is said on a win. The tick on the piece that solved it says it
             once, on the board itself, and a banner repeating it in words is the
             second telling. */}

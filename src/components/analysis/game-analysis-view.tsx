@@ -25,7 +25,13 @@ import {
   QuotaLimitDialog,
   type QuotaNotice,
 } from "@/components/analysis/quota-limit-dialog";
-import { effectiveReviewDepth, REVIEW_DEPTHS } from "@/lib/chess/review-depth";
+import {
+  effectiveReviewDepth,
+  oneStepBelow,
+  readStoredReviewDepth,
+  REVIEW_DEPTHS,
+  type ReviewDepth,
+} from "@/lib/chess/review-depth";
 import {
   readClientReview,
   writeClientReview,
@@ -70,6 +76,7 @@ import { coachIntro, coachLine } from "@/lib/coach/commentary";
 import { useCoachPreference } from "@/lib/coach/preference";
 import { situationAt } from "@/lib/coach/situation";
 import { openingAt } from "@/lib/coach/openings";
+import { explainAt } from "@/lib/coach/explain";
 import { markNote } from "@/lib/chess/lesson-marking";
 import { readStoredSession } from "@/lib/chess/session-storage";
 import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
@@ -330,6 +337,23 @@ export interface AnalysisGameSource {
   playedAt: string | null
 }
 
+/**
+ * What to tell the reader when a review fails.
+ *
+ * The route's own errors are written in Persian for the reader, so they are shown
+ * as they are; anything else is a technical message (a fetch that failed, a function
+ * that was killed) that helps nobody on the board, and is replaced by one plain
+ * sentence. Retrying is cheap: the click keeps its event id, so the same attempt is
+ * not charged twice, and the engine's answers are cached per position, so the second
+ * pass resumes where the first one stopped instead of searching again.
+ */
+const GENERAL_ANALYSIS_ERROR =
+  "مشکلی پیش آمد و تحلیل کامل نشد. تلاش مجدد رایگان.";
+function analysisErrorText(cause: unknown): string {
+  const message = cause instanceof Error ? cause.message : "";
+  return /[\u0600-\u06FF]/.test(message) ? message : GENERAL_ANALYSIS_ERROR;
+}
+
 function quotaNoticeFrom(error: unknown): QuotaNotice | null {
   if (!(error instanceof ChessApiError)) {
     return null;
@@ -397,6 +421,11 @@ export function GameAnalysisView({
 }) {
   const [analysis, setAnalysis] = useState<GameAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The API's code behind the message, so a limit can offer its own next step.
+  const [errorCode, setErrorCode] = useState<string | null>(null);
+  // Bumped by the retry button: the review effect re-runs, and the caches it
+  // reads make the second pass resume instead of starting over.
+  const [retryNonce, setRetryNonce] = useState(0);
   const [loading, setLoading] = useState(true);
   /**
    * Whether to explain the wait. The server does not stream a queue position, so
@@ -415,7 +444,7 @@ export function GameAnalysisView({
    */
   const [fastSteps, setFastSteps] = useState(0);
   const planDepthIndex = entitlements
-    ? REVIEW_DEPTHS.findIndex((step) => step.depth === entitlements.maxReviewDepth)
+    ? REVIEW_DEPTHS.findIndex((step) => step.depth === entitlements.maxLocalReviewDepth)
     : -1;
   const canGoFaster = planDepthIndex > fastSteps;
 
@@ -492,7 +521,7 @@ export function GameAnalysisView({
    * the verdict was. The tab bar says which one is being asked for and gives the other
    * the same box, so the column stays the height of the room's sidebar either way.
    */
-  const [sidebarTab, setSidebarTab] = useState<"analysis" | "moves">(
+  const [sidebarTab, setSidebarTab] = useState<"analysis" | "coach" | "moves">(
     "analysis",
   );
 
@@ -712,15 +741,25 @@ export function GameAnalysisView({
     setStep(null);
     setLoading(true);
     setError(null);
+    setErrorCode(null);
 
     // The server chooses the depth from the plan and the game itself; this is the
     // ceiling it will start from, lowered by the reader's «سریع‌تر» presses and also
-    // used to key the browser-side cache so both halves of the review agree.
+    // used to key the browser-side cache so both halves of the review agree. A
+    // speed picked in settings lowers that ceiling; it is never raised above it.
+    const planCapIndex =
+      planDepthIndex < 0 ? REVIEW_DEPTHS.length - 1 : planDepthIndex;
+    const storedDepth = readStoredReviewDepth();
+    const storedIndex =
+      storedDepth === null
+        ? -1
+        : REVIEW_DEPTHS.findIndex((step) => step.depth === storedDepth);
     const requestedDepth =
       REVIEW_DEPTHS[
         Math.max(
           0,
-          (planDepthIndex < 0 ? REVIEW_DEPTHS.length - 1 : planDepthIndex) - fastSteps,
+          (storedIndex < 0 ? planCapIndex : Math.min(storedIndex, planCapIndex)) -
+            fastSteps,
         )
       ].depth;
 
@@ -775,9 +814,8 @@ export function GameAnalysisView({
               setError(quota.message);
               return;
             }
-            setError(
-              cause instanceof Error ? cause.message : "تحلیل بازی در دسترس نیست.",
-            );
+            setError(analysisErrorText(cause));
+            setErrorCode(cause instanceof ChessApiError ? cause.code : null);
           });
       };
 
@@ -837,29 +875,41 @@ export function GameAnalysisView({
             // The second visit to an imported game is as cheap as the first: the
             // review is keyed by the game, not by a room, and lives beside the reader
             // like every browser-built review.
-            const held = readClientReview(reviewKey, depth);
-            if (held) {
-              setAnalysis(held);
-              setStep((current) => current ?? 0);
-              return;
-            }
-            if (entitlements.plan === "free" && browserEngineUnavailable()) {
-              console.info(
-                "[analysis] this browser could not run the engine; asking the server",
-              );
-              loadServerHistoryAnalysis();
-              return;
-            }
-            const analysis = await buildBrowserHistoryReview(
-              game,
-              reviewKey,
-              depth,
+            //
+            // One shallower retry before the server: the plan's ceiling can be more
+            // than this device can search, and the step below is still an answer
+            // from the device, costing the server nothing.
+            const candidates = [depth, oneStepBelow(depth)].filter(
+              (candidate): candidate is ReviewDepth => candidate !== null,
             );
-            if (cancelled || canceledByReader.current) return;
-            writeClientReview(reviewKey, depth, analysis);
-            setAnalysis(analysis);
-            setStep((current) => current ?? 0);
-            return;
+            for (const candidate of candidates) {
+              const held = await readClientReview(reviewKey, candidate);
+              if (held) {
+                setAnalysis(held);
+                setStep((current) => current ?? 0);
+                return;
+              }
+              if (entitlements.plan === "free" && browserEngineUnavailable()) break;
+              try {
+                const analysis = await buildBrowserHistoryReview(
+                  game,
+                  reviewKey,
+                  candidate,
+                );
+                if (cancelled || canceledByReader.current) return;
+                await writeClientReview(reviewKey, candidate, analysis);
+                setAnalysis(analysis);
+                setStep((current) => current ?? 0);
+                return;
+              } catch (cause) {
+                console.info(
+                  "[analysis] browser review of the imported game failed at depth",
+                  candidate,
+                  cause,
+                );
+              }
+            }
+            markBrowserEngineUnavailable();
           } catch (cause) {
             // The browser's engine is the cheap path; the server's engine is the one
             // that still works when this device's cannot. Falling back is not an error
@@ -933,9 +983,8 @@ export function GameAnalysisView({
             setError(quota.message);
             return;
           }
-          setError(
-            cause instanceof Error ? cause.message : "تحلیل بازی در دسترس نیست.",
-          );
+          setError(analysisErrorText(cause));
+          setErrorCode(cause instanceof ChessApiError ? cause.code : null);
         });
     };
 
@@ -1035,60 +1084,65 @@ export function GameAnalysisView({
       // step shallower rather than searched until the device gives up, and the client
       // store has to key on that number or a revisit would search the whole game again.
       const depth = effectiveReviewDepth(requestedDepth, snapshot.moves?.length ?? 0);
-      const held = readClientReview(roomId, depth);
-      if (held) {
-        applyAnalysis(held);
-        return;
-      }
-      if (entitlements.plan === "free" && browserEngineUnavailable()) {
-        console.info(
-          "[analysis] this browser could not run the engine; asking the server",
-        );
-        loadServerAnalysis();
-        return;
-      }
-
-      try {
-        const { buildBrowserReviewWithMeasurement } = await import(
-          "@/lib/chess/analysis/browser-review"
-        );
-        const built = await buildBrowserReviewWithMeasurement(snapshot, depth);
-        if (cancelled || canceledByReader.current) return;
-        writeClientReview(roomId, depth, built.analysis);
-        applyAnalysis(built.analysis);
-        // The same engine pass is the anti-cheat claim: it saves the server the
-        // work, and the server checks a sample of claims against its own engine.
-        // Best effort, and never for a bot game. The status is already a finished
-        // one here, because a review is only built for a finished game.
-        const botGame = Boolean(
-          snapshot.players.white?.isBot || snapshot.players.black?.isBot,
-        );
-        if (!botGame) {
-          submitAntiCheatClaim({
-            roomId,
-            depth,
-            moveCount: snapshot.moves?.length ?? 0,
-            white: {
-              meanCpLoss: built.white.meanCpLoss,
-              p25Elo: built.white.p25Elo,
-              thinkCv: built.white.thinkCv,
-            },
-            black: {
-              meanCpLoss: built.black.meanCpLoss,
-              p25Elo: built.black.p25Elo,
-              thinkCv: built.black.thinkCv,
-            },
-          });
+      // One shallower retry before the server: the plan's ceiling can be more than
+      // this device can search, and the step below is still an answer from the
+      // device, costing the server nothing.
+      const candidates = [depth, oneStepBelow(depth)].filter(
+        (candidate): candidate is ReviewDepth => candidate !== null,
+      );
+      const { buildBrowserReviewWithMeasurement } = await import(
+        "@/lib/chess/analysis/browser-review"
+      ).catch(() => ({ buildBrowserReviewWithMeasurement: null }));
+      if (buildBrowserReviewWithMeasurement) {
+        for (const candidate of candidates) {
+          const held = await readClientReview(roomId, candidate);
+          if (held) {
+            applyAnalysis(held);
+            return;
+          }
+          if (entitlements.plan === "free" && browserEngineUnavailable()) break;
+          try {
+            const built = await buildBrowserReviewWithMeasurement(snapshot, candidate);
+            if (cancelled || canceledByReader.current) return;
+            await writeClientReview(roomId, candidate, built.analysis);
+            applyAnalysis(built.analysis);
+            // The same engine pass is the anti-cheat claim: it saves the server the
+            // work, and the server checks a sample of claims against its own engine.
+            // Best effort, and never for a bot game. The status is already a finished
+            // one here, because a review is only built for a finished game.
+            const botGame = Boolean(
+              snapshot.players.white?.isBot || snapshot.players.black?.isBot,
+            );
+            if (!botGame) {
+              submitAntiCheatClaim({
+                roomId,
+                depth: candidate,
+                moveCount: snapshot.moves?.length ?? 0,
+                white: {
+                  meanCpLoss: built.white.meanCpLoss,
+                  p25Elo: built.white.p25Elo,
+                  thinkCv: built.white.thinkCv,
+                },
+                black: {
+                  meanCpLoss: built.black.meanCpLoss,
+                  p25Elo: built.black.p25Elo,
+                  thinkCv: built.black.thinkCv,
+                },
+              });
+            }
+            return;
+          } catch (browserError) {
+            console.info(
+              "[analysis] browser review failed at depth",
+              candidate,
+              browserError,
+            );
+          }
         }
-      } catch (browserError) {
-        console.info(
-          "[analysis] browser review unavailable, asking the server",
-          browserError,
-        );
-        markBrowserEngineUnavailable();
-        if (cancelled || canceledByReader.current) return;
-        loadServerAnalysis();
       }
+      markBrowserEngineUnavailable();
+      if (cancelled || canceledByReader.current) return;
+      loadServerAnalysis();
     })();
 
     return () => {
@@ -1096,7 +1150,7 @@ export function GameAnalysisView({
       controller.abort();
       if (abortRef.current === controller) abortRef.current = null;
     };
-  }, [roomId, gameSource, entitlements, fastSteps]);
+  }, [roomId, gameSource, entitlements, fastSteps, retryNonce]);
 
   /**
    * The timeline's last instalment, paid before the review takes the screen.
@@ -1678,16 +1732,64 @@ export function GameAnalysisView({
         : null,
     [allMoves, coachIndex],
   );
+  /**
+   * The seat the reader played, in the coach's own words, and the engine's best
+   * reply when the move being read is the opponent's.
+   *
+   * The reply is the next move's answer: its played move when that was best, and
+   * its preferred move otherwise. It is what lets the coach say «این فرصت را از
+   * دست نده» and name the move instead of only the mood.
+   */
+  const coachReaderColor = ownColor === "w" ? "white" : "black";
+  const coachReplySan = useMemo(() => {
+    if (!currentMove || currentMove.color === coachReaderColor) return null;
+    const next = allMoves[coachIndex + 1];
+    if (!next) return null;
+    return next.isBestMove ? next.san : next.bestMoveSan;
+  }, [currentMove, coachReaderColor, allMoves, coachIndex]);
+  /**
+   * The ideas the position proves about this move, if any.
+   *
+   * The coach's own sentence already grades the move, so only the concept lines are
+   * appended: the explanation's opener and closer would say the same thing twice.
+   */
+  const coachExplanation = useMemo(() => {
+    if (!currentMove || coachIndex < 0) return null;
+    return explainAt(allMoves, coachIndex, {
+      gameKey: coachGameKey,
+      coachId,
+      moveClass: currentMove.class,
+      bestMoveSan: currentMove.bestMoveSan,
+      replySan: coachReplySan,
+      opening: coachOpening?.name ?? null,
+      readerColor: coachReaderColor,
+      mover: coachMover,
+    });
+  }, [
+    currentMove,
+    coachIndex,
+    allMoves,
+    coachGameKey,
+    coachId,
+    coachReplySan,
+    coachOpening,
+    coachReaderColor,
+    coachMover,
+  ]);
   const coachText = useMemo(() => {
     if (!currentMove || coachIndex < 0) return coachIntro(coachId);
-    return coachLine(coachId, {
+    const line = coachLine(coachId, {
       move: currentMove,
       mover: coachMover,
       gameKey: coachGameKey,
       history: allMoves.slice(0, coachIndex),
       situation: coachSituation,
       opening: coachOpening,
+      readerColor: coachReaderColor,
+      replySan: coachReplySan,
     });
+    const reason = coachExplanation?.reasons.slice(0, 2).join(" ");
+    return reason ? `${line} ${reason}` : line;
   }, [
     coachId,
     currentMove,
@@ -1697,8 +1799,32 @@ export function GameAnalysisView({
     coachIndex,
     coachSituation,
     coachOpening,
+    coachReaderColor,
+    coachReplySan,
+    coachExplanation,
   ]);
   const coachMarks = useMemo(() => markNote(coachText), [coachText]);
+  /**
+   * The arrow for the move the coach would have played instead.
+   *
+   * Drawn whenever the review preferred another move, whether or not the sentence
+   * happened to name it: the arrow is the one part of the advice that is the same
+   * every time, and hiding it depending on which variant the sentence picked made
+   * it look like the coach agreed with a move it did not. Amber rather than the
+   * engine's green so the two kinds of advice cannot be mistaken for each other.
+   */
+  const coachArrow = useMemo(() => {
+    if (!currentMove?.bestMoveFrom || !currentMove?.bestMoveTo || currentMove.isBestMove) {
+      return [];
+    }
+    return [
+      {
+        from: currentMove.bestMoveFrom as Square,
+        to: currentMove.bestMoveTo as Square,
+        color: "amber" as const,
+      },
+    ];
+  }, [currentMove]);
 
   const currentEvalCp = currentMove ? currentMove.evalAfterCp : 0;
 
@@ -2378,6 +2504,23 @@ export function GameAnalysisView({
           >
             {error ?? "تحلیل بازی در دسترس نیست."}
           </p>
+          {errorCode === "ENGINE_BUDGET_EXCEEDED" ? (
+            <a
+              href="/pricing"
+              data-testid="analysis-upgrade"
+              className="mt-4 inline-block rounded-[4px] border border-[#c9a86a]/60 bg-[#c9a86a]/10 px-4 py-2 text-sm font-semibold text-[#e0c690] transition-colors hover:bg-[#c9a86a]/20"
+            >
+              با خرید اشتراک لازم نیست منتظر بمانی
+            </a>
+          ) : null}
+          <button
+            type="button"
+            data-testid="analysis-retry"
+            onClick={() => setRetryNonce((current) => current + 1)}
+            className="mt-4 inline-block rounded-[4px] bg-[#81b64c] px-4 py-2 text-sm font-semibold text-[#151510] transition-colors hover:bg-[#93c95c]"
+          >
+            تلاش دوباره
+          </button>
           {gameSource ? (
             <a
               href={`/game/${gameSource.source}/${gameSource.gameId}${
@@ -2461,6 +2604,7 @@ export function GameAnalysisView({
               {(
                 [
                   { id: "analysis", label: "تحلیل" },
+                  { id: "coach", label: "مربی" },
                   { id: "moves", label: "حرکات" },
                 ] as const
               ).map((tab) => {
@@ -2486,12 +2630,6 @@ export function GameAnalysisView({
                 );
               })}
             </div>
-
-            {/* Above the tab content rather than inside one tab: the coach has
-                something to say about whichever move is on the board, and the move
-                stays selected while the reader switches between the reading of the
-                game and the list it came from. */}
-            <CoachPanel coachId={coachId} onChange={setCoachId} line={coachText} />
 
             <div
               id="analysis-sidebar-panel"
@@ -2549,6 +2687,8 @@ export function GameAnalysisView({
                     onSelectPly={(ply) => goTo(ply)}
                   />
                 </>
+              ) : sidebarTab === "coach" ? (
+                <CoachPanel coachId={coachId} onChange={setCoachId} line={coachText} />
               ) : (
                 <AnalysisMoveList
                   moves={allMoves}
@@ -2581,6 +2721,11 @@ export function GameAnalysisView({
                 edge="top"
                 ownColor={perspective}
                 fen={boardFen}
+                coachLine={
+                  currentMove && currentMove.color !== coachReaderColor
+                    ? coachText
+                    : null
+                }
                 variationToggle={{
                   active: showBestLine,
                   onToggle: toggleVariation,
@@ -2640,7 +2785,6 @@ export function GameAnalysisView({
                        marks them: the played move and the engine's alternative are
                        written in notation, so both light up as the reader reads. */
                     markedSquares={coachMarks.squares}
-                    namedPieceSquares={coachMarks.pieceSquares}
                     perspective={perspective}
                     selectedSquare={selectedSquare}
                     highlightedMoves={legalTargets}
@@ -2654,10 +2798,21 @@ export function GameAnalysisView({
                        bar asks the reader to take one arrow and one number as one answer
                        when they are two. No answer yet means no arrow, which is what the
                        engine's silence means. */
+                    /* The coach's suggested move wins the arrow when it has one:
+                       it is the move the sentence beside the board is about, and
+                       two arrows pointing at two different "best" moves would
+                       make the reader choose between them. */
+                    coachArrows={coachArrow}
                     greenArrow={
-                      engineArrow?.tone === "green" ? engineArrow : null
+                      coachArrow.length === 0 && engineArrow?.tone === "green"
+                        ? engineArrow
+                        : null
                     }
-                    redArrow={engineArrow?.tone === "red" ? engineArrow : null}
+                    redArrow={
+                      coachArrow.length === 0 && engineArrow?.tone === "red"
+                        ? engineArrow
+                        : null
+                    }
                     checkSquare={checkSquare}
                     checkmate={
                       matedKing
@@ -2682,6 +2837,11 @@ export function GameAnalysisView({
                 edge="bottom"
                 ownColor={perspective}
                 fen={boardFen}
+                coachLine={
+                  currentMove && currentMove.color === coachReaderColor
+                    ? coachText
+                    : null
+                }
                 /* Given to both tags and placed by the one that is the reader's own
                    seat: which tag that is is a question about the board's direction, and
                    the key belongs beside the reader's own name whichever way it is
@@ -2755,6 +2915,7 @@ function AnalysisPlayerTag({
   ownColor,
   fen,
   variationToggle = null,
+  coachLine = null,
 }: {
   player: AnalysisPlayer;
   edge: "top" | "bottom";
@@ -2778,6 +2939,8 @@ function AnalysisPlayerTag({
      *  numbers the answer's plies with the game's own numbering. */
     startPly?: number;
   } | null;
+  /** What the coach says about this seat's move, when this seat played it. */
+  coachLine?: string | null;
 }) {
   return (
     <div
@@ -2806,6 +2969,7 @@ function AnalysisPlayerTag({
            would be two things that look as though they could disagree. It goes on the
            reader's own strip beside the reader's name, whatever way the board is turned. */
         variationToggle={player.color === ownColor ? variationToggle : null}
+        coachLine={coachLine}
         showClock={false}
       />
     </div>

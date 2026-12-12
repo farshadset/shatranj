@@ -6,19 +6,24 @@ import {
   Gauge,
   Inbox,
   LayoutDashboard,
+  MessageCircle,
   MessageSquare,
   Newspaper,
   Percent,
+  Server,
   Settings,
   ShieldAlert,
   ShieldCheck,
   Swords,
   Trophy,
+  UserCog,
   Users,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 import { AdminSignOut } from '@/components/admin/admin-sign-out'
+import { AdminActivity } from '@/components/admin/admin-activity'
+import { hasPermission } from '@/lib/admin/permissions'
 
 /**
  * The frame every admin page sits in.
@@ -28,42 +33,51 @@ import { AdminSignOut } from '@/components/admin/admin-sign-out'
  * and cream text. `active` is handed down by each page so the correct section is
  * drawn on the server and there is no flash of the wrong one.
  */
-type AdminNavItem = { href: string; id: string; label: string; icon: LucideIcon }
+type AdminNavItem = {
+  href: string
+  id: string
+  label: string
+  icon: LucideIcon
+  permission: string
+}
 
 const GROUPS: Array<{ label: string; items: AdminNavItem[] }> = [
   {
     label: 'مرور',
     items: [
-      { href: '/admin', id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
-      { href: '/admin/games', id: 'games', label: 'بازی‌ها', icon: Swords },
-      { href: '/admin/unmatched', id: 'unmatched', label: 'درخواست‌های بی‌پاسخ', icon: Inbox },
-      { href: '/admin/sessions', id: 'sessions', label: 'آنلاین‌ها', icon: Activity },
-      { href: '/admin/errors', id: 'errors', label: 'خطاها', icon: ShieldAlert },
+      { href: '/admin', id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard, permission: 'dashboard.view' },
+      { href: '/admin/games', id: 'games', label: 'بازی‌ها', icon: Swords, permission: 'games.view' },
+      { href: '/admin/unmatched', id: 'unmatched', label: 'درخواست‌های بی‌پاسخ', icon: Inbox, permission: 'unanswered.view' },
+      { href: '/admin/sessions', id: 'sessions', label: 'آنلاین‌ها', icon: Activity, permission: 'sessions.view' },
+      { href: '/admin/errors', id: 'errors', label: 'خطاها', icon: ShieldAlert, permission: 'errors.view' },
     ],
   },
   {
     label: 'بازیکنان',
     items: [
-      { href: '/admin/players', id: 'players', label: 'بازیکنان', icon: Users },
-      { href: '/admin/anti-cheat', id: 'anti-cheat', label: 'ضدتقلب', icon: ShieldCheck },
-      { href: '/admin/chat', id: 'chat', label: 'گفتگوها', icon: MessageSquare },
+      { href: '/admin/players', id: 'players', label: 'بازیکنان', icon: Users, permission: 'players.view' },
+      { href: '/admin/anti-cheat', id: 'anti-cheat', label: 'ضدتقلب', icon: ShieldCheck, permission: 'anti-cheat.view' },
+      { href: '/admin/chat', id: 'chat', label: 'گفتگوها', icon: MessageSquare, permission: 'chat.view' },
     ],
   },
   {
     label: 'محتوا',
     items: [
-      { href: '/admin/learn', id: 'learn', label: 'آموزش', icon: BookOpen },
-      { href: '/admin/news', id: 'news', label: 'اخبار', icon: Newspaper },
-      { href: '/admin/discounts', id: 'discounts', label: 'تخفیف‌ها', icon: Percent },
-      { href: '/admin/clubs', id: 'clubs', label: 'باشگاه‌ها', icon: Trophy },
+      { href: '/admin/learn', id: 'learn', label: 'آموزش', icon: BookOpen, permission: 'learn.view' },
+      { href: '/admin/news', id: 'news', label: 'اخبار', icon: Newspaper, permission: 'news.view' },
+      { href: '/admin/discounts', id: 'discounts', label: 'تخفیف‌ها', icon: Percent, permission: 'discounts.view' },
+      { href: '/admin/clubs', id: 'clubs', label: 'باشگاه‌ها', icon: Trophy, permission: 'clubs.view' },
     ],
   },
   {
     label: 'سیستم',
     items: [
-      { href: '/admin/scale', id: 'scale', label: 'مقیاس', icon: Gauge },
-      { href: '/admin/backups', id: 'backups', label: 'بکاپ', icon: DatabaseBackup },
-      { href: '/admin/settings', id: 'settings', label: 'تنظیمات', icon: Settings },
+      { href: '/admin/scale', id: 'scale', label: 'مقیاس', icon: Gauge, permission: 'scale.view' },
+      { href: '/admin/messages', id: 'messages', label: 'پیام‌های سایت', icon: MessageCircle, permission: 'dashboard.view' },
+      { href: '/admin/server-rules', id: 'server-rules', label: 'قوانین سرور', icon: Server, permission: 'settings.manage' },
+      { href: '/admin/backups', id: 'backups', label: 'بکاپ', icon: DatabaseBackup, permission: 'backups.view' },
+      { href: '/admin/admins', id: 'admins', label: 'ادمین‌ها', icon: UserCog, permission: 'admins.manage' },
+      { href: '/admin/settings', id: 'settings', label: 'تنظیمات', icon: Settings, permission: 'settings.manage' },
     ],
   },
 ]
@@ -78,15 +92,25 @@ export function AdminShell({
   active,
   title,
   description,
+  permissions = ['*'],
   children,
 }: {
   active: string
   title: string
   description?: string
+  /** Effective permissions of the signed-in administrator; `['*']` is the owner. */
+  permissions?: readonly string[]
   children: React.ReactNode
 }) {
+  const groups = GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => hasPermission(permissions, item.permission)),
+  })).filter((group) => group.items.length > 0)
+  const allItems = groups.flatMap((group) => group.items)
+
   return (
     <main className="min-h-screen bg-[#171717] text-[#f0f0f0]" dir="rtl">
+      <AdminActivity section={active} />
       <div className="mx-auto flex min-h-screen w-full max-w-[1600px]">
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-l border-[#3f3b38] bg-[#1e1e1e] lg:flex">
           <Link
@@ -111,7 +135,7 @@ export function AdminShell({
             data-testid="admin-section-nav"
             className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4"
           >
-            {GROUPS.map((group) => (
+            {groups.map((group) => (
               <div key={group.label}>
                 <p className="px-2 pb-1.5 text-[9px] font-black uppercase tracking-[0.18em] text-[#6f6a63]">
                   {group.label}
@@ -180,7 +204,7 @@ export function AdminShell({
               className="flex gap-1.5 overflow-x-auto px-4 pb-3 sm:px-6 lg:hidden"
               aria-label="بخش‌های پنل مدیریت"
             >
-              {ALL_ITEMS.map((item) => {
+              {allItems.map((item) => {
                 const current = isActive(active, item.id)
                 return (
                   <Link

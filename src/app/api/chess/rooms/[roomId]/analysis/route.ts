@@ -10,12 +10,13 @@ import {
   autoReviewDepth,
   clampReviewDepth,
   normalizeReviewDepth,
+  serverReviewRefusal,
 } from '@/lib/chess/review-depth'
 import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
 import {
   ENGINE_DAILY_BUDGET_SECONDS,
-  ENGINE_FREE_DAILY_BUDGET_SECONDS,
   engineSecondsRemaining,
+  freeEngineBudgetSeconds,
 } from '@/lib/chess/analysis/engine-budget'
 import { TaskLimitError } from '@/lib/server/task-limiter'
 
@@ -121,11 +122,11 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
     })
     const budgetSeconds =
       viewer.plan === 'free'
-        ? ENGINE_FREE_DAILY_BUDGET_SECONDS
+        ? await freeEngineBudgetSeconds()
         : ENGINE_DAILY_BUDGET_SECONDS
     const remainingEngineSeconds = await engineSecondsRemaining(budgetSeconds)
     const autoDepth = autoReviewDepth({
-      planMaxDepth: viewer.entitlements.maxReviewDepth,
+      planMaxDepth: viewer.entitlements.maxServerReviewDepth,
       plies: snapshot.moves?.length ?? 0,
       remainingEngineSeconds,
     })
@@ -136,6 +137,21 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
       depthHint === null
         ? autoDepth
         : clampReviewDepth(normalizeReviewDepth(depthHint), autoDepth)
+    // Refused before the quota is spent: a game past the server's length cap, or one
+    // whose cheapest pass would not fit the seconds left, would burn both the day's
+    // budget and the reader's quota and return nothing.
+    const refusal = serverReviewRefusal({
+      plies: snapshot.moves?.length ?? 0,
+      depth: reviewDepth,
+      plan: viewer.plan === 'free' ? 'free' : 'paid',
+      remainingEngineSeconds,
+    })
+    if (refusal) {
+      return jsonResponse(
+        { error: { code: refusal.code, message: refusal.message } },
+        refusal.status
+      )
+    }
     const rawEventId = (request.nextUrl.searchParams.get('eventId') ?? '').trim()
     const eventId = rawEventId.length > 0 && rawEventId.length <= 80 ? rawEventId : null
     // Every click spends one, stored review or not: the page is the unit the plan

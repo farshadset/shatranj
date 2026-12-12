@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { availableParallelism, cpus } from 'node:os'
 import { resolve } from 'node:path'
+import { NativeEngine } from './native-engine'
 
 /**
  * A bounded pool of Stockfish worker threads.
@@ -62,7 +63,9 @@ interface PendingTask {
 }
 
 interface Slot {
-  worker: WorkerType
+  kind: 'worker' | 'native'
+  worker: WorkerType | null
+  native: NativeEngine | null
   ready: boolean
   busy: PendingTask | null
   index: number
@@ -115,7 +118,15 @@ export class EnginePool {
         return
       }
 
-      const slot: Slot = { worker, ready: false, busy: null, index, removed: false }
+      const slot: Slot = {
+        kind: 'worker',
+        worker,
+        native: null,
+        ready: false,
+        busy: null,
+        index,
+        removed: false,
+      }
       this.slots.push(slot)
 
       let settled = false
@@ -171,6 +182,48 @@ export class EnginePool {
       })
       // A worker that is warm but idle must not keep a short-lived script alive.
       worker.unref()
+    })
+  }
+
+  /**
+   * A slot backed by a native Stockfish process instead of a worker.
+   *
+   * The process is started and shaken hands with before the slot is marked
+   * ready, so a binary that cannot run fails here rather than on the first move.
+   */
+  async spawnNative(binaryPath: string, index: number): Promise<void> {
+    return new Promise((resolvePromise, rejectPromise) => {
+      let slot: Slot | null = null
+      let settled = false
+
+      const fail = (error: Error) => {
+        // A process that dies after a successful start still has to lose its
+        // slot; only the spawn promise is guarded by `settled`.
+        if (slot) this.dropSlot(slot, error)
+        if (settled) return
+        settled = true
+        rejectPromise(error)
+      }
+
+      const native = new NativeEngine(binaryPath, fail)
+      slot = {
+        kind: 'native',
+        worker: null,
+        native,
+        ready: false,
+        busy: null,
+        index,
+        removed: false,
+      }
+      this.slots.push(slot)
+
+      native.start().then(() => {
+        if (settled || !slot || slot.removed) return
+        settled = true
+        slot.ready = true
+        resolvePromise()
+        this.pump()
+      }, fail)
     })
   }
 
@@ -231,10 +284,11 @@ export class EnginePool {
         slot.busy = null
       }
       try {
-        slot.worker.terminate()
+        slot.worker?.terminate()
       } catch {
         // Already gone.
       }
+      slot.native?.kill()
     }
     this.slots.length = 0
   }
@@ -259,8 +313,35 @@ export class EnginePool {
       )
     }, task.timeoutMs + 5_000)
 
+    if (slot.kind === 'native') {
+      const payload = task.payload
+      const running =
+        task.kind === 'search'
+          ? slot.native!.search(
+              payload.fen,
+              payload.depth ?? 8,
+              payload.width ?? 10,
+              task.timeoutMs,
+            )
+          : slot.native!.move(payload.fen, payload.options ?? {}, task.timeoutMs)
+      running.then(
+        (result) => {
+          if (slot.busy !== task) return
+          clearTimeout(task.execTimer)
+          slot.busy = null
+          task.resolve(result)
+          this.pump()
+        },
+        (error: unknown) => {
+          if (slot.busy !== task) return
+          this.dropSlot(slot, error instanceof Error ? error : new Error(String(error)))
+        },
+      )
+      return
+    }
+
     try {
-      slot.worker.postMessage({
+      slot.worker!.postMessage({
         type: 'task',
         id: task.id,
         kind: task.kind,
@@ -300,12 +381,13 @@ export class EnginePool {
     const index = this.slots.indexOf(slot)
     if (index >= 0) this.slots.splice(index, 1)
     try {
-      slot.worker.terminate()
+      slot.worker?.terminate()
     } catch {
       // Already gone.
     }
+    slot.native?.kill()
 
-    console.warn('[engine] worker removed:', error.message)
+    console.warn('[engine] engine slot removed:', error.message)
     if (this.slots.length === 0) {
       this.rejectQueue(new EnginePoolUnavailableError('هیچ worker موتوری باقی نماند.'))
     }
@@ -320,6 +402,61 @@ export class EnginePool {
   }
 }
 
+/**
+ * The native engine, when this process was told to use one.
+ *
+ * Off by default. `ENGINE_NATIVE=1` is the master switch and unsetting it is the
+ * rollback to the WASM pool; `STOCKFISH_NATIVE_PATH` names the binary and must
+ * exist. A configured engine that cannot start does not take analysis down and is
+ * not mixed into the cache: the pool marks native unavailable and rebuilds on the
+ * WASM workers, and the variant name follows the engine that answered.
+ *
+ * `STOCKFISH_NATIVE_VARIANT` names the engine in stored answers. It must change
+ * whenever the binary changes (a new Stockfish version), or old answers would be
+ * served for a new engine.
+ */
+export interface NativeEngineConfig {
+  path: string
+  variant: string
+}
+
+export function nativeEngineConfig(): NativeEngineConfig | null {
+  if (process.env.ENGINE_NATIVE !== '1') return null
+  const binaryPath = process.env.STOCKFISH_NATIVE_PATH?.trim() ?? ''
+  if (!binaryPath || !existsSync(binaryPath)) return null
+  const variant = process.env.STOCKFISH_NATIVE_VARIANT?.trim() || 'native'
+  return { path: binaryPath, variant }
+}
+
+/**
+ * The engine actually answering in this process, and whether native has already
+ * failed here.
+ *
+ * A native binary that cannot run is a bad day, not a reason to take analysis
+ * down: the first failure marks native unavailable for the rest of the process
+ * and the pool is built from the WASM workers instead. The variant name follows
+ * the engine in use, because a cached answer is only worth serving to the engine
+ * that produced it. Unsetting ENGINE_NATIVE and restarting is still the manual
+ * rollback.
+ */
+let activeVariant: string | null = null
+let nativeUnavailable = false
+
+function wasmVariant(): 'single' | 'lite-single' {
+  return process.env.STOCKFISH_VARIANT === 'single' ? 'single' : 'lite-single'
+}
+
+/** The name the configured engine would have, before anything has started. */
+export function configuredEngineVariant(): string {
+  const native = nativeUnavailable ? null : nativeEngineConfig()
+  return native ? `native-${native.variant}` : wasmVariant()
+}
+
+/** The name of the engine actually in use, for cache keys beside an answer. */
+export function activeEngineVariant(): string {
+  return activeVariant ?? configuredEngineVariant()
+}
+
 function positiveInt(name: string, fallback: number, min: number, max: number): number {
   const parsed = Number(process.env[name])
   if (!Number.isFinite(parsed) || parsed <= 0) return fallback
@@ -327,6 +464,9 @@ function positiveInt(name: string, fallback: number, min: number, max: number): 
 }
 
 async function createPool(): Promise<EnginePool | null> {
+  // Until an engine actually starts, the cache key says WASM: a failed native
+  // attempt must never leave answers labelled as native.
+  activeVariant = wasmVariant()
   const workerPath = resolve(process.cwd(), 'engine', 'engine-worker.cjs')
   if (!existsSync(workerPath)) {
     console.warn(
@@ -354,30 +494,56 @@ async function createPool(): Promise<EnginePool | null> {
   const variant = process.env.STOCKFISH_VARIANT === 'single' ? 'single' : 'lite-single'
 
   const pool = new EnginePool(maxQueue, queueTimeoutMs)
+  const native = nativeUnavailable ? null : nativeEngineConfig()
+  if (native) {
+    await Promise.allSettled(
+      Array.from({ length: workers }, (_, index) =>
+        pool.spawnNative(native.path, index),
+      ),
+    )
+    if (pool.usable) {
+      activeVariant = `native-${native.variant}`
+      console.info(
+        `[engine] native pool ready: ${pool.size} process(es) from ${native.path}, ` +
+          `variant ${native.variant}, queue ${maxQueue}`,
+      )
+      return pool
+    }
+    // One bad binary must not take analysis down, and a review must not be
+    // stored under the native key when the WASM build answered it.
+    nativeUnavailable = true
+    console.warn(
+      '[engine] no native engine could start; staying on the WASM pool for this process. ' +
+        'Unset ENGINE_NATIVE to make that explicit.',
+    )
+    pool.close()
+  }
+
+  const wasmPool = new EnginePool(maxQueue, queueTimeoutMs)
   await Promise.allSettled(
     Array.from({ length: workers }, (_, index) =>
-      pool.spawn(WorkerCtor, workerPath, variant, index),
+      wasmPool.spawn(WorkerCtor, workerPath, variant, index),
     ),
   )
 
-  if (!pool.usable) {
+  if (!wasmPool.usable) {
     console.warn('[engine] no worker could start; falling back to the in-process engine')
-    pool.close()
+    wasmPool.close()
     return null
   }
 
   console.info(
-    `[engine] worker pool ready: ${pool.size} worker(s), queue ${maxQueue}, ` +
+    `[engine] worker pool ready: ${wasmPool.size} worker(s), queue ${maxQueue}, ` +
       `queue timeout ${queueTimeoutMs}ms`,
   )
-  return pool
+  return wasmPool
 }
 
 /**
  * The process-wide pool. A rejected creation is cached as null for the same reason a
  * successful one is cached: a missing worker file should not be retried on every move.
  */
-export function getSharedEnginePool(): Promise<EnginePool | null> {
+export async function getSharedEnginePool(): Promise<EnginePool | null> {
   const globals = globalThis as unknown as {
     __chillichessEnginePool?: Promise<EnginePool | null>
   }
@@ -387,5 +553,15 @@ export function getSharedEnginePool(): Promise<EnginePool | null> {
       return null
     })
   }
+  const pool = await globals.__chillichessEnginePool
+  if (!pool || pool.usable) return pool
+  // Every slot died (a native process crashed, for instance). Rebuild once: if
+  // native is what failed, it is marked unavailable and this lands on WASM.
+  // A null pool stays cached, as before, so a missing engine is not retried
+  // on every request.
+  globals.__chillichessEnginePool = createPool().catch((error: unknown) => {
+    console.warn('[engine] pool rebuild failed:', error)
+    return null
+  })
   return globals.__chillichessEnginePool
 }

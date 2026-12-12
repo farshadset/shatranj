@@ -39,9 +39,9 @@ export function webauthnOrigin(request: Request): string {
   return new URL(request.url).origin
 }
 
-/** The environment password, which signs the short-lived challenge tokens. */
+/** The server secret that signs the short-lived challenge tokens. */
 export function challengeSecret(): string {
-  return process.env.ADMIN_PASSWORD?.trim() || ''
+  return process.env.ADMIN_SESSION_SECRET?.trim() || process.env.ADMIN_PASSWORD?.trim() || ''
 }
 
 export function base64urlEncode(buf: Buffer | Uint8Array): string {
@@ -82,6 +82,51 @@ export function verifyChallenge(secret: string, token: string): { valid: boolean
     for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ sig.charCodeAt(i)
     if (diff !== 0) return { valid: false }
     return { valid: true, challenge }
+  } catch {
+    return { valid: false }
+  }
+}
+
+
+/**
+ * A registration challenge bound to one invite.
+ *
+ * The plain `createChallenge` token says only "this challenge was minted here"; the join
+ * flow also has to say "for this invite", otherwise a challenge obtained for one invite
+ * could be presented while registering another. The token is signed, so the invite id
+ * cannot be swapped client-side.
+ */
+export function createInviteChallenge(
+  secret: string,
+  inviteId: string,
+  challenge: string,
+  ttlMs = 5 * 60 * 1000,
+): string {
+  const exp = Date.now() + ttlMs
+  const data = `${exp}.${inviteId}.${challenge}`
+  const sig = createHmac('sha256', secret).update(data).digest('base64url')
+  return `${data}.${sig}`
+}
+
+export function verifyInviteChallenge(
+  secret: string,
+  token: string,
+): { valid: boolean; challenge?: string; inviteId?: string } {
+  try {
+    const parts = token.split('.')
+    if (parts.length !== 4) return { valid: false }
+    const [expStr, inviteId, challenge, sig] = parts
+    const exp = Number(expStr)
+    if (!Number.isFinite(exp) || exp < Date.now()) return { valid: false }
+    if (!inviteId || !challenge) return { valid: false }
+    const expected = createHmac('sha256', secret)
+      .update(`${exp}.${inviteId}.${challenge}`)
+      .digest('base64url')
+    if (expected.length !== sig.length) return { valid: false }
+    let diff = 0
+    for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ sig.charCodeAt(i)
+    if (diff !== 0) return { valid: false }
+    return { valid: true, challenge, inviteId }
   } catch {
     return { valid: false }
   }

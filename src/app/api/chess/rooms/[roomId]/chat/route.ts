@@ -6,7 +6,6 @@ import {
   parseJson,
   normalizeRoomId,
 } from '@/lib/chess/http'
-import { CHAT_BLOCKED_MESSAGE, filterChatText } from '@/lib/moderation/chat-filter'
 
 interface ChatBody {
   token: string
@@ -25,9 +24,8 @@ export async function POST(request: Request, { params }: Params): Promise<Respon
   try {
     const body = await parseJson<ChatBody>(request)
     const messageValue = (body.value ?? body.content ?? '').trim()
-    if (!filterChatText(messageValue).allowed) {
-      throw new ChessApiError(400, 'CHAT_BLOCKED', CHAT_BLOCKED_MESSAGE)
-    }
+    // The content filter runs in the room service, where the sender's seat is
+    // known: a refusal is recorded against the sender without keeping the text.
     const store = getSupabaseRoomService()
     const snapshot = await store.sendChatMessage({
       roomId: normalizeRoomId(params.roomId),

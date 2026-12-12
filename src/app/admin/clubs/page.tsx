@@ -1,10 +1,9 @@
 import type { Metadata } from 'next'
-import { cookies } from 'next/headers'
 import { notFound } from 'next/navigation'
 
 import { AdminShell } from '@/components/admin/admin-shell'
 import { AdminClubsManager } from '@/components/admin/clubs-manager'
-import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
+import { requireAdminPage } from '@/lib/admin/guard'
 import { getAdminClubsData } from '@/lib/clubs/admin'
 import { ClubError } from '@/lib/clubs/errors'
 
@@ -16,10 +15,8 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic'
 
 export default async function AdminClubsPage() {
-  const jar = cookies()
-  if (!(await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value))) {
-    return notFound()
-  }
+  const principal = await requireAdminPage('clubs.view')
+  if (!principal) return notFound()
 
   let data: Awaited<ReturnType<typeof getAdminClubsData>> | null = null
   let unavailable: string | null = null
@@ -35,6 +32,7 @@ export default async function AdminClubsPage() {
   return (
     <AdminShell
       active="clubs"
+      permissions={principal.permissions}
       title="باشگاه‌ها"
       description="باشگاه‌های فعال، عضویت‌ها، گروه‌بندی جنگ ماهانه و بازی‌های ثبت‌شده."
     >

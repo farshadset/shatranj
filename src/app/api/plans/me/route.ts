@@ -22,7 +22,8 @@ export async function GET(request: Request): Promise<Response> {
       {
         plan: entitlements.id,
         label: entitlements.label,
-        maxReviewDepth: entitlements.maxReviewDepth,
+        maxLocalReviewDepth: entitlements.maxLocalReviewDepth,
+        maxServerReviewDepth: entitlements.maxServerReviewDepth,
         maxKeyDepth: entitlements.maxKeyDepth,
         analysisPerDay: entitlements.analysisPerDay,
         keysPerDay: entitlements.keysPerDay,

@@ -130,6 +130,111 @@ function dayLabel(date: Date): string {
   return shortDay.format(date)
 }
 
+const hourLabel = new Intl.DateTimeFormat('fa-IR', {
+  timeZone: TEHRAN,
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
+const monthLabel = new Intl.DateTimeFormat('fa-IR', {
+  timeZone: TEHRAN,
+  month: 'long',
+  year: 'numeric',
+})
+
+/** One slot of the chart's time axis: a bucket the counts are grouped into. */
+export interface AudienceBucket {
+  id: string
+  label: string
+  since: string
+  /** Null on the bucket still in progress: it runs up to now. */
+  until: string | null
+}
+
+/**
+ * The chart's raw material, one list per zoom level.
+ *
+ * The ranges the panel offers all read from these: today needs hours, up to
+ * three months fit in a day per point, half a year and a year are readable as
+ * weeks, and "everything" is only sane as months. Every list runs oldest first
+ * and ends at the current bucket.
+ */
+export interface AudienceBucketGroups {
+  hourly: AudienceBucket[]
+  daily: AudienceBucket[]
+  weekly: AudienceBucket[]
+  monthly: AudienceBucket[]
+}
+
+const HOUR_MS = 60 * 60 * 1000
+const DAYS = 90
+const WEEKS = 53
+const MONTHS = 60
+
+export function audienceBuckets(now = new Date()): AudienceBucketGroups {
+  const todayStart = startOfTehranDay(now)
+  const iso = (date: Date): string => date.toISOString()
+
+  // Hours of today that have actually happened, so the "today" chart does not
+  // trail off into a flat line of future hours.
+  const hoursSoFar = Math.min(
+    24,
+    Math.max(1, Math.floor((now.getTime() - todayStart.getTime()) / HOUR_MS) + 1),
+  )
+  const hourly: AudienceBucket[] = Array.from({ length: hoursSoFar }, (_, index) => {
+    const start = new Date(todayStart.getTime() + index * HOUR_MS)
+    return {
+      id: `h${index}`,
+      label: hourLabel.format(start),
+      since: iso(start),
+      until: iso(new Date(start.getTime() + HOUR_MS)),
+    }
+  })
+
+  const daily: AudienceBucket[] = Array.from({ length: DAYS }, (_, index) => {
+    const offset = index - (DAYS - 1)
+    const start = startOfTehranDay(now, offset)
+    return {
+      id: `d${index}`,
+      label: dayLabel(start),
+      since: iso(start),
+      until: iso(startOfTehranDay(now, offset + 1)),
+    }
+  })
+
+  const thisWeek = startOfWeek(now)
+  const weekly: AudienceBucket[] = Array.from({ length: WEEKS }, (_, index) => {
+    const offset = (index - (WEEKS - 1)) * 7
+    const start = startOfTehranDay(thisWeek, offset)
+    return {
+      id: `w${index}`,
+      label: `هفتهٔ ${dayLabel(start)}`,
+      since: iso(start),
+      until: iso(startOfTehranDay(thisWeek, offset + 7)),
+    }
+  })
+
+  // Walked back month by month from the current Persian month, then reversed:
+  // the length of a Persian month is not a constant to do arithmetic with.
+  const monthStarts: Date[] = []
+  let cursor = startOfPersianMonth(now)
+  for (let index = 0; index < MONTHS; index += 1) {
+    monthStarts.unshift(cursor)
+    cursor = previousMonthStart(cursor)
+  }
+  const monthly: AudienceBucket[] = monthStarts.map((start, index) => ({
+    id: `m${index}`,
+    label: monthLabel.format(start),
+    since: iso(start),
+    // The current month is still running, so it has no end yet.
+    until: index === monthStarts.length - 1 ? null : iso(monthStarts[index + 1]),
+  }))
+
+  return { hourly, daily, weekly, monthly }
+}
+
+
 export function audienceWindows(now = new Date()): AudienceWindow[] {
   const todayStart = startOfTehranDay(now)
   const thisWeek = startOfWeek(now)

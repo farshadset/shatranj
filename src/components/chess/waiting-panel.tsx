@@ -84,7 +84,14 @@ export interface WaitingPanelProps {
   onClose: () => void;
   /** Only meaningful while searching: what is left of the window, in seconds. */
   searchSecondsLeft?: number | null;
-  /** The whole search window, so the bar can show how much of it is left. */
+  /**
+   * The whole search window, so the bar can show how much of it is left.
+   *
+   * The caller passes the window the server reported; the 60 here is only a
+   * fallback for a panel drawn without one. The real ticket is five minutes in
+   * production (and a minute in tests, via MATCHMAKING_TICKET_SECONDS), so this
+   * number must not be used to decide when a search is over.
+   */
   searchWindowSeconds?: number;
   isRetryingMatch?: boolean;
   /** The bot strength, named on the button so nobody has to ask what they will face. */

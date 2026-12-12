@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 
 import { PageRail } from "@/components/home/page-rail";
@@ -17,6 +17,7 @@ import { isSpeechSynthesisSupported } from "@/lib/chess/speech-synthesis";
 import { BOARD_SKINS, DEFAULT_BOARD_SKIN_ID } from "@/lib/chess/board-skins";
 import { PuzzleLevelSelect } from "@/components/puzzle/puzzle-level-select";
 import { AccountDeletionPanel } from "@/components/settings/account-deletion-panel";
+import { AnalysisSpeedPanel } from "@/components/settings/analysis-speed-panel";
 import { usePuzzleStartLevel } from "@/lib/chess/puzzle-level-preference";
 import { PROFILE_USERNAME_STORAGE_KEY } from "@/lib/profile/constants";
 import { fetchRatingKey } from "@/lib/profile/rating-key";
@@ -51,8 +52,15 @@ export function SettingsView() {
   } = useSpeechLanguages();
   const { skinId: boardSkinId, setSkinId: setBoardSkinId } = useBoardSkin();
   const { skinId: pieceSkinId, setSkinId: setPieceSkinId } = usePieceSkin();
-  const voiceSupported = useMemo(() => isSpeechRecognitionSupported(), []);
-  const announceSupported = useMemo(() => isSpeechSynthesisSupported(), []);
+  // Read after mount, not during render: the server has no browser, so deciding
+  // this in render makes its "unsupported" markup disagree with the browser's on
+  // hydration. The first client render matches the server; the answer follows.
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [announceSupported, setAnnounceSupported] = useState(false);
+  useEffect(() => {
+    setVoiceSupported(isSpeechRecognitionSupported());
+    setAnnounceSupported(isSpeechSynthesisSupported());
+  }, []);
   const activeBoardSkin =
     BOARD_SKINS.find((skin) => skin.id === boardSkinId) ??
     BOARD_SKINS.find((skin) => skin.id === DEFAULT_BOARD_SKIN_ID) ??
@@ -161,6 +169,8 @@ export function SettingsView() {
             }
           />
         </section>
+
+        <AnalysisSpeedPanel />
 
         <section
           className="mt-4 rounded-2xl border border-[#5b2c2c] bg-[#1B1B1B] p-4"

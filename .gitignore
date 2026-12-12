@@ -96,6 +96,10 @@ yarn-error.log*
 
 # Copied from node_modules at build time by scripts/copy-engine.mjs.
 /engine
+# Native Stockfish binaries for the server, not part of the source: a
+# deployer drops one here (or sets STOCKFISH_NATIVE_BINARY) and the build
+# copies it into engine/native/. Architecture-specific, so never in git.
+/engine-native
 
 # Python bytecode from the schema-dump and quantize scripts
 __pycache__/

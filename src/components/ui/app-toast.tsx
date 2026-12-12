@@ -69,6 +69,50 @@ const toneClasses: Record<ToastTone, string> = {
   error: "border-[#A93A3A]",
 }
 
+/**
+ * The toast's one appearance, shared by the site-wide outlet and the admin
+ * message preview — so the preview cannot drift from what a visitor is shown.
+ * The preview keeps it on screen until it is closed; the site's outlet closes
+ * it on its timer.
+ */
+export function ToastCard({
+  message,
+  tone,
+  id,
+  onClose,
+}: {
+  message: string
+  tone: ToastTone
+  id?: number
+  onClose: () => void
+}) {
+  return (
+    /* Fixed to the viewport's top it overlays the page instead of pushing it
+       around, slides in from above, and carries a close for the reader who wants
+       it gone sooner. `key` restarts the slide per message, so a replacement
+       visibly arrives rather than silently repainting. */
+    <div className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4">
+      <div
+        key={id}
+        className={`toast-in pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border ${toneClasses[tone]} bg-[#E8E2D4] px-4 py-3 text-[#1E1E1E] shadow-lg backdrop-blur`}
+        data-testid="app-toast-message"
+        role="status"
+      >
+        <p className="text-sm">{message}</p>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="بستن پیام"
+          data-testid="app-toast-close"
+          className="shrink-0 rounded-full border border-[#bdb6a8] px-2 text-xs font-bold leading-5 text-[#5b564d] transition hover:border-[#8a8377] hover:text-[#1E1E1E]"
+        >
+          ×
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function AppToast() {
   const toast = useSyncExternalStore(subscribe, () => current, () => null)
 
@@ -93,28 +137,11 @@ export function AppToast() {
   }
 
   return (
-    /* Fixed to the viewport's top it overlays the page instead of pushing it
-       around, slides in from above, and carries a close for the reader who wants
-       it gone sooner. `key` restarts the slide per message, so a replacement
-       visibly arrives rather than silently repainting. */
-    <div className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4">
-      <div
-        key={toast.id}
-        className={`toast-in pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border ${toneClasses[toast.tone]} bg-[#E8E2D4] px-4 py-3 text-[#1E1E1E] shadow-lg backdrop-blur`}
-        data-testid="app-toast-message"
-        role="status"
-      >
-        <p className="text-sm">{toast.message}</p>
-        <button
-          type="button"
-          onClick={dismissAppToast}
-          aria-label="بستن پیام"
-          data-testid="app-toast-close"
-          className="shrink-0 rounded-full border border-[#bdb6a8] px-2 text-xs font-bold leading-5 text-[#5b564d] transition hover:border-[#8a8377] hover:text-[#1E1E1E]"
-        >
-          ×
-        </button>
-      </div>
-    </div>
+    <ToastCard
+      message={toast.message}
+      tone={toast.tone}
+      id={toast.id}
+      onClose={dismissAppToast}
+    />
   )
 }

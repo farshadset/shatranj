@@ -187,6 +187,51 @@ export interface BrowserReviewMeasurement {
   black: SideMeasurement
 }
 
+/**
+ * Waits until the tab is visible again.
+ *
+ * A review is background work: while the reader is on another tab the engine
+ * should not keep a phone warm. Resolves at once when the tab is already visible.
+ */
+function whenVisible(): Promise<void> {
+  if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return
+      document.removeEventListener('visibilitychange', onVisibility)
+      resolve()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+  })
+}
+
+/**
+ * Yields to the page before the next batch of positions.
+ *
+ * The engine runs in a worker, but assembling the review and its render still
+ * compete with the page on the main thread; an idle slot (with a short timeout so
+ * a busy page cannot starve the review) keeps the visible tab responsive.
+ */
+function whenIdle(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve()
+  const idleWindow = window as Window & {
+    requestIdleCallback?: (
+      callback: () => void,
+      options?: { timeout: number }
+    ) => number
+  }
+  if (typeof idleWindow.requestIdleCallback === 'function') {
+    return new Promise((resolve) => {
+      idleWindow.requestIdleCallback!(() => resolve(), { timeout: 500 })
+    })
+  }
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 16)
+  })
+}
+
 async function reviewInBrowser(input: {
   game: GameForAnalysis
   gameKey: string
@@ -216,6 +261,8 @@ async function reviewInBrowser(input: {
         return answers
       },
       search: async (fens, depth, width) => {
+        await whenVisible()
+        await whenIdle()
         const searched = await analysePositionsBrowser(fens, depth, width)
         searched.forEach((answer, index) => {
           if (answer) writeCachedBrowserAnswer(fens[index], depth, answer)

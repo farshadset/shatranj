@@ -50,7 +50,6 @@ const PLANS: PricingPlan[] = [
     tagline: ["برای بازیکنانی که", "در حال پیشرفت‌اند"],
     cta: "انتخاب برنزی",
     features: [
-      "تحلیل متعادل",
       "۵ تحلیل در روز",
       "۵ کلید در روز",
       "همگام‌سازی یک حساب (۱۰۰۰ بازی آخر)",
@@ -66,7 +65,6 @@ const PLANS: PricingPlan[] = [
     cta: "انتخاب نقره‌ای",
     featured: true,
     features: [
-      "تحلیل دقیق",
       "۶ تحلیل در روز",
       "۶ کلید در روز",
       "همگام‌سازی یک حساب، همهٔ بازی‌ها",
@@ -82,7 +80,6 @@ const PLANS: PricingPlan[] = [
     tagline: ["برای حرفه‌ای‌ها", "و تمرین فشرده"],
     cta: "انتخاب طلایی",
     features: [
-      "تحلیل عمیق (عمیق‌ترین سطح در دسترس)",
       "۸ تحلیل در روز",
       "۸ کلید در روز",
       "همگام‌سازی دو حساب، همهٔ بازی‌ها",
@@ -107,8 +104,8 @@ const FREE_PLAN = {
   cta: "شروع رایگان",
   features: [
     "تحلیل سریع",
-    "۱ تحلیل در روز (۳ با ورود گوگل)",
-    "۱ کلید در روز (۳ با ورود گوگل)",
+    "۳ تحلیل در روز",
+    "۳ کلید در روز",
     "آمار بازی‌های ۱۲ ماه اخیر",
     "کلاس درس تا ۸ نفر",
     "بدون همگام‌سازی حساب (با ورود گوگل: یک حساب و ۳۰۰ بازی آخر)",
@@ -132,38 +129,46 @@ const TOP_NAV_LINKS = [
  */
 const STACK_MEDIA_QUERY = "(max-width: 899px)";
 
-/** How far a finger must travel before the deck deals the next card. */
-const SWIPE_THRESHOLD_PX = 48;
-
 /** A gesture must clear this before it is called horizontal at all. */
 const DRAG_DEAD_ZONE_PX = 8;
 
-/** A short, fast swipe counts even when it travels less than the threshold. */
-const FLICK_MIN_DISTANCE_PX = 24;
-const FLICK_MAX_DURATION_MS = 280;
+/**
+ * Finger travel for the whole preview. Half of it commits: by then the two
+ * cards have visibly traded places, so letting go finishes the trade instead
+ * of undoing it.
+ */
+const DRAG_FULL_PX = 96;
+const COMMIT_PROGRESS = 0.5;
 
-/** The card pulls much less at the ends, so the deck feels finite, not broken. */
-const EDGE_RESISTANCE = 0.3;
+/** At full drag, how far the front card follows and the next one opens. */
+const DRAG_PULL_PERCENT = 12;
+const DRAG_OPEN_PERCENT = 10;
 
-/** An edge pull stops here long before the card could leave the viewport. */
-const EDGE_MAX_PX = 24;
+/** The fan at rest: one card peeks out on each side of the active one. */
+const FAN_NEAR_SHIFT_PERCENT = 16;
+const FAN_NEAR_SCALE = 0.97;
+const FAN_FAR_SCALE = 0.92;
+
+/** Must match the transform transition in globals.css (.pricing-stack-card). */
+const SETTLE_MS = 320;
 
 /**
- * How far the active card is allowed to travel under the neighbour it is
- * swiping towards. The card is 76% of its container, so even on the narrowest
- * phone it keeps ~34px of margin on each side; 32px never leaves the box.
+ * The order the phone deck lays the paid plans out in, as `PLANS` indices:
+ * bronze, silver, gold. It is a line a → b → c, not a loop, and silver stays
+ * in the middle. The desktop row keeps the table order; only the phone fan and
+ * its dots follow this.
  */
-const MAX_TUCK_PX = 32;
+const DECK_ORDER = ["bronze", "silver", "gold"].map((planId) =>
+  PLANS.findIndex((plan) => plan.planId === planId),
+);
 
-/**
- * What a neighbour shows while it is peeled over the active card: its 15%
- * peek. The fan's 16% shift and 0.97 scale put that very line on the active
- * card's edge, so the clip is invisible until it starts opening.
- */
-const PEEL_HIDDEN_PERCENT = 85;
+/** `PLANS` index → the card's place in the phone deck. */
+const DECK_POSITION = PLANS.map((_, index) => DECK_ORDER.indexOf(index));
 
-/** Long enough for the 320ms settle to finish before the peel is torn down. */
-const PEEL_CLEAR_MS = 380;
+/** The deck opens on the featured silver plan, not on the first card. */
+const INITIAL_DECK_POS = DECK_ORDER.findIndex(
+  (planIndex) => PLANS[planIndex].planId === "silver",
+);
 
 function useStackView(): boolean {
   const [isStack, setIsStack] = useState(false);
@@ -182,26 +187,64 @@ function useStackView(): boolean {
 interface TouchStart {
   x: number;
   y: number;
-  at: number;
-  dragX: number;
   horizontal: boolean | null;
 }
 
 /**
- * The neighbour card currently being peeled over the active card.
+ * The deck mid-gesture.
  *
- * `side` is +1 when it sits to the right of the active plan and -1 when it
- * sits to the left; `open` runs from 0 (only its peek is visible, the state at
- * rest) to 1 (fully uncovered and painted above the active card). `outgoing`
- * is the card being dealt away: it stays above its new peers until the settle
- * ends, because dropping it to their level mid-flight would let the third card
- * paint over it in the sliver the incoming card has not covered yet.
+ * `direction` is where the finger pulls the front card: +1 to the right, -1 to
+ * the left. A rightward pull is the way forward through the deck, so it
+ * uncovers the card on the left; `incoming` is that card's deck position, or
+ * -1 at either end, where there is no card to bring in and the front card only
+ * follows the finger before springing back. During the drag the front card
+ * follows the finger while the incoming card opens further away, so the two
+ * stay visibly apart; on release the trade settles: the incoming card slides
+ * to the front over the outgoing one, which slides under it to the side the
+ * incoming card came from.
  */
-interface Peel {
-  cardIndex: number;
-  side: 1 | -1;
-  open: number;
-  outgoing: number | null;
+interface Drag {
+  direction: 1 | -1;
+  incoming: number;
+  progress: number;
+}
+
+/** The release animation: `t` runs 0 → 1, and `commit` says where it ends. */
+interface Settle {
+  t: number;
+  commit: boolean;
+}
+
+/**
+ * The fan at rest, in deck order. A rightward pull is forward and uncovers the
+ * card on the left, so the next card peeks out on the left and the previous
+ * one on the right. The deck does not wrap: the first card has nothing on its
+ * right and the last nothing on its left, and the card two places away hides
+ * behind its neighbour.
+ */
+function restOffsets(active: number): number[] {
+  return DECK_ORDER.map((_, position) => {
+    const delta = position - active;
+    if (delta === 0) return 0;
+    return -Math.sign(delta) * FAN_NEAR_SHIFT_PERCENT;
+  });
+}
+
+/** Peeking cards are smaller; the further out, the smaller. */
+function scaleForShift(shift: number): number {
+  const distance = Math.abs(shift);
+  if (distance <= FAN_NEAR_SHIFT_PERCENT) {
+    return 1 - (1 - FAN_NEAR_SCALE) * (distance / FAN_NEAR_SHIFT_PERCENT);
+  }
+  const beyond = Math.min(
+    1,
+    (distance - FAN_NEAR_SHIFT_PERCENT) / FAN_NEAR_SHIFT_PERCENT,
+  );
+  return FAN_NEAR_SCALE - (FAN_NEAR_SCALE - FAN_FAR_SCALE) * beyond;
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - (1 - t) ** 3;
 }
 
 function formatToman(value: number): string {
@@ -217,78 +260,58 @@ export function PricingPage({
 }) {
   const pricesAvailable = prices !== null;
   const isStack = useStackView();
-  const [activePlan, setActivePlan] = useState(0);
-  const [dragX, setDragX] = useState(0);
-  const [dragging, setDragging] = useState(false);
-  const [peel, setPeel] = useState<Peel | null>(null);
+  const [activePos, setActivePos] = useState(INITIAL_DECK_POS);
+  const [offsets, setOffsets] = useState<number[]>(() =>
+    restOffsets(INITIAL_DECK_POS),
+  );
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [settle, setSettle] = useState<Settle | null>(null);
   const touchStart = useRef<TouchStart | null>(null);
   const settleFrame = useRef<number | null>(null);
-  const peelClearTimer = useRef<number | null>(null);
 
-  const cancelSettle = () => {
+  const stopSettle = () => {
     if (settleFrame.current !== null) {
       cancelAnimationFrame(settleFrame.current);
       settleFrame.current = null;
     }
   };
 
-  const cancelPeelClear = () => {
-    if (peelClearTimer.current !== null) {
-      window.clearTimeout(peelClearTimer.current);
-      peelClearTimer.current = null;
+  // The trade, once the release animation has run its course: a commit keeps
+  // the incoming card in front and hands the deck its new resting layout.
+  const finishSettle = (commit: boolean, incoming: number) => {
+    stopSettle();
+    if (commit && incoming >= 0) {
+      setActivePos(incoming);
+      setOffsets(restOffsets(incoming));
     }
+    setDrag(null);
+    setSettle(null);
   };
 
-  // Keep the peeled card above the active card until its clip has finished
-  // closing; dropping it earlier would pop its whole face back over the deck.
-  // A gesture in progress defers the teardown, because clearing mid-drag would
-  // drop that same card behind the active one all at once.
-  const schedulePeelClear = () => {
-    cancelPeelClear();
-    peelClearTimer.current = window.setTimeout(() => {
-      peelClearTimer.current = null;
-      if (touchStart.current !== null) {
-        schedulePeelClear();
+  // Frame by frame rather than a CSS transition: the two cards cross, and the
+  // incoming one has to take the top exactly when they coincide, which no
+  // transition can time. `drag` stays set until the end so the transition is
+  // still off when the last frame lands on the resting layout.
+  const startSettle = (commit: boolean) => {
+    if (!drag) return;
+    const { incoming } = drag;
+    const startedAt = performance.now();
+    setSettle({ t: 0, commit });
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startedAt) / SETTLE_MS);
+      if (t >= 1) {
+        finishSettle(commit, incoming);
         return;
       }
-      setPeel(null);
-    }, PEEL_CLEAR_MS);
-  };
-
-  // The transition is switched off while the finger is down so the card can
-  // track it exactly. Re-arm it in one commit and only then move the cards:
-  // restoring the transition and changing the transform in the same style
-  // recalculation starts no transition at all, so the card would teleport
-  // under its neighbour instead of sliding under it. The peeled card's clip
-  // opens (on a commit) or closes (on a cancel) in the same move.
-  const settleDeck = (nextPlan: number) => {
-    setDragging(false);
-    const finish = () => {
-      settleFrame.current = null;
-      setDragX(0);
-      setActivePlan(nextPlan);
-      setPeel((current) => {
-        if (!current) return null;
-        const committed = nextPlan !== activePlan;
-        return {
-          ...current,
-          open: committed ? 1 : 0,
-          outgoing: committed ? activePlan : null,
-        };
-      });
-      schedulePeelClear();
+      setSettle((current) => (current ? { ...current, t } : current));
+      settleFrame.current = requestAnimationFrame(step);
     };
-    settleFrame.current = requestAnimationFrame(() => {
-      settleFrame.current = requestAnimationFrame(finish);
-    });
+    settleFrame.current = requestAnimationFrame(step);
   };
 
   useEffect(() => () => {
     if (settleFrame.current !== null) {
       cancelAnimationFrame(settleFrame.current);
-    }
-    if (peelClearTimer.current !== null) {
-      window.clearTimeout(peelClearTimer.current);
     }
   }, []);
 
@@ -299,14 +322,11 @@ export function PricingPage({
   };
 
   const handleTouchStart = (event: TouchEvent<HTMLElement>) => {
-    if (!isStack) return;
-    cancelSettle();
+    if (!isStack || settle) return;
     const touch = event.touches[0];
     touchStart.current = {
       x: touch.clientX,
       y: touch.clientY,
-      at: Date.now(),
-      dragX: 0,
       horizontal: null,
     };
   };
@@ -328,70 +348,75 @@ export function PricingPage({
         return;
       }
       start.horizontal = Math.abs(dx) > Math.abs(dy);
-      if (start.horizontal) {
-        setDragging(true);
-        cancelPeelClear();
-      }
     }
     if (!start.horizontal) return;
 
-    start.dragX = dx;
     const direction: 1 | -1 = dx >= 0 ? 1 : -1;
-    const neighbour = activePlan + direction;
-
-    if (neighbour < 0 || neighbour >= PLANS.length) {
-      setPeel(null);
-      setDragX(direction * Math.min(Math.abs(dx) * EDGE_RESISTANCE, EDGE_MAX_PX));
-      return;
-    }
-
-    // The touched card tucks under its neighbour from the very first pixels,
-    // but only as far as MAX_TUCK_PX; the neighbour peels open over it at the
-    // same pace, so the card is already underneath when the finger lifts.
-    const travel = Math.max(0, Math.abs(dx) - DRAG_DEAD_ZONE_PX);
-    const open = Math.min(
-      1,
-      travel / (SWIPE_THRESHOLD_PX - DRAG_DEAD_ZONE_PX),
-    );
-    setPeel({ cardIndex: neighbour, side: direction, open, outgoing: null });
-    setDragX(direction * Math.min(Math.abs(dx), MAX_TUCK_PX));
+    // Right is forward through the deck and left is back. At either end the
+    // pull has no card to uncover: the front card still follows the finger and
+    // the release springs it back.
+    const next = activePos + direction;
+    setDrag({
+      direction,
+      incoming: next >= 0 && next < DECK_ORDER.length ? next : -1,
+      progress: Math.min(1, Math.abs(dx) / DRAG_FULL_PX),
+    });
   };
 
   const handleTouchEnd = () => {
     const start = touchStart.current;
     touchStart.current = null;
-    if (!start || !start.horizontal) {
-      setDragging(false);
-      setDragX(0);
-      return;
-    }
-
-    const dx = start.dragX;
-    const direction: 1 | -1 = dx >= 0 ? 1 : -1;
-    const neighbour = activePlan + direction;
-    const towardsCard = neighbour >= 0 && neighbour < PLANS.length;
-    const flick =
-      Math.abs(dx) >= FLICK_MIN_DISTANCE_PX &&
-      Date.now() - start.at <= FLICK_MAX_DURATION_MS;
-    const passed = Math.abs(dx) >= SWIPE_THRESHOLD_PX || flick;
-
-    // Dragging towards the right reveals the card fanned to the right; the
-    // touched card is the one that goes under it.
-    settleDeck(towardsCard && passed ? neighbour : activePlan);
+    if (!start || !start.horizontal || !drag) return;
+    startSettle(drag.incoming >= 0 && drag.progress >= COMMIT_PROGRESS);
   };
 
-  // A cancelled gesture (system gesture, another finger) settles the deck where
-  // it is without treating the interruption as a swipe.
+  // A cancelled gesture (system gesture, another finger) settles the deck
+  // without treating the interruption as a swipe.
   const handleTouchCancel = () => {
-    const start = touchStart.current;
     touchStart.current = null;
-    if (!start || !start.horizontal) {
-      setDragging(false);
-      setDragX(0);
-      return;
-    }
-    settleDeck(activePlan);
+    if (!drag || settle) return;
+    startSettle(false);
   };
+
+  // Where each card is drawn this frame, by deck position: the resting fan,
+  // the drag preview, or the release animation between the two. During the
+  // drag the front card follows the finger and the incoming card opens away
+  // from it; a commit ends on the incoming card's resting layout, the outgoing
+  // card sliding under on the side the finger pulled toward.
+  const shifts = DECK_ORDER.map((_, position) => {
+    const rest = offsets[position];
+    if (!drag) return rest;
+    const preview =
+      position === activePos
+        ? drag.direction * DRAG_PULL_PERCENT * drag.progress
+        : position === drag.incoming
+          ? rest - drag.direction * DRAG_OPEN_PERCENT * drag.progress
+          : rest;
+    if (!settle) return preview;
+    const eased = easeOutCubic(settle.t);
+    const target =
+      settle.commit && drag.incoming >= 0
+        ? position === drag.incoming
+          ? 0
+          : position === activePos
+            ? drag.direction * FAN_NEAR_SHIFT_PERCENT
+            : restOffsets(drag.incoming)[position]
+        : rest;
+    return preview + (target - preview) * eased;
+  });
+  // The incoming card crosses the outgoing one; it must own the top from the
+  // moment they coincide, or the swap would show as a pop.
+  const incomingOnTop =
+    drag !== null &&
+    drag.incoming >= 0 &&
+    settle !== null &&
+    Math.abs(shifts[drag.incoming]) < Math.abs(shifts[activePos]);
+
+  // The accent belongs to the card in front, and it follows the same crossing
+  // the z-order does: switched any earlier, the card still centered would turn
+  // plain and the deck would look dark until the incoming one arrived.
+  const frontPos =
+    incomingOnTop && drag && drag.incoming >= 0 ? drag.incoming : activePos;
 
   // One card markup for both views: on the phone the CSS fans the three in a
   // single grid cell, the active card in front and its neighbours peeking from
@@ -409,28 +434,33 @@ export function PricingPage({
       ? effectiveToman(basePrice, discountPercent)
       : null;
 
-    const depth = Math.abs(index - activePlan);
-    const isActive = index === activePlan;
+    const position = DECK_POSITION[index];
+    const isActive = position === activePos;
     const buried = isStack && !isActive;
-    // Neighbours peek out on their own side so the deck reads as three cards
-    // even when the middle plan is the one on top: left and right of it.
-    const shift = Math.sign(index - activePlan) * (depth === 1 ? 16 : 24);
-    const scale = depth === 0 ? 1 : depth === 1 ? 0.97 : 0.92;
-
-    // The card being swiped towards is lifted above the active card while the
-    // finger is down, but clipped to exactly the 15% peek that was already
-    // visible, so the z change itself draws nothing. As the finger moves its
-    // clip opens over the active card, which is simultaneously tucking under
-    // it; by the time the finger lifts the old card is already underneath, so
-    // the settle has no z-order jump left to make.
-    const peelClip =
-      peel && peel.cardIndex === index
-        ? peel.side === 1
-          ? `inset(0 0 0 ${(1 - peel.open) * PEEL_HIDDEN_PERCENT}%)`
-          : `inset(0 ${(1 - peel.open) * PEEL_HIDDEN_PERCENT}% 0 0)`
-        : undefined;
-    const peelsOver = peel !== null && peel.cardIndex === index;
-    const beingDealtAway = peel !== null && peel.outgoing === index;
+    // On the phone the accent follows whichever card is in front; on the wide
+    // row it stays on the plan marked as featured.
+    const highlighted = isStack ? position === frontPos : plan.featured;
+    const shift = shifts[position];
+    // The tag sits on the silver card's left corner (the page is RTL), so it
+    // is only worth showing while that side - or the whole card - is exposed;
+    // when the fan exposes the right side instead there is nothing of it to see.
+    const tagHidden =
+      plan.featured && isStack && position !== frontPos && shift > 0;
+    // Depth in the deck, not the drawn shift: the two cards on one side rest at
+    // the same offset, and the nearer one must own the visible strip.
+    let zIndex = PLANS.length - Math.abs(position - activePos);
+    if (drag) {
+      zIndex =
+        position === activePos
+          ? incomingOnTop
+            ? 2
+            : 4
+          : position === drag.incoming
+            ? incomingOnTop
+              ? 4
+              : 2
+            : 1;
+    }
 
     return (
       <article
@@ -440,23 +470,16 @@ export function PricingPage({
         aria-hidden={buried || undefined}
         style={
           {
-            zIndex: peelsOver
-              ? PLANS.length + 1
-              : beingDealtAway
-                ? PLANS.length
-                : PLANS.length - depth,
-            clipPath: peelClip,
+            zIndex,
             "--card-shift": `${shift}%`,
-            "--card-scale": scale,
-            // Only the card under the finger follows it; the others stay put.
-            "--drag-x": isActive ? `${dragX}px` : "0px",
+            "--card-scale": scaleForShift(shift),
           } as CSSProperties
         }
         className={[
-          "pricing-stack-card relative flex h-full flex-col overflow-hidden rounded-3xl border p-[29px] pb-[25px] backdrop-blur-[16px] min-[900px]:min-h-[448px]",
-          plan.featured
-            ? "border-[rgba(255,194,55,0.62)] bg-[linear-gradient(145deg,rgba(57,54,48,0.9),rgba(24,24,26,0.96)_54%,rgba(28,27,25,0.94))] shadow-[0_0_0_1px_rgba(255,196,58,0.125),0_18px_65px_rgba(0,0,0,0.533),0_0_36px_rgba(232,169,39,0.086),inset_0_1px_rgba(255,255,255,0.2)] min-[900px]:-translate-y-1"
-            : "border-white/[0.14] bg-[linear-gradient(145deg,rgba(39,40,45,0.88),rgba(17,18,21,0.94)_58%,rgba(23,24,28,0.9))] shadow-[0_20px_55px_rgba(0,0,0,0.28),inset_0_1px_rgba(255,255,255,0.07)]",
+          "pricing-stack-card relative flex h-full flex-col overflow-hidden rounded-3xl border p-[29px] pb-[25px] min-[900px]:backdrop-blur-[16px] min-[900px]:min-h-[448px]",
+          highlighted
+            ? "border-[rgba(203,211,224,0.55)] bg-[linear-gradient(145deg,#3a3e46,#16171b_54%,#1e2025)] shadow-[0_0_0_1px_rgba(210,218,230,0.14),0_18px_65px_rgba(0,0,0,0.533),0_0_36px_rgba(185,196,212,0.08),inset_0_1px_rgba(255,255,255,0.22)] min-[900px]:-translate-y-1"
+            : "border-white/[0.14] bg-[linear-gradient(145deg,#27282d,#111215_58%,#17181c)] shadow-[0_20px_55px_rgba(0,0,0,0.28),inset_0_1px_rgba(255,255,255,0.07)]",
         ].join(" ")}
       >
         <span
@@ -464,7 +487,10 @@ export function PricingPage({
           className="pointer-events-none absolute -top-[120px] left-[20%] h-[160px] w-[240px] bg-white opacity-[0.06] blur-[55px]"
         />
 
-        {plan.featured ? (
+        {/* The popular tag is glued to the silver card at its usual corner, at
+            one size, so its inset from the card edge never changes; while the
+            card is behind another one, only the tag's end shows in the strip. */}
+        {plan.featured && !tagHidden ? (
           <span className="absolute left-[25px] top-[24px] rounded-[22px] border border-[#d99e18] bg-[#29251a] px-3 py-2 text-[12px] font-bold leading-[1.2] text-[#ffbf18]">
             ★
             <span className="ms-1 font-[550] text-white">
@@ -520,8 +546,8 @@ export function PricingPage({
           data-testid={`pricing-cta-${plan.id}`}
           className={[
             "flex min-h-[48px] w-full items-center justify-center rounded-[13px] px-4 text-[14px] font-semibold transition hover:-translate-y-0.5 hover:brightness-[1.12] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:brightness-100",
-            plan.featured
-              ? "border border-[#ffda5a] bg-[linear-gradient(110deg,#ffcb32,#ffad05)] text-[#17130a] shadow-[0_6px_22px_rgba(245,173,25,0.188),inset_0_1px_rgba(255,255,255,0.533)]"
+            highlighted
+              ? "border border-[#dfe3e9] bg-[linear-gradient(110deg,#eef1f5,#b9c0cb)] text-[#17191d] shadow-[0_6px_22px_rgba(190,200,214,0.18),inset_0_1px_rgba(255,255,255,0.553)]"
               : "border border-[#ffffff2b] bg-[linear-gradient(145deg,#36373c,#242529)] text-[#f4f4f5] shadow-[inset_0_1px_rgba(255,255,255,0.125),0_5px_15px_rgba(0,0,0,0.2)]",
           ].join(" ")}
         >
@@ -544,8 +570,8 @@ export function PricingPage({
                 aria-hidden="true"
                 className={[
                   "grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[12px] font-bold leading-none",
-                  plan.featured
-                    ? "border-[#e9a900] bg-[#292316] text-[#ffbf18]"
+                  highlighted
+                    ? "border-[#9aa2ae] bg-[#26282d] text-[#e3e7ee]"
                     : "border-[#777980] bg-[linear-gradient(145deg,#55575d,#292a2e)] text-[#e6e7e9]",
                 ].join(" ")}
               >
@@ -651,8 +677,7 @@ export function PricingPage({
           </header>
         </div>
 
-        <div className="relative mx-auto w-full max-w-[1320px] px-4 pb-14 pt-10 sm:px-6 lg:px-4 lg:pt-14">
-          <header className="mx-auto max-w-2xl text-center">
+        <div className="relative mx-auto w-full max-w-[1320px] overflow-x-clip px-4 pb-14 pt-10 sm:px-6 lg:px-4 lg:pt-14">          <header className="mx-auto max-w-2xl text-center">
             <h1 className="text-3xl font-extrabold leading-[1.3] tracking-tight text-white sm:text-4xl lg:text-[44px]">
               از تفریح تا تمرین حرفه‌ای
               <span className="mt-8 block text-[#a7a8ae]">
@@ -677,8 +702,8 @@ export function PricingPage({
 
           <section
             className={[
-              "pricing-stack mx-auto mt-10 grid w-full max-w-[520px] touch-pan-y gap-[18px] overflow-x-clip min-[900px]:max-w-[1110px] min-[900px]:grid-cols-3 min-[900px]:items-stretch min-[900px]:gap-[22px]",
-              dragging ? "pricing-stack--dragging" : "",
+              "pricing-stack mx-auto mt-10 grid w-full max-w-[520px] touch-pan-y gap-[18px] min-[900px]:max-w-[1110px] min-[900px]:grid-cols-3 min-[900px]:items-stretch min-[900px]:gap-[22px]",
+              drag ? "pricing-stack--dragging" : "",
             ].join(" ")}
             aria-label="طرح‌های قیمت"
             onTouchStart={handleTouchStart}
@@ -693,22 +718,31 @@ export function PricingPage({
             className="mt-5 flex items-center justify-center gap-2 min-[900px]:hidden"
             aria-label="انتخاب طرح قیمت"
           >
-            {PLANS.map((plan, index) => (
-              <button
-                key={plan.id}
-                type="button"
-                onClick={() => setActivePlan(index)}
-                aria-label={`نمایش طرح ${plan.name}`}
-                aria-current={index === activePlan ? "true" : undefined}
-                data-testid={`pricing-dot-${plan.id}`}
-                className={[
-                  "h-2.5 rounded-full transition-all duration-300",
-                  index === activePlan
-                    ? "w-7 bg-[#ffbf18]"
-                    : "w-2.5 bg-white/20 hover:bg-white/35",
-                ].join(" ")}
-              />
-            ))}
+            {DECK_ORDER.map((planIndex, position) => {
+              const plan = PLANS[planIndex];
+              return (
+                <button
+                  key={plan.id}
+                  type="button"
+                  onClick={() => {
+                    stopSettle();
+                    setDrag(null);
+                    setSettle(null);
+                    setActivePos(position);
+                    setOffsets(restOffsets(position));
+                  }}
+                  aria-label={`نمایش طرح ${plan.name}`}
+                  aria-current={position === frontPos ? "true" : undefined}
+                  data-testid={`pricing-dot-${plan.id}`}
+                  className={[
+                    "h-2.5 rounded-full transition-all duration-300",
+                    position === frontPos
+                      ? "w-7 bg-[#ffbf18]"
+                      : "w-2.5 bg-white/20 hover:bg-white/35",
+                  ].join(" ")}
+                />
+              );
+            })}
           </div>
 
           <section
@@ -717,7 +751,7 @@ export function PricingPage({
           >
             <article
               data-testid="pricing-plan-free"
-              className="relative flex h-full flex-col overflow-hidden rounded-3xl border border-white/[0.14] bg-[linear-gradient(145deg,rgba(39,40,45,0.88),rgba(17,18,21,0.94)_58%,rgba(23,24,28,0.9))] p-[29px] pb-[25px] shadow-[0_20px_55px_rgba(0,0,0,0.28),inset_0_1px_rgba(255,255,255,0.07)] backdrop-blur-[16px]"
+              className="relative flex h-full flex-col overflow-hidden rounded-3xl border border-white/[0.14] bg-[linear-gradient(145deg,#27282d,#111215_58%,#17181c)] p-[29px] pb-[25px] shadow-[0_20px_55px_rgba(0,0,0,0.28),inset_0_1px_rgba(255,255,255,0.07)]"
             >
               <span
                 aria-hidden="true"
@@ -767,13 +801,12 @@ export function PricingPage({
             </article>
           </section>
 
-          <p className="mx-auto mt-8 max-w-2xl text-center text-xs leading-6 text-[#8b8c93]">
-            بازی آنلاین، پازل، آموزش، باشگاه‌ها و اخبار برای همه رایگان است. در کلاس درس،
-            تخته، چت، ورود با QR و تماس صوتی/تصویری برای همهٔ پلن‌ها باز است و تفاوت
-            پلن‌ها فقط ظرفیت نفرات است؛ تماس هم‌زمان حداکثر ۱۶ نفر (محدودیت فنی، نه پلن).
-          </p>
-          <p className="mx-auto mt-2 max-w-xl text-center text-xs leading-6 text-[#77787f]">
-            قیمت‌ها به تومان و برای پرداخت ماهانه است.
+          <p className="mx-auto mt-8 max-w-xl text-center text-xs leading-6 text-[#77787f]">
+            ثبت سفارش به معنی پذیرفتن کلیه{' '}
+            <Link href="/terms" className="underline underline-offset-4 transition hover:text-[#a5a6ac]">
+              شرایط و قوانین سایت
+            </Link>{' '}
+            از سوی کاربر است.
           </p>
 
           <footer className="mx-auto mt-10 flex max-w-5xl flex-col items-center justify-between gap-2 border-t border-white/[0.07] pt-5 text-xs text-[#686a71] sm:flex-row">

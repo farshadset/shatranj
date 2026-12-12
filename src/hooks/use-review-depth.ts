@@ -21,7 +21,7 @@ import {
  * than rewritten, so a reader who upgrades gets their old choice back; choosing a new
  * depth while capped stores the capped value.
  */
-export function useReviewDepth(maxDepth: ReviewDepth = 19): {
+export function useReviewDepth(maxDepth: ReviewDepth = 22): {
   depth: ReviewDepth
   setDepth: (next: ReviewDepth) => void
 } {

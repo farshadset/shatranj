@@ -3,7 +3,9 @@ import { expect, test } from '@playwright/test'
 import {
   CLUB_DESCRIPTION_MAX,
   CLUB_MEMBER_CAP,
+  CLUB_NAME_MAX,
   WAR_CHALLENGE_TEMPLATES,
+  clubNameCandidates,
   ratingDeltaForPlace,
   validateClubInput,
   warGroupSizes,
@@ -13,7 +15,8 @@ import {
 test.describe('club war rules', () => {
   test('member cap and description limits are the published numbers', () => {
     expect(CLUB_MEMBER_CAP).toBe(50)
-    expect(CLUB_DESCRIPTION_MAX).toBe(280)
+    expect(CLUB_NAME_MAX).toBe(7)
+    expect(CLUB_DESCRIPTION_MAX).toBe(30)
   })
 
   test('group sizes never leave a club alone and always add up', () => {
@@ -72,20 +75,21 @@ test.describe('club war rules', () => {
 
   test('club validation trims, uppercases tags and rejects names a club cannot use', () => {
     const accepted = validateClubInput({
-      name: '  عقاب‌های   تهران ',
+      name: '  عقاب   ها  ',
       tag: 'eagle',
       description: '  یک باشگاه  ',
       emblem: 'crown',
     })
     expect(accepted.ok).toBe(true)
     if (accepted.ok) {
-      expect(accepted.value.name).toBe('عقاب‌های تهران')
+      expect(accepted.value.name).toBe('عقاب ها')
       expect(accepted.value.tag).toBe('EAGLE')
       expect(accepted.value.description).toBe('یک باشگاه')
       expect(accepted.value.emblem).toBe('crown')
     }
 
     expect(validateClubInput({ name: 'اب', tag: 'AB' }).ok).toBe(false)
+    expect(validateClubInput({ name: 'باشگاه‌ها', tag: 'AB' }).ok).toBe(false)
     expect(validateClubInput({ name: 'باشگاه', tag: 'A' }).ok).toBe(false)
     expect(validateClubInput({ name: 'باشگاه', tag: 'تست' }).ok).toBe(false)
     expect(
@@ -95,5 +99,24 @@ test.describe('club war rules', () => {
         description: 'x'.repeat(CLUB_DESCRIPTION_MAX + 1),
       }).ok,
     ).toBe(false)
+  })
+
+  test('suggested club names stay inside the length limits and never repeat the base', () => {
+    const candidates = clubNameCandidates('  عقاب  ')
+    expect(candidates.length).toBeGreaterThanOrEqual(3)
+    expect(candidates[0]).toBe('عقاب ۲')
+    expect(new Set(candidates).size).toBe(candidates.length)
+    expect(
+      candidates.every(
+        (candidate) => candidate.length <= CLUB_NAME_MAX && candidate !== 'عقاب',
+      ),
+    ).toBe(true)
+
+    const longBase = 'ب'.repeat(CLUB_NAME_MAX)
+    expect(
+      clubNameCandidates(longBase).every(
+        (candidate) => candidate.length <= CLUB_NAME_MAX,
+      ),
+    ).toBe(true)
   })
 })

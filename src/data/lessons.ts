@@ -173,7 +173,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     id: 'english',
-    name: 'پیشایش انگلیشی',
+    name: 'پیشایش انگلیسی',
     nameEn: 'English Opening',
     eco: 'A20',
     side: 'white',

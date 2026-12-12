@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext } from '@playwright/test'
+import { test, expect, type APIRequestContext, type Browser } from '@playwright/test'
 import { requireDataApi } from './data-api-guard'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -43,6 +43,8 @@ interface MatchResult {
   status?: string
   whiteName?: string
   blackName?: string
+  token?: string
+  playerId?: string
   error?: string
 }
 
@@ -72,6 +74,8 @@ const quickMatch = async (
     status: body?.snapshot?.status,
     whiteName: body?.snapshot?.players?.white?.name,
     blackName: body?.snapshot?.players?.black?.name,
+    token: body?.session?.token,
+    playerId: body?.session?.playerId,
     error: body?.error?.message,
   }
 }
@@ -95,6 +99,43 @@ const roomRowExists = async (roomId: string): Promise<boolean> => {
   })
   const rows = (await response.json()) as unknown[]
   return rows.length > 0
+}
+
+/**
+ * A browser that arrives already holding a seat, the way a reload does.
+ *
+ * The seat is written straight into localStorage under the room's own key, so
+ * the page starts from exactly the state a client that lost a reply is in: a
+ * room id and a token, and no idea whether either still leads anywhere.
+ */
+const contextWithStoredSeat = async (
+  browser: Browser,
+  seat: {
+    roomId: string
+    token: string
+    playerId: string
+    color: 'white' | 'black'
+    name: string
+  },
+) => {
+  const context = await browser.newContext()
+  await context.addInitScript(
+    ([key, value]: [string, string]) => window.localStorage.setItem(key, value),
+    [
+      `realtime-chess-session:${seat.roomId}`,
+      JSON.stringify({
+        roomId: seat.roomId,
+        session: {
+          token: seat.token,
+          playerId: seat.playerId,
+          color: seat.color,
+          name: seat.name,
+        },
+        savedAt: Date.now(),
+      }),
+    ] as [string, string],
+  )
+  return context
 }
 
 // Each test uses its own time control so unrelated rooms left on the shared
@@ -228,6 +269,59 @@ test.describe('the search keeps itself alive', () => {
     await expect(page.getByTestId('waiting-retry-btn')).toBeDisabled()
     await expect(page.getByTestId('waiting-title-not-found')).toHaveCount(0)
   })
+
+  /**
+   * The other half of the search: when nobody was found and the page cannot
+   * renew the ticket itself, the reader must be told, and given the retry
+   * button back. A search that silently spins forever is the failure this
+   * guards - the panel is the only place the outcome can be read.
+   */
+  test('a renewal that cannot run shows the not-found panel with a working retry', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000)
+    let ownRoomId = ''
+    for (let attempt = 0; attempt < 5 && !ownRoomId; attempt += 1) {
+      await page.goto('/online')
+      await expect(page).toHaveURL(/\/online\?room=/, { timeout: 30_000 })
+      const panel = await page
+        .getByTestId('waiting-actions-panel')
+        .isVisible({ timeout: 12_000 })
+        .catch(() => false)
+      if (panel) {
+        ownRoomId = new URL(page.url()).searchParams.get('room') ?? ''
+      } else {
+        await page.evaluate(() => localStorage.clear())
+      }
+    }
+    expect(ownRoomId, 'quick match never produced a room this player created').toBeTruthy()
+    CREATED_ROOMS.add(ownRoomId)
+
+    // A renewal the page cannot carry out, the way a dead network fails it.
+    // Only the search POST is cut; polls of the room itself keep running.
+    await page.route('**/api/chess/rooms', (route) =>
+      route.request().method() === 'POST' ? route.abort() : route.continue(),
+    )
+
+    // The ticket lapses and the automatic renewal fails: the panel stops
+    // pretending to search and says nobody was found.
+    await expect(page.getByTestId('waiting-title-not-found')).toBeVisible({
+      timeout: 110_000,
+    })
+    await expect(page.getByTestId('waiting-retry-btn')).toBeEnabled()
+
+    // The retry is a real way out once the network is back.
+    await page.unroute('**/api/chess/rooms')
+    await page.getByTestId('waiting-retry-btn').click()
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('room'), {
+        timeout: 60_000,
+      })
+      .not.toBe(ownRoomId)
+    const renewedRoomId = new URL(page.url()).searchParams.get('room') ?? ''
+    CREATED_ROOMS.add(renewedRoomId)
+    await expect(page.getByTestId('waiting-actions-panel')).toBeVisible()
+  })
 })
 
 test.describe('matchmaking self-match guard', () => {
@@ -327,6 +421,56 @@ test.describe('matchmaking self-match guard', () => {
     expect(joiner.roomId).toBe(waiting.roomId)
     expect(joiner.color).toBe('black')
     expect(joiner.status).toBe('active')
+  })
+
+  /**
+   * The seat has to survive the loss of the response that announced it.
+   *
+   * A claim deletes the waiting room the claimant was watching, so the reply is
+   * the only thing that would tell their page where it now sits. If that reply is
+   * lost (a dropped connection, a late poll for the old room), the game runs with
+   * one player seated and blind, and its opening clock aborts it. Keeping the old
+   * token valid in the matched room is what gives the page a way back: it asks
+   * where its token lives and is told the room it was matched into.
+   */
+  test('the token of the room a claim replaced still opens the matched room', async ({ request }) => {
+    const minutes = timeControl()
+
+    const host = await quickMatch(request, {
+      name: 'Guest-SeatHost',
+      clientId: `seat-host-${Date.now()}`,
+      minutes,
+    })
+    expect(host.status).toBe('waiting')
+    expect(host.token).toBeTruthy()
+
+    const seekerClientId = `seat-seeker-${Date.now()}`
+    const own = await quickMatch(request, {
+      name: 'Guest-SeatSeeker',
+      clientId: seekerClientId,
+      minutes: timeControl(),
+    })
+    expect(own.status).toBe('waiting')
+    expect(own.token).toBeTruthy()
+
+    // What the retry button sends: give up the room above and be matched.
+    const matched = await quickMatch(request, {
+      name: 'Guest-SeatSeeker',
+      clientId: seekerClientId,
+      minutes,
+      abandonRoomId: own.roomId,
+      excludeRoomId: own.roomId,
+    })
+    expect(matched.roomId).toBe(host.roomId)
+    expect(matched.color).toBe('black')
+
+    // The page that never saw that reply still holds the old token. It must
+    // lead to the game, not to a deleted room.
+    const seat = await request.get('/api/chess/seat', {
+      headers: { 'x-room-token': own.token! },
+    })
+    expect(seat.status()).toBe(200)
+    expect((await seat.json()).roomId).toBe(host.roomId)
   })
 })
 
@@ -441,5 +585,156 @@ test.describe('matchmaking clock guard', () => {
 
     expect(seeker.roomId).toBe(host.roomId)
     expect(seeker.status).toBe('active')
+  })
+})
+/**
+ * The page that lost the reply still has to reach the board.
+ *
+ * Arranged exactly as the failure leaves it: the claimant's waiting room was
+ * deleted by the claim, and their browser only knows the old room id and token.
+ * The seat lookup is what turns that into the game. A second browser sits in the
+ * room normally, so this also checks the two sides see opposite colours and each
+ * other's names.
+ */
+test.describe('a matched seat is reachable from the room it replaced', () => {
+  test('the claimant enters the game from the deleted waiting room', async ({ browser, request }) => {
+    test.setTimeout(120_000)
+    const minutes = timeControl()
+
+    const host = await quickMatch(request, {
+      name: 'Guest-HostSeat',
+      clientId: `host-seat-${Date.now()}`,
+      minutes,
+    })
+    expect(host.status).toBe('waiting')
+
+    const seekerClientId = `seeker-seat-${Date.now()}`
+    const own = await quickMatch(request, {
+      name: 'Guest-SeekerSeat',
+      clientId: seekerClientId,
+      minutes: timeControl(),
+    })
+    expect(own.status).toBe('waiting')
+
+    // What the retry button sends, and the reply the browser below never sees.
+    const matched = await quickMatch(request, {
+      name: 'Guest-SeekerSeat',
+      clientId: seekerClientId,
+      minutes,
+      abandonRoomId: own.roomId,
+      excludeRoomId: own.roomId,
+    })
+    expect(matched.roomId).toBe(host.roomId)
+    expect(matched.color).toBe('black')
+
+    const storeSeat = async (
+      roomId: string,
+      token: string,
+      playerId: string,
+      color: 'white' | 'black',
+      name: string,
+    ) =>
+      contextWithStoredSeat(browser, { roomId, token, playerId, color, name })
+
+    const hostContext = await storeSeat(
+      host.roomId!,
+      host.token!,
+      host.playerId!,
+      'white',
+      'Guest-HostSeat',
+    )
+    // The seeker's stored copy is the one from before the match: a room that no
+    // longer exists, and a token that now opens the matched game.
+    const seekerContext = await storeSeat(
+      own.roomId!,
+      own.token!,
+      own.playerId!,
+      'white',
+      'Guest-SeekerSeat',
+    )
+
+    const hostPage = await hostContext.newPage()
+    const seekerPage = await seekerContext.newPage()
+    await hostPage.goto(`/online?room=${host.roomId}`)
+    await seekerPage.goto(`/online?room=${own.roomId}`)
+
+    // The host was already in the room: straight to the board.
+    await expect(hostPage.getByTestId('chess-board')).toBeVisible({ timeout: 60_000 })
+    await expect(hostPage.getByTestId('opponent-name')).toHaveText('Guest-SeekerSeat')
+
+    // The seeker comes in through the old room id, which is gone. The page
+    // recovers the seat the claim carried over instead of showing the dead-room
+    // banner.
+    await expect(seekerPage.getByTestId('chess-board')).toBeVisible({ timeout: 60_000 })
+    await expect(seekerPage.getByTestId('room-not-found')).toHaveCount(0)
+    await expect(seekerPage.getByTestId('opponent-name')).toHaveText('Guest-HostSeat')
+
+    // Opposite sides: the board is drawn from each player's own colour.
+    await expect(hostPage.getByTestId('chess-board')).toHaveAttribute('data-perspective', 'white')
+    await expect(seekerPage.getByTestId('chess-board')).toHaveAttribute('data-perspective', 'black')
+
+    await hostContext.close()
+    await seekerContext.close()
+  })
+
+  /**
+   * The dead end has a way out.
+   *
+   * A room that is gone cannot be retried - handing back its id is refused - so
+   * the banner's only useful action is a fresh search on the clock the player
+   * chose. Without it the reader is left on a page that says "this room does
+   * not exist" and does nothing about it.
+   */
+  test('a vanished room offers a fresh search on the same clock', async ({ browser, request }) => {
+    test.setTimeout(120_000)
+    const minutes = timeControl()
+    const clientId = `vanish-${Date.now()}`
+    const own = await quickMatch(request, { name: 'Guest-Vanished', clientId, minutes })
+    expect(own.status).toBe('waiting')
+
+    const context = await contextWithStoredSeat(browser, {
+      roomId: own.roomId!,
+      token: own.token!,
+      playerId: own.playerId!,
+      color: 'white',
+      name: 'Guest-Vanished',
+    })
+    const page = await context.newPage()
+    await page.goto(`/online?room=${own.roomId}`)
+    await expect(page.getByTestId('waiting-actions-panel')).toBeVisible({ timeout: 60_000 })
+
+    // The room is withdrawn underneath the page: the sweep, another tab, a
+    // queue row that vanished. Recovery is tried first and has nothing to find.
+    const cancel = await request.post(`/api/chess/rooms/${own.roomId}/cancel`, {
+      headers: { 'x-chess-client-id': clientId },
+    })
+    expect(cancel.ok()).toBe(true)
+
+    const banner = page.getByTestId('room-not-found')
+    await expect(banner).toBeVisible({ timeout: 60_000 })
+    await banner.getByTestId('room-restart-search').click()
+
+    // A new room, on the clock the dead one was played at.
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('room'), { timeout: 60_000 })
+      .not.toBe(own.roomId)
+    const nextRoomId = new URL(page.url()).searchParams.get('room') ?? ''
+    expect(nextRoomId).toBeTruthy()
+    CREATED_ROOMS.add(nextRoomId)
+    await expect(page.getByTestId('waiting-actions-panel')).toBeVisible()
+
+    const snapshot = await request.get(`/api/chess/rooms/${nextRoomId}`, {
+      headers: {
+        'x-room-token': await page.evaluate((roomId) => {
+          const raw = localStorage.getItem(`realtime-chess-session:${roomId}`)
+          return raw ? (JSON.parse(raw) as { session?: { token?: string } }).session?.token ?? '' : ''
+        }, nextRoomId),
+      },
+    })
+    expect(snapshot.ok()).toBe(true)
+    const body = await snapshot.json()
+    expect(body.snapshot.timeControlMs).toBe(minutes * 60_000)
+
+    await context.close()
   })
 })

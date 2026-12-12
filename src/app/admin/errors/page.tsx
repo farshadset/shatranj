@@ -1,8 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { cookies } from 'next/headers'
 import { notFound } from 'next/navigation'
-import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
+import { requireAdminPage } from '@/lib/admin/guard'
 import { AdminShell } from '@/components/admin/admin-shell'
 import {
   AdminDataUnavailableError,
@@ -63,10 +62,8 @@ export default async function AdminErrorsPage({
 }: {
   searchParams: { days?: string }
 }) {
-  const jar = cookies()
-  if (!(await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value))) {
-    return notFound()
-  }
+  const principal = await requireAdminPage('errors.view')
+  if (!principal) return notFound()
 
   const requestedDays = Number(searchParams.days)
   const days = DAY_OPTIONS.some((option) => option.days === requestedDays) ? requestedDays : 7
@@ -85,6 +82,7 @@ export default async function AdminErrorsPage({
   return (
     <AdminShell
       active="errors"
+      permissions={principal.permissions}
       title="خطاها"
       description="خطاهای ثبت‌شده از مرورگر بازیکنان، درخواست‌های ناموفق، و نشانه‌هایی مثل کلیک تکراری یا کلیکی که کاری نکرده — پیش از آنکه بازیکن آن را گزارش کند."
     >

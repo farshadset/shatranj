@@ -1,7 +1,6 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { cookies } from 'next/headers'
-import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
+import { requireAdminPage } from '@/lib/admin/guard'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { SessionsManager } from '@/components/admin/sessions-manager'
 
@@ -18,14 +17,13 @@ export default async function AdminSessionsPage({
 }: {
   searchParams: { minutes?: string }
 }) {
-  const jar = cookies()
-  if (!(await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value))) {
-    return notFound()
-  }
+  const principal = await requireAdminPage('sessions.view')
+  if (!principal) return notFound()
 
   return (
     <AdminShell
       active="sessions"
+      permissions={principal.permissions}
       title="آنلاین‌ها"
       description="هر ردیف یک صندلی نشسته در یک اتاق است — آمدن به چند اتاق، چند ردیف می‌گذارد."
     >

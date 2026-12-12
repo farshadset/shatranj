@@ -247,6 +247,45 @@ test.describe('voice control', () => {
     await expect(page.getByTestId('move-list')).toContainText('هنوز حرکتی انجام نشده')
   })
 
+  test('an ambiguous command letters the pieces and the letter is played', async ({ page }) => {
+    await stubSpeechRecognition(page)
+    await startBotGame(page)
+
+    // Two knights that can reach the same square, built as pre-moves so the
+    // opponent's held reply keeps the position still while they are arranged.
+    await page.getByTestId('game-settings-btn').click()
+    await page.getByTestId('premove-checkbox').check()
+    await page.getByTestId('voice-checkbox').check()
+    await page.keyboard.press('Escape')
+
+    await page.route('**/api/chess/rooms/*/bot-move', async () => {
+      await new Promise(() => {})
+    })
+    const clickMove = async (from: string, to: string) => {
+      await page.getByTestId(`chess-square-${from}`).click()
+      await page.getByTestId(`chess-square-${to}`).click()
+    }
+    await clickMove('g1', 'f3')
+    await clickMove('b1', 'a3')
+    await clickMove('a3', 'c4')
+
+    await page.getByTestId('voice-toggle-btn').click()
+    await speak(page, 'اسب e5')
+
+    // The command fits two knights, so neither is played: both are lettered and
+    // the status asks which one, instead of the old silent first-candidate guess.
+    await expect(page.getByTestId('voice-candidate-badge')).toHaveCount(2, {
+      timeout: 30_000,
+    })
+    await expect(page.getByTestId('voice-status')).toContainText('چند مهره')
+
+    await speak(page, 'a')
+    await expect(page.getByTestId('premove-queue-bar')).toContainText('۳ حرکت', {
+      timeout: 30_000,
+    })
+    await expect(page.getByTestId('voice-candidate-badge')).toHaveCount(0)
+  })
+
   test('the name is enough; the origin is found on the board', async ({ page }) => {
     await stubSpeechRecognition(page)
     await startBotGame(page)

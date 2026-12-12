@@ -301,7 +301,8 @@ export function applyLiveMove(
     return { code: "INVALID_MOVE" };
   }
 
-  const outcome = resolveOutcome(live.chess);
+  // The row is the position before this move, so the ply after it is one more.
+  const outcome = resolveOutcome(live.chess, Number(row.move_count ?? 0) + 1);
 
   let whiteMs = row.white_time_ms;
   let blackMs = row.black_time_ms;

@@ -42,6 +42,8 @@ import {
   type ClassroomState,
   type ClassroomStateAction,
 } from './types'
+import { filterChatText, NAME_BLOCKED_MESSAGE } from '@/lib/moderation/chat-filter'
+import { recordModerationBlock } from '@/lib/moderation/events'
 
 type RoomRow = Tables<'classroom_rooms'>
 type ParticipantRow = Tables<'classroom_participants'>
@@ -762,6 +764,16 @@ export async function createClassroom(input: {
   const hostName = normalizeClassroomName(input.hostName, 'مربی')
   const title = (input.title?.trim() || 'کلاس درس').slice(0, 80)
   const hostUsername = input.hostUsername?.trim().toLowerCase() || null
+  // The room title and the coach's name are shown to every participant and on
+  // the nearby list, so both follow the shared content rule.
+  await assertAllowedClassroomText(title, {
+    actorKey: hostUsername,
+    actorName: hostName,
+  })
+  await assertAllowedClassroomText(hostName, {
+    actorKey: hostUsername,
+    actorName: hostName,
+  })
   const hostPlan = normalizePlan(input.hostPlan)
   const hostLimits = entitlementsFor(hostPlan, false)
   const clientId = normalizeClassroomClientId(input.clientId)
@@ -857,6 +869,27 @@ export async function findNearbyClassroom(networkKey: string | null): Promise<Ro
   return data.find((row) => roomsWithHost.has(row.room_id)) ?? null
 }
 
+/**
+ * A classroom name or title is read by everyone in the room (and the nearby
+ * list), so it is held to the same content rule as chat. The refusal is recorded
+ * against the account, never the text.
+ */
+async function assertAllowedClassroomText(
+  value: string,
+  who: { actorKey?: string | null; actorName?: string | null; roomId?: string | null },
+): Promise<void> {
+  const verdict = filterChatText(value)
+  if (verdict.allowed) return
+  await recordModerationBlock({
+    scope: 'classroom-name',
+    category: verdict.category ?? 'abuse',
+    actorKey: who.actorKey ?? null,
+    actorName: who.actorName ?? null,
+    roomId: who.roomId ?? null,
+  })
+  throw new ChessApiError(400, 'CLASSROOM_NAME_BLOCKED', NAME_BLOCKED_MESSAGE)
+}
+
 export async function joinClassroom(
   roomId: string,
   input: { name?: string; token?: string; clientId?: string | null; username?: string | null },
@@ -911,7 +944,13 @@ export async function joinClassroom(
   }
 
   const token = mintToken()
-  const name = uniqueName(input.name ?? 'دانش‌آموز', participants.map((entry) => entry.name))
+  const requestedName = input.name ?? 'دانش‌آموز'
+  await assertAllowedClassroomText(requestedName, {
+    actorKey: username,
+    actorName: requestedName.slice(0, 60),
+    roomId,
+  })
+  const name = uniqueName(requestedName, participants.map((entry) => entry.name))
   const { data: participant, error } = await admin
     .from('classroom_participants')
     .insert({
@@ -1701,6 +1740,19 @@ export async function postClassroomChat(
   const body = text.trim().slice(0, MAX_CHAT_LENGTH)
   if (!body) {
     throw new ChessApiError(400, 'CLASSROOM_EMPTY_CHAT', 'پیام خالی است.')
+  }
+  // Checked here rather than only in the route so the refusal can be recorded
+  // against the sender: the text itself is never stored.
+  const verdict = filterChatText(body)
+  if (!verdict.allowed) {
+    await recordModerationBlock({
+      scope: 'chat',
+      category: verdict.category ?? 'abuse',
+      actorKey: (participantRow as { username?: string | null }).username ?? null,
+      actorName: me.name,
+      roomId,
+    })
+    throw new ChessApiError(400, 'CLASSROOM_CHAT_BLOCKED', NAME_BLOCKED_MESSAGE)
   }
   const admin = requireAdmin()
   const { data, error } = await admin

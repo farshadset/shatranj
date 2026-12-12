@@ -341,7 +341,7 @@ test.describe('puzzle tab', () => {
 
       await page.getByTestId(`chess-square-${move!.from}`).click()
       if (move!.promotion) {
-        await page.getByTestId(`puzzle-promotion-${move!.promotion}`).click()
+        await page.getByTestId(`promotion-option-${move!.promotion}`).click()
       } else {
         await page.getByTestId(`chess-square-${move!.to}`).click()
       }
@@ -742,7 +742,7 @@ test.describe('puzzle tab', () => {
         )!
       await page.getByTestId(`chess-square-${move.from}`).click()
       if (move.promotion) {
-        await page.getByTestId(`puzzle-promotion-${move.promotion}`).click()
+        await page.getByTestId(`promotion-option-${move.promotion}`).click()
       } else {
         await page.getByTestId(`chess-square-${move.to}`).click()
       }
@@ -832,7 +832,7 @@ test.describe('puzzles are served at the player rating, without repeats', () => 
         .find((candidate) => `${candidate.from}${candidate.to}${candidate.promotion ?? ''}` === uci)!
       await page.getByTestId(`chess-square-${move.from}`).click()
       if (move.promotion) {
-        await page.getByTestId(`puzzle-promotion-${move.promotion}`).click()
+        await page.getByTestId(`promotion-option-${move.promotion}`).click()
       } else {
         await page.getByTestId(`chess-square-${move.to}`).click()
       }
@@ -1086,7 +1086,7 @@ test.describe('puzzle rating is its own number', () => {
         )!
       await page.getByTestId(`chess-square-${move.from}`).click()
       if (move.promotion) {
-        await page.getByTestId(`puzzle-promotion-${move.promotion}`).click()
+        await page.getByTestId(`promotion-option-${move.promotion}`).click()
       } else {
         await page.getByTestId(`chess-square-${move.to}`).click()
       }

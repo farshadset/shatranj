@@ -13,10 +13,7 @@ import {
   writeStoredSession,
   type StoredSession,
 } from "@/lib/chess/session-storage";
-import {
-  BoardSkinPicker,
-  useDismissOnOutside,
-} from "@/components/chess/board-skin-picker";
+import { BoardSkinPicker } from "@/components/chess/board-skin-picker";
 import { GameSettingsPanel } from "@/components/chess/game-settings-panel";
 import { ChatReportButton } from "@/components/chat/chat-report-button";
 import { WaitingPanel } from "@/components/chess/waiting-panel";
@@ -45,12 +42,14 @@ import {
 } from "@/lib/chess/speech-synthesis";
 import { isSpeechRecognitionSupported } from "@/lib/chess/speech-recognition";
 import type { VoiceIntent } from "@/lib/chess/voice-command";
+import { rememberVoicePhrase } from "@/lib/chess/voice-style-memory";
 import { VoiceControl } from "@/components/chess/voice-control";
 import { toPersianDigits } from "@/lib/news/format";
 import { Chess, SQUARES, Square, type Move, type PieceSymbol } from "chess.js";
 import { ChessBoard } from "./chess-board";
 import { BotWinModal, type BotWinStarStatus } from "./bot-win-modal";
 import { GameOverModal } from "./game-over-modal";
+import { effectiveReviewDepth } from "@/lib/chess/review-depth";
 import { EvaluationBar } from "@/components/analysis/evaluation-bar";
 import type { LiveEval } from "@/lib/chess/analysis/live-eval-core";
 import { CoachPanel } from "@/components/analysis/coach-panel";
@@ -58,6 +57,7 @@ import { coachIntro, coachLine } from "@/lib/coach/commentary";
 import { useCoachPreference } from "@/lib/coach/preference";
 import { situationAt } from "@/lib/coach/situation";
 import { openingAt } from "@/lib/coach/openings";
+import { explainAt } from "@/lib/coach/explain";
 import type { AnalysisMove } from "@/lib/chess/analysis/types";
 import {
   browserEngineUnavailable,
@@ -108,6 +108,7 @@ import {
   declineRematch,
   withdrawRematch,
   resolveRematchRoom,
+  resolveSeatRoom,
   recordFeatureUsage,
   resign,
   abortFirstMove,
@@ -617,7 +618,7 @@ const SESSION_GONE_MESSAGE =
  * says it in the page's language and offers the way back, once.
  */
 const ROOM_GONE_MESSAGE =
-  "این اتاق دیگر وجود ندارد. جستجو را دوباره از «بازی‌ها» شروع کن.";
+  "این اتاق دیگر وجود ندارد. می‌توانی جستجوی تازه‌ای با همین زمان شروع کنی.";
 
 /**
  * The shared room is somebody else's game by the time this browser arrived.
@@ -768,7 +769,7 @@ export function ChessRoom() {
   // server now, so there is no stored depth preference left to read here.
   const { entitlements: planEntitlements } = usePlanEntitlements()
   const isFreePlan = (planEntitlements?.plan ?? "free") === "free"
-  const liveReviewDepth = planEntitlements?.maxReviewDepth ?? 8
+  const liveReviewDepth = planEntitlements?.maxLocalReviewDepth ?? 8
   // The same scheme the board is being drawn with, resolved here so the piece previews
   // can sit on its real squares. Falls back rather than throwing: an id nothing matches
   // should still produce a panel, and the board below already has its own fallback.
@@ -880,6 +881,14 @@ export function ChessRoom() {
   const recoveringSeatRef = useRef(false);
   const leftQueueRef = useRef<string | null>(null);
   /**
+   * The room on screen was proved gone and no seat was found behind it.
+   *
+   * A renewal must not run after that: it would clear the banner and retry a
+   * room that cannot come back, leaving the reader with neither the message nor
+   * a working search. Cleared whenever a game is entered.
+   */
+  const roomGoneRef = useRef(false);
+  /**
    * Whether the player has sent the waiting panel away.
    *
    * It covers the whole board, so someone who wants to look at the position, or who is
@@ -914,13 +923,43 @@ export function ChessRoom() {
   const [sidebarTab, setSidebarTab] = useState<"chat" | "history" | "settings">(
     "history",
   );
-  // The settings are a tab of the panel rather than a card over the board, so the
-  // only way out of them is the tab beside them. Clicking away or pressing Escape
-  // still goes back to the moves, which is where the panel opened.
-  const skinPickerRef = useDismissOnOutside(sidebarTab === "settings", () =>
-    setSidebarTab("history"),
-  );
+  // The settings are a tab of the panel rather than a card over the board, so a
+  // click on the board is not a click "away" from them: it is a click on the game,
+  // which stays visible beside the panel. Only the other tab (and Escape) closes
+  // them, which is the pair of controls a reader who opened them can see.
+  useEffect(() => {
+    if (sidebarTab !== "settings") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSidebarTab("history");
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [sidebarTab]);
   const [isSendingChat, setIsSendingChat] = useState(false);
+  /**
+   * A spoken move the board could not pin to one piece.
+   *
+   * The command named a piece and a destination, and more than one of that player's
+   * pieces can legally get there. Each route gets a letter, drawn on the piece it
+   * starts from; the player answers with the letter (or by clicking the piece), and
+   * the move that was meant is played. Keeping the whole route, not just the origin,
+   * is what lets a pawn's promotion choices still be asked on screen afterwards.
+   */
+  const [voiceChoice, setVoiceChoice] = useState<
+    Array<{ label: string; move: Move; route: Move[]; phrase: string }> | null
+  >(null);
+  const voiceChoiceLabels = useMemo(
+    () => voiceChoice?.map((choice) => choice.label) ?? [],
+    [voiceChoice],
+  );
+  const voiceCandidateMarkers = useMemo(
+    () =>
+      voiceChoice?.map((choice) => ({
+        square: choice.move.from,
+        label: choice.label,
+      })) ?? [],
+    [voiceChoice],
+  );
   const [reviewMoveIndex, setReviewMoveIndex] = useState<number | null>(null);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [liveEval, setLiveEval] = useState<LiveEval | null>(null);
@@ -1052,6 +1091,54 @@ export function ChessRoom() {
   const bootstrapSettledRef = useRef(false);
   const autoPlayerNameRef = useRef<string>("");
   const sessionRef = useRef<RoomSession | null>(null);
+  /**
+   * The rating identity, mirrored for the callbacks the live channel keeps.
+   *
+   * The channel's error handler is created once, on the first render, and React
+   * never rebuilds it; anything it reads from state is the value from that render
+   * (usually none). Refs are read at call time instead, which is what the seat
+   * recovery behind it needs to know who is playing.
+   */
+  const ratingKeyRef = useRef<string | null>(null);
+
+  /**
+   * Warms the finished game's review in this browser once the game is over.
+   *
+   * The analysis page builds the same review on demand; doing it here, in the
+   * background, means the click that spends the analysis finds the answer already
+   * computed. It costs no quota - only the click does - and it never touches the
+   * game: it reads the finished snapshot and writes the browser-side review cache,
+   * and it pauses while the tab is hidden.
+   */
+  const warmedReviewRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!snapshot || snapshot.status === "active" || snapshot.status === "waiting") {
+      return;
+    }
+    if (!snapshot.moves?.length) return;
+    const depth = effectiveReviewDepth(
+      planEntitlements?.maxLocalReviewDepth ?? 8,
+      snapshot.moves.length,
+    );
+    const key = `${snapshot.roomId}:${depth}`;
+    if (warmedReviewRef.current === key) return;
+    warmedReviewRef.current = key;
+    void (async () => {
+      try {
+        const { readClientReview, writeClientReview } = await import(
+          "@/lib/chess/analysis/client-review-store"
+        );
+        if (await readClientReview(snapshot.roomId, depth)) return;
+        const { buildBrowserReview } = await import(
+          "@/lib/chess/analysis/browser-review"
+        );
+        const analysis = await buildBrowserReview(snapshot, depth);
+        await writeClientReview(snapshot.roomId, depth, analysis);
+      } catch (cause) {
+        console.info("[ChessRoom] background review skipped", cause);
+      }
+    })();
+  }, [snapshot, planEntitlements]);
   /** Guards against playing the bot's move twice for one position. */
   const botTurnKeyRef = useRef<string | null>(null);
   /**
@@ -1941,6 +2028,13 @@ export function ChessRoom() {
       const token = sessionRef.current?.token ?? "";
 
       const applySnapshot = (nextSnapshot: RoomSnapshot) => {
+        // A late answer from a subscription this page has already left. The
+        // channel for the old room can deliver one snapshot after the switch
+        // (its request was on the wire when the switch happened), and applying
+        // it put the waiting room back on screen over the game that had just
+        // started. The room a subscription speaks for never changes, so this is
+        // only ever a stale delivery.
+        if (nextSnapshot.roomId !== roomId) return;
         // A poll that was already in flight when the optimistic move was applied
         // still carries the position from before it. Applying one would visibly put
         // the player's own move back on the board for a frame, so while a move is
@@ -2042,8 +2136,16 @@ export function ChessRoom() {
             void recoverSeat();
             return;
           }
+          // A deleted room is not always a dead end: matchmaking deletes the
+          // waiting room it moves a player out of, so this may be the moment the
+          // match was made. The seat lookup inside gets a few attempts before the
+          // page says the room is gone.
           const notFound = message.toLowerCase().includes("not found");
-          setError(notFound ? ROOM_GONE_MESSAGE : message);
+          if (notFound) {
+            void recoverSeat("room-gone");
+            return;
+          }
+          setError(message);
         },
         onConnection: (update) => {
           // Painted only when the marks would actually change, not on every poll:
@@ -2125,11 +2227,65 @@ export function ChessRoom() {
       setBotWinStarStatus("pending");
       botWinRoomRef.current = null;
       botStarsAwardedRef.current = null;
+      roomGoneRef.current = false;
       clearSelection();
       persistSession(nextSnapshot.roomId, syncedSession);
       connectEvents(nextSnapshot.roomId);
     },
     [clearSelection, connectEvents, persistSession, resolveSessionColor],
+  );
+
+  /**
+   * Follows the seat this browser still holds a token for.
+   *
+   * Matchmaking can seat a player in another room and delete the waiting room
+   * they were watching, and the reply that says so can be lost: a dropped
+   * connection, a sleeping tab, or a poll for the old room landing after the
+   * switch. The token outlives both rooms, so asking where it lives is the way
+   * back into a game that is already running. Several attempts, because the
+   * claim can land a moment after the room is first seen gone.
+   */
+  const followSeat = useCallback(
+    async (
+      attempts = 1,
+      from?: { roomId: string; session: RoomSession },
+    ): Promise<boolean> => {
+      const current = from?.session ?? sessionRef.current;
+      const roomId = from?.roomId ?? snapshotRef.current?.roomId;
+      if (!current?.token || !roomId) return false;
+      if (leftQueueRef.current === roomId) return false;
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        if (attempt > 0) {
+          await new Promise((resolve) =>
+            window.setTimeout(resolve, attempt === 1 ? 2_500 : 4_500),
+          );
+        }
+        try {
+          const where = await resolveSeatRoom(current.token);
+          if (!where.roomId || where.roomId === roomId) continue;
+          const response = await fetchRoom(where.roomId, current.token);
+          window.history.replaceState(
+            {},
+            "",
+            `/online?room=${response.snapshot.roomId}`,
+          );
+          // The stored session describes the seat that was left; the seat that
+          // was found may be the other colour, and keeping the old one shows the
+          // player the wrong side of the board.
+          enterGame(response.snapshot, {
+            ...current,
+            playerId: where.playerId ?? current.playerId,
+            color: where.color ?? current.color,
+            name: where.name || current.name,
+          });
+          return true;
+        } catch {
+          // The lookup or the read failed; a later attempt may still land.
+        }
+      }
+      return false;
+    },
+    [enterGame],
   );
 
   /**
@@ -2231,6 +2387,20 @@ export function ChessRoom() {
               bootstrapSettledRef.current = true;
               return;
             }
+            // The room can be gone while the seat is not: a match deletes the
+            // waiting room it seats the player out of, and this reload may be
+            // carrying the token that now opens the game. Asked before the
+            // session is cleared, because clearing it throws away the only way
+            // back.
+            if (
+              await followSeat(1, {
+                roomId: parsed.roomId,
+                session: parsed.session,
+              })
+            ) {
+              bootstrapSettledRef.current = true;
+              return;
+            }
             const followed = await followRematch(
               parsed.roomId,
               parsed.session,
@@ -2318,6 +2488,7 @@ export function ChessRoom() {
     clearPersistedSession,
     enterGame,
     followRematch,
+    followSeat,
     ratingKey,
     ratingKeyResolved,
     resolveAutoPlayerName,
@@ -2647,6 +2818,83 @@ export function ChessRoom() {
   };
 
   /**
+   * Carries out one spoken move once the piece it belongs to is settled.
+   *
+   * Split from the reading above because an ambiguous command is answered later:
+   * the letter may come a sentence after the move was first said, and the checks
+   * on the room's state have to be made again at that moment, not trusted from
+   * when the question was asked.
+   */
+  const playVoiceMove = useCallback(
+    async (chosen: Move, route: Move[]) => {
+      if (!snapshot || !session?.color) return;
+      if (snapshot.status !== "active") return;
+      if (reviewMoveIndex !== null) return;
+      if (pendingPromotion || pendingPremove) return;
+
+      if (snapshot.turn !== session.color && premoveEnabled) {
+        // Only this route's own promotion choices: a different candidate square
+        // must not put its pieces into this pawn's question.
+        const promotions = Array.from(
+          new Set(
+            route
+              .map((move) => move.promotion as PromotionPiece | undefined)
+              .filter((piece): piece is PromotionPiece => Boolean(piece)),
+          ),
+        );
+        if (promotions.length > 0) {
+          // Asking which piece a pawn becomes is a question with no spoken answer, so
+          // it is asked on screen like every other promotion.
+          setPendingPremove({
+            from: chosen.from,
+            to: chosen.to,
+            options: promotions,
+          });
+          return;
+        }
+        queuePremove({ from: chosen.from, to: chosen.to, piece: chosen.piece });
+        return;
+      }
+
+      const promotion =
+        (chosen.promotion as PromotionPiece | undefined) ?? undefined;
+      if (snapshot.turn !== session.color) {
+        setError("برای گفتن حرکت، پری‌موو باید روشن باشد.");
+        return;
+      }
+      // A pawn reaching the last rank has four moves that sound the same. The
+      // spoken command cannot carry the answer, so the same on-screen question the
+      // clicks raise is raised here instead of silently taking the first piece.
+      const promotionOptions = Array.from(
+        new Set(
+          route
+            .map((move) => move.promotion as PromotionPiece | undefined)
+            .filter((piece): piece is PromotionPiece => Boolean(piece)),
+        ),
+      );
+      if (promotionOptions.length > 1) {
+        setPendingPromotion({
+          from: chosen.from,
+          to: chosen.to,
+          options: promotionOptions,
+        });
+        return;
+      }
+      await submitMove({ from: chosen.from, to: chosen.to, promotion });
+    },
+    [
+      snapshot,
+      session,
+      premoveEnabled,
+      pendingPromotion,
+      pendingPremove,
+      reviewMoveIndex,
+      queuePremove,
+      submitMove,
+    ],
+  );
+
+  /**
    * Plays a move that was spoken rather than clicked.
    *
    * "The king goes to b4" names a piece and a square but never says which king or from
@@ -2660,7 +2908,7 @@ export function ChessRoom() {
    * the server's refusal and the put-back all behave as they always do.
    */
   const handleVoiceMove = useCallback(
-    async (intent: VoiceIntent) => {
+    async (intent: VoiceIntent, phrase: string) => {
       if (!snapshot || !session?.color) return;
       if (snapshot.status !== "active") return;
       if (reviewMoveIndex !== null) return;
@@ -2706,56 +2954,91 @@ export function ChessRoom() {
         return;
       }
 
-      // Two kings of a colour cannot both reach the same square, so a name plus a
-      // destination almost always leaves exactly one answer. When it does not — a
-      // rook on a1 and one on a8 both reaching a4 — the first is taken and the rest
-      // are ignored, because refusing the whole thing over an ambiguity a player
-      // cannot see is worse than picking one.
-      const chosen = candidates[0];
+      // One route per origin-destination pair: a promotion is four moves on the
+      // board and one question on screen, so it must not read as four pieces.
+      const routes = new Map<string, Move[]>();
+      for (const move of candidates) {
+        const key = `${move.from}${move.to}`;
+        routes.set(key, [...(routes.get(key) ?? []), move]);
+      }
 
-      if (snapshot.turn !== session.color && premoveEnabled) {
-        const promotions = Array.from(
-          new Set(
-            candidates
-              .map((move) => move.promotion as PromotionPiece | undefined)
-              .filter((piece): piece is PromotionPiece => Boolean(piece)),
-          ),
+      // More than one piece can make this move. Rather than silently taking the
+      // first, ask on the board: the pieces are lettered and the letter is what the
+      // answer is said back as. The phrase is kept with the question so the answer
+      // can be learned from: comparing the squares it said with the piece that was
+      // finally meant is what teaches the style memory the player's order.
+      if (routes.size > 1 && !("castle" in intent)) {
+        setVoiceChoice(
+          [...routes.values()].map((route, index) => ({
+            label: String.fromCharCode(97 + index),
+            move: route[0],
+            route,
+            phrase,
+          })),
         );
-        if (promotions.length > 0) {
-          // Asking which piece a pawn becomes is a question with no spoken answer, so
-          // it is asked on screen like every other promotion.
-          setPendingPremove({
-            from: chosen.from,
-            to: chosen.to,
-            options: promotions,
-          });
-          return;
-        }
-        queuePremove({ from: chosen.from, to: chosen.to, piece: chosen.piece });
         return;
       }
 
-      const promotion =
-        (chosen.promotion as PromotionPiece | undefined) ?? undefined;
-      if (snapshot.turn !== session.color) {
-        setError("برای گفتن حرکت، پری‌موو باید روشن باشد.");
-        return;
-      }
-      await submitMove({ from: chosen.from, to: chosen.to, promotion });
+      setVoiceChoice(null);
+      const chosen = candidates[0];
+      const route = routes.get(`${chosen.from}${chosen.to}`) ?? [chosen];
+      rememberVoicePhrase(phrase, { from: chosen.from, to: chosen.to });
+      await playVoiceMove(chosen, route);
     },
     [
       snapshot,
       session,
       reconstructedChess,
       premoveChess,
-      premoveEnabled,
       pendingPromotion,
       pendingPremove,
       reviewMoveIndex,
-      queuePremove,
-      submitMove,
+      playVoiceMove,
     ],
   );
+
+  /** The player answered the board's question with one of its letters. */
+  const handleVoiceChoice = useCallback(
+    (label: string) => {
+      const choice = voiceChoice?.find((entry) => entry.label === label);
+      if (!choice) return;
+      setVoiceChoice(null);
+      rememberVoicePhrase(choice.phrase, {
+        from: choice.move.from,
+        to: choice.move.to,
+      });
+      void playVoiceMove(choice.move, choice.route);
+    },
+    [voiceChoice, playVoiceMove],
+  );
+
+  /**
+   * The board's click, with the spoken question in front of it.
+   *
+   * While the letters are up, clicking one of the lettered pieces is an answer,
+   * exactly like saying the letter. Any other click puts the question away and does
+   * what it would have done anyway, so the player is never trapped in it.
+   */
+  const handleBoardSquareClick = (square: Square) => {
+    if (voiceChoice) {
+      const picked = voiceChoice.find((choice) => choice.move.from === square);
+      if (picked) {
+        handleVoiceChoice(picked.label);
+        return;
+      }
+      setVoiceChoice(null);
+    }
+    void handleSquareClick(square);
+  };
+
+  // A new position makes the old question stale: the pieces it lettered may no
+  // longer be there, or may no longer be able to reach the square.
+  const voicePositionKey = hydratedSnapshot
+    ? `${hydratedSnapshot.roomId}:${hydratedSnapshot.moves.length}`
+    : "";
+  useEffect(() => {
+    setVoiceChoice(null);
+  }, [voicePositionKey]);
 
   const handlePromotionChoice = async (promotion: PromotionPiece) => {
     if (pendingPremove) {
@@ -2863,56 +3146,72 @@ export function ChessRoom() {
    * reader can take at once and a page that fires five joins for one seat makes
    * the queue work harder for no reason.
    */
-  const recoverSeat = useCallback(async () => {
-    const roomId = hydratedSnapshot?.roomId;
-    if (!roomId || recoveringSeatRef.current) return;
-    if (leftQueueRef.current === roomId) return;
-    // A rematch moves the session row, so the old room answers 401. Follow the
-    // pointer before treating that as a lost seat; a finished room with no
-    // pointer still owes nobody a seat.
-    const currentSession = sessionRef.current;
-    if (currentSession) {
-      const followed = await followRematch(roomId, currentSession);
-      if (followed) return;
-    }
-    // A finished game owes nobody a seat, so there is nothing to take back: the room
-    // on screen is a record now, and a reader reviewing it — or starting their next
-    // game of their own accord some minutes later — must not be pushed out of it by a
-    // banner. joinRoom on a finished room is refused regardless, so attempting it can
-    // only end in exactly that banner.
-    if (
-      hydratedSnapshot.status === "checkmate" ||
-      hydratedSnapshot.status === "draw" ||
-      hydratedSnapshot.status === "timeout"
-    ) {
-      return;
-    }
-    recoveringSeatRef.current = true;
-    try {
-      clearStoredSession(roomId);
-      const response = await joinRoom({
-        roomId,
-        name: resolveAutoPlayerName(),
-        ratingKey,
-      });
-      persistSession(roomId, response.session);
-      enterGame(response.snapshot, response.session);
-      setError(null);
-    } catch {
-      // Could not take it either: the room is full, closed, or gone. Now the reader
-      // is told, in their language, with a way back.
-      setError(SESSION_GONE_MESSAGE);
-    } finally {
-      recoveringSeatRef.current = false;
-    }
-  }, [
-    enterGame,
-    followRematch,
-    hydratedSnapshot,
-    persistSession,
-    ratingKey,
-    resolveAutoPlayerName,
-  ]);
+  const recoverSeat = useCallback(
+    async (reason: "session" | "room-gone" = "session") => {
+      // Refs, not the captured render values: this runs from the live channel's
+      // error handler, which was created on the first render and never rebuilt.
+      const currentSnapshot = snapshotRef.current;
+      const roomId = currentSnapshot?.roomId;
+      if (!roomId || recoveringSeatRef.current) return;
+      if (leftQueueRef.current === roomId) return;
+      recoveringSeatRef.current = true;
+      try {
+        // The seat may have moved to a room this page was never told about, so
+        // the token is asked where it lives before the room is given up on.
+        const currentSession = sessionRef.current;
+        if (currentSession) {
+          if (await followSeat(reason === "room-gone" ? 3 : 1)) return;
+          // A rematch moves the session row, so the old room answers 401.
+          // Follow the pointer too; a finished room with no pointer still owes
+          // nobody a seat.
+          if (await followRematch(roomId, currentSession)) return;
+        }
+        // A finished game owes nobody a seat, so there is nothing to take back:
+        // the room on screen is a record now, and a reader reviewing it — or
+        // starting their next game of their own accord some minutes later —
+        // must not be pushed out of it by a banner. joinRoom on a finished room
+        // is refused regardless, so attempting it can only end in that banner.
+        if (
+          currentSnapshot?.status === "checkmate" ||
+          currentSnapshot?.status === "draw" ||
+          currentSnapshot?.status === "timeout"
+        ) {
+          return;
+        }
+        // A seat that is merely invalid is cleared; a room that is gone keeps
+        // the token, because a match can still land the seat there a moment
+        // later and this token would be the only way back to it.
+        if (reason === "session") clearStoredSession(roomId);
+        const response = await joinRoom({
+          roomId,
+          name: resolveAutoPlayerName(),
+          ratingKey: ratingKeyRef.current,
+        });
+        persistSession(roomId, response.session);
+        enterGame(response.snapshot, response.session);
+        setError(null);
+      } catch {
+        // Could not take it either: the room is full, closed, or gone. Now the
+        // reader is told, in their language, with a way back.
+        setError(reason === "room-gone" ? ROOM_GONE_MESSAGE : SESSION_GONE_MESSAGE);
+        // The wait is over. A panel about waiting would cover the line that says
+        // so, and the search button that is the way out of it.
+        if (reason === "room-gone") {
+          roomGoneRef.current = true;
+          setIsWaitingPanelDismissed(true);
+        }
+      } finally {
+        recoveringSeatRef.current = false;
+      }
+    },
+    [
+      enterGame,
+      followRematch,
+      followSeat,
+      persistSession,
+      resolveAutoPlayerName,
+    ],
+  );
 
   /**
    * The single door every failure comes through.
@@ -2997,6 +3296,10 @@ export function ChessRoom() {
       !session ||
       session.color !== "white" ||
       snapshot.status !== "waiting" ||
+      // Once the room is known to be gone, retrying it is refused by the
+      // server every time; the room-gone banner's own search button is the
+      // only path that leads anywhere.
+      roomGoneRef.current ||
       // The automatic renewal and a manual press can both arrive; the second one
       // would abandon the first caller's brand-new room, so one request at a time.
       isRetryingMatch
@@ -3038,6 +3341,11 @@ export function ChessRoom() {
       // Re-reading is the whole recovery: the room it became is the one the player
       // is already entitled to see, and it needs no session of its own.
       if (isStaleWaitingRoom(cause)) {
+        // The room is no longer waiting, which is either "an opponent took the
+        // seat and this page is out of date" or "the room is gone and the seat
+        // moved". The token answers which; only when it holds no seat is there
+        // nothing left but re-reading the room.
+        if (await followSeat()) return;
         unsubscribeRef.current?.refresh();
         return;
       }
@@ -3069,6 +3377,53 @@ export function ChessRoom() {
   useEffect(() => {
     setBotLevelId(readPreferredMaiaLevel());
   }, []);
+
+  /**
+   * Starts a fresh search after the room this page was in turned out to be gone.
+   *
+   * A dead room cannot be retried: there is nothing left to hand back, so every
+   * retry of it would be refused. Opening a new ticket with the same clock is the
+   * one action that still leads somewhere. Offered on the room-gone banner and
+   * deliberately a press rather than automatic: the reader may have walked away
+   * from the screen, and seating them in a new game on their behalf is not a
+   * decision a page should make alone.
+   */
+  const handleRestartSearch = async () => {
+    if (isRetryingMatch) return;
+    setIsRetryingMatch(true);
+    setError(null);
+    setAutoRetryFailed(false);
+    setIsWaitingPanelDismissed(false);
+    const deadRoomId = snapshot?.roomId;
+    const clock = snapshot
+      ? rematchClock(snapshot)
+      : { timeControlMinutes: 10, incrementSeconds: 2 };
+    const placement = snapshot ? rematchPlacement(snapshot) : { quickMatch: true };
+    try {
+      if (deadRoomId) clearPersistedSession(deadRoomId);
+      disconnectEvents();
+      const response = await createRoom({
+        name: session?.name ?? resolveAutoPlayerName(),
+        ...clock,
+        ...placement,
+        ratingKey,
+        // Not a room to hand back: it is gone, and offering its id would only
+        // be refused. Any ghost of this client that outlived it is removed by
+        // the queue sweep inside the search itself.
+        excludeRoomId: deadRoomId,
+      });
+      window.history.replaceState(
+        {},
+        "",
+        `/online?room=${response.snapshot.roomId}`,
+      );
+      enterGame(response.snapshot, response.session);
+    } catch (cause) {
+      reportError(cause, "Could not start a new search.");
+    } finally {
+      setIsRetryingMatch(false);
+    }
+  };
 
   const handleShareRoom = async () => {
     if (!hydratedSnapshot) return;
@@ -3745,6 +4100,12 @@ export function ChessRoom() {
     // Only read once per room. Every later snapshot reports a smaller remainder of
     // the same absolute deadline, so re-basing on each of them would only add
     // drift; the countdown is set from the first one and left to run down.
+    //
+    // The window is whatever the server's ticket is: five minutes in production,
+    // sixty seconds when the tests set MATCHMAKING_TICKET_SECONDS (see
+    // playwright.config.ts). Never assume a minute here - the page renews the
+    // ticket when this countdown ends, so a hardcoded window would renew against
+    // a ticket that has not lapsed, or keep waiting past one that has.
     const remaining = hydratedSnapshot.matchmakingExpiresInMs ?? null;
     searchStateRef.current = {
       roomId: hydratedSnapshot.roomId,
@@ -3774,6 +4135,7 @@ export function ChessRoom() {
   retryMatchRef.current = () => void handleRetryMatch();
   panelDismissedRef.current = isWaitingPanelDismissed;
   autoRetryFailedRef.current = autoRetryFailed;
+  ratingKeyRef.current = ratingKey;
 
   useEffect(() => {
     if (!isWaitingForOpponent || searchStateRef.current.expiresAt === null)
@@ -3832,7 +4194,12 @@ export function ChessRoom() {
     // panel — that is what closing means — and a renewal that failed leaves the
     // panel in its failed state rather than spinning on.
     const timer = window.setTimeout(() => {
-      if (panelDismissedRef.current || autoRetryFailedRef.current) return;
+      if (
+        panelDismissedRef.current ||
+        autoRetryFailedRef.current ||
+        roomGoneRef.current
+      )
+        return;
       retryMatchRef.current();
     }, 1_500);
     return () => window.clearTimeout(timer);
@@ -4422,19 +4789,57 @@ export function ChessRoom() {
       coachMove.color === "white"
         ? hydratedSnapshot?.players.white
         : hydratedSnapshot?.players.black;
-    return coachLine(coachId, {
+    const opening = openingAt(
+      (hydratedSnapshot?.moves ?? [])
+        .slice(0, coachMove.ply)
+        .map((move) => move.san),
+    );
+    const line = coachLine(coachId, {
       move: coachMove,
       mover: seat?.name ?? "",
       gameKey: hydratedSnapshot?.roomId ?? "bot",
       history: coachMoves.slice(0, -1),
       situation: situationAt(hydratedSnapshot?.moves ?? [], coachMove.ply - 1),
-      opening: openingAt(
-        (hydratedSnapshot?.moves ?? [])
-          .slice(0, coachMove.ply)
-          .map((move) => move.san),
-      ),
+      opening,
     });
+    const stored = hydratedSnapshot?.moves[coachMove.ply - 1];
+    const explanation =
+      stored?.san === coachMove.san
+        ? explainAt(hydratedSnapshot?.moves ?? [], coachMove.ply - 1, {
+            gameKey: hydratedSnapshot?.roomId ?? "bot",
+            coachId,
+            moveClass: coachMove.class,
+            bestMoveSan: coachMove.bestMoveSan,
+            opening: opening?.name ?? null,
+          })
+        : null;
+    const reason = explanation?.reasons.slice(0, 2).join(" ");
+    return reason ? `${line} ${reason}` : line;
   }, [coachId, coachMove, coachMoves, hydratedSnapshot]);
+
+  /**
+   * The arrow for the move the coach would have played instead.
+   *
+   * Drawn whenever the engine preferred another move, whether or not the sentence
+   * happened to name it: the arrow is the one part of the advice that is the same
+   * every time, and hiding it depending on which variant the sentence picked made
+   * it look like the coach agreed with a move it did not. Amber, the coach's colour,
+   * rather than the board's own green: this is advice about a move already played,
+   * not the live evaluation of the position.
+   */
+  const coachArrow = useMemo(() => {
+    const answer = coachHistory[coachHistory.length - 1];
+    if (!coachMove || !answer || coachMove.isBestMove) {
+      return [];
+    }
+    return [
+      {
+        from: answer.bestMoveUci.slice(0, 2) as Square,
+        to: answer.bestMoveUci.slice(2, 4) as Square,
+        color: "amber" as const,
+      },
+    ];
+  }, [coachHistory, coachMove]);
 
   const reviewRoomId = hydratedSnapshot?.roomId ?? null;
   const reviewMoveCount = hydratedSnapshot?.moves.length ?? 0;
@@ -4688,7 +5093,7 @@ export function ChessRoom() {
     };
     void read();
     // Only here to pick up the opponent's seat once they arrive, so a slow retry is
-    // enough. This endpoint costs a Vercel invocation every time it is called and
+    // enough. This endpoint costs a server request every time it is called and
     // returns the same number for the whole game — a rating only moves when a rated
     // game ends, which is what the effect below re-reads for. At three seconds this
     // was the second-largest source of traffic in a game, for a value that is
@@ -5212,18 +5617,31 @@ export function ChessRoom() {
               </a>
             </div>
           ) : error === ROOM_GONE_MESSAGE ? (
-            /* Same calm shape: the room is gone, not the page. No poll runs any more. */
+            /* Same calm shape: the room is gone, not the page. No poll runs any more.
+               The search is the action that still works: the room cannot be retried,
+               but the queue can hand out another one on the same clock. */
             <div
               className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] bg-[#2F2C29] px-4 py-3 text-sm text-[#e6e3de] ring-1 ring-inset ring-[#3f3b38]"
               data-testid="room-not-found"
             >
               <span>{ROOM_GONE_MESSAGE}</span>
-              <a
-                href="/online"
-                className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78]"
-              >
-                برگشت به بازی‌ها
-              </a>
+              <span className="flex items-center gap-2">
+                <a
+                  href="/online"
+                  className="rounded-[4px] px-3 py-1.5 text-sm font-semibold text-[#b9b5ae] underline-offset-4 transition hover:text-[#E8E2D4] hover:underline"
+                >
+                  برگشت به بازی‌ها
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleRestartSearch()}
+                  disabled={isRetryingMatch}
+                  data-testid="room-restart-search"
+                  className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  جستجوی دوباره
+                </button>
+              </span>
             </div>
           ) : error === ROOM_FULL_MESSAGE ? (
             /* A full room is somebody else's game that arrived first. It is not a
@@ -5376,7 +5794,8 @@ export function ChessRoom() {
                     highlightedMoves={moveTargets}
                     premoveSquares={premoveSquares}
                     premoveTargetSquares={premoveTargetSquares}
-                    onSquareClick={handleSquareClick}
+                    voiceCandidates={voiceCandidateMarkers}
+                    onSquareClick={handleBoardSquareClick}
                     onSquareContextMenu={handlePremoveContextMenu}
                     disabled={isBoardDisabled}
                     checkSquare={checkSquare}
@@ -5388,6 +5807,7 @@ export function ChessRoom() {
                     winningKing={winningKing}
                     timeoutKings={timeoutKings}
                     drawKings={drawnKings}
+                    coachArrows={coachArrow}
                     promotionPrompt={
                       activePromotion
                         ? {
@@ -5404,12 +5824,24 @@ export function ChessRoom() {
                     }
                   />
                 </div>
-                {showLiveEval ? (
-                  <EvaluationBar
-                    cp={displayedEvaluationCp}
-                    showNeutralWhenUnknown={false}
-                    className="w-[20px]"
-                  />
+                {/* The bar's column is reserved for the whole game, not only once
+                    the engine is ready. It used to arrive late (the browser engine
+                    becomes ready a few moves in) and took twenty pixels from the
+                    board's column when it did: on a phone that is a five-percent
+                    shrink of every square, which reads as the page zooming. An empty
+                    slot is invisible; a board that changes size is not. Bot games
+                    are the only rooms the bar can appear in, so other games reserve
+                    nothing. */}
+                {isBotGame ? (
+                  <div className="flex w-[20px] shrink-0" data-testid="evaluation-slot">
+                    {showLiveEval ? (
+                      <EvaluationBar
+                        cp={displayedEvaluationCp}
+                        showNeutralWhenUnknown={false}
+                        className="w-full"
+                      />
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
               {/* Current user info bar below board */}
@@ -5447,6 +5879,7 @@ export function ChessRoom() {
                 statusNote={
                   botRetrying ? "اتصال به سرور برقرار نشد؛ تلاش دوباره…" : null
                 }
+                coachLine={isBotGame && coachMove ? coachText : null}
               />
               {isPremoveQueueActive ? (
                 <div
@@ -5638,6 +6071,8 @@ export function ChessRoom() {
                       <VoiceControl
                         onMove={handleVoiceMove}
                         language={voiceLanguage}
+                        choiceLabels={voiceChoiceLabels}
+                        onChoose={handleVoiceChoice}
                       />
                     ) : null}
                   </div>
@@ -6048,7 +6483,7 @@ export function ChessRoom() {
               </div>
             ) : null}
             {sidebarTab === "settings" ? (
-              <div ref={skinPickerRef}>
+              <div>
                 <GameSettingsPanel
                   premoveEnabled={premoveEnabled}
                   onPremoveChange={setPremoveEnabled}

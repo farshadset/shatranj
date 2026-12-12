@@ -266,8 +266,9 @@ restart انجام می‌شود.
 پلن Free سوپابیس بکاپ خودکار ندارد. بکاپ روی خود ابرک هم کافی نیست: اگر سرور حذف
 شود یا کیف پول آروان صفر شود، همان فایل هم از دست می‌رود. پس سه لایه داریم:
 
-1. **روزانه روی ابرک**: `pg_dump` از schema `public`، تأیید با `pg_restore --list`،
-   نگهداری ۱۴ روز.
+1. **روزانه روی ابرک**: `pg_dump` از schema `public` و یک اسنپ‌شات کامل از باکت
+   `profile-avatars` (آواتارها در Storage هستند، نه در دیتابیس)، تأیید با
+   `pg_restore --list`، نگهداری ۱۴ روز.
 2. **رمزنگاری**: دامپ با `age` رمز می‌شود؛ فقط کلید عمومی روی سرور است و کلید خصوصی
    آفلاین (لپ‌تاپ/پسورد منیجر) می‌ماند.
 3. **کپی بیرونی**: با `rclone` به باکت آروان؛ مسیرها `daily/`، `monthly/` و `yearly/`
@@ -344,6 +345,22 @@ alter default privileges in schema public grant select on sequences to backup_ro
 یک ردیف `requested` در جدول `backup_runs` می‌سازد؛ cron میزبان حداکثر تا ۵ دقیقهٔ بعد
 آن را برمی‌دارد. «تست ریستور» هم همین‌طور. هیچ‌کدام داخل کانتینر وب اجرا نمی‌شوند.
 
+### نسخهٔ لپ‌تاپ
+
+باکت آروان تنها کپی بیرونی نیست: لپ‌تاپ اپراتور هم همان دامپ‌های رمزنگاری‌شده را آینه
+می‌کند. کلید خصوصی `age` روی لپ‌تاپ است، پس این تنها نسخه‌ای است که مستقیم قابل
+رمزگشایی و ریستور است.
+
+```bash
+scripts/pull-backups.sh
+launchctl bootstrap gui/$(id -u) \
+  ~/Library/LaunchAgents/ir.chillichess.backup-pull.plist
+```
+
+فایل plist در `deploy/macos/` است؛ آن را در `~/Library/LaunchAgents/` بگذار تا هر ۶
+ساعت اجرا شود. فقط `.dump.age` منتقل می‌شود؛ دامپ خام روی دیسک root-only سرور می‌ماند.
+برای توقف: `launchctl bootout gui/$(id -u)/ir.chillichess.backup-pull`.
+
 ### ریستور دستی
 
 اگر دامپ از باکت می‌آید، اول آن را برگردان و رمزگشایی کن:
@@ -373,7 +390,8 @@ pg_restore -U postgres -d restore_test --no-owner --no-privileges \
 روی connection string پروژه استفاده کن. این بکاپ همهٔ schema `public` را دارد و احراز
 هویت این پروژه هم داخل همان است (`profiles.password_hash` و `oauth_accounts`)؛
 `auth.users` سوپابیس در حال حاضر خالی است. اگر روزی به Supabase Auth مهاجرت شد، خروجی
-Auth را جدا نگه دار. Storage/آواتارها هنوز در بکاپ نیستند، و برای رمزگشایی
+Auth را جدا نگه دار. آواتارها هم هر اجرا از Storage برداشته و همراه دامپ آرشیو
+می‌شوند (`chillichess-storage-*.tar.gz.age`)، و برای رمزگشایی
 `account_links.token_ciphertext` به `ACCOUNT_SYNC_SECRET` نیاز است.
 
 ### نگهداری

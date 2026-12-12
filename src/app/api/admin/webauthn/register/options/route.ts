@@ -1,6 +1,6 @@
-import { cookies } from 'next/headers'
 import { jsonResponse } from '@/lib/chess/http'
-import { ADMIN_COOKIE, isAdminConfigured, verifyAdminToken } from '@/lib/admin/session'
+import { isAdminConfigured } from '@/lib/admin/session'
+import { requireAdminApi } from '@/lib/admin/guard'
 import {
   RP_NAME,
   challengeSecret,
@@ -20,8 +20,8 @@ export const dynamic = 'force-dynamic'
  * and is deliberately allowed while signed out.
  */
 export async function GET(request: Request) {
-  const signedIn = await verifyAdminToken(cookies().get(ADMIN_COOKIE)?.value)
-  if (!signedIn) return jsonResponse({ error: { message: 'Unauthorized' } }, 401)
+  const guard = await requireAdminApi('owner')
+  if (!guard.ok) return guard.response
   if (!isAdminConfigured()) return jsonResponse({ error: { message: 'Not configured' } }, 503)
 
   const challenge = generateChallenge()

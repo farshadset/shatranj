@@ -2,7 +2,7 @@ import {
   analysePosition,
   analysePositions,
   EngineBusyError,
-  ENGINE_VARIANT_NAME,
+  engineVariantName,
 } from '@/lib/chess/anti-cheat/engine'
 import { asApiError, jsonResponse, parseJson } from '@/lib/chess/http'
 import { readCachedAnswer, writeCachedAnswer } from '@/lib/chess/analysis/engine-answer-store'
@@ -163,7 +163,7 @@ async function handleKeyRequest(request: Request): Promise<Response> {
        change, and a reader who presses the key, turns it off and presses it again
        should not pay for the same searches twice — the second time round the line
        appears as fast as the first, because it was kept rather than computed. */
-    const identity = { engineDepth: depth, engineVariant: ENGINE_VARIANT_NAME }
+    const identity = { engineDepth: depth, engineVariant: engineVariantName() }
     const sideToMove = new Chess(fen).turn() === 'w' ? 'w' : 'b'
 
     const judge = async (bestCp: number, bestUci: string) =>

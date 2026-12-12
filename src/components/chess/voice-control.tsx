@@ -10,6 +10,7 @@ import {
 import { createPortal } from "react-dom";
 
 import {
+  parseVoiceChoice,
   parseVoiceCommand,
   voiceFailureMessage,
   type VoiceIntent,
@@ -19,6 +20,7 @@ import {
   type SpeechRecognitionLike,
 } from "@/lib/chess/speech-recognition";
 import { speechTag, type SpeechLanguage } from "@/lib/chess/speech-language";
+import { voiceStylePreferences } from "@/lib/chess/voice-style-memory";
 
 /**
  * The microphone control.
@@ -36,10 +38,21 @@ export function VoiceControl({
   onMove,
   language,
   className,
+  choiceLabels = [],
+  onChoose,
 }: {
-  onMove: (intent: VoiceIntent) => void;
+  onMove: (intent: VoiceIntent, phrase: string) => void;
   language: SpeechLanguage;
   className?: string;
+  /**
+   * The letters the board is waiting for, when a spoken move was ambiguous.
+   *
+   * While this is non-empty a bare letter ("a", "بی", "دوم") is an answer to the
+   * board's question and is read before the move grammar. A full command still
+   * parses as a move, so repeating it with the origin square is the other way out.
+   */
+  choiceLabels?: readonly string[];
+  onChoose?: (label: string) => void;
 }) {
   const [status, setStatus] = useState<VoiceStatus>("idle");
   const [lastHeard, setLastHeard] = useState<string | null>(null);
@@ -49,6 +62,10 @@ export function VoiceControl({
   // current handler, which would stop and start the microphone on every render.
   const onMoveRef = useRef(onMove);
   onMoveRef.current = onMove;
+  const onChooseRef = useRef(onChoose);
+  onChooseRef.current = onChoose;
+  const choiceLabelsRef = useRef(choiceLabels);
+  choiceLabelsRef.current = choiceLabels;
 
   // The browser finalises a phrase when it hears a pause, but interim results are
   // what let this decide on its own. A phrase is only acted on once it has been
@@ -75,7 +92,23 @@ export function VoiceControl({
     const cleaned = phrase.trim();
     if (!cleaned) return;
 
-    const result = parseVoiceCommand(cleaned);
+    // While the board is asking which piece was meant, a bare letter answers it.
+    // Tried first because "بی" is both the b-file and the letter b: in this state
+    // the player is answering a question, not naming a square.
+    const choice = parseVoiceChoice(cleaned, choiceLabelsRef.current);
+    if (choice) {
+      const now = Date.now();
+      const last = lastHandledRef.current;
+      const key = `choice:${choice}:${cleaned}`;
+      if (last && last.key === key && now - last.at < 2500) return;
+      lastHandledRef.current = { key, at: now };
+      setHint(null);
+      setLastHeard(cleaned);
+      onChooseRef.current?.(choice);
+      return;
+    }
+
+    const result = parseVoiceCommand(cleaned, voiceStylePreferences());
     const key = result.ok
       ? "castle" in result.intent
         ? `castle:${result.intent.castle}`
@@ -94,7 +127,7 @@ export function VoiceControl({
       // being understood does not stay on screen over a board that has moved.
       setHint(null);
       setLastHeard(result.heard || cleaned);
-      onMoveRef.current(result.intent);
+      onMoveRef.current(result.intent, cleaned);
       return;
     }
 
@@ -245,7 +278,7 @@ export function VoiceControl({
     right: number;
   } | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
-  const showsNote = isActive || Boolean(lastHeard);
+  const showsNote = isActive || Boolean(lastHeard) || choiceLabels.length > 0;
 
   /* The note is a fixed layer on the page rather than a child of the row: the
      panel that holds the row clips anything that hangs below it, and the dialogs
@@ -279,7 +312,9 @@ export function VoiceControl({
       ? "در حال آماده‌سازی میکروفون..."
       : status === "error"
         ? "میکروفون در دسترس نیست. از تنظیمات خاموشش کنید."
-        : (hint ?? lastHeard ?? "در حال شنیدن...");
+        : choiceLabels.length > 0
+          ? `چند مهره می‌توانند این حرکت را انجام دهند: ${choiceLabels.join("، ")}. حرفش را بگو یا روی مهره بزن.`
+          : (hint ?? lastHeard ?? "در حال شنیدن...");
 
   return (
     <div className={["relative", className].filter(Boolean).join(" ")}>

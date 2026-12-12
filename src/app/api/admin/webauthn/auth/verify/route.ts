@@ -1,11 +1,13 @@
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server'
 import { verifyAuthenticationResponse } from '@simplewebauthn/server'
 import { jsonResponse } from '@/lib/chess/http'
+import { crossOriginRejection } from '@/lib/security/request-guards'
 import {
   ADMIN_COOKIE,
   SESSION_TTL_SECONDS,
   adminCookieOptions,
   createAdminToken,
+  createAdminTokenFor,
   isAdminConfigured,
 } from '@/lib/admin/session'
 import {
@@ -14,6 +16,9 @@ import {
   webauthnOrigin,
   webauthnRpId,
 } from '@/lib/admin/webauthn'
+import { recordAdminAudit } from '@/lib/admin/audit'
+import { loadAdmin, recordAdminLogin } from '@/lib/admin/users'
+import { effectivePermissions } from '@/lib/admin/permissions'
 import { requireClient } from '@/lib/supabase/admin'
 
 export const dynamic = 'force-dynamic'
@@ -23,6 +28,7 @@ type PasskeyRow = {
   credential_id: string
   public_key: string
   counter: number | string | null
+  admin_user_id: string | null
 }
 
 function publicKeyBytes(value: unknown): Buffer | null {
@@ -40,11 +46,16 @@ function publicKeyBytes(value: unknown): Buffer | null {
  * Verifying a passkey sign-in.
  *
  * The assertion is checked against the stored public key, the challenge from the options
- * route, the expected origin and RP ID, and the stored signature counter — the full
- * check the old route skipped when it treated "this credential id exists" as a login.
- * Only a verified assertion mints the cookie.
+ * route, the expected origin and RP ID, and the stored signature counter. The credential
+ * then decides who signed in: a key with `admin_user_id` belongs to a team member and
+ * mints a token carrying their role and permissions; the legacy owner key (null) mints
+ * the owner token. A disabled account is refused here even if its credential survives in
+ * the table.
  */
 export async function POST(request: Request) {
+  const crossOrigin = crossOriginRejection(request)
+  if (crossOrigin) return crossOrigin
+
   if (!isAdminConfigured()) {
     return jsonResponse({ error: { message: 'Not configured' } }, 503)
   }
@@ -71,7 +82,7 @@ export async function POST(request: Request) {
     const admin = requireClient()
     const { data } = await admin
       .from('admin_passkeys' as never)
-      .select('id, credential_id, public_key, counter')
+      .select('id, credential_id, public_key, counter, admin_user_id')
       .eq('credential_id', credential.id)
       .maybeSingle()
     passkey = (data as PasskeyRow | null) ?? null
@@ -84,10 +95,7 @@ export async function POST(request: Request) {
 
   const publicKey = publicKeyBytes(passkey.public_key)
   if (!publicKey) {
-    return jsonResponse(
-      { error: { message: 'این اثر انگشت دوباره ثبت شود.' } },
-      401,
-    )
+    return jsonResponse({ error: { message: 'این اثر انگشت دوباره ثبت شود.' } }, 401)
   }
 
   let verification
@@ -113,6 +121,19 @@ export async function POST(request: Request) {
     return jsonResponse({ error: { message: 'ورود با اثر انگشت تأیید نشد.' } }, 401)
   }
 
+  const teamAdmin = passkey.admin_user_id ? await loadAdmin(passkey.admin_user_id) : null
+  if (passkey.admin_user_id) {
+    if (!teamAdmin) {
+      return jsonResponse({ error: { message: 'حساب این دستگاه پیدا نشد.' } }, 403)
+    }
+    if (teamAdmin.status !== 'active') {
+      return jsonResponse(
+        { error: { message: 'این حساب هنوز فعال نشده یا غیرفعال شده است.' } },
+        403,
+      )
+    }
+  }
+
   try {
     const admin = requireClient()
     await admin
@@ -128,8 +149,36 @@ export async function POST(request: Request) {
     console.error('[admin/webauthn/auth] counter update failed:', error)
   }
 
-  const token = await createAdminToken()
+  const token = teamAdmin
+    ? await createAdminTokenFor({
+        id: teamAdmin.id,
+        username: teamAdmin.username,
+        role: teamAdmin.role,
+        permissions: effectivePermissions(teamAdmin.role, teamAdmin.permissions),
+        tokenVersion: teamAdmin.token_version,
+      })
+    : await createAdminToken()
   if (!token) return jsonResponse({ error: { message: 'Failed' } }, 500)
+
+  if (teamAdmin) {
+    await recordAdminLogin(teamAdmin.id, request)
+    await recordAdminAudit({
+      actorName: teamAdmin.username,
+      action: 'admin.login.passkey',
+      targetType: 'admin_user',
+      targetId: teamAdmin.id,
+      detail: { device: passkey.id },
+      request,
+    })
+  } else {
+    await recordAdminAudit({
+      actorName: 'owner',
+      action: 'admin.login.passkey',
+      targetType: 'owner',
+      detail: { device: passkey.id },
+      request,
+    })
+  }
 
   const response = jsonResponse({ success: true }, 200)
   response.headers.append(

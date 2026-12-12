@@ -10,6 +10,7 @@ import { jsonResponse } from '@/lib/chess/http'
 export class ClubError extends Error {
   status: number
   code: string
+  suggestions?: string[]
 
   constructor(status: number, code: string, message: string) {
     super(message)
@@ -26,7 +27,7 @@ const MESSAGES: Record<string, string> = {
   NOT_A_MEMBER: 'تو عضو این باشگاه نیستی.',
   NOT_LEADER: 'این کار فقط توسط مدیر باشگاه انجام می‌شود.',
   CLUB_FULL: 'این باشگاه ۵۰ نفر را پر کرده است.',
-  CLUB_NAME_OR_TAG_TAKEN: 'این نام یا تگ قبلاً انتخاب شده است.',
+  CLUB_NAME_OR_TAG_TAKEN: 'این نام قبلاً برای یک باشگاه انتخاب شده است.',
   CLUB_NAME_INVALID: 'نام باشگاه باید بین ۳ تا ۴۰ نویسه باشد.',
   CLUB_TAG_INVALID: 'تگ باید ۲ تا ۶ نویسهٔ انگلیسی یا رقم باشد.',
   CLUB_DESCRIPTION_INVALID: 'توضیح باشگاه بیش از حد بلند است.',
@@ -97,7 +98,15 @@ export function translateClubError(error: unknown): ClubError {
 export function clubErrorResponse(error: unknown): Response {
   const clubError = translateClubError(error)
   return jsonResponse(
-    { error: { code: clubError.code, message: clubError.message } },
+    {
+      error: {
+        code: clubError.code,
+        message: clubError.message,
+        ...(clubError.suggestions && clubError.suggestions.length > 0
+          ? { suggestions: clubError.suggestions }
+          : {}),
+      },
+    },
     clubError.status,
   )
 }

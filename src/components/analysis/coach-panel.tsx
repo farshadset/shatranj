@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { COACHES, coachById, type CoachId } from '@/lib/coach/personas'
 import {
@@ -37,7 +37,17 @@ export function CoachPanel({
   const [canSpeak, setCanSpeak] = useState(false)
   /** False once the voice list is loaded and none of it speaks Persian. */
   const [hasPersianVoice, setHasPersianVoice] = useState(true)
-  const [speaking, setSpeaking] = useState(false)
+  /**
+   * Whether every new line is read out as it appears.
+   *
+   * The button used to read one sentence and stop, which meant a click per move for
+   * a reader who wanted the coach aloud at all. One click now turns reading on: the
+   * sentence on screen is spoken, and so is each sentence that replaces it, until
+   * the button is pressed again.
+   */
+  const [autoSpeak, setAutoSpeak] = useState(false)
+  /** The last text handed to the speaker, so a re-render does not say it twice. */
+  const lastSpokenRef = useRef<string | null>(null)
   /**
    * Every utterance gets a number. Canceling one fires its onDone too in some
    * browsers, and without this the stale callback would clear the state of the
@@ -79,22 +89,36 @@ export function CoachPanel({
     }
   }, [])
 
+  const speakLine = useCallback((text: string) => {
+    const token = ++utteranceRef.current
+    const started = speak(text, 'fa-IR', 0.95, () => {
+      if (utteranceRef.current !== token) return
+      ownsVoiceRef.current = false
+    })
+    ownsVoiceRef.current = started
+    if (started) lastSpokenRef.current = text
+  }, [])
+
+  // The whole point of the switch: a line that arrives after it is on is read
+  // without another click. The line is the key, so a re-render of the same
+  // sentence stays quiet while a new one is spoken exactly once.
+  useEffect(() => {
+    if (!autoSpeak || !canSpeak) return
+    if (!line || lastSpokenRef.current === line) return
+    speakLine(line)
+  }, [autoSpeak, canSpeak, line, speakLine])
+
   const toggleSpeech = () => {
-    if (speaking) {
+    if (autoSpeak) {
       utteranceRef.current += 1
       ownsVoiceRef.current = false
       stopSpeaking()
-      setSpeaking(false)
+      setAutoSpeak(false)
+      lastSpokenRef.current = null
       return
     }
-    const token = ++utteranceRef.current
-    const started = speak(line, 'fa-IR', 0.95, () => {
-      if (utteranceRef.current !== token) return
-      ownsVoiceRef.current = false
-      setSpeaking(false)
-    })
-    ownsVoiceRef.current = started
-    setSpeaking(started)
+    setAutoSpeak(true)
+    if (line && lastSpokenRef.current !== line) speakLine(line)
   }
 
   return (
@@ -121,15 +145,15 @@ export function CoachPanel({
               <button
                 type="button"
                 data-testid="coach-speak"
-                aria-label={speaking ? 'توقف خواندن' : 'خواندن جملهٔ کوچ'}
-                aria-pressed={speaking}
-                title={speaking ? 'توقف خواندن' : 'خواندن جملهٔ کوچ'}
+                aria-label={autoSpeak ? 'توقف خواندن' : 'خواندن خودکار جملهٔ کوچ'}
+                aria-pressed={autoSpeak}
+                title={autoSpeak ? 'توقف خواندن خودکار' : 'خواندن خودکار جمله‌های کوچ'}
                 onClick={toggleSpeech}
                 className={[
                   // A finger needs more than an icon's width; the icon stays small
                   // inside a 32px target.
                   'flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border transition-colors',
-                  speaking
+                  autoSpeak
                     ? 'border-[#81b64c] bg-[#33302c] text-[#81b64c]'
                     : 'border-[#3a3734] bg-[#1f1d1b] text-[#b9b5ae] hover:text-[#f0f0f0]',
                 ].join(' ')}
@@ -141,7 +165,7 @@ export function CoachPanel({
                   fill="currentColor"
                 >
                   <path d="M8 2.5 4.5 5.5H2v5h2.5L8 13.5v-11Z" />
-                  {speaking ? (
+                  {autoSpeak ? (
                     <path d="M10.5 5.5 13 8l-2.5 2.5-.9-.9L11.2 8l-1.6-1.6.9-.9Z" />
                   ) : (
                     <path d="M10.2 5.3a3.8 3.8 0 0 1 0 5.4l-.9-.9a2.6 2.6 0 0 0 0-3.6l.9-.9Zm2.1-2.1a6.8 6.8 0 0 1 0 9.6l-.9-.9a5.6 5.6 0 0 0 0-7.8l.9-.9Z" />
@@ -159,43 +183,47 @@ export function CoachPanel({
         </div>
       </div>
 
-      <div
-        role="radiogroup"
-        aria-label="انتخاب مربی"
-        className="flex gap-1.5"
-      >
-        {COACHES.map((option) => {
-          const selected = option.id === coachId
-          return (
-            <button
-              key={option.id}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              title={option.tagline}
-              data-testid={`coach-option-${option.id}`}
-              onClick={() => onChange(option.id)}
-              className={[
-                'flex min-w-0 flex-1 items-center gap-1.5 rounded-[4px] border px-1.5 py-1 text-[11px] font-semibold transition-colors',
-                selected
-                  ? 'border-[#81b64c] bg-[#33302c] text-[#f0f0f0]'
-                  : 'border-[#3a3734] bg-[#1f1d1b] text-[#b9b5ae] hover:text-[#f0f0f0]',
-              ].join(' ')}
-            >
-              <span
-                aria-hidden
-                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] text-[9px] font-bold text-[#1e1e1e]"
-                style={{ backgroundColor: option.color }}
+      {COACHES.length > 1 ? (
+        <>
+          <div
+            role="radiogroup"
+          aria-label="انتخاب مربی"
+          className="flex gap-1.5"
+        >
+          {COACHES.map((option) => {
+            const selected = option.id === coachId
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                title={option.tagline}
+                data-testid={`coach-option-${option.id}`}
+                onClick={() => onChange(option.id)}
+                className={[
+                  'flex min-w-0 flex-1 items-center gap-1.5 rounded-[4px] border px-1.5 py-1 text-[11px] font-semibold transition-colors',
+                  selected
+                    ? 'border-[#81b64c] bg-[#33302c] text-[#f0f0f0]'
+                    : 'border-[#3a3734] bg-[#1f1d1b] text-[#b9b5ae] hover:text-[#f0f0f0]',
+                ].join(' ')}
               >
-                {option.initial}
-              </span>
-              <span className="truncate">{option.name}</span>
-            </button>
-          )
-        })}
-      </div>
+                <span
+                  aria-hidden
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] text-[9px] font-bold text-[#1e1e1e]"
+                  style={{ backgroundColor: option.color }}
+                >
+                  {option.initial}
+                </span>
+                <span className="truncate">{option.name}</span>
+              </button>
+            )
+          })}
+        </div>
 
-      <p className="text-[11px] leading-5 text-[#7e766f]">{coach.tagline}</p>
+          <p className="text-[11px] leading-5 text-[#7e766f]">{coach.tagline}</p>
+        </>
+      ) : null}
 
       {canSpeak && !hasPersianVoice ? (
         <p

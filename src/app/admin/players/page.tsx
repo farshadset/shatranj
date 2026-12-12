@@ -1,7 +1,6 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { cookies } from 'next/headers'
-import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
+import { requireAdminPage } from '@/lib/admin/guard'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { PlayersManager } from '@/components/admin/players-manager'
 import { PlayBansManager } from '@/components/admin/play-bans-manager'
@@ -19,14 +18,13 @@ export default async function AdminPlayersPage({
 }: {
   searchParams: { kind?: string }
 }) {
-  const jar = cookies()
-  if (!(await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value))) {
-    return notFound()
-  }
+  const principal = await requireAdminPage('players.view')
+  if (!principal) return notFound()
 
   return (
     <AdminShell
       active="players"
+      permissions={principal.permissions}
       title="بازیکنان"
       description="حساب‌های ثبت‌شده و مهمان‌ها، با امتیاز و آخرین فعالیتشان."
     >

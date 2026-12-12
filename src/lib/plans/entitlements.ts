@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 
 import { readPlayerSessionToken, verifyPlayerToken } from '@/lib/auth/session'
 import { ChessApiError } from '@/lib/chess/http'
-import { toPersianDigits } from '@/lib/news/format'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { resolveClientId } from '@/lib/sync/owner'
 import type { ImportLimit } from '@/lib/sync/types'
@@ -25,7 +24,16 @@ export interface PlanEntitlements {
   label: string
   analysisPerDay: number
   keysPerDay: number
-  maxReviewDepth: 8 | 12 | 16 | 19
+  /**
+   * The deepest review the reader's own browser may build.
+   *
+   * Split from the server's ceiling on purpose: the browser costs us nothing, so
+   * each plan gets its full depth there, while the server - the fallback that has
+   * to stay available for everyone - is held to a lower one.
+   */
+  maxLocalReviewDepth: 8 | 12 | 16 | 19 | 22
+  /** The deepest review the server may build for this plan. */
+  maxServerReviewDepth: 8 | 12 | 16 | 19 | 22
   maxKeyDepth: number
   syncAccounts: number
   importGames: ImportLimit
@@ -46,9 +54,12 @@ const PLAN_LABELS: Record<PlanId, string> = {
 const FREE_ENTITLEMENTS: PlanEntitlements = {
   id: 'free',
   label: PLAN_LABELS.free,
-  analysisPerDay: 1,
-  keysPerDay: 1,
-  maxReviewDepth: 8,
+  // The same for everyone: registration is a Google link or a phone code, so
+  // there is no unverified free identity to give a smaller allowance to.
+  analysisPerDay: 3,
+  keysPerDay: 3,
+  maxLocalReviewDepth: 8,
+  maxServerReviewDepth: 8,
   maxKeyDepth: 8,
   syncAccounts: 0,
   importGames: 0,
@@ -59,8 +70,8 @@ const FREE_ENTITLEMENTS: PlanEntitlements = {
 
 const FREE_GOOGLE_ENTITLEMENTS: PlanEntitlements = {
   ...FREE_ENTITLEMENTS,
-  analysisPerDay: 3,
-  keysPerDay: 3,
+  // Linking a provider account is what Google adds; the engine allowance is the
+  // same as every other free account's.
   syncAccounts: 1,
   importGames: 300,
 }
@@ -71,7 +82,11 @@ const PAID_ENTITLEMENTS: Record<Exclude<PlanId, 'free'>, PlanEntitlements> = {
     label: PLAN_LABELS.bronze,
     analysisPerDay: 5,
     keysPerDay: 5,
-    maxReviewDepth: 12,
+    // The browser gets the balanced step; the server only the quickest one.
+    // A deep review on the box costs many times a shallow one, and the entry
+    // plan is where that would be spent without a matching price.
+    maxLocalReviewDepth: 12,
+    maxServerReviewDepth: 8,
     maxKeyDepth: 12,
     syncAccounts: 1,
     importGames: 1000,
@@ -88,7 +103,8 @@ const PAID_ENTITLEMENTS: Record<Exclude<PlanId, 'free'>, PlanEntitlements> = {
     // an analysis count nobody can actually be served.
     analysisPerDay: 6,
     keysPerDay: 6,
-    maxReviewDepth: 16,
+    maxLocalReviewDepth: 16,
+    maxServerReviewDepth: 12,
     maxKeyDepth: 16,
     syncAccounts: 1,
     importGames: 'all',
@@ -106,7 +122,8 @@ const PAID_ENTITLEMENTS: Record<Exclude<PlanId, 'free'>, PlanEntitlements> = {
     // engine count and leads on depth, two synced accounts and forty seats.
     analysisPerDay: 8,
     keysPerDay: 8,
-    maxReviewDepth: 19,
+    maxLocalReviewDepth: 19,
+    maxServerReviewDepth: 16,
     // The live key's route caps its own search at eighteen, so a deeper number
     // here would promise an answer the engine cannot finish inside its timeout.
     maxKeyDepth: 18,
@@ -236,14 +253,13 @@ export async function resolveViewer(
 /**
  * Whether this viewer may spend the server's engine at all.
  *
- * A paid plan, or a free account linked to Google. Guests and accounts that
- * signed up with a name and password only keep the browser's engine, which costs
- * the server nothing; the server's engine is the one costly thing the site gives
- * away, and an identity that is free to create and impossible to verify is what
- * makes it farmable.
+ * A paid plan, or any signed-in account: registration is Google or a phone code,
+ * so a signed-in identity has been verified one way or the other. Guests keep
+ * the browser's engine, which costs the server nothing; the server's engine is
+ * the one costly thing the site gives away, and a guest identity is free to mint.
  */
 export function engineAccessFor(viewer: Viewer): boolean {
-  return viewer.plan !== 'free' || viewer.google
+  return viewer.plan !== 'free' || viewer.google || viewer.username !== null
 }
 
 /** The refusal a route returns when the viewer has no engine access. */
@@ -257,15 +273,9 @@ export function requireEngineAccess(viewer: Viewer, feature: string): void {
   )
 }
 
-function quotaMessage(
-  feature: QuotaFeature,
-  entitlements: PlanEntitlements,
-  limit: number
-): string {
+function quotaMessage(feature: QuotaFeature): string {
   const what = feature === 'analysis' ? 'تحلیل' : 'کلید'
-  return `سهمیه ${what} امروز تمام شد. طرح ${entitlements.label} روزانه ${toPersianDigits(
-    String(limit)
-  )} ${what} دارد.`
+  return `سهمیه ${what} امروز تمام شد.`
 }
 
 interface ConsumeQuotaResult {
@@ -324,7 +334,7 @@ export async function consumeQuota(
   }
 
   if (!row.allowed) {
-    throw new ChessApiError(429, 'QUOTA_EXCEEDED', quotaMessage(feature, viewer.entitlements, row.max_allowed), {
+    throw new ChessApiError(429, 'QUOTA_EXCEEDED', quotaMessage(feature), {
       details: {
         feature,
         plan: viewer.entitlements.id,

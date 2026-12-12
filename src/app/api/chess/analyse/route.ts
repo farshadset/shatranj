@@ -19,16 +19,17 @@ import { drainAnalysisQueue } from '@/lib/chess/anti-cheat/worker'
  * through, because a batch that overruns its budget loses all of its work.
  */
 export const maxDuration = 300
-// Vercel Hobby caps cron frequency at once a day; Pro allows much more often. Kept at a
-// value that works on both, because analysis a day late is still better than never.
+// Kept as a plain daily-style endpoint that works however often it is called, because
+// the scheduler on this deployment is deploy/cron.sh and analysis a day late is still
+// better than never.
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request) {
-  // Authorised by CRON_SECRET, which Vercel sends as a bearer token on every scheduled
+  // Authorised by CRON_SECRET, which the scheduler sends as a bearer token on every
   // invocation.
   //
   // Deliberately not the service role key. That one does get through, and it is what a
-  // local drain would send, but the secret is checked first because Vercel rotates it and
+  // local drain would send, but the secret is checked first because it rotates and
   // a key that outlasts its rotation window is one worth replacing. Keeping the two
   // separate means the endpoint can be opened up for manual draining without widening
   // which credential is load-bearing.

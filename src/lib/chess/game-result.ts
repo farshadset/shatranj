@@ -22,6 +22,7 @@ const DRAW_REASON_TEXT: Record<string, string> = {
   "insufficient material": "تساوی — مهره ناکافی",
   "threefold repetition": "تساوی — تکرار سه‌باره",
   "fifty-move rule": "تساوی — قانون ۵۰ حرکت",
+  "move limit": "تساوی — سقف حرکات بازی",
 };
 
 /** True when a reason is already in Persian, so a newer one still reads properly. */

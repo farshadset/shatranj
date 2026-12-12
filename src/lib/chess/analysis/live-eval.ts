@@ -4,7 +4,7 @@ import { ChessApiError } from '../api-error'
 import { writeCachedAnswer, type EngineAnswer } from './engine-answer-store'
 import { readCachedAnswers } from './engine-answer-store'
 import { ANSWER_VERSION } from './engine-answer-store'
-import { analysePositions, ENGINE_VARIANT_NAME } from '../anti-cheat/engine'
+import { analysePositions, engineVariantName } from '../anti-cheat/engine'
 import { readGameForAnalysis } from '../anti-cheat/store'
 import { getLiveRoom } from '../live-room-overlay'
 import type { EngineResult } from '../anti-cheat/replay-core'
@@ -90,7 +90,7 @@ const provider: LiveEvalProvider = {
   read: async (fens, depth) => {
     const cached = await readCachedAnswers(fens, {
       engineDepth: depth,
-      engineVariant: ENGINE_VARIANT_NAME,
+      engineVariant: engineVariantName(),
       answerVersion: ANSWER_VERSION,
     })
     const answers = new Map<string, EngineResult>()
@@ -111,7 +111,7 @@ const provider: LiveEvalProvider = {
         if (!answer) return
         await writeCachedAnswer(fen, storedAnswer(fen, answer), {
           engineDepth: depth,
-          engineVariant: ENGINE_VARIANT_NAME,
+          engineVariant: engineVariantName(),
           answerVersion: ANSWER_VERSION,
         })
       }),

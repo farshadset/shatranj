@@ -101,7 +101,7 @@ export const KNOWN_OPENINGS: KnownOpening[] = [
     ]
   },
   {
-    "name": "پیشایش انگلیشی",
+    "name": "پیشایش انگلیسی",
     "nameEn": "English Opening",
     "eco": "A20",
     "line": [

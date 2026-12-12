@@ -1,5 +1,5 @@
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
-import { requireEngineAccess, resolveViewer } from '@/lib/plans/entitlements'
+import { resolveViewer } from '@/lib/plans/entitlements'
 import { recordViewerIdentity } from '@/lib/identity/account-links'
 import { asApiError, jsonResponse, parseJson } from '@/lib/chess/http'
 import { MAX_TIME_CONTROL_MINUTES } from '@/lib/chess/time-control'
@@ -53,12 +53,11 @@ export async function POST(request: Request): Promise<Response> {
       )
     }
 
-    // A bot game runs live analysis, which is server engine time. Guests and
-    // accounts that never verified through Google are refused before the room is
-    // made, so no cost is paid for a game that would not start.
-    if (botLevelId) {
-      requireEngineAccess(await resolveViewer(request, { clientId }), 'bot')
-    }
+    // Guests may open a bot game. The engine work behind one is already bounded
+    // where it happens: the bot's own search is charged against the day's engine
+    // budget in bot-engine-move, a free reader's live review runs in their browser
+    // and never asks the server, and the server live-review routes keep their own
+    // access check. Opening the room itself spends no engine time.
 
     const store = getSupabaseRoomService()
     const result = quickMatch

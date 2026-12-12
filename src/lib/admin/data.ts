@@ -1,6 +1,6 @@
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { isAdminConfigured } from '@/lib/admin/session'
-import { audienceWindows } from '@/lib/admin/audience-windows'
+import { audienceBuckets, audienceWindows } from '@/lib/admin/audience-windows'
 import { formatLobbyTimeControl } from '@/lib/chess/time-control'
 import { ENGINE_DAILY_BUDGET_SECONDS } from '@/lib/chess/analysis/engine-budget'
 import { liveTaskCount, reviewActivity } from '@/lib/server/live-activity'
@@ -46,6 +46,17 @@ async function countOf(query: {
 // ---------------------------------------------------------------------------
 // Overview
 // ---------------------------------------------------------------------------
+
+/** One time bucket of the audience chart. */
+export type AudienceSeriesPoint = {
+  id: string
+  label: string
+  /** Bucket start, ISO; the chart filters ranges by it. */
+  at: string
+  online: number
+  signups: number
+  purchases: number
+}
 
 export type Overview = {
   games: {
@@ -102,11 +113,23 @@ export type Overview = {
   audience: Array<{
     id: string
     label: string
-    description: string
+    since: string | null
+    until: string | null
     online: number | null
     signups: number | null
     purchases: number | null
   }>
+  /**
+   * The same counts per bucket, for the chart's line: hours of today, the last
+   * 90 days, 53 weeks and 60 months. Which list a range reads is the client's
+   * choice; all of them arrive together so switching a range needs no round trip.
+   */
+  audienceSeries: {
+    hourly: AudienceSeriesPoint[]
+    daily: AudienceSeriesPoint[]
+    weekly: AudienceSeriesPoint[]
+    monthly: AudienceSeriesPoint[]
+  }
   /** Accounts on a paid plan right now. */
   paidProfiles: number
   /**
@@ -150,6 +173,7 @@ export async function getOverview(): Promise<Overview> {
   const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString()
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
   const windows = audienceWindows()
+  const buckets = audienceBuckets()
   // The classroom's own presence window: a participant counts as in the room for 45
   // seconds after their last heartbeat, so a room with one is a class actually being
   // held rather than a row somebody left behind.
@@ -310,8 +334,9 @@ export async function getOverview(): Promise<Overview> {
         .in('plan', ['bronze', 'silver', 'gold']),
     ),
     // Distinct online browsers, signups and purchases per window, counted in
-    // one SQL call: PostgREST can count rows but not distinct values, and nine
-    // windows of three metrics would otherwise be twenty-seven round trips.
+    // one SQL call: PostgREST can count rows but not distinct values, and the
+    // nine summary windows plus every chart bucket would otherwise be hundreds
+    // of round trips. One call for both keeps the dashboard at one query.
     ((admin.rpc as unknown) as (
       fn: string,
       args: Record<string, unknown>,
@@ -319,7 +344,12 @@ export async function getOverview(): Promise<Overview> {
       data: Array<Record<string, unknown>> | null
       error: { message: string } | null
     }>)('admin_audience_counts', {
-      p_windows: windows.map(({ id, since, until }) => ({ id, since, until })),
+      p_windows: [
+        ...windows.map(({ id, since, until }) => ({ id, since, until })),
+        ...(['hourly', 'daily', 'weekly', 'monthly'] as const).flatMap((group) =>
+          buckets[group].map(({ id, since, until }) => ({ id, since, until })),
+        ),
+      ],
     }),
   ])
 
@@ -408,9 +438,10 @@ export async function getOverview(): Promise<Overview> {
           people: classroomRows.length,
         }
 
-  // The audience matrix. Online and signups come back per window from the SQL
-  // call; a failed call leaves both as dashes rather than nine zeroes that would
-  // claim nobody ever showed up.
+  // The audience numbers. The nine summary windows and every chart bucket came
+  // back from one SQL call; a failed call leaves the summary metrics as dashes
+  // and the chart empty rather than drawing zeroes that would claim nobody ever
+  // showed up.
   const audienceRows = audienceResult.data ?? []
   if (audienceResult.error) {
     console.warn(
@@ -421,19 +452,36 @@ export async function getOverview(): Promise<Overview> {
   const audienceByWindow = new Map(
     audienceRows.map((row) => [String(row.window_id ?? ''), row]),
   )
-  const audience: Overview['audience'] = windows.map((window) => {
-    const row = audienceByWindow.get(window.id)
-    const read = (metric: string): number | null =>
-      audienceResult.error || !row ? null : Number(row[metric] ?? 0)
-    return {
-      id: window.id,
-      label: window.label,
-      description: window.description,
-      online: read('online'),
-      signups: read('signups'),
-      purchases: read('purchases'),
-    }
-  })
+  const readMetric = (id: string, metric: string): number | null => {
+    const row = audienceByWindow.get(id)
+    return audienceResult.error || !row ? null : Number(row[metric] ?? 0)
+  }
+  const audience: Overview['audience'] = windows.map((window) => ({
+    id: window.id,
+    label: window.label,
+    since: window.since,
+    until: window.until,
+    online: readMetric(window.id, 'online'),
+    signups: readMetric(window.id, 'signups'),
+    purchases: readMetric(window.id, 'purchases'),
+  }))
+  const toSeries = (group: keyof typeof buckets): AudienceSeriesPoint[] =>
+    audienceResult.error
+      ? []
+      : buckets[group].map((bucket) => ({
+          id: bucket.id,
+          label: bucket.label,
+          at: bucket.since,
+          online: readMetric(bucket.id, 'online') ?? 0,
+          signups: readMetric(bucket.id, 'signups') ?? 0,
+          purchases: readMetric(bucket.id, 'purchases') ?? 0,
+        }))
+  const audienceSeries: Overview['audienceSeries'] = {
+    hourly: toSeries('hourly'),
+    daily: toSeries('daily'),
+    weekly: toSeries('weekly'),
+    monthly: toSeries('monthly'),
+  }
 
   const analyses = reviewActivity()
 
@@ -468,6 +516,7 @@ export async function getOverview(): Promise<Overview> {
     popularTimeControls,
     activityLast7Days,
     audience,
+    audienceSeries,
     paidProfiles,
     live: {
       analysesRunning: analyses.active,

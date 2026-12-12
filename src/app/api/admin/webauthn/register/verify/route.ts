@@ -1,8 +1,10 @@
-import { cookies } from 'next/headers'
 import type { RegistrationResponseJSON } from '@simplewebauthn/server'
 import { verifyRegistrationResponse } from '@simplewebauthn/server'
 import { jsonResponse } from '@/lib/chess/http'
-import { ADMIN_COOKIE, isAdminConfigured, verifyAdminToken } from '@/lib/admin/session'
+import { crossOriginRejection } from '@/lib/security/request-guards'
+import { isAdminConfigured } from '@/lib/admin/session'
+import { requireAdminApi } from '@/lib/admin/guard'
+import { recordAdminAudit } from '@/lib/admin/audit'
 import {
   challengeSecret,
   verifyChallenge,
@@ -37,8 +39,11 @@ function safeTransports(value: unknown): string[] {
  * feature is decoration.
  */
 export async function POST(request: Request) {
-  const signedIn = await verifyAdminToken(cookies().get(ADMIN_COOKIE)?.value)
-  if (!signedIn) return jsonResponse({ error: { message: 'Unauthorized' } }, 401)
+  const crossOrigin = crossOriginRejection(request)
+  if (crossOrigin) return crossOrigin
+
+  const guard = await requireAdminApi('owner')
+  if (!guard.ok) return guard.response
   if (!isAdminConfigured()) return jsonResponse({ error: { message: 'Not configured' } }, 503)
 
   let body: {
@@ -100,6 +105,9 @@ export async function POST(request: Request) {
         transports: safeTransports(credential.response?.transports),
         attestation_type: info.fmt,
         aaguid: info.aaguid,
+        device_type: info.credentialDeviceType,
+        backup_state: info.credentialBackedUp,
+        admin_user_id: null,
         last_used_at: null,
       } as never,
       { onConflict: 'credential_id' },
@@ -109,6 +117,14 @@ export async function POST(request: Request) {
       console.error('[admin/webauthn/register] save failed:', error)
       return jsonResponse({ error: { message: 'ذخیرهٔ اثر انگشت ناموفق بود.' } }, 500)
     }
+
+    await recordAdminAudit({
+      actor: guard.principal,
+      action: 'admin.passkey.registered',
+      targetType: 'owner',
+      detail: { deviceName: name, deviceType: info.credentialDeviceType },
+      request,
+    })
   } catch (error) {
     console.error('[admin/webauthn/register]', error)
     return jsonResponse({ error: { message: 'ذخیرهٔ اثر انگشت ناموفق بود.' } }, 500)

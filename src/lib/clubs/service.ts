@@ -1,8 +1,10 @@
 import { playerSessionUsername } from '@/lib/auth/player-session-guard'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
+import { recordModerationBlock } from '@/lib/moderation/events'
 import { ClubError, translateClubError } from '@/lib/clubs/errors'
 import {
   CLUB_MEMBER_CAP,
+  clubNameCandidates,
   isClubEmblem,
   validateClubInput,
   type ClubEmblem,
@@ -103,12 +105,75 @@ async function fetchPaged<T>(make: () => any, pageSize = 1000): Promise<T[]> {
  * A GET such as the club list is public; the pages use the null to offer the sign-in
  * form rather than a join button that would only fail. Writes pass `required`.
  */
+const DEV_GUEST_USERNAME = 'Guest-Dev'
+const DEV_GUEST_KEY = 'guest-dev'
+
+/**
+ * Whether a guest may act in clubs.
+ *
+ * Development only. The flag is written by scripts/use-local-supabase.sh, and the
+ * URL check means a copied .env.local still cannot open this against the hosted
+ * project: two independent conditions, neither of which exists in production.
+ */
+function guestClubsAllowed(): boolean {
+  if (process.env.ALLOW_GUEST_CLUBS !== '1') return false
+  const url = (
+    process.env.NEXT_PUBLIC_SUPABASE_URL ??
+    process.env.SUPABASE_URL ??
+    ''
+  ).toLowerCase()
+  return (
+    url.includes('127.0.0.1') ||
+    url.includes('localhost') ||
+    url.includes('host.docker.internal')
+  )
+}
+
+/**
+ * One shared local profile for guests, created the first time a guest opens a
+ * club page. Clubs are keyed by a real profile row, so "a guest can try this"
+ * needs an identity; a fixed one keeps the local panel predictable and never
+ * touches production, where the flag is absent.
+ */
+async function devGuestProfile(): Promise<ProfileRow> {
+  const read = () =>
+    table('profiles')
+      .select('id, username, rating')
+      .eq('normalized_username', DEV_GUEST_KEY)
+      .maybeSingle()
+  const existing = await read()
+  if (existing.error) throw existing.error
+  if (existing.data) return existing.data as ProfileRow
+
+  const inserted = await table('profiles')
+    .insert({ username: DEV_GUEST_USERNAME, normalized_username: DEV_GUEST_KEY })
+    .select('id, username, rating')
+    .single()
+  if (inserted.error) {
+    // Two parallel requests can race on the first visit; the unique username
+    // constraint rejects the loser, and the row the winner wrote is the answer.
+    const again = await read()
+    if (again.error) throw again.error
+    if (again.data) return again.data as ProfileRow
+    throw inserted.error
+  }
+  return inserted.data as ProfileRow
+}
+
 export async function resolveClubViewer(
   request: Request,
   options: { required?: boolean } = {},
 ): Promise<ClubViewer | null> {
   const username = await playerSessionUsername(request)
   if (!username) {
+    if (guestClubsAllowed()) {
+      const guest = await devGuestProfile()
+      return {
+        profileId: guest.id,
+        username: guest.username,
+        rating: Number(guest.rating ?? 1200),
+      }
+    }
     if (options.required === false) return null
     throw new ClubError(401, 'NO_SESSION', 'برای این کار باید وارد حساب کاربری شوی.')
   }
@@ -318,6 +383,42 @@ export async function getMyClub(
   return getClubDetail(membership.club_id, viewer)
 }
 
+export async function suggestAvailableClubNames(
+  base: string,
+  count = 3,
+): Promise<string[]> {
+  const candidates = clubNameCandidates(base)
+  if (candidates.length === 0) return []
+  const { data, error } = await table('clubs')
+    .select('normalized_name')
+    .in(
+      'normalized_name',
+      candidates.map((candidate) => candidate.toLowerCase()),
+    )
+  if (error) throw error
+  const taken = new Set(
+    ((data ?? []) as { normalized_name: string }[]).map(
+      (row) => row.normalized_name,
+    ),
+  )
+  return candidates
+    .filter((candidate) => !taken.has(candidate.toLowerCase()))
+    .slice(0, count)
+}
+
+async function translateClubWriteError(
+  error: unknown,
+  name: string,
+): Promise<ClubError> {
+  const clubError = translateClubError(error)
+  if (clubError.code === 'CLUB_NAME_OR_TAG_TAKEN') {
+    clubError.suggestions = await suggestAvailableClubNames(name).catch(
+      () => [],
+    )
+  }
+  return clubError
+}
+
 export async function getClubsOverview(
   request: Request,
   search = '',
@@ -340,12 +441,7 @@ export async function getClubsOverview(
   const allRows = (data ?? []) as ClubRow[]
   const term = search.trim().toLowerCase()
   const rows = term
-    ? allRows.filter(
-        (club) =>
-          club.name.toLowerCase().includes(term) ||
-          club.tag.toLowerCase().includes(term) ||
-          club.description.toLowerCase().includes(term),
-      )
+    ? allRows.filter((club) => club.name.toLowerCase().includes(term))
     : allRows
 
   const [memberRows, ratingResult, leaderMap, myMembership] = await Promise.all([
@@ -400,6 +496,14 @@ export async function createClub(
 ): Promise<ClubDetail> {
   const validation = validateClubInput(input)
   if (!validation.ok) {
+    if (validation.error.moderationCategory) {
+      await recordModerationBlock({
+        scope: 'club',
+        category: validation.error.moderationCategory,
+        actorKey: viewer.username,
+        actorName: viewer.username,
+      })
+    }
     const code =
       validation.error.field === 'tag'
         ? 'CLUB_TAG_INVALID'
@@ -420,7 +524,7 @@ export async function createClub(
     })
     return getClubDetail(result.club.id, viewer)
   } catch (error: unknown) {
-    throw translateClubError(error)
+    throw await translateClubWriteError(error, validation.value.name)
   }
 }
 
@@ -491,6 +595,14 @@ export async function updateClub(
 ): Promise<ClubDetail> {
   const validation = validateClubInput(input)
   if (!validation.ok) {
+    if (validation.error.moderationCategory) {
+      await recordModerationBlock({
+        scope: 'club',
+        category: validation.error.moderationCategory,
+        actorKey: viewer.username,
+        actorName: viewer.username,
+      })
+    }
     throw new ClubError(400, 'INVALID_REQUEST', validation.error.message)
   }
 
@@ -505,6 +617,6 @@ export async function updateClub(
     })
     return getClubDetail(clubId, viewer)
   } catch (error: unknown) {
-    throw translateClubError(error)
+    throw await translateClubWriteError(error, validation.value.name)
   }
 }

@@ -141,15 +141,28 @@ test.describe('scale capacity maths', () => {
     expect(advice.some((item) => item.includes('صف موتور'))).toBe(true)
   })
 
-  test('no hot metric still returns a backup reminder', () => {
-    const advice = scaleAdvice({
+  // A server price always produces a finance line now (profit or loss), so the
+  // backup reminder is the fallback for when nothing else has anything to say.
+  // The old form of this test gave a price and expected exactly the backup line;
+  // that stopped being true when the finance advice was widened, and the test,
+  // not the behaviour, was the stale side.
+  test('no hot metric still returns advice, and a backup reminder when nothing else applies', () => {
+    const withPrice = scaleAdvice({
       limits: [limit()],
       usage: { daily_analyses: 1 },
       arvanCurrent: arvanCost(10_000),
       revenuePotentialToman: 100_000,
     })
-    expect(advice).toHaveLength(1)
-    expect(advice[0]).toContain('بکاپ')
+    expect(withPrice.some((item) => item.includes('وضعیت مالی'))).toBe(true)
+
+    const quiet = scaleAdvice({
+      limits: [limit()],
+      usage: { daily_analyses: 1 },
+      arvanCurrent: arvanCost(0),
+      revenuePotentialToman: 0,
+    })
+    expect(quiet).toHaveLength(1)
+    expect(quiet[0]).toContain('بکاپ')
   })
 })
 

@@ -1,5 +1,7 @@
 import { jsonResponse } from '@/lib/chess/http'
-import { isAdminApiRequest } from '@/lib/admin/guard'
+import { requireAdminApi } from '@/lib/admin/guard'
+import { recordAdminAudit } from '@/lib/admin/audit'
+import { crossOriginRejection } from '@/lib/security/request-guards'
 import { hashPassword, passwordProblem, verifyAdminPassword } from '@/lib/admin/password'
 import { writeStoredPasswordHash } from '@/lib/admin/credentials'
 
@@ -19,12 +21,11 @@ import { writeStoredPasswordHash } from '@/lib/admin/credentials'
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: Request): Promise<Response> {
-  if (!(await isAdminApiRequest())) {
-    return jsonResponse(
-      { error: { code: 'UNAUTHORISED', message: 'دسترسی مجاز نیست.' } },
-      401,
-    )
-  }
+  const crossOrigin = crossOriginRejection(request)
+  if (crossOrigin) return crossOrigin
+
+  const guard = await requireAdminApi('owner')
+  if (!guard.ok) return guard.response
 
   let currentPassword = ''
   let newPassword = ''
@@ -80,6 +81,13 @@ export async function POST(request: Request): Promise<Response> {
       500,
     )
   }
+
+  await recordAdminAudit({
+    actor: guard.principal,
+    action: 'admin.password.changed',
+    targetType: 'owner',
+    request,
+  })
 
   return jsonResponse({ ok: true }, 200)
 }

@@ -13,8 +13,8 @@ import type { ArticleBlock } from './article-scraper'
  * News in the database.
  *
  * The store that survives a serverless deployment. The disk store cannot: a filesystem is
- * thrown away between invocations, so on Vercel a published story disappears when the
- * instance that stored it is recycled. This one does not, and it is shared between
+ * thrown away between invocations, so a published story disappears when the instance
+ * that stored it is recycled. This one does not, and it is shared between
  * instances, which matters as soon as there is more than one.
  *
  * It is written against the same interface as the disk store and changed nothing about the

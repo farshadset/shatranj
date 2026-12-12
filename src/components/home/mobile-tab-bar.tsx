@@ -240,6 +240,7 @@ export function MobileTabBar({
                 key={item.id}
                 type="button"
                 onClick={async () => {
+                  setMoreOpen(false);
                   // A page that owns its own sections says where to go; everything else
                   // is a page of its own, so a navigation is the whole of it.
                   if (onSelect) {

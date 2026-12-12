@@ -6,7 +6,7 @@ import {
   generateChallenge,
   webauthnRpId,
 } from '@/lib/admin/webauthn'
-import { requireClient } from '@/lib/supabase/admin'
+import { activePasskeyCredentials } from '@/lib/admin/users'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,6 +16,9 @@ export const dynamic = 'force-dynamic'
  * Public by necessity: this runs before there is a cookie. The credential IDs it returns
  * are the same list the browser already knows how to ask the authenticator about, and
  * the actual gate is the signed challenge plus the signature checked in the verify route.
+ *
+ * Only credentials belonging to the owner or an `active` administrator are offered, so a
+ * pending or disabled account cannot even begin a sign-in.
  */
 export async function GET(request: Request) {
   if (!isAdminConfigured()) {
@@ -25,22 +28,14 @@ export async function GET(request: Request) {
   const challenge = generateChallenge()
   const challengeToken = createChallenge(challengeSecret(), challenge)
 
-  const allowCredentials: Array<{ id: string; type: 'public-key'; transports: string[] }> = []
+  let allowCredentials: Array<{ id: string; type: 'public-key'; transports: string[] }> = []
   try {
-    const admin = requireClient()
-    const { data } = await admin
-      .from('admin_passkeys' as never)
-      .select('credential_id, transports')
-    for (const row of ((data ?? []) as unknown) as Array<{
-      credential_id: string
-      transports: string[] | null
-    }>) {
-      allowCredentials.push({
-        id: row.credential_id,
-        type: 'public-key',
-        transports: Array.isArray(row.transports) ? row.transports : [],
-      })
-    }
+    const credentials = await activePasskeyCredentials()
+    allowCredentials = credentials.map((credential) => ({
+      id: credential.credential_id,
+      type: 'public-key' as const,
+      transports: Array.isArray(credential.transports) ? credential.transports : [],
+    }))
   } catch (error) {
     console.warn('[admin/webauthn/auth/options]', error)
   }

@@ -91,7 +91,7 @@ export async function POST(request: NextRequest, { params }: Params): Promise<Re
     // The depth is the server's choice, from the plan's ceiling and the game's
     // length. A depth an older client still sends is ignored.
     const depth = autoReviewDepth({
-      planMaxDepth: viewer.entitlements.maxReviewDepth,
+      planMaxDepth: viewer.entitlements.maxServerReviewDepth,
       plies: snapshot.moves.length,
     })
     await precomputeLiveEval(roomId, ply, depth)

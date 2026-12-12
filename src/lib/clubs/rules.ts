@@ -8,11 +8,14 @@
  * have to agree on.
  */
 
+import { filterChatText, NAME_BLOCKED_MESSAGE } from '@/lib/moderation/chat-filter'
+
 export const CLUB_MEMBER_CAP = 50
 export const CLUB_NAME_MIN = 3
-export const CLUB_NAME_MAX = 40
-export const CLUB_DESCRIPTION_MAX = 280
-export const CLUB_TAG_PATTERN = /^[A-Z0-9]{2,6}$/
+export const CLUB_NAME_MAX = 7
+export const CLUB_DESCRIPTION_MAX = 30
+export const CLUB_TAG_PATTERN = /^[A-Z0-9]{2,5}$/
+export const CLUB_TAG_MAX = 5
 export const WAR_DURATION_DAYS = 7
 
 export const CLUB_EMBLEMS = [
@@ -183,6 +186,22 @@ export function normalizeClubTag(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, '')
 }
 
+/**
+ * Name variants offered when a club name is taken: the base plus a Persian number,
+ * trimmed so each candidate still fits the 40-character limit.
+ */
+export function clubNameCandidates(base: string, limit = 30): string[] {
+  const stem = normalizeClubName(base)
+  const candidates: string[] = []
+  for (let index = 2; candidates.length < limit && index < 100; index += 1) {
+    const suffix = ` ${index.toLocaleString('fa-IR')}`
+    const head = stem.slice(0, CLUB_NAME_MAX - suffix.length).trimEnd()
+    if (head.length < CLUB_NAME_MIN) continue
+    candidates.push(`${head}${suffix}`)
+  }
+  return candidates
+}
+
 export type ClubFields = {
   name: string
   tag: string
@@ -193,6 +212,8 @@ export type ClubFields = {
 export type ClubFieldError = {
   field: 'name' | 'tag' | 'description' | 'emblem'
   message: string
+  /** Set when the refusal came from the content filter, so the caller can record it. */
+  moderationCategory?: 'sexual' | 'abuse' | 'forbidden'
 }
 
 /** The same checks `create_club` makes, so the form can explain before the round trip. */
@@ -212,21 +233,50 @@ export function validateClubInput(input: {
     return { ok: false, error: { field: 'name', message: 'نام باشگاه باید حداقل ۳ نویسه باشد.' } }
   }
   if (name.length > CLUB_NAME_MAX) {
-    return { ok: false, error: { field: 'name', message: 'نام باشگاه حداکثر ۴۰ نویسه است.' } }
+    return { ok: false, error: { field: 'name', message: 'نام باشگاه حداکثر ۷ نویسه است.' } }
+  }
+  // A club's name and description are read by every visitor, so they follow the
+  // same content rule as chat and usernames.
+  const nameVerdict = filterChatText(name)
+  if (!nameVerdict.allowed) {
+    return {
+      ok: false,
+      error: {
+        field: 'name',
+        message: NAME_BLOCKED_MESSAGE,
+        moderationCategory: nameVerdict.category,
+      },
+    }
   }
   if (!CLUB_TAG_PATTERN.test(tag)) {
     return {
       ok: false,
       error: {
         field: 'tag',
-        message: 'تگ ۲ تا ۶ نویسهٔ انگلیسی یا رقم است؛ مثلاً BOLT.',
+        message: 'تگ ۲ تا ۵ نویسهٔ انگلیسی یا رقم است؛ مثلاً BOLT.',
       },
     }
   }
   if (description.length > CLUB_DESCRIPTION_MAX) {
     return {
       ok: false,
-      error: { field: 'description', message: 'توضیح باشگاه حداکثر ۲۸۰ نویسه است.' },
+      error: {
+        field: 'description',
+        // The numeral is spelled out because the admin message catalogue is
+        // extracted statically and cannot resolve the constant.
+        message: 'توضیح باشگاه حداکثر ۳۰ نویسه است.',
+      },
+    }
+  }
+  const descriptionVerdict = filterChatText(description)
+  if (!descriptionVerdict.allowed) {
+    return {
+      ok: false,
+      error: {
+        field: 'description',
+        message: NAME_BLOCKED_MESSAGE,
+        moderationCategory: descriptionVerdict.category,
+      },
     }
   }
 

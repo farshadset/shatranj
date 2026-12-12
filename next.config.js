@@ -51,7 +51,7 @@ const stockfishFiles = ['./node_modules/stockfish/**/*', './engine/**/*']
 // the minifier once the engine files changed the trace. Excluded so it ships as written.
 const nextConfig = {
   // Self-hosting: `next build` emits a self-contained server in `.next/standalone`, which
-  // is what the Docker image runs. Vercel ignores it, so the same config still builds there.
+  // is what the Docker image runs.
   output: 'standalone',
   // One less line of fingerprint for every response.
   poweredByHeader: false,

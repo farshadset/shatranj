@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { cookies } from 'next/headers'
-import { ADMIN_COOKIE, isAdminConfigured, verifyAdminToken } from '@/lib/admin/session'
+import { isAdminConfigured } from '@/lib/admin/session'
+import { requireAdminPage } from '@/lib/admin/guard'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { NewsDesk } from '@/components/news/news-desk'
 
@@ -22,15 +22,8 @@ export const dynamic = 'force-dynamic'
  * has to re-fetch after every tick; the page's job is only to decide who may ask.
  */
 export default async function AdminNewsPage() {
-  const jar = cookies()
-  const signedIn = await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value)
-
-  if (!signedIn) {
-    // `notFound` rather than the sign-in form: the form belongs to `/admin`, which is
-    // where a person goes to sign in. Rendering it here would put a second copy of it on
-    // the site, and the one that is not the page whose job that is.
-    return notFound()
-  }
+  const principal = await requireAdminPage('news.view')
+  if (!principal) return notFound()
 
   if (!isAdminConfigured()) {
     return (
@@ -52,6 +45,7 @@ export default async function AdminNewsPage() {
   return (
     <AdminShell
       active="news"
+      permissions={principal.permissions}
       title="مدیریت اخبار"
       description="خبرها از لپ‌تاپ مدیر جمع‌آوری و فرستاده می‌شوند و این‌جا مدیریت می‌شوند. آنچه این‌جا تیک می‌خورد، تنها چیزی است که بازیکنان می‌بینند."
     >

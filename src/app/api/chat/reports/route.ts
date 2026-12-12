@@ -2,6 +2,7 @@ import { readPlayerSessionToken, verifyPlayerToken } from '@/lib/auth/session'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { apiRateLimitResponse, consumeApiRateLimit } from '@/lib/security/api-rate-limit'
 import { crossOriginRejection } from '@/lib/security/request-guards'
+import { filterChatText } from '@/lib/moderation/chat-filter'
 
 /**
  * A player's report of one chat message.
@@ -73,7 +74,10 @@ export async function POST(request: Request): Promise<Response> {
   const messageId = text(body.messageId, MAX_ID)
   const reportedUsername = text(body.reportedUsername, MAX_NAME)
   const excerpt = text(body.excerpt, MAX_EXCERPT)
-  const note = text(body.note, MAX_NOTE)
+  // The reporter's own note is read by administrators only; it is dropped rather
+  // than refusing the report when it carries the same content the report is about.
+  const noteRaw = text(body.note, MAX_NOTE)
+  const note = noteRaw && filterChatText(noteRaw).allowed ? noteRaw : null
 
   if (!SCOPES.has(scope) || !REASONS.has(reason) || !roomId || !messageId) {
     return badRequest('اطلاعات گزارش کامل نیست.')

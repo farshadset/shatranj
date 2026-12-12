@@ -56,6 +56,10 @@ case "${1:-}" in
       echo "SUPABASE_DB_URL=$db"
       echo "AUTH_SESSION_SECRET=$secret"
       echo "ADMIN_PASSWORD=$admin"
+      # Development-only: the clubs API lets a guest act as a shared local
+      # profile so club creation can be tried without an account. The code also
+      # requires the Supabase URL to be local, and `off` drops the flag.
+      echo "ALLOW_GUEST_CLUBS=1"
     } > "$ENV_FILE"
     echo "switched to the local stack at $url"
     echo "hosted values kept in $BACKUP"

@@ -1,7 +1,6 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { cookies } from 'next/headers'
-import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
+import { requireAdminPage } from '@/lib/admin/guard'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { AntiCheatView } from '@/components/admin/anti-cheat-view'
 
@@ -14,14 +13,13 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic'
 
 export default async function AdminAntiCheatPage() {
-  const jar = cookies()
-  if (!(await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value))) {
-    return notFound()
-  }
+  const principal = await requireAdminPage('anti-cheat.view')
+  if (!principal) return notFound()
 
   return (
     <AdminShell
       active="anti-cheat"
+      permissions={principal.permissions}
       title="ضدتقلب"
       description="خوانش‌های تحلیلگر قدرت و گزارش‌های بازیکنان — فقط نمایش، بدون دکمهٔ تصمیم."
     >

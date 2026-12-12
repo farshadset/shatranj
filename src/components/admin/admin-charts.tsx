@@ -210,110 +210,6 @@ interface TrendPoint {
   title?: string
 }
 
-export interface AudienceRow {
-  id: string
-  label: string
-  description: string
-  online: number | null
-  signups: number | null
-  purchases: number | null
-}
-
-const AUDIENCE_SERIES = [
-  { key: 'online', label: 'آنلاین', color: '#4f918b' },
-  { key: 'signups', label: 'ثبت‌نام', color: '#749bbf' },
-  { key: 'purchases', label: 'خرید اکانت', color: '#c9a86a' },
-] as const
-
-/**
- * The audience matrix: one row per time window, one bar per metric.
- *
- * A table rather than a line chart because the windows overlap (today is inside
- * this week, last week is a slice) and a table is the honest shape for that: each
- * number is read on its own, and each column is scaled to its own maximum so a
- * hundred signups do not flatten three purchases into nothing. A null shows a
- * dash: it means the source could not be read, not that nobody came.
- */
-export function AudienceBreakdown({ rows }: { rows: AudienceRow[] }) {
-  const maxima = Object.fromEntries(
-    AUDIENCE_SERIES.map((series) => [
-      series.key,
-      Math.max(1, ...rows.map((row) => row[series.key] ?? 0)),
-    ]),
-  ) as Record<(typeof AUDIENCE_SERIES)[number]['key'], number>
-
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[620px] border-collapse text-right">
-        <thead>
-          <tr className="border-b border-[#3f3b38]">
-            <th scope="col" className="w-[30%] px-2 pb-2 text-[10px] font-bold text-[#7f7a73]">
-              بازه
-            </th>
-            {AUDIENCE_SERIES.map((series) => (
-              <th
-                key={series.key}
-                scope="col"
-                className="px-2 pb-2 text-[10px] font-bold text-[#9f9a92]"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: series.color }}
-                  />
-                  {series.label}
-                </span>
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.id} className="border-b border-[#2b2927] last:border-0">
-              <th scope="row" className="px-2 py-2 text-right align-middle font-normal">
-                <span className="block text-[11px] font-bold text-[#c8c4bd]">{row.label}</span>
-                <span className="mt-0.5 block text-[9px] font-medium text-[#6f6a63]">
-                  {row.description}
-                </span>
-              </th>
-              {AUDIENCE_SERIES.map((series) => {
-                const value = row[series.key]
-                if (value === null) {
-                  return (
-                    <td
-                      key={series.key}
-                      className="px-2 py-2 text-[11px] text-[#6f6a63]"
-                      title="خوانده نشد"
-                    >
-                      —
-                    </td>
-                  )
-                }
-                const width = Math.max(value > 0 ? 4 : 0, (value / maxima[series.key]) * 100)
-                return (
-                  <td key={series.key} className="px-2 py-2">
-                    <div className="flex items-center gap-2">
-                      <span className="w-9 shrink-0 text-left text-[11px] font-black tabular-nums text-[#f0f0f0]">
-                        {faNumber(value)}
-                      </span>
-                      <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#2a2a2a]">
-                        <span
-                          className="block h-full rounded-full"
-                          style={{ width: `${width}%`, backgroundColor: series.color }}
-                        />
-                      </span>
-                    </div>
-                  </td>
-                )
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
 function smoothPath(points: Array<{ x: number; y: number }>): string {
   if (points.length === 0) return ''
   if (points.length === 1) return `M ${points[0].x} ${points[0].y}`
@@ -324,9 +220,16 @@ function smoothPath(points: Array<{ x: number; y: number }>): string {
     const next = points[index + 1]
     const after = points[index + 2] ?? next
     const controlOneX = current.x + (next.x - previous.x) / 6
-    const controlOneY = current.y + (next.y - previous.y) / 6
     const controlTwoX = next.x - (after.x - current.x) / 6
-    const controlTwoY = next.y - (after.y - current.y) / 6
+    // A Catmull-Rom control point is pulled by the neighbour *after* the next
+    // one, so a flat stretch before a spike overshoots: in the weekly trend it
+    // dipped the line below the zero baseline. Clamping the vertical controls to
+    // the segment's own endpoints keeps the curve between two days and never
+    // lets a value of zero read as negative.
+    const low = Math.min(current.y, next.y)
+    const high = Math.max(current.y, next.y)
+    const controlOneY = Math.max(low, Math.min(high, current.y + (next.y - previous.y) / 6))
+    const controlTwoY = Math.max(low, Math.min(high, next.y - (after.y - current.y) / 6))
     path += ` C ${controlOneX.toFixed(2)} ${controlOneY.toFixed(2)}, ${controlTwoX.toFixed(2)} ${controlTwoY.toFixed(2)}, ${next.x.toFixed(2)} ${next.y.toFixed(2)}`
   }
   return path

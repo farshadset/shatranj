@@ -410,14 +410,17 @@ export async function findClientLobbyRoomIds(
  */
 export async function clientHoldsSeat(roomId: string, clientId: string): Promise<boolean> {
   const admin = requireAdmin()
+  // limit(1) rather than maybeSingle: one browser can hold more than one session
+  // in the same room (a carried-over token beside the one the match minted), and
+  // maybeSingle turns that legitimate pair into an error.
   const { data, error } = await admin
     .from('game_sessions')
     .select('room_id')
     .eq('room_id', roomId)
     .eq('client_id', clientId)
-    .maybeSingle()
+    .limit(1)
   if (error) throw new GamePersistenceError(error.message)
-  return Boolean(data)
+  return ((data ?? []) as Array<{ room_id: string }>).length > 0
 }
 
 /**
@@ -436,17 +439,20 @@ export async function readSessionPresence(
 ): Promise<{ present: boolean; lastSeenAt: Date | null }> {
   if (!playerId) return { present: false, lastSeenAt: null }
   const admin = requireAdmin()
+  // limit(1): a player may hold two sessions in one room after a matchmaking
+  // handoff, and the presence question is about the seat, not about the row.
   const { data, error } = await admin
     .from('game_sessions')
     .select('last_seen_at')
     .eq('room_id', roomId)
     .eq('player_id', playerId)
-    .maybeSingle()
+    .limit(1)
   if (error) throw new GamePersistenceError(error.message)
-  if (!data) return { present: false, lastSeenAt: null }
+  const row = ((data ?? []) as Array<{ last_seen_at: string | null }>)[0]
+  if (!row) return { present: false, lastSeenAt: null }
   return {
     present: true,
-    lastSeenAt: data.last_seen_at ? new Date(data.last_seen_at) : null,
+    lastSeenAt: row.last_seen_at ? new Date(row.last_seen_at) : null,
   }
 }
 
@@ -513,6 +519,65 @@ export async function abandonWaitingRoom(roomId: string, clientId: string): Prom
   if (deleteSessionError) throw new GamePersistenceError(deleteSessionError.message)
 
   return true
+}
+
+/**
+ * The session tokens this client holds in these rooms, read before they are released.
+ *
+ * A claim deletes the claimant's waiting room, and its token is the only proof of
+ * that seat the browser still carries. Read first, then handed to the room the
+ * search landed in, so a lost response is recoverable instead of stranding the
+ * player in a game whose screen never opened.
+ */
+export async function readSessionTokenHashes(
+  roomIds: string[],
+  clientId: string
+): Promise<Array<{ roomId: string; tokenHash: string }>> {
+  if (roomIds.length === 0 || !clientId) return []
+  const admin = requireAdmin()
+  const { data, error } = await admin
+    .from('game_sessions')
+    .select('room_id, token_hash')
+    .in('room_id', roomIds)
+    .eq('client_id', clientId)
+  if (error) throw new GamePersistenceError(error.message)
+  return ((data ?? []) as Array<{ room_id: string; token_hash: string }>).map((row) => ({
+    roomId: row.room_id,
+    tokenHash: row.token_hash,
+  }))
+}
+
+/**
+ * Re-points tokens the browser already holds at the room it was just seated in.
+ *
+ * The token is the credential, so this moves the credential rather than minting
+ * another one the client would only learn from a response that may never arrive.
+ * The row keeps its token hash and takes the new seat's identity, which is what
+ * makes a later "where is this token?" lookup answer with the matched room.
+ */
+export async function handOffSessionTokens(input: {
+  roomId: string
+  tokenHashes: string[]
+  playerId: string
+  playerName: string
+  color: PlayerColor
+  clientId: string
+}): Promise<void> {
+  const tokenHashes = [...new Set(input.tokenHashes)]
+  if (tokenHashes.length === 0) return
+  const admin = requireAdmin()
+  const { error } = await admin.from('game_sessions').upsert(
+    tokenHashes.map((tokenHash) => ({
+      token_hash: tokenHash,
+      room_id: input.roomId,
+      player_id: input.playerId,
+      player_name: input.playerName,
+      color: input.color,
+      client_id: input.clientId,
+    })),
+    { onConflict: 'token_hash' }
+  )
+  if (error) throw new GamePersistenceError(error.message)
 }
 
 export async function readGameMoves(roomId: string): Promise<GameMoveRow[]> {

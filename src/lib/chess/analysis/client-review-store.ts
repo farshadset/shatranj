@@ -11,11 +11,19 @@ import type { GameAnalysis } from './types'
  * the first. Bot games have always been built this way; a human game a player sat in
  * is built from the answers the live cache collected while they played.
  *
+ * It is not left in localStorage, where any script on the page - or one glance at the
+ * devtools' Application tab - would read the whole verdict. The entries live in this
+ * module's memory and, so a revisit still finds them, in an IndexedDB object store
+ * under an internal key. That is harder to stumble on, not impossible to reach: code
+ * running in the page can still open the same store.
+ *
  * The key carries `REVIEW_VERSION`, the same signal the server's rows carry, so a
  * change to the review's shape invalidates both stores at once.
  */
 
-const STORE_KEY = `chillichess.client-reviews.v1.${REVIEW_VERSION}`
+const DB_NAME = 'chillichess-internal'
+const STORE_NAME = 'client-reviews'
+const KEY_PREFIX = `v1.${REVIEW_VERSION}:`
 const MAX_ENTRIES = 12
 
 interface StoredReview {
@@ -23,54 +31,98 @@ interface StoredReview {
   at: number
 }
 
-type Store = Record<string, StoredReview>
+let memory: Map<string, StoredReview> | null = null
+let dbPromise: Promise<IDBDatabase | null> | null = null
 
-function storage(): Storage | null {
-  if (typeof window === 'undefined') return null
-  try {
-    return window.localStorage
-  } catch {
-    return null
+function openDb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !window.indexedDB) {
+    return Promise.resolve(null)
   }
-}
-
-function load(): Store {
-  const store = storage()
-  if (!store) return {}
-  try {
-    const raw = store.getItem(STORE_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw) as Store
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve) => {
+      try {
+        const request = window.indexedDB.open(DB_NAME, 1)
+        request.onupgradeneeded = () => {
+          const db = request.result
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME)
+          }
+        }
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => resolve(null)
+        request.onblocked = () => resolve(null)
+      } catch {
+        resolve(null)
+      }
+    })
   }
-}
-
-function save(store: Store): void {
-  const client = storage()
-  if (!client) return
-  try {
-    const entries = Object.entries(store)
-      .sort((a, b) => b[1].at - a[1].at)
-      .slice(0, MAX_ENTRIES)
-    client.setItem(STORE_KEY, JSON.stringify(Object.fromEntries(entries)))
-  } catch {
-    // Quota exceeded or storage disabled. The review is still shown; it just will not
-    // be there on the next visit.
-  }
+  return dbPromise
 }
 
 function keyOf(roomId: string, engineDepth: number): string {
   return `${roomId}:${engineDepth}`
 }
 
+async function loadAll(): Promise<Map<string, StoredReview>> {
+  if (memory) return memory
+  const entries = new Map<string, StoredReview>()
+  const db = await openDb()
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const request = db
+          .transaction(STORE_NAME, 'readonly')
+          .objectStore(STORE_NAME)
+          .openCursor()
+        request.onsuccess = () => {
+          const cursor = request.result
+          if (!cursor) {
+            resolve()
+            return
+          }
+          const key = String(cursor.key)
+          const value = cursor.value as StoredReview
+          if (key.startsWith(KEY_PREFIX) && value && typeof value.at === 'number') {
+            entries.set(key.slice(KEY_PREFIX.length), value)
+          }
+          cursor.continue()
+        }
+        request.onerror = () => resolve()
+      } catch {
+        resolve()
+      }
+    })
+  }
+  memory = entries
+  return entries
+}
+
+async function persist(entries: Map<string, StoredReview>): Promise<void> {
+  const db = await openDb()
+  if (!db) return
+  await new Promise<void>((resolve) => {
+    try {
+      const transaction = db.transaction(STORE_NAME, 'readwrite')
+      const store = transaction.objectStore(STORE_NAME)
+      store.clear()
+      for (const [key, value] of entries) {
+        store.put(value, `${KEY_PREFIX}${key}`)
+      }
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => resolve()
+      transaction.onabort = () => resolve()
+    } catch {
+      resolve()
+    }
+  })
+}
+
 /** The stored review for this room at this depth, or null when there is none. */
-export function readClientReview(
+export async function readClientReview(
   roomId: string,
   engineDepth: number
-): GameAnalysis | null {
-  const entry = load()[keyOf(roomId, engineDepth)]
+): Promise<GameAnalysis | null> {
+  const entry = (await loadAll()).get(keyOf(roomId, engineDepth))
   const payload = entry?.payload
   if (
     !payload ||
@@ -84,12 +136,16 @@ export function readClientReview(
 }
 
 /** Stores a review, replacing any earlier one for the same room and depth. */
-export function writeClientReview(
+export async function writeClientReview(
   roomId: string,
   engineDepth: number,
   payload: GameAnalysis
-): void {
-  const store = load()
-  store[keyOf(roomId, engineDepth)] = { payload, at: Date.now() }
-  save(store)
+): Promise<void> {
+  const entries = await loadAll()
+  entries.set(keyOf(roomId, engineDepth), { payload, at: Date.now() })
+  const newest = [...entries.entries()]
+    .sort((a, b) => b[1].at - a[1].at)
+    .slice(0, MAX_ENTRIES)
+  memory = new Map(newest)
+  await persist(memory)
 }

@@ -18,6 +18,7 @@ import {
   findClientWaitingRoomIds,
   finishGame,
   gameRowToSnapshotParts,
+  handOffSessionTokens,
   joinGame,
   listLobbyGames,
   readFirstMoveState,
@@ -28,12 +29,15 @@ import {
   readSeatRatingKeys,
   readGameChat,
   readGameMoves,
+  readSessionTokenHashes,
   setGameOffer,
   NO_FIRST_MOVE_TIMER,
   type FirstMoveState,
   type GameRow,
 } from "./supabase-game-store";
 import { notifyRoomChanged } from "@/lib/chess/realtime-notify";
+import { CHAT_BLOCKED_MESSAGE, filterChatText, NAME_BLOCKED_MESSAGE } from "@/lib/moderation/chat-filter";
+import { recordModerationBlock } from "@/lib/moderation/events";
 import { readActivePlayBan } from "@/lib/chess/anti-cheat/fair-play";
 import { seatLag, recordSeatLag, opponentLag, startDisconnectSweeper } from "./connection-lag";
 import { planLagRefund, commitLagRefund } from "./lag-compensation";
@@ -117,8 +121,22 @@ import { resolveOutcome, type MoveOutcome } from "./outcome";
  * re-queues them automatically when the ticket lapses, so the window is the first
  * chance to be found rather than the only one. The panel keeps offering retry,
  * share and the bot for the whole search, not just after it has failed.
+ *
+ * Five minutes now: a minute made the search restart itself (and its countdown)
+ * every minute for somebody who was simply waiting, which reads as churn rather
+ * than patience. The ticket is still a window, not an eternity, so a page that
+ * walked away leaves a room the sweep can collect.
+ *
+ * The tests keep the old minute: playwright.config.ts starts the dev server with
+ * MATCHMAKING_TICKET_SECONDS=60, so the specs that watch a ticket lapse (and wait
+ * ~110 seconds for it) stay quick. Any code that assumes "a minute" is therefore
+ * wrong in production and right only under tests - read the window from the room
+ * snapshot instead.
  */
-export const MATCHMAKING_TICKET_SECONDS = 60;
+export const MATCHMAKING_TICKET_SECONDS = (() => {
+  const fromEnv = Number(process.env.MATCHMAKING_TICKET_SECONDS ?? "");
+  return Number.isFinite(fromEnv) && fromEnv >= 5 ? Math.floor(fromEnv) : 300;
+})();
 
 /**
  * The instant a matchmaking ticket minted now lapses, as an ISO timestamp.
@@ -297,6 +315,7 @@ export class SupabaseRoomService {
         "Player name must be at least 2 characters.",
       );
     }
+    await assertAllowedPlayerName(name, input.clientId);
     await this.assertNotPlayBanned(input.clientId);
 
     // Released first: if this fails, the caller is left where they were rather than
@@ -505,6 +524,7 @@ export class SupabaseRoomService {
         "Player name must be at least 2 characters.",
       );
     }
+    await assertAllowedPlayerName(name, input.clientId);
     await this.assertNotPlayBanned(input.clientId);
 
     // A creator cannot sit down at their own table. The lobby row is not clickable and
@@ -613,9 +633,31 @@ export class SupabaseRoomService {
         "Player name must be at least 2 characters.",
       );
     }
+    await assertAllowedPlayerName(name, input.clientId);
     await this.assertNotPlayBanned(input.clientId);
 
     const playerId = randomUUID();
+
+    // The browser's own tokens on the search it is leaving, read before anything is
+    // released. A claim moves this player into somebody else's room and deletes the
+    // one they were watching; carrying the token over is what makes the new seat
+    // reachable without the response, which a dropped connection can lose. The
+    // opponent would otherwise watch the opening clock run out against a player who
+    // is seated but never shown the board.
+    const searchRoomIds = new Set<string>();
+    if (input.clientId) {
+      if (input.abandonRoomId) searchRoomIds.add(input.abandonRoomId);
+      for (const roomId of await findClientQueueRoomIds(input.clientId)) {
+        searchRoomIds.add(roomId);
+      }
+    }
+    const searchTokens =
+      searchRoomIds.size > 0 && input.clientId
+        ? await readSessionTokenHashes([...searchRoomIds], input.clientId)
+        : [];
+    // Only rooms this search really handed back may have their tokens re-pointed:
+    // a room that turned active was somebody's game, and its token belongs there.
+    const releasedRoomIds = new Set<string>();
 
     // Releasing the room the caller is giving up comes first: otherwise a player
     // who retries still owns a waiting seat, and the guard below would keep them
@@ -642,6 +684,7 @@ export class SupabaseRoomService {
           "That search has already ended. Refresh to see the game it became.",
         );
       }
+      releasedRoomIds.add(input.abandonRoomId);
     }
 
     // Picking a clock to be matched on withdraws whatever this player was advertising
@@ -675,7 +718,9 @@ export class SupabaseRoomService {
     // waiting answers false, which is the race already resolved correctly.
     if (input.clientId) {
       for (const roomId of await findClientQueueRoomIds(input.clientId)) {
-        await abandonWaitingRoom(roomId, input.clientId);
+        if (await abandonWaitingRoom(roomId, input.clientId)) {
+          releasedRoomIds.add(roomId);
+        }
       }
     }
 
@@ -736,6 +781,32 @@ export class SupabaseRoomService {
       color: claimed.color,
       clientId: input.clientId,
     });
+
+    // The old search's token now opens this room too, so a page that never saw this
+    // response can still find the game it was matched into instead of polling the
+    // deleted waiting room. Best effort: the seat is already written, and failing
+    // the match over a spare credential would take the game from both players.
+    const carriedTokenHashes = searchTokens
+      .filter((row) => releasedRoomIds.has(row.roomId))
+      .map((row) => row.tokenHash);
+    if (carriedTokenHashes.length > 0 && input.clientId) {
+      try {
+        await handOffSessionTokens({
+          roomId: claimed.roomId,
+          tokenHashes: carriedTokenHashes,
+          playerId,
+          playerName: name,
+          color: claimed.color,
+          clientId: input.clientId,
+        });
+      } catch (error) {
+        console.warn(
+          "[matchmaking] could not carry the search token into the matched room",
+          claimed.roomId,
+          error,
+        );
+      }
+    }
 
     // The seat is written and this player's own session now exists, so the snapshot
     // the other side fetches on this knock is fully settled.
@@ -1535,7 +1606,8 @@ export class SupabaseRoomService {
       throw new ChessApiError(400, "INVALID_MOVE", "Illegal move.");
     }
 
-    const outcome = resolveOutcome(chess);
+    // The row is the position before this move, so the ply after it is one more.
+    const outcome = resolveOutcome(chess, Number(row.move_count ?? 0) + 1);
 
     const lag = this.planMoveLag(input.roomId, color, row);
     const updated = await applyGameMove({
@@ -2086,6 +2158,38 @@ export class SupabaseRoomService {
   }
 
   /**
+   * The room a still-valid token opens now, and the seat it holds there.
+   *
+   * A session token outlives the page that was given it: a match can move the
+   * token's row into the room it seated the player in, and the browser that lost
+   * that response still holds the token under the old room id. Asking where the
+   * token lives is what turns that into the game instead of a dead room. The
+   * colour and player id come back with it because the stored copy of the
+   * session still says what the old seat was, and a recovered page that kept
+   * those would show the player the wrong side of the board. Only a room that is
+   * still waiting or being played is worth following; a finished one is a
+   * result card the caller can already reach from history.
+   */
+  async resolveSeatRoom(token: string): Promise<{
+    roomId: string;
+    playerId: string;
+    color: PlayerColor | null;
+    name: string;
+  } | null> {
+    const session = await readSessionByToken(token);
+    if (!session) return null;
+    const row = await readGame(session.room_id);
+    if (!row) return null;
+    if (row.status !== "active" && row.status !== "waiting") return null;
+    return {
+      roomId: row.room_id,
+      playerId: session.player_id,
+      color: (session.color as PlayerColor | null) ?? null,
+      name: session.player_name,
+    };
+  }
+
+  /**
    * Records a report that the opponent used an engine.
    *
    * A report is never treated as evidence on its own. It is counted as a third
@@ -2214,6 +2318,21 @@ export class SupabaseRoomService {
         "INVALID_MESSAGE",
         "Message cannot be empty.",
       );
+    }
+
+    // The same list as every other user-written field. Checked here rather than
+    // only in the route so the seat is known: a refusal is recorded against the
+    // sender (never the text) and the route has only a token.
+    const verdict = filterChatText(value);
+    if (!verdict.allowed) {
+      await recordModerationBlock({
+        scope: "chat",
+        category: verdict.category ?? "abuse",
+        actorKey: normalizeSeatKey(session.client_id) ?? session.player_id,
+        actorName: session.player_name,
+        roomId: input.roomId,
+      });
+      throw new ChessApiError(400, "CHAT_BLOCKED", CHAT_BLOCKED_MESSAGE);
     }
 
     // A spectator has `color = null`; the schema column is not nullable, so they are
@@ -2628,6 +2747,23 @@ interface GameSessionRow {
   player_name: string;
   color: PlayerColor | null;
   client_id: string;
+}
+
+/**
+ * A seat name is shown to the opponent, the lobby and every spectator, so it is
+ * held to the same content rule as chat. A refusal is recorded against the
+ * browser's seat key (never the name itself, which is the offending text) so a
+ * repeat attempt is visible to an administrator.
+ */
+async function assertAllowedPlayerName(name: string, clientId?: string): Promise<void> {
+  const verdict = filterChatText(name);
+  if (verdict.allowed) return;
+  await recordModerationBlock({
+    scope: "player-name",
+    category: verdict.category ?? "abuse",
+    actorKey: normalizeSeatKey(clientId) ?? null,
+  });
+  throw new ChessApiError(400, "INVALID_NAME", NAME_BLOCKED_MESSAGE);
 }
 
 function requiredColor(color: PlayerColor | null): PlayerColor {

@@ -1,10 +1,9 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { cookies } from 'next/headers'
 
 import { AdminShell } from '@/components/admin/admin-shell'
 import { LearnContent } from '@/components/learn/learn-content'
-import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
+import { requireAdminPage } from '@/lib/admin/guard'
 
 export const metadata: Metadata = {
   title: 'آموزش | پنل مدیریت',
@@ -22,14 +21,13 @@ export const dynamic = 'force-dynamic'
  * guard every other admin page uses is the only door.
  */
 export default async function AdminLearnPage() {
-  const jar = cookies()
-  const signedIn = await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value)
-
-  if (!signedIn) return notFound()
+  const principal = await requireAdminPage('learn.view')
+  if (!principal) return notFound()
 
   return (
     <AdminShell
       active="learn"
+      permissions={principal.permissions}
       title="آموزش"
       description="درس‌های گشایش که برای بازیکنان نوشته شده‌اند؛ تا اعلام عمومی، فقط از این پنل دیده می‌شوند."
     >

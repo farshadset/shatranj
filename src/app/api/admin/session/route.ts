@@ -5,9 +5,12 @@ import {
   adminCookieOptions,
   createAdminToken,
   isAdminConfigured,
+  verifyAdminPrincipal,
   verifyAdminToken,
 } from '@/lib/admin/session'
 import { verifyAdminPassword } from '@/lib/admin/password'
+import { recordAdminAudit } from '@/lib/admin/audit'
+import { crossOriginRejection } from '@/lib/security/request-guards'
 import {
   checkCredentialRateLimit,
   recordCredentialFailure,
@@ -35,6 +38,9 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const crossOrigin = crossOriginRejection(request)
+  if (crossOrigin) return crossOrigin
+
   if (!isAdminConfigured()) {
     return jsonResponse(
       {
@@ -62,6 +68,12 @@ export async function POST(request: Request): Promise<Response> {
 
   if (!password || !(await verifyAdminPassword(password))) {
     recordCredentialFailure({ scope: 'admin-login', request })
+    await recordAdminAudit({
+      actorName: 'unknown',
+      action: 'admin.login.failed',
+      targetType: 'owner',
+      request,
+    })
     // One message and one code for every kind of wrong answer, including no answer: a
     // response that said "that password is nearly right" would be a way of guessing.
     return jsonResponse(
@@ -80,6 +92,13 @@ export async function POST(request: Request): Promise<Response> {
     )
   }
 
+  await recordAdminAudit({
+    actorName: 'owner',
+    action: 'admin.login.password',
+    targetType: 'owner',
+    request,
+  })
+
   const response = jsonResponse({ isAdmin: true }, 200)
   response.headers.append(
     'Set-Cookie',
@@ -88,7 +107,17 @@ export async function POST(request: Request): Promise<Response> {
   return response
 }
 
-export async function DELETE(): Promise<Response> {
+export async function DELETE(request: Request): Promise<Response> {
+  const principal = await verifyAdminPrincipal(readCookie(request))
+  await recordAdminAudit({
+    actor: principal,
+    actorName: principal ? undefined : 'unknown',
+    action: 'admin.logout',
+    targetType: principal?.role === 'owner' ? 'owner' : 'admin_user',
+    targetId: principal?.id ?? undefined,
+    request,
+  })
+
   const response = jsonResponse({ isAdmin: false }, 200)
   // Expiring rather than blanking: a cookie that is merely empty is still a cookie, and
   // this way the browser drops it rather than carrying an empty one around.

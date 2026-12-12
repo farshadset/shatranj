@@ -34,6 +34,7 @@ docker rm -f web-localtest
 
 - نسخه‌ی ایمیج روی آرم (Apple Silicon) و x86 هر دو کار می‌کند؛ فیلتر آواتار با TensorFlow.js
   خالص JavaScript اجرا می‌شود، نه `tfjs-node`، چون آن فقط روی x86 با AVX کار می‌کند.
-- `ENGINE_DAILY_BUDGET_SECONDS` برای Vercel بود؛ روی سرور خودت فقط جلوی حلقه‌ی بی‌پایان را بگیرد.
-  مایگریشن `supabase/migrations/20261105_engine_budget.sql` باید روی دیتابیس هاست‌شده اعمال
+- `ENGINE_DAILY_BUDGET_SECONDS` فقط جلوی حلقه‌ی بی‌پایان یا مصرف غیرمنتظره را می‌گیرد؛
+  مقدار تولیدی در `env.production.example` آمده است. مایگریشن
+  `supabase/migrations/20261105_engine_budget.sql` باید روی دیتابیس هاست‌شده اعمال
   شده باشد، وگرنه لاگ هشدار می‌دهد (بازی خراب نمی‌شود).

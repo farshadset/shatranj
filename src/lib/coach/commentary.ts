@@ -40,6 +40,10 @@ export interface CoachLineInput {
   situation?: CoachSituation
   /** The named opening the game is following, when the page could recognise it. */
   opening?: OpeningMatch | null
+  /** Which seat the reader played, so the coach can tell their moves from the opponent's. */
+  readerColor?: 'white' | 'black' | null
+  /** The engine's best reply after this move, when the page knows it. */
+  replySan?: string | null
 }
 
 /** The classes collapsed into the six things a coach says differently. */
@@ -154,9 +158,57 @@ function factsOf(move: AnalysisMove, mover: string): Facts {
 function costClause(facts: Facts): string | null {
   if (facts.chanceLost >= 25) return 'بخش بزرگی از شانس بردت'
   if (facts.chanceLost >= 10) return 'بخش خوبی از شانس بردت'
-  if (facts.chanceLost >= 1) return 'کمی از شانس بردت'
-  if (facts.cp > 0) return 'کمی از برتری'
+  if (facts.chanceLost >= 1) return 'یه خرده از شانس بردت'
+  if (facts.cp > 0) return 'یه خرده از برتری'
   return null
+}
+
+/** The verdict words a detail can repeat from an opener. */
+const VERDICT_WORDS = new Set([
+  'بهتر',
+  'اشتباه',
+  'گران',
+  'خوب',
+  'بد',
+  'دقیق',
+  'درست',
+  'فرصت',
+  'کتاب',
+  'قبول',
+])
+
+/** The word without its comparative or indefinite ending, so بهتری/بهترین meet بهتر. */
+function verdictStem(word: string): string {
+  const clean = word.replace(/[^\p{L}\p{N}]/gu, '')
+  if (clean.endsWith('ین')) return clean.slice(0, -2)
+  if (clean.endsWith('ی')) return clean.slice(0, -1)
+  return clean
+}
+
+function verdictWords(line: string): string[] {
+  return line
+    .split(/\s+/)
+    .map(verdictStem)
+    .filter((word) => VERDICT_WORDS.has(word))
+}
+
+/** Whether opener and detail judge the move in the same word. */
+function sharesVerdict(open: string, detail: string): boolean {
+  const openWords = verdictWords(open)
+  return verdictWords(detail).some((word) => openWords.includes(word))
+}
+
+/** Whether the opener already said what this detail would say again. */
+function repeatsWords(open: string, detail: string, facts: Facts): boolean {
+  if (open.includes(facts.san) && detail.includes(facts.san)) return true
+  if (
+    facts.piece !== 'سرباز' &&
+    open.includes(facts.piece) &&
+    detail.includes(facts.piece)
+  ) {
+    return true
+  }
+  return false
 }
 
 /** Fills the few placeholders an opener or closer may carry from the move. */
@@ -176,82 +228,19 @@ type Detail = (facts: Facts) => string | null
  * was X" in a position with no engine answer would be the review inventing a fact,
  * which is the one thing this whole page exists not to do.
  */
-const BOOKISH_DETAILS: Record<Group, Detail[]> = {
+/**
+ * The middle sentence: what the move actually did, measured, in spoken Persian.
+ *
+ * Every line returns null when its premise is false rather than writing around it,
+ * and the caller drops the nulls before choosing. A detail that says "the best move
+ * was X" in a position with no engine answer would be the review inventing a fact,
+ * which is the one thing this whole page exists not to do.
+ */
+const DETAILS: Record<Group, Detail[]> = {
   book: [],
   sharp: [
-    (f) => `${f.san} همان انتخابی بود که موتور هم می‌کرد.`,
-    (f) => (f.mate ? 'راه مات را دیدی.' : 'چیزی به حریف نداد.'),
-    (f) =>
-      f.castle
-        ? 'قلعه رفتن هم شاه را امن کرد و هم رخ را وارد بازی.'
-        : f.capture
-          ? `${f.piece} را در بهترین لحظه جلو انداختی.`
-          : `${f.piece} را در خانهٔ درستی گذاشتی.`,
-    (f) => (f.check ? 'کیش هم داد و حریف را مجبور به جواب کرد.' : 'نوبت را هم از دست ندادی.'),
-  ],
-  solid: [
-    (f) => (f.best ? `${f.best} کمی دقیق‌تر بود، ولی اختلاف کم است.` : 'انتخاب خوبی بود.'),
-    (f) => {
-      const cost = costClause(f)
-      return cost ? `فقط ${cost} کم شد.` : 'چیزی از دست ندادی.'
-    },
-    () => 'موقعیت را نگه داشتی.',
-  ],
-  slip: [
-    (f) => (f.best ? `${f.best} اینجا دقیق‌تر بود.` : 'حرکت بهتری هم وجود داشت.'),
-    (f) => {
-      const cost = costClause(f)
-      return cost ? `${cost} کم شد.` : null
-    },
-    (f) => (f.check ? 'کیش دادی، ولی کیش تنها کافی نیست.' : 'حریف بعدش یک فرصت کوچک داشت.'),
-    (f) => (f.best ? `بهتر بود به جای ${f.san}، ${f.best} را بازی می‌کردی.` : null),
-  ],
-  mistake: [
-    (f) => (f.best ? `${f.best} اینجا خیلی بهتر بود.` : 'بهتر از این هم می‌شد بازی کرد.'),
-    (f) => {
-      const cost = costClause(f)
-      return cost ? `${cost} کم شد.` : null
-    },
-    (f) =>
-      f.lostAdvantage
-        ? 'قبلاً بهتر بودی و بعدش حریف جلو افتاد.'
-        : f.mateAgainst
-          ? 'بعدش مات نزدیک شد.'
-          : 'حریف بعدش ادامهٔ روشنی داشت.',
-    (f) => (f.best ? `بهتر بود به جای ${f.san}، ${f.best} را بازی می‌کردی.` : null),
-    (f) =>
-      f.thinkSeconds !== null && f.thinkSeconds <= 2
-        ? 'در همان یکی دو ثانیه هم بازی کردی.'
-        : null,
-  ],
-  blunder: [
-    (f) => (f.best ? `${f.best} اینجا لازم بود.` : 'جای بهتری هم بود.'),
-    (f) => {
-      const cost = costClause(f)
-      return cost ? `${cost} کم شد.` : null
-    },
-    (f) =>
-      f.check
-        ? 'کیش داد، ولی کیش تنها کافی نیست.'
-        : f.lostAdvantage
-          ? 'قبلاً بهتر بودی و بعدش بازی به حریف برگشت.'
-          : 'حریف بعدش مسیر روشنی داشت.',
-    (f) => (f.mateAgainst ? 'بعدش ماتِ خودت نزدیک شد.' : null),
-    (f) => (f.best ? `بهتر بود به جای ${f.san}، ${f.best} را بازی می‌کردی.` : null),
-    (f) => (f.winningBefore ? 'موقعیت خوبی داشتی و همین‌طور رهایش کردی.' : null),
-    (f) =>
-      f.thinkSeconds !== null && f.thinkSeconds < 2
-        ? 'در کمتر از دو ثانیه تصمیم گرفتی؛ همین کم بود.'
-        : null,
-  ],
-}
-
-/** The same facts in the voice the other two coaches speak: plain, spoken Persian. */
-const COLLOQUIAL_DETAILS: Record<Group, Detail[]> = {
-  book: [],
-  sharp: [
-    (f) => `${f.san} همون انتخاب موتور بود.`,
-    (f) => (f.mate ? 'راه مات رو دیدی.' : 'چیزی به حریف نداد.'),
+    () => 'دقیقاً همون حرکتی بود که موتور پیشنهاد می‌داد.',
+    (f) => (f.mate ? 'راه مات رو دیدی.' : 'چیزی از دست ندادی.'),
     (f) =>
       f.castle
         ? 'قلعه رفت و هم شاه امن شد هم رخ اومد بازی.'
@@ -261,7 +250,7 @@ const COLLOQUIAL_DETAILS: Record<Group, Detail[]> = {
     (f) => (f.check ? 'کیش هم داد و حریف رو مجبور کرد جواب بده.' : 'نوبت رو هم از دست ندادی.'),
   ],
   solid: [
-    (f) => (f.best ? `${f.best} یه کم دقیق‌تر بود، ولی اختلافش کمه.` : 'انتخاب خوبی بود.'),
+    (f) => (f.best ? `${f.best} انتخاب بهتری بود، ولی اختلافش کمه.` : 'انتخاب خوبی بود.'),
     (f) => {
       const cost = costClause(f)
       return cost ? `فقط ${cost} کم شد.` : 'چیزی از دست ندادی.'
@@ -269,16 +258,16 @@ const COLLOQUIAL_DETAILS: Record<Group, Detail[]> = {
     () => 'موقعیت رو نگه داشتی.',
   ],
   slip: [
-    (f) => (f.best ? `${f.best} اینجا دقیق‌تر بود.` : 'حرکت بهتری هم بود.'),
+    (f) => (f.best ? `${f.best} بهتر بود.` : 'حرکت بهتری هم بود.'),
     (f) => {
       const cost = costClause(f)
       return cost ? `${cost} کم شد.` : null
     },
-    (f) => (f.check ? 'کیش دادی، ولی کیش تنها کافی نیست.' : 'حریف بعدش یه فرصت کوچیک داشت.'),
+    (f) => (f.check ? 'کیش دادی، ولی کیش تنها کافی نیست.' : 'حریف بعدش می‌توانست جلو بیفتد.'),
     (f) => (f.best ? `بهتر بود جای ${f.san}، ${f.best} رو بازی می‌کردی.` : null),
   ],
   mistake: [
-    (f) => (f.best ? `${f.best} اینجا خیلی بهتر بود.` : 'می‌شد بهتر هم بازی کرد.'),
+    (f) => (f.best ? `${f.best} خیلی بهتر بود.` : 'می‌شد بهتر هم بازی کرد.'),
     (f) => {
       const cost = costClause(f)
       return cost ? `${cost} کم شد.` : null
@@ -293,10 +282,10 @@ const COLLOQUIAL_DETAILS: Record<Group, Detail[]> = {
     (f) => (f.thinkSeconds !== null && f.thinkSeconds <= 2 ? 'تو همون یکی دو ثانیه بازی کردی.' : null),
   ],
   blunder: [
-    (f) => (f.best ? `${f.best} اینجا لازم بود.` : 'جای بهتری هم بود.'),
+    (f) => (f.best ? `${f.best} لازم بود.` : 'جای بهتری هم بود.'),
     (f) => {
       const cost = costClause(f)
-      return cost ? `${cost} رفت.` : null
+      return cost ? `${cost} کم شد.` : null
     },
     (f) =>
       f.check
@@ -314,18 +303,67 @@ const COLLOQUIAL_DETAILS: Record<Group, Detail[]> = {
   ],
 }
 
-type Tone = 'bookish' | 'colloquial'
-
-/** Which of the two detail voices each coach speaks in. */
-const TONE: Record<CoachId, Tone> = {
-  ostad: 'bookish',
-  arash: 'colloquial',
-  mehrava: 'colloquial',
+function detailsFor(group: Group, facts: Facts): string[] {
+  return DETAILS[group]
+    .map((detail) => detail(facts))
+    .filter((line): line is string => Boolean(line))
 }
 
-function detailsFor(group: Group, facts: Facts, tone: Tone): string[] {
-  const pool = tone === 'colloquial' ? COLLOQUIAL_DETAILS : BOOKISH_DETAILS
-  return pool[group]
+/** How much the opponent gave up, said as their loss rather than the reader's. */
+function opponentCost(facts: Facts): string | null {
+  if (facts.chanceLost >= 25) return 'بخش بزرگی از برتری‌اش'
+  if (facts.chanceLost >= 10) return 'بخش خوبی از برتری‌اش'
+  if (facts.cp > 0) return 'یه خرده از برتری‌اش'
+  return null
+}
+
+/**
+ * The middle sentence about the opponent's move.
+ *
+ * The same measured facts, turned around: what cost the mover winning chances is an
+ * opportunity for the reader, and the engine's preferred move is named as the one
+ * the opponent did not find rather than as a correction of the reader, who did not
+ * play this move at all.
+ */
+const OPPONENT_DETAILS: Record<Group, Detail[]> = {
+  book: [],
+  sharp: [
+    (f) => `${f.san} انتخاب خوبی بود.`,
+    (f) => (f.check ? 'کیش هم داد؛ حواست به شاه باشد.' : 'فشار را روی تو آورد.'),
+    (f) => (f.capture ? 'یک مهره گرفت؛ مراقب مهره‌هایت باش.' : null),
+  ],
+  solid: [
+    (f) => `${f.san} بد نبود.`,
+    () => 'همان‌طور که بود نگهش داشت.',
+  ],
+  slip: [
+    (f) => (f.best ? `${f.san} دقیق نبود؛ ${f.best} را داشت.` : `${f.san} دقیق نبود.`),
+    (f) => {
+      const cost = opponentCost(f)
+      return cost ? `${cost} کم شد.` : null
+    },
+  ],
+  mistake: [
+    (f) => (f.best ? `${f.san} اشتباه بود؛ ${f.best} بهتر بود.` : `${f.san} اشتباه بود.`),
+    (f) => {
+      const cost = opponentCost(f)
+      return cost ? `${cost} کم شد.` : null
+    },
+    (f) => (f.winningBefore ? 'برتری‌اش داشت از دست می‌رفت.' : null),
+  ],
+  blunder: [
+    (f) => (f.best ? `${f.san} گران بود؛ ${f.best} را داشت.` : `${f.san} گران بود.`),
+    (f) => {
+      const cost = opponentCost(f)
+      return cost ? `${cost} کم شد.` : null
+    },
+    (f) => (f.winningBefore ? 'برتری‌اش را با همین حرکت رها کرد.' : null),
+    (f) => (f.check ? 'کیش داد، ولی کیش خوبی نبود.' : null),
+  ],
+}
+
+function opponentDetailsFor(group: Group, facts: Facts): string[] {
+  return OPPONENT_DETAILS[group]
     .map((detail) => detail(facts))
     .filter((line): line is string => Boolean(line))
 }
@@ -333,6 +371,9 @@ function detailsFor(group: Group, facts: Facts, tone: Tone): string[] {
 interface Voice {
   open: Record<Group, string[]>
   close: Record<Group, string[]>
+  /** The same two slots for the opponent's moves: the reader did not play them. */
+  opponentOpen: Record<Group, string[]>
+  opponentClose: Record<Group, string[]>
 }
 
 /**
@@ -353,295 +394,166 @@ interface Voice {
  * entry among several, so it appears now and then rather than on every move.
  */
 const VOICES: Record<CoachId, Voice> = {
-  ostad: {
-    open: {
-      book: [
-        'این افتتاحیه هنوز از کتاب است.',
-        'تا اینجا شروع بازی است، نه انتخاب تو.',
-        'کتاب این حرکت را می‌شناسد.',
-        'اینجا هنوز از حافظهٔ جمعی شطرنج نقل می‌کنی.',
-        'هوووم، {piece} به خونهٔ {to}… از کتاب.',
-      ],
-      sharp: [
-        'دقیق بود.',
-        'این حرکت را موتور هم دوست دارد.',
-        'همان چیزی را دیدی که باید.',
-        '{san} انتخاب درستی بود.',
-        'اینجا خوب دیدی.',
-        'هوووم، {piece} به خونهٔ {to}… خوب نشست.',
-      ],
-      solid: [
-        'قابل قبول بود.',
-        'حرکت بدی نبود.',
-        'نزدیک بودی.',
-        '{san} را می‌شد بهتر هم بازی کرد، ولی نه خیلی.',
-        'اینجا کار درستی کردی.',
-        'هوووم، {piece} به خونهٔ {to}… بد نبود.',
-      ],
-      slip: [
-        'اینجا کمی دقت کم شد.',
-        'حواس‌پرتی بود، نه فاجعه.',
-        'حرکت بد نیست، ولی بهترین نیست.',
-        '{san} را با عجله زدی.',
-        'یک چیز کوچک را جا انداختی.',
-        'هوووم، {piece} به خونهٔ {to}… اینجا دقت لازم بود.',
-      ],
-      mistake: [
-        'این یکی را باید می‌دیدی.',
-        'اشتباه شد.',
-        'موقعیت را جدی از دست دادی.',
-        '{san} به حریف فرصت داد.',
-        'اینجا رفتی توی تله.',
-        'هوووم، {piece} به خونهٔ {to}… این یکی خوب نبود.',
-      ],
-      blunder: [
-        'این حرکت سنگین بود.',
-        'اینجا تقریباً بازی عوض شد.',
-        'حیف شد.',
-        'اینجا یک اشتباه بزرگ بود.',
-        'این یکی سخت بود.',
-        'اینجا یک لحظه غفلت کافی بود.',
-        'هوووم، {piece} به خونهٔ {to}… این یکی سخت بود.',
-      ],
-    },
-    close: {
-      book: [
-        'حالا که بازی تمام شده، بپرس این حرکت چه چیزی را می‌پوشاند.',
-        'وقتی کتاب تمام شد، اصولش را با خودت ببر.',
-        'اینجا فرصت خوبی بود که «چرا»ی حرکت را بفهمی.',
-        'کتاب شروع را می‌گوید، نه وسط بازی را.',
-      ],
-      sharp: [
-        'این را نگه دار: حرکت خوب چیزی می‌سازد، نه فقط چیزی را نمی‌بازد.',
-        'در بازی بعد هم همین سؤال را بپرس: چه چیزی را تهدید می‌کنم؟',
-        'حریف هم مجبور شد مشکل را حل کند.',
-        'دقت را تکرار کن، نه حرکت را.',
-        'این‌طور بازی کن: هر حرکت یک هدف داشته باشد.',
-      ],
-      solid: [
-        'در بازی بعد، اول تهدید حریف را ببین.',
-        'اگر وقت داشتی، گزینهٔ کیش و گرفتن را هم حساب کن.',
-        'دقت همین است: یک قدم کوچک هر بار.',
-        'خوب بود، ولی بهترین هنوز روی میز بود.',
-        'یک لحظه بیشتر فکر کردن، همین بود که کم شد.',
-      ],
-      slip: [
-        'سؤال درست این بود: این حرکت چه چیزی را تهدید می‌کند؟',
-        'دفعهٔ بعد یک نفس بکش و گزینه‌های کیش، گرفتن و تهدید را بشمار.',
-        'همین یک قدم بود که بازی را عوض کرد.',
-        'دفعهٔ بعد اول تهدید حریف را ببین.',
-        'کمی صبر و خیلی دقت؛ همین کم بود.',
-      ],
-      mistake: [
-        'قبل از آن حرکت باید آخرین تهدید حریف را می‌دیدی.',
-        'اشتباه‌ها همین‌جا درس می‌شوند: کدام مهره بی‌دفاع ماند؟',
-        'این را در بازی بعد با دقت جبران کن.',
-        'یک حرکت صبر بیشتر، این را عوض می‌کرد.',
-        'دفاع را جدی بگیر؛ همین‌جا کم بود.',
-      ],
-      blunder: [
-        'پیش از هر حرکت، سؤال آخر باید این باشد: بعدش حریف چه می‌کند؟',
-        'این یکی را در دفترت بنویس.',
-        'آرام باش؛ مهم‌تر از نتیجه، یاد گرفتن است.',
-        'از اینجا به بعد فقط با دقت.',
-        'هر حرکت را با تهدیدش بسنج.',
-        'یک نفس بکش و دوباره بشمار.',
-      ],
-    },
-  },
   arash: {
     open: {
       book: [
-        'کتابه؛ هنوز بازی خودت شروع نشده.',
-        'اینا رو حفظ نکن، بفهم.',
-        'حریف هم همینو می‌دونه.',
-        'هنوز داری از کتاب می‌خونی.',
-        'خب، {piece} رفت خونهٔ {to}… کتابه.',
+        'اینجا هنوز تو کتاب افتتاحیه هستیم.',
+        'این حرکت شناخته‌شده‌ست؛ حریف هم همین رو می‌دونه.',
+        'اینا رو حفظ نکن، ایده‌ش رو بفهم.',
+        'تا اینجا مسیر کتابه.',
+        'خب، {piece} رفت خونهٔ {to}… این هم از کتابه.',
       ],
       sharp: [
-        'آفرین، همین حرکت بود.',
-        'حالا اینو ببین: دقیقاً همین.',
-        'حریف باید جواب بده، خوبه.',
-        '{san} رو خوب دیدی.',
-        'اینو می‌پسندم.',
+        'آفرین، این حرکت درست بود.',
+        'خوب دیدی؛ همین درست بود.',
+        'حریف حالا باید جواب درستی پیدا کنه.',
+        '{san} انتخاب خوبی بود.',
+        'این حرکت رو دوست دارم.',
         'ببین، {piece} رفت خونهٔ {to}… خوب نشست.',
       ],
       solid: [
-        'بد نبود، ولی بهترین هم نبود.',
-        'خب، قبول.',
-        'هنوز می‌تونی بهتر باشی.',
+        'بد نبود، ولی می‌شد بهتر هم بود.',
+        'قبولش دارم.',
+        'نزدیکی، ولی هنوز جای بهتر هم بود.',
         '{san}؛ بد نیست.',
-        'قبول، ولی نه عالی.',
+        'خوب بود، ولی بهترین نه.',
         'خب، {piece} رفت خونهٔ {to}… قبوله.',
       ],
       slip: [
-        'دقیق نبودی.',
-        'همین‌جا کم آوردی.',
-        'حواس‌پرت شدی.',
-        '{san} رو شل بازی کردی.',
-        'یه قدم عقب رفتی.',
-        'ببین، {piece} رفت خونهٔ {to}… اینجا شل بود.',
+        'اینجا با عجله حرکت کردی.',
+        'حواس‌پرت شدی، ولی فاجعه نیست.',
+        'حرکت بدی نبود، ولی بهتر هم بود.',
+        '{san} رو با عجله زدی.',
+        'یه فرصت کوچیک از دستت رفت.',
+        'ببین، {piece} رفت خونهٔ {to}…',
       ],
       mistake: [
-        'این اشتباه بود.',
-        'چیکار کردی؟',
-        'این یکی رو از دست دادی.',
-        '{san}؟ جدی؟',
-        'اینجا کم آوردی.',
-        'خب، {piece} رفت خونهٔ {to}… این یکی نه.',
+        'این یکی اشتباه بود.',
+        'اینجا اشتباه کردی.',
+        'این حرکت به حریف برتری داد.',
+        '{san}؟ اینجا باید بهتر نگاه می‌کردی.',
+        'یه اشتباه بود، ولی بازی تموم نشده.',
+        'خب، {piece} رفت خونهٔ {to}…',
       ],
       blunder: [
-        'این دیگه چی بود؟',
-        'بازی رو دادی دست حریف.',
-        'این یکی نه.',
-        'این دیگه زیاده‌روی بود.',
-        'این حرکت رو از کجا آوردی؟',
-        'نه، این‌جوری نمی‌شه.',
-        'ببین، {piece} رفت خونهٔ {to}… این یکی نه.',
+        'این حرکت برات گرون بود.',
+        'اینجا موقعیت عوض شد.',
+        'این یکی سنگین بود.',
+        'اینجا اشتباه بزرگی کردی.',
+        'حیف شد؛ این حرکت رو نمی‌خواستیم.',
+        'بعد از این حرکت، بازی برای حریف باز شد.',
+        'ببین، {piece} رفت خونهٔ {to}…',
       ],
     },
     close: {
       book: [
-        'از خونهٔ کتاب که بیرون آمدی، بازی خودت شروع شد.',
-        'دیگه منتظر حریف نمون.',
-        'اینجا کسی برنده نشد؛ خودت بازی رو شروع کن.',
-        'کتاب که تموم شد، تازه شروع می‌شه.',
+        'اینها فقط شروع کارند؛ ادامه‌شان را خودت بساز.',
+        'وقتی از تئوری خارج شدیم، اصولش را با خودت ببر.',
+        'با حوصله پیش برو؛ بازی تازه دارد شروع می‌شود.',
+        'به هر حرکت کمی بیشتر فکر کن.',
       ],
       sharp: [
-        'همین فشار رو در بازی بعد هم ادامه بده.',
-        'نذاشتی نفس بگیره.',
-        'خوب بازی کردی؛ حالا تکرارش کن.',
-        'حریف رو عقب نگه داشتی.',
-        'مسیرت درست بود، ادامه بده.',
+        'همین‌طور محکم ادامه بده.',
+        'عالی بود؛ همین را تکرار کن.',
+        'همین تمرکز را نگه دار.',
+        'بازی هنوز تمام نشده؛ پیش برو.',
+        'دفعهٔ بعد هم همین‌قدر خوب بازی کن.',
       ],
       solid: [
-        'دفعهٔ بعد سریع‌تر تصمیم نگیر.',
-        'دفعهٔ بعد همه‌چیز رو روی میز بذار، بعد حرکت کن.',
-        'تو بازی بعد، حواست باشه.',
-        'یه کم دقیق‌تر، همین.',
-        'بهترین رو می‌خواستی، نه قبول رو.',
+        'دفعهٔ بعد یه کم بیشتر فکر کن.',
+        'همهٔ گزینه‌ها را ببین، بعد حرکت کن.',
+        'هر حرکت یک فرصت تازه است؛ پیش برو.',
+        'یه کم بیشتر فکر کن، همین.',
+        'به کافی راضی نشو؛ بیشتر بخواه.',
       ],
       slip: [
-        'دفعهٔ بعد هدیه نده.',
-        'دفعهٔ بعد یه ثانیه بیشتر فکر کن.',
-        'جبرانش کن، ولی تکرارش نکن.',
-        'تو بازی بعد بیدارتر باش.',
-        'اینو تو بازی بعد جبران کن.',
+        'دفعهٔ بعد صفحه را دقیق‌تر بررسی کن.',
+        'نفس عمیقی بکش و گزینه‌ها را دوباره مرور کن.',
+        'درسش رو بگیر و نگران نباش.',
+        'دفعهٔ بعد با حوصله‌تر باش.',
+        'این را جبران کن.',
       ],
       mistake: [
-        'دیگه این اشتباه رو نکن.',
-        'حریف بو کرد؛ ولی دست‌پاچه نشو.',
-        'این یکی رو بذار حساب اشتباه‌هات.',
-        'دفاع رو جدی بگیر.',
+        'دفعهٔ بعد قبل از حرکت، صفحه را دقیق‌تر بررسی کن.',
+        'حالا با حوصله جبران کن.',
+        'از این اشتباه یاد بگیر.',
         'خون‌سرد باش و جبران کن.',
+        'این اشتباه را یادداشت کن.',
       ],
       blunder: [
-        'دفعهٔ بعد بیدارتر باش!',
-        'بازی هنوز تموم نشده بود؛ ولی دیگه آسون نده.',
-        'روی هر حرکت فکر کن، نه فقط این یکی.',
-        'جدی بگیر.',
-        'از اینجا باید محکم‌تر بازی می‌کردی.',
-        'همین اشتباه رو دوباره نکن.',
+        'نفس بکش و از اینجا محکم‌تر بازی کن.',
+        'قبل از هر حرکت، صفحه را دقیق‌تر بررسی کن.',
+        'هنوز بازی تمام نشده؛ جبران کن.',
+        'این اشتباه را تکرار نکن.',
+        'روی هر حرکت فکر کن، نه فقط حرکت آخر.',
+      ],
+    },
+    opponentOpen: {
+      book: [
+        'حریف هم دارد از کتاب بازی می‌کند.',
+        'این هم یک حرکت کتابی است.',
+        'افتتاحیه ادامه دارد.',
+      ],
+      sharp: [
+        'حریف خوب بازی کرد.',
+        'این حرکت حریف خوب بود.',
+        'حریف حرکت درست را دید.',
+      ],
+      solid: [
+        'حریف حرکت بدی نزد.',
+        'حریف بد بازی نکرد.',
+        'حریف وضعیت را عوض نکرد.',
+      ],
+      slip: [
+        'حریف یه لحظه حواسش پرت شد.',
+        'حریف بهترین حرکت را نزد.',
+        'این حرکت حریف بهترین نبود.',
+      ],
+      mistake: [
+        'حریف اشتباه کرد.',
+        'این یکی از حریف درست نبود.',
+        'حریف یه قدم اشتباه برداشت.',
+      ],
+      blunder: [
+        'حریف اشتباه بزرگی کرد.',
+        'حریف بی‌احتیاطی کرد.',
+        'این حرکت از حریف گران تمام شد.',
+      ],
+    },
+    opponentClose: {
+      book: [
+        'موقعیت هنوز در مسیر شناخته‌شده است.',
+        'صبر کن بازی باز شود.',
+        'حرف تازه‌ای در این موقعیت نیست.',
+      ],
+      sharp: [
+        'حواست به حرکاتش باشد.',
+        'دفاع را جدی بگیر.',
+        'بهترین جوابش را پیدا کن.',
+      ],
+      solid: [
+        'پیش برو، چیزی از دست نرفته.',
+        'نوبت توست که بهتر بازی کنی.',
+        'حواست را جمع کن، بازی نزدیک است.',
+      ],
+      slip: [
+        'این فرصت را جدی بگیر.',
+        'بهترین جواب را پیدا کن، همین الان.',
+        'فرصت کوچکی به دستت آمد؛ از دستش نده.',
+      ],
+      mistake: [
+        'از این فرصت استفاده کن، تا دیر نشده.',
+        'حالا وقت خوبی برای فکر کردن است.',
+        '{reply} را ببین؛ همین ادامه درست است.',
+      ],
+      blunder: [
+        'این فرصت را از دست نده.',
+        'حالا نوبت توست؛ محکم بازی کن.',
+        '{reply} بهترین جواب اینجا است.',
+        'وقت خوبی است؛ بهترین ادامه‌ات را پیدا کن.',
       ],
     },
   },
-  mehrava: {
-    open: {
-      book: [
-        'تا اینجا همه‌چیز طبق کتابه.',
-        'این حرکت رو خیلی‌ها بازی می‌کنن.',
-        'فعلاً همه‌چیز مرتبه.',
-        'اینجا هنوز مسیر آشناس.',
-        '{piece} رفت خونهٔ {to}… آشناست.',
-      ],
-      sharp: [
-        'چه خوب!',
-        'این یکی رو عالی زدی.',
-        'دقیقاً همینو می‌خواستیم.',
-        '{san} قشنگ بود.',
-        'آفرین!',
-        '{piece} رفت خونهٔ {to}… چه خوب.',
-      ],
-      solid: [
-        'خوب بود!',
-        'قابل قبوله.',
-        'نزدیک بودی.',
-        '{san} بد نبود.',
-        'خوب پیش میری.',
-        '{piece} رفت خونهٔ {to}… خوب بود.',
-      ],
-      slip: [
-        'نزدیک بود!',
-        'اشکالی نداره، حرکت بدی نبود.',
-        'کمی از راه فاصله گرفتی.',
-        '{san} خوب بود، ولی نه بهترین.',
-        'یه فرصت کوچیک دادی، مهم نیست.',
-        '{piece} رفت خونهٔ {to}… نزدیک بود.',
-      ],
-      mistake: [
-        'این یکی درست نبود.',
-        'همه اشتباه می‌کنن.',
-        'کمی از دستت رفت.',
-        '{san} به حریف ادامه داد.',
-        'این یکی سخت شد.',
-        '{piece} رفت خونهٔ {to}… این یکی نشد.',
-      ],
-      blunder: [
-        'این یکی خیلی سخت بود.',
-        'اشکالی نداره، اتفاق می‌افته.',
-        'این یکی گرون بود.',
-        'اینجا یه اشتباه بزرگ شد.',
-        'اینجا شوکه شدم.',
-        'این یکی رو رها کردی.',
-        '{piece} رفت خونهٔ {to}… این یکی سخت بود.',
-      ],
-    },
-    close: {
-      book: [
-        'حالا کم‌کم بازی خودت شروع شد.',
-        'نگران نباش، ادامه بده.',
-        'هر بازی‌ای از یه جایی به بعد مال خودته.',
-        'با آرامش ادامه بده.',
-      ],
-      sharp: [
-        'همین حس رو یادت نگه دار.',
-        'داری خوب پیش میری.',
-        'خیلی خوب بود، واقعاً.',
-        'به خودت افتخار کن.',
-        'همین‌جوری ادامه بده.',
-      ],
-      solid: [
-        'اشکالی نداره، بازی بعدی جبرانش می‌کنی.',
-        'کم‌کم دقیق‌تر می‌شی.',
-        'همین که فکر می‌کردی کافیه.',
-        'یه قدم بهتر، همین.',
-        'وقت داری، ادامه بده.',
-      ],
-      slip: [
-        'ولی کافی بود، نگران نباش.',
-        'از این یکی یاد بگیر و برو جلو.',
-        'هنوز بازی سر جاش بود.',
-        'دفعهٔ بعد دقیق‌تر باش.',
-        'خون‌سرد باش، خوب می‌شی.',
-      ],
-      mistake: [
-        'نگران نباش، جبرانش می‌کنی.',
-        'قدم بعدی رو محکم بردار.',
-        'اینو یاد بگیر و ادامه بده.',
-        'بازی تموم شد، ولی درسش موند.',
-        'یه نفس بکش، دوباره نگاه کن.',
-      ],
-      blunder: [
-        'نفس بکش؛ بازی بعدی از نو شروع می‌شه.',
-        'هر اشتباه یه درسه؛ همینو ببر.',
-        'رهاش نکن، ادامه بده.',
-        'دوباره تمرکز کن.',
-        'جبرانش می‌کنی، باور کن.',
-        'قدم بعدی رو آروم بردار.',
-      ],
-    },
-  },
-
 }
 
 /**
@@ -653,43 +565,58 @@ const VOICES: Record<CoachId, Voice> = {
  */
 interface SpecialVoice {
   mate: string[]
+  /** The same moment when it was the opponent who delivered it. */
+  mated: string[]
   draw: string[]
   repetition: string[]
 }
 
 const SPECIALS: Record<CoachId, SpecialVoice> = {
-  ostad: {
-    mate: [
-      'مات! با {san} بازی را بستی.',
-      'مات! {san} آخرین حرکت بازی بود.',
-      'مات! پایان تمیزی بود.',
-    ],
-    draw: ['بازی مساوی شد ({reason}).', 'این یکی مساوی است: {reason}.'],
-    repetition: [
-      'این موقعیت قبلاً هم آمده بود؛ یک بار دیگر تکرار شود، بازی مساوی می‌شود.',
-      'دو بار همین موقعیت شد؛ تکرار سوم بازی را مساوی می‌کند.',
-    ],
-  },
   arash: {
     mate: [
-      'مات! با {san} حریف رو خوابوندی.',
-      'تموم شد؛ {san} و مات.',
-      'مات! همین رو می‌خواستم.',
+      'مات! با {san} بازی رو تموم کردی.',
+      'مات شد؛ {san} آخرین حرکت بازی بود.',
+      'مات! خوب تمومش کردی.',
     ],
-    draw: ['مساوی شد ({reason}).', 'بازی مساوی: {reason}.'],
+    mated: [
+      'حریف با {san} ماتت کرد؛ بازی تمام شد.',
+      'مات شدی؛ {san} آخرین حرکت حریف بود.',
+      'بازی با مات حریف تمام شد؛ ازش درس بگیر.',
+    ],
+    draw: ['بازی مساوی شد ({reason}).', 'این بازی با مساوی تموم شد: {reason}.'],
     repetition: [
       'این موقعیت تکراریه؛ یک بار دیگه و بازی مساوی می‌شه.',
-      'داری تکرار می‌کنی؛ مواظب باش.',
+      'همین موقعیت دوباره تکرار شد؛ مراقب باش.',
     ],
   },
-  mehrava: {
-    mate: ['مات! با {san} بازی تموم شد. عالی بود!', 'مات! خوب بازی کردی.'],
-    draw: ['بازی مساوی شد ({reason}). هر دو خوب بازی کردید.', 'مساوی! {reason}.'],
-    repetition: [
-      'این موقعیت دوباره تکرار شد؛ یک بار دیگه مساوی می‌شه.',
-      'همین موقعیت بود؛ یک بار دیگه و مساوی.',
-    ],
-  },
+}
+
+/**
+ * What each coach says while the game is still inside a named opening.
+ *
+ * The name comes from the lessons data, so it is the same name the lessons page
+ * uses for the same line. Said only on book moves: once the engine stops calling
+ * the move theory, the name of the opening is no longer the most useful thing to
+ * say about it.
+ */
+const OPENING_LINES: Record<CoachId, string[]> = {
+  arash: [
+    'آره، شروع بازی «{opening}»؛ بهتر از این نمی‌شه.',
+    'این «{opening}» است؛ حرکت تمیزی بود.',
+    'تو خط «{opening}» هستیم؛ همین مسیر درسته.',
+    '«{opening}»؛ ایدهٔ اصلیش رو ببین و ادامه بده.',
+    'این حرکت از «{opening}» میاد؛ حریف هم همین رو می‌دونه.',
+  ],
+}
+
+/** A small stable hash, so a seed string becomes an index without any randomness. */
+function hashSeed(text: string): number {
+  let hash = 2166136261
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return hash >>> 0
 }
 
 /** Why the game is drawn, in words a reader who has never seen the rule can follow. */
@@ -705,51 +632,17 @@ function specialLine(
   coachId: CoachId,
   situation: CoachSituation,
   seedBase: string,
+  reader: boolean,
 ): string | null {
   const voice = SPECIALS[coachId]
-  const pick = (pool: string[], slot: string) => pool[hashSeed(`${seedBase}|${slot}`) % pool.length]
-  if (situation.mateDelivered) return pick(voice.mate, 'mate')
+  const pick = (pool: string[], slot: string) =>
+    pool[hashSeed(`${seedBase}|${slot}`) % pool.length]
+  if (situation.mateDelivered) return pick(reader ? voice.mate : voice.mated, 'mate')
   if (situation.stalemate || situation.threefold || situation.insufficient || situation.fiftyMove) {
     return pick(voice.draw, 'draw').replace('{reason}', drawReason(situation))
   }
   if (situation.repetition) return pick(voice.repetition, 'repetition')
   return null
-}
-
-/**
- * What each coach says while the game is still inside a named opening.
- *
- * The name comes from the lessons data, so it is the same name the lessons page
- * uses for the same line. Said only on book moves: once the engine stops calling
- * the move theory, the name of the opening is no longer the most useful thing to
- * say about it.
- */
-const OPENING_LINES: Record<CoachId, string[]> = {
-  ostad: [
-    'این حرکت از کتاب است؛ الان در «{opening}» هستیم.',
-    'کتاب اینجا «{opening}» است؛ به جای حفظ کردن، نقشهٔ آن را بفهم.',
-    '«{opening}»؛ تا اینجا مسیر شناخته‌شده است.',
-  ],
-  arash: [
-    'کتاب است؛ الان تو «{opening}» هستیم.',
-    'این «{opening}» است؛ حریف هم می‌دونه.',
-    '«{opening}»؛ از اینجا به بعد رو خودت بازی کن.',
-  ],
-  mehrava: [
-    'الان تو «{opening}» هستیم؛ همه‌چیز مرتبه.',
-    'این حرکت از «{opening}» میاد.',
-    '«{opening}»؛ مسیر آشناست.',
-  ],
-}
-
-/** A small stable hash, so a seed string becomes an index without any randomness. */
-function hashSeed(text: string): number {
-  let hash = 2166136261
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index)
-    hash = Math.imul(hash, 16777619)
-  }
-  return hash >>> 0
 }
 
 interface Picks {
@@ -758,13 +651,21 @@ interface Picks {
   close: number
 }
 
-function rawPicks(coachId: CoachId, facts: Facts, group: Group, seedBase: string): Picks {
+function rawPicks(
+  coachId: CoachId,
+  facts: Facts,
+  group: Group,
+  seedBase: string,
+  reader: boolean,
+): Picks {
   const voice = VOICES[coachId]
-  const details = detailsFor(group, facts, TONE[coachId])
+  const opens = reader ? voice.open[group] : voice.opponentOpen[group]
+  const closers = reader ? voice.close[group] : voice.opponentClose[group]
+  const details = reader ? detailsFor(group, facts) : opponentDetailsFor(group, facts)
   return {
-    open: hashSeed(`${seedBase}|open`) % voice.open[group].length,
+    open: hashSeed(`${seedBase}|open`) % opens.length,
     detail: details.length > 0 ? hashSeed(`${seedBase}|detail`) % details.length : -1,
-    close: hashSeed(`${seedBase}|close`) % voice.close[group].length,
+    close: hashSeed(`${seedBase}|close`) % closers.length,
   }
 }
 
@@ -780,8 +681,10 @@ function shifted(index: number, count: number, avoid: number[]): number {
 
 /** The same rule for a detail pool, which is chosen by text rather than by index. */
 function shiftedText(index: number, pool: string[], used: Set<string>): number {
-  if (pool.length < 2) return index
-  let next = index
+  if (pool.length === 0) return -1
+  const start = index % pool.length
+  if (pool.length < 2) return start
+  let next = start
   for (let attempt = 0; attempt < pool.length && used.has(pool[next]); attempt += 1) {
     next = (next + 1) % pool.length
   }
@@ -791,12 +694,17 @@ function shiftedText(index: number, pool: string[], used: Set<string>): number {
 /** The line a coach says about a move. */
 export function coachLine(coachId: CoachId, input: CoachLineInput): string {
   const facts = factsOf(input.move, input.mover)
+  const group = groupOf(input.move.class)
   const seedRoot = `${input.gameKey}|${coachId}|${input.move.ply}`
+  const isReaderMove = (move: AnalysisMove) =>
+    !input.readerColor || move.color === input.readerColor
+  const reader = isReaderMove(input.move)
+
   if (input.situation) {
-    const special = specialLine(coachId, input.situation, seedRoot)
+    const special = specialLine(coachId, input.situation, seedRoot, reader)
     if (special) return fill(special, facts)
   }
-  const group = groupOf(input.move.class)
+
   if (input.opening && group === 'book') {
     const pool = OPENING_LINES[coachId]
     return pool[hashSeed(`${seedRoot}|opening`) % pool.length].replace(
@@ -804,57 +712,96 @@ export function coachLine(coachId: CoachId, input: CoachLineInput): string {
       input.opening.name,
     )
   }
+
   const seedFor = (move: AnalysisMove) =>
     `${input.gameKey}|${coachId}|${move.ply}|${group}`
-  const picks = rawPicks(coachId, facts, group, seedFor(input.move))
-
   const voice = VOICES[coachId]
-  const opens = voice.open[group]
-  const closers = voice.close[group]
-  const details = detailsFor(group, facts, TONE[coachId])
+  const opens = reader ? voice.open[group] : voice.opponentOpen[group]
+  const closers = (reader ? voice.close[group] : voice.opponentClose[group]).filter(
+    (line) => !line.includes('{reply}') || Boolean(input.replySan),
+  )
+  const details = reader ? detailsFor(group, facts) : opponentDetailsFor(group, facts)
+  const picks = rawPicks(coachId, facts, group, seedFor(input.move), reader)
 
   /*
-   * Replays the earlier moves of this class and records what each one actually
-   * showed, not what it would have shown alone. The difference matters: the first
-   * blunder may have been shifted off its raw pick because of an even earlier one,
-   * and a later move that only avoided the raw picks would then repeat the shift.
+   * Replays the earlier moves of this class *and this side* and records what each one
+   * actually showed, not what it would have shown alone. The side matters: the
+   * reader's pool and the opponent's are different lengths, so an index from one
+   * says nothing about the other.
    */
   const usedOpens: number[] = []
   const usedCloses: number[] = []
   const usedDetails = new Set<string>()
   for (const move of input.history ?? []) {
-    if (groupOf(move.class) !== group) continue
+    if (groupOf(move.class) !== group || isReaderMove(move) !== reader) continue
     const earlierFacts = factsOf(move, input.mover)
-    const raw = rawPicks(coachId, earlierFacts, group, seedFor(move))
+    const raw = rawPicks(coachId, earlierFacts, group, seedFor(move), reader)
     usedOpens.push(shifted(raw.open, opens.length, usedOpens))
     usedCloses.push(shifted(raw.close, closers.length, usedCloses))
 
-    const pool = detailsFor(group, earlierFacts, TONE[coachId])
+    const pool = reader
+      ? detailsFor(group, earlierFacts)
+      : opponentDetailsFor(group, earlierFacts)
     if (pool.length > 0) {
       usedDetails.add(pool[shiftedText(raw.detail, pool, usedDetails)])
     }
   }
 
-  const open = fill(opens[shifted(picks.open, opens.length, usedOpens)], facts)
-  const close = fill(closers[shifted(picks.close, closers.length, usedCloses)], facts)
-  const detail =
-    details.length > 0
-      ? details[shiftedText(picks.detail, details, usedDetails)]
-      : null
+  const openText = fill(opens[shifted(picks.open, opens.length, usedOpens)], facts)
+  // The opener has already named the piece or the move in some variants; a detail
+  // that names it again reads as a stutter ("cxd5 خوب بود. cxd5 هم انتخاب موتور
+  // بود."). Those details are used only when nothing else fits.
+  const fresh = details.filter(
+    (detail) =>
+      !repeatsWords(openText, detail, facts) &&
+      !sharesVerdict(openText, detail),
+  )
+  const detailPool = fresh.length > 0 ? fresh : details
+  const detailIndex = shiftedText(picks.detail, detailPool, usedDetails)
+  const detail = detailIndex >= 0 ? detailPool[detailIndex] : null
+
+  const closeText = (closer: string) =>
+    fill(closer, facts).replace('{reply}', input.replySan ?? '')
+  // The closer is advice, so it may echo the verdict word by accident ("خوب نشست.
+  // ... خوب بازی کردی"). Those are skipped while another closer is left.
+  const closeOk = (line: string) =>
+    !sharesVerdict(openText, line) &&
+    !(detail !== null && sharesVerdict(detail, line))
+  const closeChoices = closers
+    .map((_, index) => index)
+    .filter((index) => closeOk(closeText(closers[index])))
+  const closePool = closeChoices.length > 0 ? closeChoices : closers.map((_, index) => index)
+  const closeStart = picks.close % closePool.length
+  let closeIndex = closePool[closeStart]
+  for (
+    let attempt = 0;
+    attempt < closePool.length && usedCloses.includes(closeIndex);
+    attempt += 1
+  ) {
+    closeIndex = closePool[(closeStart + attempt + 1) % closePool.length]
+  }
+  const close = closeText(closers[closeIndex])
+
+  // A detail that names the move already carries the verdict ("Kg8 اشتباه بود؛
+  // Rd8 بهتر بود."), so an opener that only repeats it ("این یکی از حریف درست
+  // نبود.") is dropped. The opener still leads when the detail is about the cost or
+  // the position, where it is the only thing that gives the sentence a subject.
+  const open =
+    detail && (detail.includes(facts.san) || sharesVerdict(openText, detail))
+      ? ''
+      : openText
 
   return [open, detail, close].filter((part): part is string => Boolean(part)).join(' ')
 }
 
 /** What a coach says before any move is picked. */
+/** What each coach says before a move is picked. */
+const INTROS: Record<CoachId, string> = {
+  arash: 'یه حرکت انتخاب کن؛ با هم نگاهش می‌کنیم و ازش یاد می‌گیریم.',
+}
+
 export function coachIntro(coachId: CoachId): string {
-  switch (coachId) {
-    case 'arash':
-      return 'یه حرکت انتخاب کن؛ رک و راست درباره‌اش حرف بزنیم.'
-    case 'mehrava':
-      return 'یه حرکت انتخاب کن؛ با هم آروم نگاهش می‌کنیم.'
-    default:
-      return 'یک حرکت را از فهرست انتخاب کن تا با هم ببینیم چه اتفاقی افتاده.'
-  }
+  return INTROS[coachId]
 }
 
 /** Every coach, for a picker that does not want to import the personas itself. */

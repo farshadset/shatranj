@@ -268,12 +268,28 @@ export async function writeCachedAnswer(
   answer: EngineAnswer,
   identity: AnswerIdentity
 ): Promise<void> {
-  memorySet(memoryKey(fen, identity), answer)
+  await writeCachedAnswers([{ fen, answer }], identity)
+}
+
+/**
+ * Stores a batch of answers in one write.
+ *
+ * The review path uses this every few positions: a pass that dies on the day's
+ * budget then resumes after the last written batch instead of searching the whole
+ * game again. One upsert per batch rather than one per position keeps the writes
+ * from competing with the engine for the request's time.
+ */
+export async function writeCachedAnswers(
+  entries: Array<{ fen: string; answer: EngineAnswer }>,
+  identity: AnswerIdentity
+): Promise<void> {
+  if (entries.length === 0) return
+  for (const entry of entries) memorySet(memoryKey(entry.fen, identity), entry.answer)
+
   const client = admin()
   if (!client) return
 
   try {
-    const key = positionKey(fen)
     // The conflict target is the table's identity key, not `position_key`.
     //
     // The unique constraint is on (position_key, engine_depth, engine_variant,
@@ -282,8 +298,8 @@ export async function writeCachedAnswer(
     // matched no constraint, so every write answered 42P10 and was dropped — which is
     // why pressing the key re-searched every position of the line, every time.
     const { error } = await client.from('engine_answers').upsert(
-      {
-        position_key: key,
+      entries.map(({ fen, answer }) => ({
+        position_key: positionKey(fen),
         fen,
         san: answer.san,
         uci: answer.uci,
@@ -293,18 +309,20 @@ export async function writeCachedAnswer(
         engine_variant: identity.engineVariant,
         answer_version: identity.answerVersion ?? ANSWER_VERSION,
         computed_at: new Date().toISOString(),
-      },
+      })),
       { onConflict: 'position_key,engine_depth,engine_variant,answer_version' }
     )
     // Not thrown. The caller has already paid for the search and is holding the
     // result; failing the request because it could not be written down would throw away
     // work that was successfully done.
     if (error) {
-      console.warn(`[analysis] the answer for a position was not cached: ${error.message}`)
+      console.warn(
+        `[analysis] the answers for ${entries.length} positions were not cached: ${error.message}`
+      )
     }
   } catch (error: unknown) {
     console.warn(
-      '[analysis] the answer for a position was not cached:',
+      '[analysis] the answers were not cached:',
       error instanceof Error ? error.message : String(error)
     )
   }

@@ -4,6 +4,7 @@ import {
   USERNAME_SHAPE,
 } from "./constants";
 import { getProfanityReason, isProfaneUsername } from "./username-filter";
+import { filterChatText, NAME_BLOCKED_MESSAGE } from "@/lib/moderation/chat-filter";
 
 /**
  * One account-name policy for registration, renaming, Google sign-in and the
@@ -39,6 +40,12 @@ export function usernameValidationMessage(value: string): string | null {
   }
   if (isProfaneUsername(username)) {
     return getProfanityReason();
+  }
+  // The shared moderation list as well as the username-specific one: a name is
+  // shown to every player and on every game, so it is held to the same rule as
+  // chat. Kept after the shape checks so a malformed name is reported as such.
+  if (!filterChatText(username).allowed) {
+    return NAME_BLOCKED_MESSAGE;
   }
   return null;
 }

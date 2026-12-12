@@ -13,6 +13,7 @@ import {
 } from './types'
 import { assertChessRuntimeSafety, getChessRuntimeConfig } from './runtime-config'
 import { ChessApiError } from './api-error'
+import { CHAT_BLOCKED_MESSAGE, filterChatText, NAME_BLOCKED_MESSAGE } from '@/lib/moderation/chat-filter'
 
 type EventType = 'snapshot' | 'move' | 'room-created' | 'player-joined' | 'resigned' | 'game-over' | 'chat' | 'rematch-offer' | 'rematch-accepted'
 
@@ -314,6 +315,9 @@ export class RoomStore {
     if (name.length < 2) {
       throw new ChessApiError(400, 'INVALID_NAME', 'Player name must be at least 2 characters.')
     }
+    if (!filterChatText(name).allowed) {
+      throw new ChessApiError(400, 'INVALID_NAME', NAME_BLOCKED_MESSAGE)
+    }
     const now = Date.now()
     const roomId = (() => {
       let candidate = randomRoomId()
@@ -388,6 +392,9 @@ export class RoomStore {
     const name = input.name.trim()
     if (name.length < 2) {
       throw new ChessApiError(400, 'INVALID_NAME', 'Player name must be at least 2 characters.')
+    }
+    if (!filterChatText(name).allowed) {
+      throw new ChessApiError(400, 'INVALID_NAME', NAME_BLOCKED_MESSAGE)
     }
 
     this.cleanupExpiredRooms()
@@ -499,6 +506,9 @@ export class RoomStore {
     const name = input.name.trim()
     if (name.length < 2) {
       throw new ChessApiError(400, 'INVALID_NAME', 'Player name must be at least 2 characters.')
+    }
+    if (!filterChatText(name).allowed) {
+      throw new ChessApiError(400, 'INVALID_NAME', NAME_BLOCKED_MESSAGE)
     }
     const now = Date.now()
     const token = randomUUID()
@@ -684,6 +694,11 @@ export class RoomStore {
 
     if (kind === 'text' && !ALLOWED_CHAT_TEXTS.has(value)) {
       throw new ChessApiError(400, 'INVALID_CHAT_MESSAGE', 'This quick chat text is not allowed.')
+    }
+    // The same content list as the Supabase-backed rooms and every other
+    // user-written field. A refusal says nothing about which word matched.
+    if (!filterChatText(value).allowed) {
+      throw new ChessApiError(400, 'CHAT_BLOCKED', CHAT_BLOCKED_MESSAGE)
     }
     if (kind === 'sticker' && !ALLOWED_CHAT_STICKERS.has(value)) {
       throw new ChessApiError(400, 'INVALID_CHAT_MESSAGE', 'This sticker is not allowed.')

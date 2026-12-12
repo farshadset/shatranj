@@ -16,12 +16,13 @@ import {
   autoReviewDepth,
   clampReviewDepth,
   normalizeReviewDepth,
+  serverReviewRefusal,
 } from '@/lib/chess/review-depth'
 import { consumeQuota, resolveViewer } from '@/lib/plans/entitlements'
 import {
   ENGINE_DAILY_BUDGET_SECONDS,
-  ENGINE_FREE_DAILY_BUDGET_SECONDS,
   engineSecondsRemaining,
+  freeEngineBudgetSeconds,
 } from '@/lib/chess/analysis/engine-budget'
 
 /**
@@ -115,7 +116,7 @@ export async function GET(request: Request): Promise<Response> {
     // client may still send a depth; it is ignored on purpose.
     const budgetSeconds =
       viewer.plan === 'free'
-        ? ENGINE_FREE_DAILY_BUDGET_SECONDS
+        ? await freeEngineBudgetSeconds()
         : ENGINE_DAILY_BUDGET_SECONDS
     const remainingEngineSeconds = await engineSecondsRemaining(budgetSeconds)
     // A client hint can only make the review faster, never deeper than the server's
@@ -151,12 +152,26 @@ export async function GET(request: Request): Promise<Response> {
         )
       }
       const autoDepth = autoReviewDepth({
-        planMaxDepth: viewer.entitlements.maxReviewDepth,
+        planMaxDepth: viewer.entitlements.maxServerReviewDepth,
         plies,
         remainingEngineSeconds,
       })
       const reviewDepth =
         depthHint === null ? autoDepth : clampReviewDepth(depthHint, autoDepth)
+      // Same refusal as the room route, before the quota: too long for the server,
+      // or too expensive for what is left of the day's engine seconds.
+      const refusal = serverReviewRefusal({
+        plies,
+        depth: reviewDepth,
+        plan: viewer.plan === 'free' ? 'free' : 'paid',
+        remainingEngineSeconds,
+      })
+      if (refusal) {
+        return jsonResponse(
+          { error: { code: refusal.code, message: refusal.message } },
+          refusal.status
+        )
+      }
       // Every click spends one, stored review or not: the page is the unit the plan
       // sells, not the engine pass. A browser review that already spent it under this
       // event id makes this call free instead of a second charge.
@@ -197,13 +212,27 @@ export async function GET(request: Request): Promise<Response> {
     }
 
     const autoDepth = autoReviewDepth({
-      planMaxDepth: viewer.entitlements.maxReviewDepth,
+      planMaxDepth: viewer.entitlements.maxServerReviewDepth,
       plies: game.moves.length,
       remainingEngineSeconds,
     })
     const reviewDepth =
       depthHint === null ? autoDepth : clampReviewDepth(depthHint, autoDepth)
     const reviewKey = reviewKeyOf(board, gameId)
+
+    // Same refusal as the site branch: a provider game can be as long as its PGN says.
+    const providerRefusal = serverReviewRefusal({
+      plies: game.moves.length,
+      depth: reviewDepth,
+      plan: viewer.plan === 'free' ? 'free' : 'paid',
+      remainingEngineSeconds,
+    })
+    if (providerRefusal) {
+      return jsonResponse(
+        { error: { code: providerRefusal.code, message: providerRefusal.message } },
+        providerRefusal.status
+      )
+    }
 
     // A provider's PGN is all there is: its result header decides the outcome, and the
     // draw case is the one whose reason matters.

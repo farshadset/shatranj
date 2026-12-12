@@ -23,10 +23,11 @@ const PROGRESS_INTERVAL_MS = 1500
 /**
  * Runs at most one queued import.
  *
- * One at a time on purpose: the box has one core, and two imports in parallel would slow
- * each other down while both hold a provider connection. The cron container calls this in
- * its own loop; the database claim is what decides whether there is work, so a second
- * caller finds nothing and returns immediately.
+ * One at a time on purpose: each import holds a provider connection and writes in
+ * bursts, and keeping them serial keeps the database load predictable on the
+ * 2 vCPU Arvan box. The cron container calls this in its own loop; the database
+ * claim is what decides whether there is work, so a second caller finds nothing
+ * and returns immediately.
  *
  * A job written before `max_games` was enforced has NULL there; those rows are read at
  * the same 300-game ceiling as everything else rather than reopening whole history. A

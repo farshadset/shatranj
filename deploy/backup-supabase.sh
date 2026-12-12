@@ -10,6 +10,11 @@
 # BACKUP_AGE_RECIPIENT; the offsite bucket is therefore useless to anyone who steals
 # the server or its credentials.
 #
+# The Postgres dump covers every table in `public`, but the avatars live in Supabase
+# Storage. A full snapshot of that bucket is taken on every run and travels with the
+# dump: Storage keeps only the current object, so an overwritten face would otherwise
+# be gone from every copy at once.
+#
 # Install once after the server is set up:
 #   ssh root@<ip> 'bash /opt/chillichess/deploy/arvan/install-backup.sh'
 #
@@ -40,6 +45,10 @@ RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
 RESTORE_DAY="${BACKUP_RESTORE_TEST_DAY:-1}"
 LOCK_FILE="${BACKUP_LOCK_FILE:-/var/lock/chillichess-backup.lock}"
 OFFSITE_REMOTE="${BACKUP_RCLONE_REMOTE:-}"
+STORAGE_BUCKET="${BACKUP_STORAGE_BUCKET:-profile-avatars}"
+# The web env holds SUPABASE_URL and the service key. Reading them from there keeps
+# one source of truth; BACKUP_SUPABASE_* in .env.backup wins when set.
+WEB_ENV_FILE="${BACKUP_WEB_ENV_FILE:-$ROOT/.env.production}"
 AGE_RECIPIENT="${BACKUP_AGE_RECIPIENT:-}"
 BACKUP_INTERVAL_HOURS="${BACKUP_INTERVAL_HOURS:-24}"
 case "$BACKUP_INTERVAL_HOURS" in
@@ -64,6 +73,11 @@ flock -n 9 || { log "another backup run holds the lock"; exit 0; }
 
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
+
+web_env_value() {
+  [ -r "$WEB_ENV_FILE" ] || return 0
+  sed -n "s/^$1=//p" "$WEB_ENV_FILE" | head -1 | sed -e "s/^['\"]//" -e "s/['\"]$//"
+}
 
 psql_db() {
   docker run --rm --network host -i "$PG_IMAGE" \
@@ -211,6 +225,8 @@ log "claimed ${KIND} ${RUN_ID}"
 finish_backup() {
   local size="$1" checksum="$2" offsite="$3" games="$4" profiles="$5"
   local encrypted_size="$6" encrypted_checksum="$7" encrypted_file="$8"
+  local storage_objects="$9" storage_bytes="${10}" storage_file="${11}"
+  local storage_error="${12}"
   local duration=$(( $(date +%s%3N) - START_MS ))
   local encrypted="false"
   [ -n "$encrypted_file" ] && encrypted="true"
@@ -229,7 +245,11 @@ finish_backup() {
           'encrypted', :'encrypted'::boolean,
           'encrypted_size', :'encrypted_size'::bigint,
           'encrypted_checksum', :'encrypted_checksum',
-          'encrypted_file', :'encrypted_file'
+          'encrypted_file', :'encrypted_file',
+          'storage_objects', :'storage_objects'::bigint,
+          'storage_size', :'storage_size'::bigint,
+          'storage_file', :'storage_file',
+          'storage_error', nullif(:'storage_error', '')
         )
     where id = :'id'::uuid;" \
     -v id="$RUN_ID" \
@@ -243,12 +263,123 @@ finish_backup() {
     -v encrypted="$encrypted" \
     -v encrypted_size="$encrypted_size" \
     -v encrypted_checksum="$encrypted_checksum" \
-    -v encrypted_file="$encrypted_file"
+    -v encrypted_file="$encrypted_file" \
+    -v storage_objects="$storage_objects" \
+    -v storage_size="$storage_bytes" \
+    -v storage_file="$storage_file" \
+    -v storage_error="$storage_error"
+}
+
+# Snapshots the avatar bucket. Best effort: a Storage failure must not cost the
+# database backup, so it is logged and recorded in the run's details instead of
+# aborting. The list API is the only way to enumerate objects, and it needs the
+# service key; each object is then downloaded through the same API.
+sync_storage() {
+  local stamp="$1"
+  STORAGE_FILE=""
+  STORAGE_OBJECTS=0
+  STORAGE_BYTES=0
+  STORAGE_ERROR=""
+  local url key dir page count name offset=0
+  url="${BACKUP_SUPABASE_URL:-$(web_env_value SUPABASE_URL)}"
+  key="${BACKUP_SUPABASE_SERVICE_KEY:-$(web_env_value SUPABASE_SERVICE_ROLE_KEY)}"
+  if [ -z "$url" ] || [ -z "$key" ]; then
+    STORAGE_ERROR="SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not found in $WEB_ENV_FILE"
+    log "storage snapshot skipped: $STORAGE_ERROR"
+    return 0
+  fi
+  if ! command -v curl >/dev/null || ! command -v jq >/dev/null; then
+    STORAGE_ERROR="curl or jq is not installed"
+    log "storage snapshot skipped: $STORAGE_ERROR"
+    return 0
+  fi
+
+  dir="$BACKUP_DIR/storage-$stamp"
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  # The list API is one level at a time: a directory comes back as an entry with
+  # no id and the files under it only when listed with that directory as the
+  # prefix. Walk the tree with a queue rather than assuming avatars stay flat.
+  local -a prefixes=("")
+  local prefix entry kind full
+  while [ "${#prefixes[@]}" -gt 0 ]; do
+    prefix="${prefixes[0]}"
+    prefixes=("${prefixes[@]:1}")
+    offset=0
+    while :; do
+      if ! page="$(curl -fsS --max-time 60 -X POST \
+        "$url/storage/v1/object/list/$STORAGE_BUCKET" \
+        -H "apikey: $key" -H "Authorization: Bearer $key" \
+        -H "Content-Type: application/json" \
+        -d "{\"prefix\":\"$prefix\",\"limit\":1000,\"offset\":$offset}")"; then
+        STORAGE_ERROR="listing failed at $prefix (offset $offset)"
+        break 2
+      fi
+      count="$(printf '%s' "$page" | jq 'length')"
+      [ "$count" -gt 0 ] || break
+      while IFS=$'\t' read -r kind entry; do
+        [ -n "$entry" ] || continue
+        if [ "$kind" = "folder" ]; then
+          prefixes+=("$prefix$entry/")
+          continue
+        fi
+        full="$prefix$entry"
+        mkdir -p "$dir/$(dirname "$full")"
+        if ! curl -fsS --max-time 120 \
+          -H "apikey: $key" -H "Authorization: Bearer $key" \
+          "$url/storage/v1/object/$STORAGE_BUCKET/$full" -o "$dir/$full"; then
+          STORAGE_ERROR="download failed: $full"
+          break 3
+        fi
+      done < <(printf '%s' "$page" | jq -r \
+        '.[] | [(if .id == null then "folder" else "file" end), .name] | @tsv')
+      offset=$((offset + count))
+    done
+  done
+
+  if [ -z "$STORAGE_ERROR" ]; then
+    STORAGE_OBJECTS="$(find "$dir" -type f | wc -l | tr -d ' ')"
+    STORAGE_BYTES="$(du -sk "$dir" | awk '{print $1 * 1024}')"
+    if ! tar -C "$dir" -czf "$BACKUP_DIR/chillichess-storage-$stamp.tar.gz" .; then
+      STORAGE_ERROR="tar failed"
+    fi
+  fi
+  rm -rf "$dir"
+  if [ -n "$STORAGE_ERROR" ]; then
+    rm -f "$BACKUP_DIR/chillichess-storage-$stamp.tar.gz"*
+    log "storage snapshot failed: $STORAGE_ERROR"
+    return 0
+  fi
+
+  if [ -n "$AGE_RECIPIENT" ]; then
+    if ! age -r "$AGE_RECIPIENT" \
+      -o "$BACKUP_DIR/chillichess-storage-$stamp.tar.gz.age" \
+      "$BACKUP_DIR/chillichess-storage-$stamp.tar.gz"; then
+      STORAGE_ERROR="encrypt failed"
+    else
+      rm -f "$BACKUP_DIR/chillichess-storage-$stamp.tar.gz"
+    fi
+  fi
+  if [ -n "$STORAGE_ERROR" ]; then
+    rm -f "$BACKUP_DIR/chillichess-storage-$stamp.tar.gz"*
+    log "storage snapshot failed: $STORAGE_ERROR"
+    return 0
+  fi
+  if [ -n "$AGE_RECIPIENT" ]; then
+    STORAGE_FILE="$BACKUP_DIR/chillichess-storage-$stamp.tar.gz.age"
+  else
+    STORAGE_FILE="$BACKUP_DIR/chillichess-storage-$stamp.tar.gz"
+  fi
+  log "storage snapshot: ${STORAGE_OBJECTS} objects, ${STORAGE_BYTES} bytes"
 }
 
 run_backup() {
   local stamp name size checksum offsite games profiles
   local encrypted_size=0 encrypted_checksum="" encrypted_file=""
+  STORAGE_FILE=""
+  STORAGE_OBJECTS=0
+  STORAGE_BYTES=0
+  STORAGE_ERROR=""
   local year month day remote_root remote_path archive_name
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   year="${stamp:0:4}"
@@ -292,6 +423,9 @@ run_backup() {
     log "encrypted ${name}.age (${encrypted_size} bytes)"
   fi
 
+  CURRENT_STAGE="storage snapshot"
+  sync_storage "$stamp"
+
   CURRENT_STAGE="offsite copy"
   offsite="none"
   if [ -n "$OFFSITE_REMOTE" ]; then
@@ -299,29 +433,44 @@ run_backup() {
     remote_root="${OFFSITE_REMOTE%/}"
     archive_name="$(basename "$ENCRYPTED_FILE")"
     remote_path="${remote_root}/daily/${year}/${month}/${day}/${archive_name}"
-    rclone copyto "$ENCRYPTED_FILE" "$remote_path"
+    # One function for both archives: the storage snapshot follows the dump into
+    # the daily prefix (and the monthly/yearly ones), so the bucket's lifecycle
+    # rules cover it too.
+    upload() {
+      local source="$1" name
+      name="$(basename "$source")"
+      rclone copyto "$source" "${remote_root}/daily/${year}/${month}/${day}/${name}"
+      if [ "$day" = "01" ]; then
+        rclone copyto "$source" "${remote_root}/monthly/${year}/${month}/${name}"
+      fi
+      if [ "$month" = "01" ] && [ "$day" = "01" ]; then
+        rclone copyto "$source" "${remote_root}/yearly/${year}/${name}"
+      fi
+    }
+    upload "$ENCRYPTED_FILE"
     offsite="rclone:${remote_path}"
-    if [ "$day" = "01" ]; then
-      rclone copyto "$ENCRYPTED_FILE" \
-        "${remote_root}/monthly/${year}/${month}/${archive_name}"
-    fi
-    if [ "$month" = "01" ] && [ "$day" = "01" ]; then
-      rclone copyto "$ENCRYPTED_FILE" \
-        "${remote_root}/yearly/${year}/${archive_name}"
+    if [ -n "$STORAGE_FILE" ]; then
+      [ -n "$AGE_RECIPIENT" ] || die "refusing to upload an unencrypted storage snapshot"
+      upload "$STORAGE_FILE"
     fi
   elif [ -n "${BACKUP_OFFSITE_RSYNC:-}" ]; then
     command -v rsync >/dev/null || die "BACKUP_OFFSITE_RSYNC is set but rsync is not installed"
     rsync -az --partial "${encrypted_file:-$BACKUP_FILE}" "$BACKUP_OFFSITE_RSYNC"
+    if [ -n "$STORAGE_FILE" ]; then
+      rsync -az --partial "$STORAGE_FILE" "$BACKUP_OFFSITE_RSYNC"
+    fi
     offsite="rsync:${BACKUP_OFFSITE_RSYNC}"
   fi
 
   CURRENT_STAGE="record"
   finish_backup "$size" "$checksum" "$offsite" "$games" "$profiles" \
-    "$encrypted_size" "$encrypted_checksum" "$encrypted_file"
+    "$encrypted_size" "$encrypted_checksum" "$encrypted_file" \
+    "$STORAGE_OBJECTS" "$STORAGE_BYTES" "$STORAGE_FILE" "$STORAGE_ERROR"
 
   CURRENT_STAGE="retention"
   find "$BACKUP_DIR" -maxdepth 1 -type f \
-    \( -name 'chillichess-*.dump' -o -name 'chillichess-*.dump.age' \) \
+    \( -name 'chillichess-*.dump' -o -name 'chillichess-*.dump.age' \
+       -o -name 'chillichess-storage-*.tar.gz' -o -name 'chillichess-storage-*.tar.gz.age' \) \
     -mtime +"$RETENTION_DAYS" -delete
 
   log "backup ok: $name (${size} bytes, games=${games}, profiles=${profiles}, offsite=${offsite})"

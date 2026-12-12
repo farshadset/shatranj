@@ -11,7 +11,7 @@
  * Run before the build. Cheap: a handful of megabytes, and it makes the deployment
  * self-contained rather than dependent on how a tracer resolves links.
  */
-import { cp, mkdir, rm, stat } from 'node:fs/promises'
+import { chmod, cp, mkdir, rm, stat } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -67,6 +67,25 @@ async function main() {
       // the file itself, so the traced output contains no link to follow.
       dereference: true
     })
+  }
+
+  // An optional native engine for the server, given as a path to an
+  // architecture-specific binary (it is not in the repository). It rides in
+  // engine/native/ so the standalone trace that already includes engine/** ships
+  // it, and so a deploy without one stays exactly as it is. ENGINE_NATIVE is the
+  // runtime switch; unsetting it is the rollback to the WASM pool.
+  // `engine-native/stockfish` is the default drop point so a build with no
+  // extra flags picks up a binary the deployer left there; the env var wins.
+  const nativeSource =
+    process.env.STOCKFISH_NATIVE_BINARY?.trim() ||
+    resolve(projectRoot, 'engine-native', 'stockfish')
+  if (await exists(nativeSource)) {
+    const nativeDestination = resolve(destination, 'native')
+    await mkdir(nativeDestination, { recursive: true })
+    const nativeTarget = resolve(nativeDestination, 'stockfish')
+    await cp(nativeSource, nativeTarget)
+    await chmod(nativeTarget, 0o755)
+    console.info(`[engine] native binary copied from ${nativeSource}`)
   }
 
   const binDestination = resolve(destination, 'bin')

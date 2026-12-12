@@ -1083,8 +1083,6 @@ export async function fetchPuzzleState(playerKey: string): Promise<PuzzleStateRe
 export async function submitPuzzleAttempt(input: {
   playerKey: string
   puzzleId: string
-  puzzleRating: number
-  puzzleDeviation: number
   solved: boolean
   hintUsed: boolean
 }): Promise<{
@@ -1377,6 +1375,30 @@ export async function resolveRematchRoom(input: {
 }
 
 /**
+ * The room this token opens now, or null when it opens none.
+ *
+ * The token is the seat, and a seat can outlive the room id in the address bar:
+ * matchmaking seats a player in another room and the waiting one is deleted, so
+ * a page that missed that reply would otherwise keep polling a dead id. Asking
+ * this lets it follow the seat it still holds a credential for. The answer also
+ * carries the seat's current identity, because the page's stored copy still
+ * describes the old one.
+ */
+export async function resolveSeatRoom(token: string): Promise<{
+  roomId: string | null
+  playerId?: string | null
+  color?: 'white' | 'black' | null
+  name?: string | null
+}> {
+  const response = await fetch(apiUrl('/api/chess/seat'), {
+    method: 'GET',
+    cache: 'no-store',
+    headers: tokenHeader(token),
+  })
+  return parseApiResponse(response)
+}
+
+/**
  * How long a signalled client waits before asking again on its own.
  *
  * This used to be the only way a client heard about a move, and it was charged
@@ -1621,6 +1643,8 @@ export function subscribeToRoom(input: {
   // close to.
   let lastStatus: RoomSnapshot['status'] | null = null
   let inFlight = false
+  // The snapshot request on the wire, if any, so unsubscribe can abort it.
+  let pollAbort: AbortController | null = null
   // A knock that arrives while a poll is running must not start a second one. It is
   // coalesced into a single follow-up instead, so a burst of writes costs one extra
   // request rather than one each.
@@ -1640,12 +1664,20 @@ export function subscribeToRoom(input: {
     // not happened yet.
     const startedAt = performance.now()
     let response: Response
+    // Held so unsubscribing can take the request with it. Without that, a poll
+    // already on the wire when the page moves to another room still resolves,
+    // and its snapshot is for the room that was just left: applying it put the
+    // board back on the old room while the URL (and the stored seat) pointed at
+    // the new one, and the page then polled the old room forever.
+    const controller = new AbortController()
+    pollAbort = controller
     try {
       response = await fetch(
         apiUrl(`/api/chess/rooms/${input.roomId}?version=${currentVersion}`),
         {
           method: 'GET',
           cache: 'no-store',
+          signal: controller.signal,
           headers: {
             ...tokenHeader(input.token),
             ...(ownLagEwma !== null ? { 'x-chess-lag': String(Math.round(ownLagEwma)) } : {}),
@@ -1653,15 +1685,19 @@ export function subscribeToRoom(input: {
         }
       )
     } catch (cause) {
-      failedStreak += 1
-      ownLagEwma = null
-      input.onConnection?.({
-        ownLagMs: null,
-        ownDown: failedStreak >= 2,
-        ownLastSuccessAt: lastSuccessAt,
-        opponent: null,
-      })
+      if (!cancelled) {
+        failedStreak += 1
+        ownLagEwma = null
+        input.onConnection?.({
+          ownLagMs: null,
+          ownDown: failedStreak >= 2,
+          ownLastSuccessAt: lastSuccessAt,
+          opponent: null,
+        })
+      }
       throw cause
+    } finally {
+      if (pollAbort === controller) pollAbort = null
     }
     // The response arriving is the sample: body parsing is not the network.
     const roundTripMs = performance.now() - startedAt
@@ -1713,6 +1749,10 @@ export function subscribeToRoom(input: {
     }
 
     const payload = (await response.json()) as SnapshotResponse & ApiErrorPayload
+    // The answer to a poll this page has already walked away from is not news
+    // about the room it is showing now. Delivering it is what let a late poll of
+    // an abandoned waiting room overwrite the game the player had just entered.
+    if (cancelled) return false
     if (!response.ok) {
       input.onError?.(payload.error?.message ?? 'Live updates stopped.')
       // A rejected token will never start working again, and neither will a room
@@ -1963,6 +2003,8 @@ export function subscribeToRoom(input: {
     cancelled = true
     signalsClosed = true
     signalsAbort?.abort()
+    pollAbort?.abort()
+    pollAbort = null
     wakeHidden?.()
     wakeHidden = null
     if (typeof document !== 'undefined') {

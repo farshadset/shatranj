@@ -3,16 +3,15 @@ import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 /**
  * The daily allowance of engine seconds this deployment may spend.
  *
- * Vercel pauses a Hobby team whose rolling 30-day Active CPU passes four hours, and
- * an account pause is 30 days with every site returning 402. Almost all of this
- * project's Active CPU is Stockfish searching inside serverless functions, so the one
- * hard stop against a repeating pause is a counter the searches are checked against
- * before they run.
+ * Every engine search costs real CPU on the Arvan box that also serves the site,
+ * so the one hard stop against a runaway loop, an abusive burst or a bug is a
+ * counter the searches are checked against before they run.
  *
- * 180 seconds a day is about a third of what a month of that rate costs of the plan's
- * allowance, which leaves the rest for everything else a request does. Overridable
- * because a day the traffic doubles should be answered by raising a number rather
- * than by editing code.
+ * The default is deliberately small (180 seconds); a deployment that owns its
+ * machine sets its own number in the environment, and the production file does
+ * (14400 seconds, four hours a day, on a 2 vCPU / 2GB server). Overridable because
+ * a day the traffic doubles should be answered by raising a number rather than by
+ * editing code.
  */
 export const ENGINE_DAILY_BUDGET_SECONDS = readBudgetEnv()
 
@@ -38,6 +37,52 @@ function readFreeBudgetEnv(): number {
     return Math.min(Math.round(parsed), ENGINE_DAILY_BUDGET_SECONDS)
   }
   return Math.max(1, Math.round(ENGINE_DAILY_BUDGET_SECONDS / 2))
+}
+
+/**
+ * The free share that applies right now.
+ *
+ * The split exists only to leave room for paid plans, so while no paid profile
+ * exists there is nobody to reserve that room for and the free share is the whole
+ * day instead of half of it. The count is cached for a few minutes because it is
+ * read on every engine-gated request; a purchase made in between starts reserving
+ * its share a few minutes later. An unreadable count keeps the configured split -
+ * the side that cannot starve somebody who paid.
+ */
+const PAID_PLAN_CHECK_MS = 5 * 60 * 1000
+let paidPlanCache: { checkedAt: number; paid: boolean } | null = null
+
+async function paidPlansExist(): Promise<boolean | null> {
+  const now = Date.now()
+  if (paidPlanCache && now - paidPlanCache.checkedAt < PAID_PLAN_CHECK_MS) {
+    return paidPlanCache.paid
+  }
+  const client = getSupabaseAdmin()
+  if (!client) return null
+  try {
+    const { count, error } = await client
+      .from('profiles')
+      .select('id', { count: 'exact', head: true })
+      .in('plan', ['bronze', 'silver', 'gold'])
+    if (error) {
+      console.warn('[engine-budget] paid plans could not be counted:', error.message)
+      return null
+    }
+    const paid = (count ?? 0) > 0
+    paidPlanCache = { checkedAt: now, paid }
+    return paid
+  } catch (error: unknown) {
+    console.warn(
+      '[engine-budget] paid plans could not be counted:',
+      error instanceof Error ? error.message : String(error)
+    )
+    return null
+  }
+}
+
+export async function freeEngineBudgetSeconds(): Promise<number> {
+  const paid = await paidPlansExist()
+  return paid === false ? ENGINE_DAILY_BUDGET_SECONDS : ENGINE_FREE_DAILY_BUDGET_SECONDS
 }
 
 /**

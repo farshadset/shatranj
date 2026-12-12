@@ -21,8 +21,10 @@ import {
   Users,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { cookies } from 'next/headers'
-import { ADMIN_COOKIE, isAdminConfigured, verifyAdminToken } from '@/lib/admin/session'
+import { redirect } from 'next/navigation'
+import { isAdminConfigured } from '@/lib/admin/session'
+import { getAdminPrincipal } from '@/lib/admin/guard'
+import { landingPath } from '@/lib/admin/permissions'
 import { safeNextPath } from '@/lib/admin/next-path'
 import { AdminLogin } from '@/components/admin/admin-login-form'
 import { AdminShell } from '@/components/admin/admin-shell'
@@ -33,13 +35,13 @@ import {
 } from '@/lib/admin/data'
 import { faDateTime, faNumber } from '@/components/admin/admin-format'
 import {
-  AudienceBreakdown,
   BarList,
   DonutChart,
   RadialGauge,
   StackedBar,
   TrendAreaChart,
 } from '@/components/admin/admin-charts'
+import { AudienceChart } from '@/components/admin/audience-chart'
 
 export const metadata: Metadata = {
   title: 'ورود ادمین | Realtime Chess Arena',
@@ -63,10 +65,16 @@ export default async function AdminPage({
 }: {
   searchParams: { next?: string }
 }) {
-  const jar = cookies()
-  const signedIn = await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value)
+  const principal = await getAdminPrincipal()
 
-  if (!signedIn) {
+  if (principal && !principal.owner) {
+    // The dashboard is the owner's overview; a team member is sent to the first section
+    // their own permissions open rather than shown a page built from numbers they may
+    // not be allowed to read.
+    redirect(landingPath(principal.permissions) ?? '/admin/join')
+  }
+
+  if (!principal) {
     const nextPath = safeNextPath(searchParams.next)
     if (!isAdminConfigured()) {
       // Said plainly rather than showing a form that would always fail. An unset
@@ -139,6 +147,7 @@ export default async function AdminPage({
         active="dashboard"
         title="پنل مدیریت"
         description="نمای کلی وضعیت سایت."
+        permissions={principal.permissions}
       >
         <div
           className="rounded-2xl border border-amber-700/60 bg-slate-900/60 p-6 text-sm"
@@ -172,6 +181,7 @@ export default async function AdminPage({
       active="dashboard"
       title="داشبورد"
       description="نمای کلی وضعیت سایت، خوانده‌شده همین حالا از دیتابیس."
+      permissions={principal.permissions}
     >
       <div className="space-y-6" data-testid="admin-dashboard">
         <section className="relative overflow-hidden rounded-[6px] border border-[#3f3b38] bg-[#1e1e1e] p-5 sm:p-6">
@@ -328,11 +338,12 @@ export default async function AdminPage({
               <SummaryChip label="اکانت‌های پولی" value={faNumber(overview.paidProfiles)} />
               <SummaryChip label="کل حساب‌ها" value={faNumber(overview.profiles)} />
             </div>
-            <AudienceBreakdown rows={overview.audience} />
+            <AudienceChart ranges={overview.audience} series={overview.audienceSeries} />
             <p className="mt-3 text-[10px] leading-5 text-[#7f7a73]">
-              آنلاین، مرورگرهای یکتایی است که در نشست‌های بازی دیده شده‌اند. خرید اکانت از
-              تاریخ ثبت خرید یا ارتقای پلن شمرده می‌شود؛ اکانت پولی‌ای که تاریخ خریدش ثبت
-              نشده باشد فقط در ردیف «همه» می‌آید.
+              آنلاین، مرورگرهای یکتایی است که در نشست‌های بازی دیده شده‌اند؛ عدد بالای هر
+              ستون برای کل بازه دقیق است و خط نمودار بر اساس آخرین فعالیت هر نشست در هر
+              بازهٔ زمانی کشیده می‌شود. خرید اکانت از تاریخ ثبت خرید یا ارتقای پلن شمرده
+              می‌شود.
             </p>
           </Panel>
           <Panel

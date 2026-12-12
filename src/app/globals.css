@@ -20,6 +20,18 @@ body {
   font-family: var(--font-estedad), Estedad, system-ui, -apple-system, Tahoma, sans-serif;
 }
 
+html {
+  /* iOS Safari inflates text in wide blocks when this is absent. The inflation happens
+     when client-rendered content arrives, so it reads as the page zooming in a little the
+     moment a game loads. 100% keeps the authored size; pinch-to-zoom is untouched. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* The other phone-only zoom: a double tap. `manipulation` keeps panning and pinch but
+     drops the double-tap-to-zoom gesture, which on this site lands on move buttons and
+     board controls. Elements with a touch-action of their own still override this. */
+  touch-action: manipulation;
+}
+
 body {
   background: #302e2c;
   color: #f0f0f0;
@@ -717,18 +729,6 @@ body {
   box-shadow: var(--club-emblem-ring-shadow);
 }
 
-.club-emblem-stitched svg {
-  fill: rgba(226, 178, 79, 0.9);
-  stroke: #f6dc94;
-  stroke-width: 1.35;
-  stroke-linejoin: round;
-  stroke-dasharray: 2.2 1.5;
-  filter:
-    drop-shadow(0 1px 0 rgba(12, 20, 32, 0.55))
-    drop-shadow(0 2px 3px rgba(12, 20, 32, 0.45))
-    drop-shadow(0 -1px 0 rgba(255, 243, 196, 0.3));
-}
-
 .club-avatar {
   border-color: var(--club-avatar-border);
   background: var(--club-avatar-bg);
@@ -745,6 +745,25 @@ body {
 
 .club-btn-primary:hover {
   filter: brightness(1.07);
+}
+
+/* Bare gold glyphs (the clubs magnifier, the management pencil): no pill behind
+   them, just the stroke in the club's gold. The dark edge under it is what makes
+   the outline read as a raised piece instead of flat. */
+.club-gold-icon {
+  color: #f6dc94;
+  filter:
+    drop-shadow(0 1px 0 rgba(255, 243, 196, 0.5))
+    drop-shadow(0 2px 0 rgba(122, 76, 18, 0.95))
+    drop-shadow(0 5px 8px rgba(0, 0, 0, 0.5));
+}
+
+.club-gold-icon:hover {
+  color: #ffe89e;
+  filter:
+    drop-shadow(0 1px 0 rgba(255, 243, 196, 0.65))
+    drop-shadow(0 2px 0 rgba(122, 76, 18, 1))
+    drop-shadow(0 5px 10px rgba(255, 207, 102, 0.3));
 }
 
 .club-btn-primary:active {
@@ -1444,10 +1463,9 @@ body {
 /* On the phone the three paid plans are a fan rather than a row: all of them
    occupy one grid cell, the active card sits in front (narrower than the cell)
    and the others peek out from the left and right edges, so a horizontal swipe
-   (handled in pricing-page.tsx) brings the next card forward. From 900px up
-   none of this applies and they are the plain three-column grid again. Shift
-   and scale arrive per card as CSS variables; only the card under the finger
-   carries the drag distance, so the fan stays put while one card is pulled. */
+   (handled in pricing-page.tsx) shuffles between them. From 900px up none of
+   this applies and they are the plain three-column grid again. Shift and scale
+   arrive per card as CSS variables, so every card in the fan moves on its own. */
 @media (max-width: 899px) {
   .pricing-stack > * {
     grid-area: 1 / 1;
@@ -1456,11 +1474,8 @@ body {
   }
 
   .pricing-stack-card {
-    transform: translateX(var(--card-shift, 0%)) translateX(var(--drag-x, 0px))
-      scale(var(--card-scale, 1));
-    transition:
-      transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
-      clip-path 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform: translateX(var(--card-shift, 0%)) scale(var(--card-scale, 1));
+    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
     will-change: transform;
   }
 

@@ -3,8 +3,8 @@
  *
  * The offline script (`scripts/backfill-news.mts`) walks a year of feeds with plenty of
  * pacing, because as a script nobody is waiting on it. The desk needs the same walk but
- * cannot have it: a single request that translates six months of headlines on Vercel's
- * Hobby plan is a request that dies at the ten-second wall with only half its work done.
+ * cannot have it: a single request that translates six months of headlines dies at the
+ * request's time limit with only half its work done.
  *
  * So this does exactly one piece of the walk per call, and the piece is idempotent:
  *

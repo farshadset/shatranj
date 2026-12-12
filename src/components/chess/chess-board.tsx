@@ -175,13 +175,6 @@ interface ChessBoardProps {
    */
   markedSquares?: Square[]
   /**
-   * The squares of the pieces the sentence is talking about.
-   *
-   * Marked on their own square, in a different colour, because "the knight retreats" is a
-   * statement about a piece and not about the board it happens to stand on.
-   */
-  namedPieceSquares?: Square[]
-  /**
    * Squares that a queued pre-move covers: both ends of every move in the queue.
    *
    * Passed as one list rather than a queue of moves because the board has no use for
@@ -201,6 +194,16 @@ interface ChessBoardProps {
    * knight that has a pre-move to c3 and a later one away from c3 is both.
    */
   premoveTargetSquares?: Square[]
+  /**
+   * The pieces a spoken move could come from, each with the letter that picks it.
+   *
+   * A voice command names the piece and the destination but not always the origin
+   * ("اسب e5" with two knights that can get there), and the board is the only place
+   * the player can see which is which. The letter is drawn on the piece and the
+   * square is washed so the question is answered where it was asked; the parser
+   * reads the letter back, and a click on the square means the same thing.
+   */
+  voiceCandidates?: Array<{ square: Square; label: string }>
   /**
    * Called when a square is right-clicked, with the browser menu suppressed.
    *
@@ -266,6 +269,18 @@ const PREMOVE_TINT_ON_LIGHT = 'rgba(228, 42, 42, 0.36)'
 const PREMOVE_TINT_ON_DARK = 'rgba(226, 58, 48, 0.44)'
 const PREMOVE_RING = 'rgba(176, 26, 26, 0.55)'
 const PREMOVE_DOT = 'rgba(176, 26, 26, 0.52)'
+
+/**
+ * The colour a spoken command's possible origins are painted in.
+ *
+ * Violet, because every other wash on this board already means something about the
+ * game: green is available, red is promised, yellow is played, orange is being
+ * talked about. This one is a question addressed to the player, and a colour no
+ * other mark uses is what keeps it from reading as one of them. One wash for both
+ * square colours: the letter, not the tint, is what has to stay legible.
+ */
+const VOICE_CANDIDATE_TINT = 'rgba(168, 85, 247, 0.42)'
+const VOICE_CANDIDATE_RING = 'rgba(192, 132, 252, 0.95)'
 
 /**
  * The mark a legal destination carries, split by the square it lands on.
@@ -336,9 +351,9 @@ function ChessBoardComponent({
   coachHighlights = [],
   animatedMove = null,
   markedSquares,
-  namedPieceSquares,
   premoveSquares,
   premoveTargetSquares,
+  voiceCandidates = [],
   pieceSkinId: pieceSkinIdProp,
   onSquareContextMenu,
   promotionPrompt = null,
@@ -384,12 +399,16 @@ function ChessBoardComponent({
 
   const highlightedSet = useMemo(() => new Set(highlightedMoves), [highlightedMoves])
   const markedSet = useMemo(() => new Set(markedSquares ?? []), [markedSquares])
-  const namedPieceSet = useMemo(() => new Set(namedPieceSquares ?? []), [namedPieceSquares])
   const premoveSet = useMemo(() => new Set(premoveSquares ?? []), [premoveSquares])
   const premoveTargetSet = useMemo(
     () => new Set(premoveTargetSquares ?? []),
     [premoveTargetSquares]
   )
+  const voiceCandidateLabels = useMemo(() => {
+    const labels = new Map<Square, string>()
+    for (const candidate of voiceCandidates) labels.set(candidate.square, candidate.label)
+    return labels
+  }, [voiceCandidates])
   const pieceBySquare = useMemo(() => {
     const nextPieceMap = new Map<Square, PieceCode>()
     const board = new Chess(fen).board()
@@ -546,7 +565,12 @@ function ChessBoardComponent({
     // which cancels the file/rank flipping below and renders the board transposed
     // (files a..h over ranks 1..8). Pinning the board to LTR keeps the perspective
     // logic the single source of truth regardless of the page's text direction.
-    <div dir="ltr" className="relative w-full" data-testid="chess-board">
+    <div
+      dir="ltr"
+      className="relative w-full"
+      data-testid="chess-board"
+      data-perspective={perspective}
+    >
       {/* Over the squares and under the arrows: a wash marks a place, and an arrow
           drawn over it still has to be the thing the eye follows. */}
       {coachHighlights.length > 0 ? (
@@ -658,9 +682,9 @@ function ChessBoardComponent({
             solvedSquare={solvedSquare}
             moveClassBadge={moveClassBadge}
             markedSet={markedSet}
-            namedPieceSet={namedPieceSet}
             premoveSet={premoveSet}
             premoveTargetSet={premoveTargetSet}
+            voiceCandidateLabels={voiceCandidateLabels}
             perspective={perspective}
             onSquareClick={handleSquareClick}
             onSquareContextMenu={onSquareContextMenu}
@@ -852,12 +876,12 @@ interface FragmentRowProps {
   moveClassBadge: { square: Square; moveClass: MoveClass } | null
   /** The squares the describing text names, if the caller is describing. */
   markedSet: Set<Square>
-  /** The squares of the pieces the describing text is talking about. */
-  namedPieceSet: Set<Square>
   /** Every square any queued pre-move touches. */
   premoveSet: Set<Square>
   /** The subset of those that are destinations. */
   premoveTargetSet: Set<Square>
+  /** The letter drawn over each piece a spoken move could come from. */
+  voiceCandidateLabels: Map<Square, string>
   /**
    * The seat the board is shown from, so a pre-move destination can tell a capture
    * from a piece the player has put there themselves.
@@ -889,9 +913,9 @@ function FragmentRow({
   solvedSquare,
   moveClassBadge,
   markedSet,
-  namedPieceSet,
   premoveSet,
   premoveTargetSet,
+  voiceCandidateLabels,
   perspective,
   onSquareClick,
   onSquareContextMenu,
@@ -930,9 +954,9 @@ function FragmentRow({
         const badgeCorner = badgeCornerFor(againstTop, againstRight)
         const isSolved = solvedSquare === square
         const isMarked = markedSet.has(square)
-        const isNamedPiece = namedPieceSet.has(square)
         const isPremove = premoveSet.has(square)
         const isPremoveTarget = premoveTargetSet.has(square)
+        const voiceLabel = voiceCandidateLabels.get(square)
         const piece = pieceBySquare.get(square)
         // A destination with an enemy piece on it is a capture and gets the ring a
         // capture gets. A destination with the player's own piece on it is a pre-move
@@ -972,9 +996,9 @@ function FragmentRow({
             data-check={isChecked ? 'true' : undefined}
             data-checkmate={isCheckmate ? 'true' : undefined}
             data-marked={isMarked ? 'true' : undefined}
-            data-named-piece={isNamedPiece ? 'true' : undefined}
             data-premove={isPremove ? 'true' : undefined}
             data-premove-target={isPremoveTarget ? 'true' : undefined}
+            data-voice-candidate={voiceLabel}
             data-selected={isSelected ? 'true' : undefined}
             style={{
               backgroundColor: isLight ? skin.light : skin.dark,
@@ -1086,6 +1110,19 @@ function FragmentRow({
                 />
               )
             ) : null}
+            {/* A spoken command that could mean more than one piece: the question is
+                drawn on the pieces it is asking about, and the letter is what the
+                answer is said back as. */}
+            {voiceLabel ? (
+              <span
+                className="pointer-events-none absolute inset-0"
+                data-square-mark="voice-candidate"
+                style={{
+                  backgroundColor: VOICE_CANDIDATE_TINT,
+                  boxShadow: `inset 0 0 0 4px ${VOICE_CANDIDATE_RING}`,
+                }}
+              />
+            ) : null}
             {/* A named square is marked on the square. A named piece is not marked here
                 at all: it is marked on itself, further down, so that the sentence's
                 colour lands on the piece rather than on the board it stands on. */}
@@ -1126,10 +1163,6 @@ function FragmentRow({
               </span>
             ) : null}
             {piece && square !== suppressPieceSquare ? (
-              // Isolated so that the violet layer below mixes with the piece and not with
-              // the board: blending is limited to an element's own backdrop inside the
-              // group it isolates, which is why the piece changes colour and the square
-              // under it does not.
 <span
                   /* Under the best-move arrow, which is drawn over everything below the
                      badges: the arrow has to cross a piece to say what it says. */
@@ -1146,35 +1179,22 @@ function FragmentRow({
                     mirrorPieces ? 'scale-x-[-1]' : '',
                   ].join(' ')}
                 />
-                {isNamedPiece ? (
-                  <span
-                    data-piece-tint="violet"
-                    // Laid straight over the piece and cut to its outline, rather than
-                    // blended with it. A blend keeps the piece's own darkness, which on a
-                    // black piece means "violet" that reads as black; laid on top at this
-                    // strength the piece is unmistakably violet while its own drawing
-                    // still shows through, so it stays a bishop rather than a violet blob.
-                    className="absolute inset-0 bg-violet-500/70"
-                    // Cut to the piece's own silhouette, and to nothing outside it: the
-                    // colour the sentence gives a piece stays inside the piece. A ring or
-                    // a glow would put it on the square instead, which is the one thing a
-                    // piece mark is not allowed to mark.
-                    style={{
-                      WebkitMaskImage: `url(${PIECE_IMAGES[piece]})`,
-                      maskImage: `url(${PIECE_IMAGES[piece]})`,
-                      WebkitMaskSize: '100% 100%',
-                      maskSize: '100% 100%',
-                      WebkitMaskRepeat: 'no-repeat',
-                      maskRepeat: 'no-repeat',
-                    }}
-                  />
-                ) : null}
+
               </span>
             ) : null}
 
             {/* Drawn last so it sits over the piece, which it has to: a crown
                 tucked behind the king is the one thing nobody needs to be told
                 twice. */}
+            {voiceLabel ? (
+              <span
+                aria-hidden="true"
+                data-testid="voice-candidate-badge"
+                className="pointer-events-none absolute left-1/2 top-[2%] z-[6] flex h-[24%] max-h-6 min-h-4 w-[24%] max-w-6 min-w-4 -translate-x-1/2 items-center justify-center rounded-full bg-[#a855f7] text-[min(2.4vw,13px)] font-black leading-none text-white shadow-[0_1px_4px_rgba(0,0,0,0.6)]"
+              >
+                {voiceLabel.toUpperCase()}
+              </span>
+            ) : null}
             {isCheckmate ? <CheckmateBadge corner={badgeCorner} /> : null}
 
             {/* The other end of the same result, in the other colour. */}

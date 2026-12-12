@@ -71,6 +71,7 @@ export function PlayerStrip({
   showClock = true,
   connection = null,
   statusNote = null,
+  coachLine = null,
 }: {
   /** The seat this tag describes. */
   color: PlayerColor;
@@ -171,6 +172,15 @@ export function PlayerStrip({
    * wording points at the connection rather than at the site being broken.
    */
   statusNote?: string | null;
+  /**
+   * What the coach says about the move this seat has just played.
+   *
+   * Drawn in the free space opposite the name rather than in a bubble over the
+   * board, so a reader on a phone sees the sentence and the position together. It is
+   * the seat's own line: the strip of the player the coach is talking about, which
+   * is the opponent's strip when the opponent's move is the one being reviewed.
+   */
+  coachLine?: string | null;
 }) {
   /* The scroll box the history runs in, so the reader can be kept at the freshest
      move: the answer grows one ply at a time and the newest move is the one they are
@@ -185,7 +195,13 @@ export function PlayerStrip({
   }, [lineLength]);
   return (
     <div
-      className="relative flex h-[72px] items-center gap-3 bg-[#1e1e1e] px-3"
+      className={[
+        "relative flex items-center gap-3 bg-[#1e1e1e] px-3",
+        // The coach's sentence wraps to two lines on a phone, so the row is a
+        // minimum rather than a fixed height: it stays the old height when there is
+        // nothing to say and grows a little when there is.
+        coachLine ? "min-h-[80px] py-2 sm:min-h-[72px] sm:py-0" : "h-[72px]",
+      ].join(" ")}
       data-testid={`player-strip-${testIdPrefix}`}
     >
       {/* The clock comes first in the source, which is what puts it on the right of a
@@ -330,6 +346,19 @@ export function PlayerStrip({
           the avatar and the name pressed up against the clock with the far side of the
           strip empty. `justify-end` moves them to the other end, so the clock sits at one
           edge and the player at the other. */}
+      {/* The coach speaks in the free space between the clock and the identity. Two
+          lines at most, the rest on hover, because the strip is a summary and the full
+          sentence has a panel of its own. */}
+      {coachLine ? (
+        <p
+          dir="rtl"
+          title={coachLine}
+          data-testid={`${testIdPrefix}-coach-line`}
+          className="line-clamp-2 min-w-0 flex-1 self-center text-xs leading-5 text-[#d8d4ce]"
+        >
+          {coachLine}
+        </p>
+      ) : null}
       <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
         {/* A column rather than a row, so the material a seat has taken sits under the
           name instead of trailing after it. Beside the name it was the longest thing in

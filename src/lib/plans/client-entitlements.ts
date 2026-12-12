@@ -16,7 +16,10 @@ import { normalizeReviewDepth, type ReviewDepth } from '@/lib/chess/review-depth
 export interface ClientEntitlements {
   plan: string
   label: string
-  maxReviewDepth: ReviewDepth
+  /** Ceiling for a review this browser builds. */
+  maxLocalReviewDepth: ReviewDepth
+  /** Ceiling for a review the server builds as the fallback. */
+  maxServerReviewDepth: ReviewDepth
   maxKeyDepth: number
   analysisPerDay: number
   keysPerDay: number
@@ -28,21 +31,22 @@ const FAILED_TTL_MS = 30_000
 
 const PLAN_DEPTHS: Record<
   string,
-  { maxReviewDepth: ReviewDepth; maxKeyDepth: number }
+  { maxLocalReviewDepth: ReviewDepth; maxServerReviewDepth: ReviewDepth; maxKeyDepth: number }
 > = {
-  free: { maxReviewDepth: 8, maxKeyDepth: 8 },
-  bronze: { maxReviewDepth: 12, maxKeyDepth: 12 },
-  silver: { maxReviewDepth: 16, maxKeyDepth: 16 },
-  gold: { maxReviewDepth: 19, maxKeyDepth: 18 },
+  free: { maxLocalReviewDepth: 8, maxServerReviewDepth: 8, maxKeyDepth: 8 },
+  bronze: { maxLocalReviewDepth: 12, maxServerReviewDepth: 8, maxKeyDepth: 12 },
+  silver: { maxLocalReviewDepth: 16, maxServerReviewDepth: 12, maxKeyDepth: 16 },
+  gold: { maxLocalReviewDepth: 19, maxServerReviewDepth: 16, maxKeyDepth: 18 },
 }
 
 export const FREE_CLIENT_ENTITLEMENTS: ClientEntitlements = {
   plan: 'free',
   label: 'رایگان',
-  maxReviewDepth: 8,
+  maxLocalReviewDepth: 8,
+  maxServerReviewDepth: 8,
   maxKeyDepth: 8,
-  analysisPerDay: 1,
-  keysPerDay: 1,
+  analysisPerDay: 3,
+  keysPerDay: 3,
 }
 
 let memory: ClientEntitlements | null = null
@@ -72,16 +76,21 @@ function normalize(raw: unknown): ClientEntitlements {
   return {
     plan,
     label: typeof value.label === 'string' ? value.label : 'رایگان',
-    maxReviewDepth: normalizeReviewDepth(value.maxReviewDepth ?? known.maxReviewDepth),
+    maxLocalReviewDepth: normalizeReviewDepth(
+      value.maxLocalReviewDepth ?? known.maxLocalReviewDepth,
+    ),
+    maxServerReviewDepth: normalizeReviewDepth(
+      value.maxServerReviewDepth ?? known.maxServerReviewDepth,
+    ),
     maxKeyDepth: clampKeyDepth(value.maxKeyDepth, known.maxKeyDepth),
     analysisPerDay:
       typeof value.analysisPerDay === 'number' && value.analysisPerDay >= 0
         ? value.analysisPerDay
-        : 1,
+        : 3,
     keysPerDay:
       typeof value.keysPerDay === 'number' && value.keysPerDay >= 0
         ? value.keysPerDay
-        : 1,
+        : 3,
   }
 }
 

@@ -198,6 +198,13 @@ test('the settings panel offers pre-moves next to the board appearance', async (
 
   await page.getByTestId('premove-checkbox').check()
   await expect(page.getByTestId('premove-checkbox')).toBeChecked()
+
+  // The panel is a tab of the sidebar, not a click-away layer: a click on the
+  // board beside it must leave it open. The other tab is what closes it.
+  await page.getByTestId('chess-square-e2').click()
+  await expect(panel).toBeVisible()
+  await page.getByTestId('history-toggle-btn').click()
+  await expect(panel).toBeHidden()
 })
 
 test('a queued move is marked, plays itself, and the next one waits its turn', async ({ page }) => {

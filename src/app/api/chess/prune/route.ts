@@ -5,7 +5,7 @@ import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
  * Closing rooms nobody finished.
  *
  * A manual trigger for the sweep. The database also runs it itself, hourly, through
- * pg_cron — the Vercel cron below was never firing, which is how 45 rooms sat past
+ * pg_cron — the old external cron was never firing, which is how 45 rooms sat past
  * their own expiry and 434 sat on an expired clock for two weeks. Kept because a test
  * run can leave a room behind in seconds and this clears it now rather than in an
  * hour.
@@ -15,8 +15,8 @@ import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
  * ran out of time is a result, and deleting it threw the result away.
  *
  * Guarded by `CRON_SECRET` because the function is `SECURITY DEFINER` and a scheduled
- * route is a public URL otherwise. Vercel sends the secret as a bearer token; a plain
- * invocation from a shell may send it in the header instead.
+ * route is a public URL otherwise. The scheduler sends the secret as a bearer token; a
+ * plain invocation from a shell may send it in the header instead.
  */
 export const dynamic = 'force-dynamic'
 
@@ -32,6 +32,10 @@ const PRUNE_BATCH_SIZE = 2_000
 const PRUNE_MAX_BATCHES = 10
 /** Old engine answers are dropped after this long; they are recomputable. */
 const ENGINE_ANSWERS_RETENTION_DAYS = 30
+/** Filter refusals kept for spotting repeat offenders; no message text is in them. */
+const MODERATION_EVENTS_RETENTION_DAYS = 180
+/** A report is evidence; it is kept a year in case a ban or dispute is questioned. */
+const CHAT_REPORTS_RETENTION_DAYS = 365
 
 function isAuthorised(request: Request): boolean {
   const secret = process.env.CRON_SECRET?.trim()
@@ -150,6 +154,46 @@ export async function GET(request: Request): Promise<Response> {
     if (removed < PRUNE_BATCH_SIZE) break
   }
 
+  // Moderation records and reports are evidence, not history: the filter's
+  // refusals matter for a few months of pattern and a report until it is read
+  // and a while after in case it is disputed. Pruned here for the same reason as
+  // the telemetry above, and with the same bounded batches.
+  let prunedModerationEvents = 0
+  let prunedChatReports = 0
+  for (const { fn, retainDays, onRemoved } of [
+    {
+      fn: 'prune_moderation_events_batch',
+      retainDays: MODERATION_EVENTS_RETENTION_DAYS,
+      onRemoved: (removed: number) => {
+        prunedModerationEvents += removed
+      },
+    },
+    {
+      fn: 'prune_chat_reports_batch',
+      retainDays: CHAT_REPORTS_RETENTION_DAYS,
+      onRemoved: (removed: number) => {
+        prunedChatReports += removed
+      },
+    },
+  ] as const) {
+    for (let batch = 0; batch < PRUNE_MAX_BATCHES; batch += 1) {
+      const { data, error } = await (admin.rpc as unknown as (
+        name: 'prune_abandoned_rooms',
+        args: Record<string, unknown>,
+      ) => Promise<{ data: unknown; error: { message: string } | null }>)(
+        fn as 'prune_abandoned_rooms',
+        { p_retain_days: retainDays, p_batch_size: PRUNE_BATCH_SIZE },
+      )
+      if (error) {
+        console.warn(`[prune] ${fn} failed:`, error.message)
+        break
+      }
+      const removed = typeof data === 'number' ? data : 0
+      onRemoved(removed)
+      if (removed < PRUNE_BATCH_SIZE) break
+    }
+  }
+
   if (closeResult.error) {
     const apiError = asApiError(closeResult.error)
     return jsonResponse(
@@ -176,13 +220,17 @@ export async function GET(request: Request): Promise<Response> {
       clientEventRetentionDays: 30,
       prunedEngineAnswers,
       engineAnswersRetentionDays: ENGINE_ANSWERS_RETENTION_DAYS,
+      prunedModerationEvents,
+      moderationEventsRetentionDays: MODERATION_EVENTS_RETENTION_DAYS,
+      prunedChatReports,
+      chatReportsRetentionDays: CHAT_REPORTS_RETENTION_DAYS,
       abandonedAfterHours: hours,
     },
     200
   )
 }
 
-/** Vercel calls a cron with GET; anything else is not a scheduler. */
+/** The scheduler calls this with GET; anything else is not a scheduler. */
 export async function POST(): Promise<Response> {
   return jsonResponse(
     { error: { code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed.' } },

@@ -1,31 +1,33 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { cookies } from 'next/headers'
-import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
+import { requireAdminPage } from '@/lib/admin/guard'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { ChatModeration } from '@/components/admin/chat-moderation'
+import { ChatReportsDesk } from '@/components/admin/chat-reports-desk'
 
 export const metadata: Metadata = {
   title: 'گفتگوها | پنل مدیریت',
-  description: 'پیام‌های گفت‌وگوی بازی‌ها و امکان حذف پیام.',
+  description: 'پیام‌های گفت‌وگو، گزارش‌های کاربران و تلاش‌های مسدودشده، با امکان حذف پیام.',
 }
 
 /** Not cached: what this page shows is the newest chat messages. */
 export const dynamic = 'force-dynamic'
 
 export default async function AdminChatPage() {
-  const jar = cookies()
-  if (!(await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value))) {
-    return notFound()
-  }
+  const principal = await requireAdminPage('chat.view')
+  if (!principal) return notFound()
 
   return (
     <AdminShell
       active="chat"
+      permissions={principal.permissions}
       title="گفتگوها"
-      description="پیام‌های خانهٔ بازی‌ها. حذف پیام تغییرناپذیر است، پس با تأیید انجام می‌شود."
+      description="پیام‌های خانهٔ بازی‌ها، گزارش‌های کاربران و تلاش‌های مسدودشده. حذف پیام تغییرناپذیر است، پس با تأیید انجام می‌شود."
     >
-      <ChatModeration />
+      <div className="space-y-10">
+        <ChatReportsDesk />
+        <ChatModeration />
+      </div>
     </AdminShell>
   )
 }

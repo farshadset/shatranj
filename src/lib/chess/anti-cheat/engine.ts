@@ -18,6 +18,7 @@ import {
   chargeEngineSearch,
 } from '@/lib/chess/analysis/engine-budget'
 import {
+  activeEngineVariant,
   EngineBusyError,
   EnginePoolUnavailableError,
   getSharedEnginePool,
@@ -79,17 +80,27 @@ export const ENGINE_ELO = 2200
  * depth asked for is a separate question, and the review's twelve is the right answer
  * for a pass over a whole game whether this is the small build or the large one.
  */
-const ENGINE_VARIANT = process.env.STOCKFISH_VARIANT === 'single' ? 'single' : 'lite-single'
+/**
+ * The WASM build the in-process engine loads.
+ *
+ * Separate from the pool's variant: this process can only run the Emscripten
+ * build, so a native pool changes nothing here.
+ */
+const WASM_VARIANT = process.env.STOCKFISH_VARIANT === 'single' ? 'single' : 'lite-single'
 
 /**
- * The build's name as it is stored beside a cached answer.
+ * The engine's name as it is stored beside a cached answer.
  *
- * The name rather than the constant itself, because a stored answer has to say which
- * build gave it: the same position answered by the small build and by the full one is
- * two different answers, and a cache that served one for the other would be answering a
- * question with a different question's answer.
+ * A function rather than a constant, because the engine in use is decided when the
+ * pool starts: a configured native binary that cannot run falls back to the WASM
+ * workers, and the answer must be cached under the engine that actually produced
+ * it. The same position answered by the small build, the full one and the native
+ * one is three different answers, and a cache that served one for another would be
+ * answering a question with a different question's answer.
  */
-export const ENGINE_VARIANT_NAME = ENGINE_VARIANT
+export function engineVariantName(): string {
+  return activeEngineVariant()
+}
 
 /** Bumped whenever the signals or scoring change, so stored scores stay interpretable. */
 export const ANALYZER_VERSION = 'anti-cheat-v1'
@@ -292,9 +303,9 @@ async function getEngine(): Promise<StockfishHandle> {
       // actually loads into `engine/`. The copy exists because a traced deployment does
       // not promise to carry the whole of node_modules, and the files the engine needs
       // are reached through a computed specifier that file tracing cannot follow.
-      const engineDir = engineDirectory(ENGINE_VARIANT)
-      const gluePath = resolve(engineDir, `bin/stockfish-19-${ENGINE_VARIANT}.js`)
-      const wasmPath = resolve(engineDir, `bin/stockfish-19-${ENGINE_VARIANT}.wasm`)
+      const engineDir = engineDirectory(WASM_VARIANT)
+      const gluePath = resolve(engineDir, `bin/stockfish-19-${WASM_VARIANT}.js`)
+      const wasmPath = resolve(engineDir, `bin/stockfish-19-${WASM_VARIANT}.wasm`)
 
       // The glue is called directly instead of through the package's wrapper.
       //

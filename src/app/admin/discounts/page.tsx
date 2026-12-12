@@ -1,10 +1,9 @@
 import type { Metadata } from 'next'
-import { cookies } from 'next/headers'
 import { notFound } from 'next/navigation'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { DiscountsManager } from '@/components/admin/discounts-manager'
 import { AdminDataUnavailableError } from '@/lib/admin/data'
-import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
+import { requireAdminPage } from '@/lib/admin/guard'
 import { getAdminDiscountsData } from '@/lib/discounts/service'
 
 export const metadata: Metadata = {
@@ -15,10 +14,8 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic'
 
 export default async function AdminDiscountsPage() {
-  const jar = cookies()
-  if (!(await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value))) {
-    return notFound()
-  }
+  const principal = await requireAdminPage('discounts.view')
+  if (!principal) return notFound()
 
   let data: Awaited<ReturnType<typeof getAdminDiscountsData>> | null = null
   let unavailable: string | null = null
@@ -34,6 +31,7 @@ export default async function AdminDiscountsPage() {
   return (
     <AdminShell
       active="discounts"
+      permissions={principal.permissions}
       title="تخفیف‌ها"
       description="کد عمومی برای نمایش روی صفحهٔ قیمت، کد اختصاصی برای یک حساب، و ارسال کد به گروهی از کاربران."
     >

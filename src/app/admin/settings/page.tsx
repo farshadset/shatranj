@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { cookies } from 'next/headers'
-import { ADMIN_COOKIE, isAdminConfigured, verifyAdminToken } from '@/lib/admin/session'
+import { isAdminConfigured } from '@/lib/admin/session'
+import { requireAdminPage } from '@/lib/admin/guard'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { AdminSettings } from '@/components/admin/admin-settings'
 
@@ -21,8 +21,8 @@ export const dynamic = 'force-dynamic'
  * never make it public by accident.
  */
 export default async function AdminSettingsPage() {
-  const signedIn = await verifyAdminToken(cookies().get(ADMIN_COOKIE)?.value)
-  if (!signedIn) return notFound()
+  const principal = await requireAdminPage('owner')
+  if (!principal) return notFound()
 
   if (!isAdminConfigured()) {
     return (
@@ -44,6 +44,7 @@ export default async function AdminSettingsPage() {
   return (
     <AdminShell
       active="settings"
+      permissions={principal.permissions}
       title="تنظیمات ادمین"
       description="رمز عبور و اثر انگشت‌هایی که برای ورود به پنل استفاده می‌شوند."
     >

@@ -1,11 +1,10 @@
 import type { Metadata } from 'next'
-import { cookies } from 'next/headers'
 import { notFound } from 'next/navigation'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { AdminScale } from '@/components/admin/admin-scale'
 import { AdminDataUnavailableError } from '@/lib/admin/data'
 import { getScaleData } from '@/lib/admin/scale'
-import { ADMIN_COOKIE, verifyAdminToken } from '@/lib/admin/session'
+import { requireAdminPage } from '@/lib/admin/guard'
 
 export const metadata: Metadata = {
   title: 'مقیاس | پنل مدیریت',
@@ -15,10 +14,8 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic'
 
 export default async function AdminScalePage() {
-  const jar = cookies()
-  if (!(await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value))) {
-    return notFound()
-  }
+  const principal = await requireAdminPage('scale.view')
+  if (!principal) return notFound()
 
   let data: Awaited<ReturnType<typeof getScaleData>> | null = null
   let unavailable: string | null = null
@@ -34,6 +31,7 @@ export default async function AdminScalePage() {
   return (
     <AdminShell
       active="scale"
+      permissions={principal.permissions}
       title="مقیاس"
       description="هزینهٔ سرور، درآمد بالقوه، قیمت پلن‌ها، آستانه‌های ظرفیت و راهنمای ارتقا."
     >

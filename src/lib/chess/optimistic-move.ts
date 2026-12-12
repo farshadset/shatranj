@@ -96,7 +96,7 @@ export function applyOptimisticMove(
   const applied = play(chess, move)
   if (!applied) return null
 
-  const outcome = resolveOutcome(chess)
+  const outcome = resolveOutcome(chess, snapshot.moves.length + 1)
   const { whiteTimeMs, blackTimeMs } = clocksAfterMove(snapshot, now)
 
   const entry: MoveHistoryEntry = {

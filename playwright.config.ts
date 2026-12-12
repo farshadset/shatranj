@@ -30,7 +30,11 @@ export default defineConfig({
       // The signup form sends an SMS code; in tests it must not spend real
       // credit, and the code has to be readable, so the server echoes it
       // instead of sending it (inert when NODE_ENV=production).
-      env: { PHONE_OTP_DEBUG: '1' },
+      // The matchmaking ticket is five minutes in production; the tests that
+      // watch one lapse would each wait that long, so they run on the old
+      // minute instead. The expiry specs' ~110 second waits are written for
+      // this value: raise it and they have to be raised with it.
+      env: { PHONE_OTP_DEBUG: '1', MATCHMAKING_TICKET_SECONDS: '60' },
     },
   ],
   projects: [

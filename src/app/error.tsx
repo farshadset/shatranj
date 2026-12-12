@@ -111,15 +111,15 @@ export default function AppError({
     >
       <img
         src="/images/site-error.png"
-        alt="سایت در حال به‌روزرسانی است"
+        alt="در حال بروز رسانی"
         className="h-auto max-h-[55vh] w-auto max-w-full"
       />
       <div className="max-w-md space-y-2 text-center">
         <h1 className="text-xl font-bold text-[#f0f0f0] sm:text-2xl">
-          سایت در حال به‌روزرسانی است
+          در حال بروز رسانی
         </h1>
         <p className="text-sm leading-7 text-[#b9b5ae] sm:text-base">
-          در حال ارتقای چیلی‌چس هستیم تا تجربهٔ بازی روان‌تر و بهتری برایتان بسازیم. بازی‌ها و
+          در حال ارتقای سایت هستیم تا تجربهٔ بازی روان‌تر و بهتری برایتان بسازیم. بازی‌ها و
           نتایج شما محفوظ می‌مانند و سایت به‌زودی دوباره در دسترس قرار می‌گیرد. از صبر و همراهی
           شما سپاسگزاریم.
         </p>

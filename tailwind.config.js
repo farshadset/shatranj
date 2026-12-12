@@ -13,7 +13,14 @@ module.exports = {
         xs: "360px",
         sm: "640px",
         md: "768px",
-        lg: "1024px",
+        // The layout follows the shape of the viewport, not just its width: a
+        // horizontal rectangle (landscape) gets the desktop layout once it is
+        // wide enough, and a portrait or square one stays mobile. This is the
+        // rule that behaves for a foldable, whose "orientation" is ambiguous.
+        // CSS orientation is landscape exactly when width > height.
+        lg: {
+          raw: "(min-width: 700px) and (orientation: landscape)",
+        },
         xl: "1280px",
         "2xl": "1536px",
         // Mobile-first breakpoints for 1080x1920

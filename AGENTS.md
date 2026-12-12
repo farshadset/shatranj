@@ -70,7 +70,7 @@ npm run db:local:reset        # recreate the local database and apply it
 **The Arvan server never builds. Build the image on the laptop first, ship the image,
 and let the server only load and run it.** The rule the user has asked three times
 now, in these words: «اول بیلد کن، بعد ایمیجش را دیپلوی کن تا به هاست فشار نیاید». The
-Arvan ekon has 2GB RAM and one core; a Next.js build on it starves the live site.
+Arvan ekon has 2 vCPU and 2GB RAM; a Next.js build on it starves the live site.
 
 1. Build the amd64 web and gateway images locally:
 
@@ -239,3 +239,8 @@ not the baseline.
 - Tests that need a database skip when it is unavailable
   (`tests/e2e/data-api-guard.ts`) rather than failing. That is why a wall of identical
   timeouts never appears.
+- Every user-writable string that other people can see (chat, usernames, player names,
+  club names and descriptions, classroom names and titles) goes through
+  `src/lib/moderation/chat-filter.ts` on the server. A new field that skips it is a new
+  way to publish what the list exists to stop: add the call site to the list at the top
+  of that file and a case to `tests/e2e/chat-filter-pure.spec.ts`.

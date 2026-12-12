@@ -470,17 +470,6 @@ export function LearnContent() {
     [isPractising, marked, showMarks]
   )
 
-  // The piece the sentence is talking about is the one whose notation it uses, and failing
-  // that the one the move being explained moved: a lesson is about the move on the board,
-  // and its notation is the piece, written down.
-  const namedPieceSquares = useMemo(() => {
-    if (!showMarks || isPractising) return NO_SQUARES
-    const named = marked.pieceSquares.filter((square) => position.get(square) !== undefined)
-    if (named.length > 0) return named
-    if (!current) return NO_SQUARES
-    const to = current.lastMove.to as Square
-    return position.get(to) !== undefined ? [to] : NO_SQUARES
-  }, [current, isPractising, marked, position, showMarks])
 
   return (
     /* `font-sans` rather than a style on the page: the Tailwind config already points
@@ -731,7 +720,6 @@ export function LearnContent() {
                   highlightedMoves={highlights}
                   incorrectMove={rejected}
                   markedSquares={markedSquares}
-                  namedPieceSquares={namedPieceSquares}
                   onSquareClick={handleSquareClick}
                   disabled={isAtEnd}
                 />

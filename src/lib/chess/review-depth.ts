@@ -2,13 +2,16 @@
  * How deep the review engine searches, as the reader asked for it.
  *
  * A review is the analysis page's pass over every move of a finished game, and its
- * cost grows with the depth superlinearly — measured on this deployment, a game of
- * eighty-seven plies took 183 seconds at depth sixteen and a game of one hundred and
- * three took 143, while the tables in the analyser's own code put depth twelve under
- * half a second a ply and depth nineteen closer to four. Three minutes is more than a
- * reader agreed to wait, so the depth is theirs to choose, in four steps rather than
- * a free number: a free field invites a value whose cost nobody can predict, and a
- * search that outlives the function that serves it only answers with an error.
+ * cost grows with the depth superlinearly. Measured in December 2026 on the Arvan
+ * production box (2 vCPU, 2 engine workers, MultiPV 4): the WASM build took 2.6
+ * seconds in total for a 106-ply game at depth eight and 16 seconds at depth twelve;
+ * the native Stockfish 19 build took 1.8 and 11.2 seconds (about 1.5x faster at those
+ * depths, and within noise of it at 19 and 22). The same game on the owner's M5
+ * laptop was about twice as fast as Arvan at eight and twelve (1.1 and 6.3 seconds).
+ * Three minutes is more than a reader agreed to wait, so the depth is theirs to
+ * choose, in five steps rather than a free number: a free field invites a value whose
+ * cost nobody can predict, and a search that outlives the function that serves it
+ * only answers with an error.
  *
  * The steps follow what a search visibly does: eight answers quickly and disagrees
  * with sixteen on moves the reader would see mislabelled; twelve is where the pass
@@ -24,12 +27,13 @@
  * on the depth so neither borrows the other's word.
  */
 
-/** The four depths a reader can pick between, in the order the panel shows them. */
+/** The five depths a reader can pick between, in the order the panel shows them. */
 export const REVIEW_DEPTHS = [
   { depth: 8, label: 'سریع' },
   { depth: 12, label: 'متعادل' },
   { depth: 16, label: 'دقیق' },
   { depth: 19, label: 'عمیق' },
+  { depth: 22, label: 'بسیار دقیق' },
 ] as const satisfies ReadonlyArray<{ depth: number; label: string }>
 
 export type ReviewDepth = (typeof REVIEW_DEPTHS)[number]['depth']
@@ -44,20 +48,73 @@ export const DEFAULT_REVIEW_DEPTH: ReviewDepth = 12
  * review that is killed by the plan's ceiling with nothing written down, so this
  * budget is the ceiling minus the room a slow function needs to finish speaking.
  */
-const REVIEW_BUDGET_SECONDS = 240
+export const REVIEW_BUDGET_SECONDS = 240
 
 /**
- * Roughly the seconds one ply costs the search at, measured here.
+ * Seconds one ply costs the search on the Arvan production server, measured there
+ * in December 2026 with 2 engine workers and MultiPV 4.
  *
- * Deliberately on the expensive side of the measurements they come from: a budget
- * that underestimates lets the pass run into the ceiling, while one that
- * overestimates only asks a long game a shallower question sooner.
+ * This is the number the budget is planned with, so where a measurement was noisy
+ * it is rounded up: a budget that underestimates lets the pass run into the
+ * ceiling, while one that overestimates only asks a long game a shallower question
+ * sooner. Depths eight and twelve come from a 106-ply game; the deeper steps are
+ * from a small sample of the same game, because one of them is minutes of CPU.
  */
 const SECONDS_PER_PLY: { [depth in ReviewDepth]: number } = {
-  8: 0.25,
-  12: 0.55,
-  16: 2.2,
-  19: 4.6,
+  8: 0.03,
+  12: 0.16,
+  16: 1.6,
+  19: 3.6,
+  22: 11,
+}
+
+/**
+ * The same positions with the native Stockfish 19 binary on the same Arvan box.
+ *
+ * Reference only: native is off by default (`ENGINE_NATIVE`), and the budget is
+ * planned with the WASM numbers until a deployment turns it on. Kept beside them
+ * because the two engines are the same version and the difference is the question
+ * "is native worth a 100MB binary?".
+ */
+export const SECONDS_PER_PLY_NATIVE: { [depth in ReviewDepth]: number } = {
+  8: 0.017,
+  12: 0.105,
+  16: 1.36,
+  19: 3.64,
+  22: 11.02,
+}
+
+/**
+ * The same positions on the owner's M5 laptop, for the admin panel's comparison.
+ *
+ * Not used for planning: the budget is the server's. It is here because "the server
+ * is slow" and "the engine is slow" are different claims, and the panel should be
+ * able to show which one is true.
+ */
+export const SECONDS_PER_PLY_LAPTOP: { [depth in ReviewDepth]: number } = {
+  8: 0.01,
+  12: 0.06,
+  16: 1.25,
+  19: 2.9,
+  22: 8.9,
+}
+
+export interface MeasuredPlyCost {
+  /** The Arvan production server running the WASM pool - what the budget uses. */
+  server: number
+  /** The native Stockfish 19 binary on the same server, when it is switched on. */
+  native: number
+  /** The owner's M5 laptop, for comparison only. */
+  laptop: number
+}
+
+/** Every measurement for one depth, for the panel's side-by-side table. */
+export function measuredSecondsPerPly(depth: ReviewDepth): MeasuredPlyCost {
+  return {
+    server: SECONDS_PER_PLY[depth],
+    native: SECONDS_PER_PLY_NATIVE[depth],
+    laptop: SECONDS_PER_PLY_LAPTOP[depth],
+  }
 }
 
 /**
@@ -138,6 +195,79 @@ export function autoReviewDepth(input: {
 }
 
 /**
+ * The longest game the server reviews, in half-moves, per plan.
+ *
+ * A review's cost is plies × seconds per ply, so its length is the multiplier an
+ * attacker controls: a game written out to enormous length would spend the whole
+ * day's engine budget in one request.
+ *
+ * The numbers are far above every real game. The longest recorded tournament game
+ * is Nikolić–Arsović, Belgrade 1989, at 269 moves (538 half-moves); the longest
+ * decisive one is 237 moves. Lichess caps games at 300 moves and its server
+ * analysis at 150 moves, giving CPU cost as the reason. Two hundred moves for the
+ * free plan and three hundred and fifty for paid plans leave those games room and
+ * still bound one request. At the cheapest depth the planning budget (240 seconds)
+ * fits about 960 half-moves, so both caps fit inside one request even on the
+ * slowest machine. The browser review is not capped: the reader's own device pays
+ * for that one.
+ */
+export const MAX_SERVER_ANALYSIS_PLIES_FREE = 400
+export const MAX_SERVER_ANALYSIS_PLIES_PAID = 700
+
+/**
+ * The next step down, or null at the quickest one.
+ *
+ * Shared by the browser review's one-step fallback and the server-rules page,
+ * so the table an administrator reads is the rule the page applies.
+ */
+export function oneStepBelow(depth: ReviewDepth): ReviewDepth | null {
+  const index = REVIEW_DEPTHS.findIndex((step) => step.depth === depth)
+  return index > 0 ? REVIEW_DEPTHS[index - 1].depth : null
+}
+
+export function maxServerAnalysisPlies(plan: 'free' | 'paid'): number {
+  return plan === 'free' ? MAX_SERVER_ANALYSIS_PLIES_FREE : MAX_SERVER_ANALYSIS_PLIES_PAID
+}
+
+/**
+ * Why the server will not review this game, or null when it will.
+ *
+ * Shared by the room and history review routes so both say the same thing. The
+ * cap is a rule about what the server pays for, not a property of one endpoint.
+ * The budget refusal comes before any quota is spent: a pass that cannot finish
+ * would burn the day's seconds and return nothing.
+ */
+export function serverReviewRefusal(input: {
+  plies: number
+  depth: number
+  plan: 'free' | 'paid'
+  remainingEngineSeconds?: number | null
+}): { status: number; code: string; message: string } | null {
+  const plies = Math.max(0, Math.round(input.plies) || 0)
+  const cap = maxServerAnalysisPlies(input.plan)
+  if (plies > cap) {
+    return {
+      status: 422,
+      code: 'GAME_TOO_LONG_FOR_ANALYSIS',
+      message: 'تعداد حرکات شما بیشتر از سقف تحلیل بازی است.',
+    }
+  }
+  const remaining = input.remainingEngineSeconds
+  if (
+    typeof remaining === 'number' &&
+    Number.isFinite(remaining) &&
+    plies * (SECONDS_PER_PLY[normalizeReviewDepth(input.depth)] ?? 0) > remaining
+  ) {
+    return {
+      status: 503,
+      code: 'ENGINE_BUDGET_EXCEEDED',
+      message: 'بودجهٔ موتور امروز برای تحلیل این بازی کافی نیست؛ فردا دوباره تلاش کنید.',
+    }
+  }
+  return null
+}
+
+/**
  * Where the browser keeps the choice, written by the room's settings panel and read
  * by the page that runs the review.
  */
@@ -171,6 +301,18 @@ export function readPreferredReviewDepth(): ReviewDepth {
   if (raw !== null && raw !== undefined) return normalizeReviewDepth(raw)
   const cores = typeof navigator === 'undefined' ? undefined : navigator.hardwareConcurrency
   return hardwareDefaultDepth(cores)
+}
+
+/**
+ * The depth picked in settings, or null when the reader never picked one.
+ *
+ * Separate from `readPreferredReviewDepth`, whose hardware guess is right for a
+ * first review on this device but must not silently lower the automatic depth the
+ * server would otherwise choose for a plan.
+ */
+export function readStoredReviewDepth(): ReviewDepth | null {
+  const raw = store()?.getItem(REVIEW_DEPTH_STORAGE_KEY)
+  return raw === null || raw === undefined ? null : normalizeReviewDepth(raw)
 }
 
 /** Stores the choice for the next review, whatever storage thinks about it. */

@@ -9,9 +9,9 @@ import { newsIsLocalOnly } from "@/lib/news/local-mode";
  *
  * Each call reads the feeds, takes the newest articles the store does not yet hold, and
  * carries only those through the translator. The response names what is left, so the desk
- * keeps calling until `remaining` is zero — the shape is the whole reason this works on
- * Vercel's request wall, where a single call that did the whole walk would simply die
- * halfway. Everything enters as a draft; publishing stays on the desk.
+ * keeps calling until `remaining` is zero — the shape is the whole reason this works
+ * inside one request's time limit, where a single call that did the whole walk would
+ * simply die halfway. Everything enters as a draft; publishing stays on the desk.
  */
 
 export const dynamic = "force-dynamic";
