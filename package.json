@@ -57,6 +57,7 @@
     "chess.js": "^1.4.0",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.0.0",
+    "geoip-lite": "^1.4.10",
     "jose": "^5.10.0",
     "lucide-react": "^0.294.0",
     "next": "14.2.35",
@@ -71,6 +72,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.59.1",
+    "@types/geoip-lite": "^1.4.4",
     "@types/node": "^20.8.0",
     "@types/react": "^18.3.24",
     "@types/react-dom": "^18.2.0",

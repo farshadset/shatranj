@@ -1427,6 +1427,42 @@ export type Database = {
         }
         Relationships: []
       }
+      visit_daily: {
+        Row: {
+          city: string
+          country: string
+          day: string
+          device: string
+          os: string
+          path: string
+          seconds: number
+          updated_at: string
+          views: number
+        }
+        Insert: {
+          city?: string
+          country?: string
+          day: string
+          device?: string
+          os?: string
+          path: string
+          seconds?: number
+          updated_at?: string
+          views?: number
+        }
+        Update: {
+          city?: string
+          country?: string
+          day?: string
+          device?: string
+          os?: string
+          path?: string
+          seconds?: number
+          updated_at?: string
+          views?: number
+        }
+        Relationships: []
+      }
     }
     Views: Record<never, never>
     Functions: {
@@ -1566,6 +1602,21 @@ export type Database = {
       close_private_waiting_rooms: {
         Args: { p_client_id: string }
         Returns: number
+      }
+      record_visit: {
+        Args: {
+          p_path: string
+          p_device?: string
+          p_os?: string
+          p_country?: string
+          p_city?: string
+          p_seconds?: number
+        }
+        Returns: undefined
+      }
+      prune_visit_daily: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
       }
       close_stale_games: {
         Args: { p_abandoned_after?: string; p_batch_limit?: number }

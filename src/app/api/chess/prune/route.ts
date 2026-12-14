@@ -137,6 +137,16 @@ export async function GET(request: Request): Promise<Response> {
     console.warn('[prune] daily_usage retention failed:', dailyPrune.error.message)
   }
 
+  // Visit aggregates are anonymous counts, kept a year at most.
+  const visitPrune = await (
+    admin.rpc as unknown as (
+      fn: 'prune_daily_usage',
+    ) => Promise<{ data: unknown; error: { message: string } | null }>
+  )('prune_visit_daily' as 'prune_daily_usage')
+  if (visitPrune.error) {
+    console.warn('[prune] visit retention failed:', visitPrune.error.message)
+  }
+
   // The engine's answer cache is recomputable, so old rows are dropped rather
   // than kept forever: a reviewed position writes about a kilobyte, and only a
   // recent game is likely to ask for the same position again.

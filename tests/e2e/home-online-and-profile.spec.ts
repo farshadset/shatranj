@@ -629,7 +629,7 @@ test.describe('Home actions and profile registration', () => {
     // Closing the tab loses the note that would withdraw its search, so the
     // row is cleaned up here - a leftover room on this clock would be claimed
     // by the next test's quick match.
-    await deleteRooms([roomId, secondRoomId])
+    await deleteRooms([roomId, secondRoomId].filter((id): id is string => Boolean(id)))
   })
 
   /**

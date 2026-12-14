@@ -63,13 +63,17 @@ const nextConfig = {
     // The avatar filter runs TensorFlow.js (pure JavaScript, CPU backend) and NSFWJS.
     // Both are loaded from node_modules as written: NSFWJS has to stay beside its model
     // files, and the two must resolve the same TensorFlow instance.
-    serverComponentsExternalPackages: ['@tensorflow/tfjs', 'nsfwjs'],
+    serverComponentsExternalPackages: ['@tensorflow/tfjs', 'nsfwjs', 'geoip-lite'],
     outputFileTracingIncludes: {
       // Every chess route can reach the engine: the review, the live evaluation,
       // the best-move key and the bot move. The worker-thread entry point is in
       // `engine/` too, so a route that only listed the WASM would start a pool
       // with no worker file and silently fall back to the main thread.
       '/api/chess/**': stockfishFiles,
+      // geoip-lite reads its .dat tables through fs at runtime, which file
+      // tracing cannot follow; without this the visit route ships without the
+      // data and every lookup answers "unknown".
+      '/api/visits/**': ['./node_modules/geoip-lite/**/*'],
       // The model is reached through a require built from a relative string,
       // which file tracing cannot follow; without this the route ships without
       // its weights and every avatar upload fails closed.

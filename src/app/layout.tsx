@@ -3,6 +3,7 @@ import localFont from 'next/font/local'
 import { AppToast } from '@/components/ui/app-toast'
 import { RoomLeaveWatcher } from '@/components/chess/room-leave-watcher'
 import { SeatReturn } from '@/components/chess/seat-return'
+import { VisitBeacon } from '@/components/visits/visit-beacon'
 import { PwaClient } from '@/components/pwa/pwa-client'
 import { SoundEffectsInstaller } from '@/components/sound/sound-effects-installer'
 import { TelemetryClient } from '@/components/telemetry/telemetry-client'
@@ -100,6 +101,9 @@ export default function RootLayout({
             game that is still running. Mounted once, like the toast. */}
         <RoomLeaveWatcher />
         <SeatReturn />
+        {/* Counts page views anonymously: path and seconds only, aggregate rows
+            on the server. Mounted once, like the rest. */}
+        <VisitBeacon />
         {/* Registers the service worker and, on Android, offers to install the
             site as an app. Mounted once at the root, like the toast above. */}
         <PwaClient />
