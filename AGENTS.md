@@ -65,6 +65,32 @@ scripts/dump-remote-schema.py
 npm run db:local:reset        # recreate the local database and apply it
 ```
 
+## The laptop's VPN is toggled by hand. Ask for the right state.
+
+The server and the site are domestic; the build toolchain is foreign. The two halves
+need opposite VPN states, and getting it wrong looks like an outage:
+
+- **VPN on** (the user turns it on): `npm install`, `docker build` /
+  `deploy/arvan/build-image.sh` (base images come from Docker Hub), Playwright
+  browser downloads, anything reaching GitHub. With the VPN off, Docker Hub answers
+  `403 Forbidden` from an Iranian address.
+- **VPN off**: `ssh root@193.176.243.70`, `deploy/sync-to-server.sh`,
+  `deploy/arvan/verify.sh`, curling `https://chillichess.ir`, and ArvanCloud panel
+  or API calls. With the VPN on, the server accepts TCP on 22/80/443 but never sends
+  a byte — no SSH banner, no HTTP response, while `ping` still replies. That is the
+  VPN swallowing the traffic, not a dead server: check `ping` first and ask the user
+  to turn the VPN off before concluding anything about the server.
+
+A deploy needs both states in one sitting: build the image with the VPN on, then ask
+for it to be turned off to ship and verify. When in doubt, ask the user to toggle and
+say which state you need and why.
+
+**The site must be reachable from inside Iran and outside it.** Nothing may be fetched
+from a foreign-only service at runtime (no CDN fonts, no third-party scripts, no
+external API on page load); everything lives in the image. A working site from the
+laptop proves little — verify with the VPN off (the domestic path) and remember the
+friend-in-Iran reports are the other half of the picture.
+
 ## Deploying
 
 **The Arvan server never builds. Build the image on the laptop first, ship the image,
