@@ -114,3 +114,8 @@ __pycache__/
 
 # tunnel credentials (secret)
 deploy/cloudflared/*.json
+
+# Locally generated coach voice clips (Piper) and their test page. They are build
+# output: the voice weights and the venv live in the user's cache, and nothing here
+# is committed. Served by the dev server at /coach-audio/.
+/public/coach-audio/

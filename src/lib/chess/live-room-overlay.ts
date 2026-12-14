@@ -455,13 +455,26 @@ export function drainLiveClock(live: LiveRoom): {
 function settleTimeout(live: LiveRoom): void {
   const row = live.row;
   const moverIsWhite = row.turn === "white";
-  row.white_time_ms = moverIsWhite ? 0 : row.white_time_ms;
-  row.black_time_ms = moverIsWhite ? row.black_time_ms : 0;
-  row.status = "timeout";
-  row.winner = moverIsWhite ? "black" : "white";
-  row.draw_reason = moverIsWhite
-    ? "White ran out of time"
-    : "Black ran out of time";
+  // A flag that falls on a side which has never moved is not a contest: the
+  // opponent had nothing to answer. It ends with no result, no winner and no
+  // rating, the same shape the opening-window abort writes, instead of handing
+  // the other side a win for a game only one player ever touched.
+  const moverMoves = moverIsWhite
+    ? Math.ceil(Number(row.move_count ?? 0) / 2)
+    : Math.floor(Number(row.move_count ?? 0) / 2);
+  if (moverMoves === 0) {
+    row.status = "draw";
+    row.winner = null;
+    row.draw_reason = "aborted: no contest";
+  } else {
+    row.white_time_ms = moverIsWhite ? 0 : row.white_time_ms;
+    row.black_time_ms = moverIsWhite ? row.black_time_ms : 0;
+    row.status = "timeout";
+    row.winner = moverIsWhite ? "black" : "white";
+    row.draw_reason = moverIsWhite
+      ? "White ran out of time"
+      : "Black ran out of time";
+  }
   row.active_since = null;
   row.version += 1;
   row.updated_at = new Date().toISOString();
@@ -482,7 +495,7 @@ function settleTimeout(live: LiveRoom): void {
     drawReason: row.draw_reason,
     lastMove: null,
     activeSince: null,
-    status: "timeout",
+    status: row.status,
     clearDrawOffer: false,
     lagClaimMs: 0,
     lagRefundMs: 0,

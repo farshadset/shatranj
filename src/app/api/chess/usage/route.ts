@@ -16,8 +16,17 @@ import { resolveOwner } from '@/lib/sync/owner'
  * defacement magnet (a rebuild of the numbers through a bogus feature name would be
  * ever so harmless yet ever so wrong), and a small known list keeps the beacon cheap
  * to think about.
+ *
+ * Each beacon is also written as one row in `usage_events`, so the dashboard can
+ * answer "in this window" instead of only "ever" (the counter's running total).
+ * `analysis.answer` is the one carrying `source`: the page sends it once a review is
+ * actually shown, saying whether this browser's engine or the server's produced it.
+ * The analysis spend is not written twice: it repeats an open already recorded.
  */
-const FEATURES = new Set(['analysis.open', 'best-move.key'])
+const FEATURES = new Set(['analysis.open', 'best-move.key', 'analysis.answer'])
+
+/** The two features `feature_usage` keeps a running total for. */
+const COUNTER_FEATURES = new Set(['analysis.open', 'best-move.key'])
 
 async function incrementFeatureUsage(feature: string): Promise<boolean> {
   const admin = getSupabaseAdmin()
@@ -30,6 +39,30 @@ async function incrementFeatureUsage(feature: string): Promise<boolean> {
   return true
 }
 
+/**
+ * Appends one row to the timeline. A failure is logged and forgotten: the
+ * counter still moved, and the reader's tool must not fail over a statistic.
+ */
+async function recordUsageEvent(
+  feature: string,
+  source: 'browser' | 'server' | null,
+  eventId: string | null,
+): Promise<void> {
+  const admin = getSupabaseAdmin()
+  if (!admin) return
+  const { error } = await (admin.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ error: { message: string } | null }>)('record_usage_event', {
+    p_feature: feature,
+    p_source: source,
+    p_event_id: eventId,
+  })
+  if (error) {
+    console.warn('[usage] usage event failed', { feature, message: error.message })
+  }
+}
+
 export async function POST(request: Request): Promise<Response> {
   try {
     const body = await parseJson<{
@@ -38,6 +71,7 @@ export async function POST(request: Request): Promise<Response> {
       eventId?: string
       owner?: string
       ownerKind?: string
+      source?: string
     }>(request)
     const feature = typeof body.feature === 'string' ? body.feature : ''
     if (!FEATURES.has(feature)) {
@@ -51,12 +85,14 @@ export async function POST(request: Request): Promise<Response> {
       typeof body.eventId === 'string' && body.eventId.length > 0 && body.eventId.length <= 80
         ? body.eventId
         : null
+    const source =
+      body.source === 'browser' || body.source === 'server' ? body.source : null
 
     let quota: { used: number; limit: number; resetAt: string | null } | null = null
     if (feature === 'best-move.key') {
       const viewer = await resolveViewer(request, { clientId: body.clientId })
       quota = await consumeQuota(viewer, 'key', { eventId })
-    } else if (eventId) {
+    } else if (feature === 'analysis.open' && eventId) {
       // The open beacon posts no event id, so it only counts. The page's spend posts
       // one, and names a history game's owner when it has one: the history route
       // resolves that owner as the quota identity, and the same pair here keeps the
@@ -81,8 +117,14 @@ export async function POST(request: Request): Promise<Response> {
 
     // The spend call is the same open the beacon already counted; counting it again
     // would double the open metric.
-    const counted =
-      feature === 'analysis.open' && eventId ? false : await incrementFeatureUsage(feature)
+    const counted = COUNTER_FEATURES.has(feature)
+      ? feature === 'analysis.open' && eventId
+        ? false
+        : await incrementFeatureUsage(feature)
+      : false
+    if (!(feature === 'analysis.open' && eventId)) {
+      await recordUsageEvent(feature, source, eventId)
+    }
     return jsonResponse({
       ok: true,
       counted,

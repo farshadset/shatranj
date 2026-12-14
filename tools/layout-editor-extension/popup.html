@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <title>UI Tools</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        width: 300px;
+        margin: 0;
+        padding: 16px;
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+        background: linear-gradient(180deg, #0f2138, #04070f);
+        color: #f4ecd8;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid rgba(226, 179, 74, 0.25);
+      }
+      header img {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+      }
+      header strong {
+        display: block;
+        font-size: 15px;
+        letter-spacing: 0.02em;
+      }
+      header span {
+        display: block;
+        font-size: 10px;
+        color: #9fb1c9;
+      }
+      .switch-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin: 14px 0;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        user-select: none;
+      }
+      .switch-row input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .switch {
+        position: relative;
+        width: 42px;
+        height: 24px;
+        border-radius: 999px;
+        background: #26364c;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        transition: background 0.15s;
+        flex-shrink: 0;
+      }
+      .switch::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        right: 2px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #cbd5e1;
+        transition: transform 0.15s, background 0.15s;
+      }
+      .switch-row input:checked + .switch {
+        background: linear-gradient(180deg, #f3cf71, #c58b2b);
+        border-color: rgba(244, 206, 104, 0.7);
+      }
+      .switch-row input:checked + .switch::after {
+        transform: translateX(-18px);
+        background: #241504;
+      }
+      .switch-row input:focus-visible + .switch {
+        outline: 2px solid #f0c96d;
+        outline-offset: 2px;
+      }
+      button {
+        display: block;
+        width: 100%;
+        margin-top: 8px;
+        padding: 9px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(201, 162, 74, 0.35);
+        background: #08182d;
+        color: #f2dfae;
+        font: 700 12px system-ui, sans-serif;
+        cursor: pointer;
+        transition: border-color 0.15s, color 0.15s, background 0.15s;
+        text-align: right;
+      }
+      button:hover {
+        border-color: rgba(226, 179, 74, 0.7);
+        color: #fff;
+        background: #0b2038;
+      }
+      button small {
+        display: block;
+        margin-top: 2px;
+        font-weight: 400;
+        font-size: 10px;
+        color: #8fa9c9;
+      }
+      #status {
+        min-height: 18px;
+        margin: 10px 0 0;
+        font-size: 11px;
+        color: #6ee7b7;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img src="icons/icon-128.png" alt="" />
+      <div>
+        <strong>UI Tools</strong>
+        <span>ویرایشگر چیدمان صفحه‌ها</span>
+      </div>
+    </header>
+
+    <label class="switch-row">
+      <span>اکستنشن فعال باشد</span>
+      <input id="enabled" type="checkbox" role="switch" />
+      <span class="switch" aria-hidden="true"></span>
+    </label>
+
+    <button id="reset-page" type="button">
+      برگرداندن این صفحه به حالت قبل
+      <small>تغییرات ذخیره‌شدهٔ همین صفحه را پاک می‌کند</small>
+    </button>
+    <button id="reset-all" type="button">
+      پاک کردن تغییرات همهٔ صفحه‌ها
+      <small>همهٔ چیدمان‌های ذخیره‌شده را حذف می‌کند</small>
+    </button>
+
+    <p id="status" role="status"></p>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

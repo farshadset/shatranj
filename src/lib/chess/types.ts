@@ -151,6 +151,15 @@ export interface RoomSnapshot {
    * however long the holder keeps the page open.
    */
   matchmakingExpiresInMs?: number | null
+  /**
+   * Whether this waiting room is advertised in the public lobby.
+   *
+   * A lobby room is waiting for any visitor, not for one friend who was sent the
+   * link: leaving it is withdrawing the advertisement, while leaving a private
+   * link room only closes the panel. The client needs the difference to ask the
+   * right question on the way out.
+   */
+  lobbyOpen?: boolean
   rematchOffer?: {
     fromPlayerId: string
     fromPlayerName: string

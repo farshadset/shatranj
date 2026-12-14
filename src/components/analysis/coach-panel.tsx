@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { HelpCircle } from 'lucide-react'
 
 import { COACHES, coachById, type CoachId } from '@/lib/coach/personas'
 import {
@@ -8,6 +9,89 @@ import {
   speak,
   stopSpeaking,
 } from '@/lib/chess/speech-synthesis'
+
+/**
+ * Which device the reader is on, so the voice-install guide can be the right one.
+ *
+ * Only ever used to order and mark the guide's rows: the capability question (is a
+ * Persian voice installed?) is answered by the voice list itself, not by this.
+ * iPadOS reports itself as a Mac, which is why a Mac with a touch screen is an iPad.
+ */
+type VoicePlatform = 'windows' | 'mac' | 'ios' | 'android' | 'linux' | 'other'
+
+function detectPlatform(): VoicePlatform {
+  if (typeof navigator === 'undefined') return 'other'
+  const agent = navigator.userAgent.toLowerCase()
+  const platform = (
+    (navigator as Navigator & { userAgentData?: { platform?: string } })
+      .userAgentData?.platform ??
+    navigator.platform ??
+    ''
+  ).toLowerCase()
+  if (agent.includes('android')) return 'android'
+  if (
+    /iphone|ipad|ipod/.test(agent) ||
+    (platform.includes('mac') && navigator.maxTouchPoints > 1)
+  ) {
+    return 'ios'
+  }
+  if (platform.includes('win')) return 'windows'
+  if (platform.includes('mac')) return 'mac'
+  if (platform.includes('linux')) return 'linux'
+  return 'other'
+}
+
+const VOICE_GUIDES: Array<{
+  id: VoicePlatform
+  label: string
+  steps: string
+  /** The same path with an English system language, where the menus are named in English. */
+  stepsEn: string
+}> = [
+  {
+    id: 'windows',
+    label: 'ویندوز',
+    steps:
+      'تنظیمات ← زمان و زبان ← گفتار ← افزودن صداها (Manage voices) ← فارسی را نصب کن.',
+    stepsEn: 'Settings → Time & language → Speech → Add voices → Persian',
+  },
+  {
+    id: 'mac',
+    label: 'مک',
+    steps:
+      'تنظیمات سیستم ← دسترس‌پذیری ← محتوای گفتاری ← صدای سیستم ← مدیریت صداها… ← فارسی (مثلاً Laleh) را دانلود کن.',
+    stepsEn:
+      'System Settings → Accessibility → Spoken Content → System Voice → Manage Voices… → Persian (Laleh)',
+  },
+  {
+    id: 'ios',
+    label: 'آیفون / آیپد',
+    steps:
+      'تنظیمات ← دسترس‌پذیری ← محتوای گفتاری ← صداها ← فارسی ← صدایی مثل Laleh را دانلود کن.',
+    stepsEn: 'Settings → Accessibility → Spoken Content → Voices → Persian (Laleh)',
+  },
+  {
+    id: 'android',
+    label: 'اندروید',
+    steps:
+      'تنظیمات ← زبان و ورودی ← خروجی تبدیل متن به گفتار ← سرویس گفتار گوگل ← نصب داده‌های صدا ← فارسی.',
+    stepsEn:
+      'Settings → Languages & input → Text-to-speech output → Speech Services by Google → Install voice data → Persian',
+  },
+  {
+    id: 'linux',
+    label: 'لینوکس',
+    steps:
+      'بستهٔ speech-dispatcher و یک موتور گفتار فارسی (مثلاً espeak-ng) را نصب کن.',
+    stepsEn: 'Install speech-dispatcher and a Persian speech engine such as espeak-ng',
+  },
+  {
+    id: 'other',
+    label: 'دستگاه دیگر',
+    steps: 'از تنظیمات زبان و گفتار دستگاه، صدای فارسی (fa-IR) را نصب کن.',
+    stepsEn: 'Install a Persian (fa-IR) voice from your device’s language & speech settings',
+  },
+]
 
 /**
  * The coach's speech bubble and the picker that changes who is speaking.
@@ -37,6 +121,14 @@ export function CoachPanel({
   const [canSpeak, setCanSpeak] = useState(false)
   /** False once the voice list is loaded and none of it speaks Persian. */
   const [hasPersianVoice, setHasPersianVoice] = useState(true)
+  /**
+   * The platform the install guide is open for, or null while it is closed.
+   *
+   * Held as the platform rather than as a boolean so the guide is decided once, on
+   * the click, and the rows do not reorder themselves under the reader who is
+   * reading them.
+   */
+  const [voiceGuide, setVoiceGuide] = useState<VoicePlatform | null>(null)
   /**
    * Whether every new line is read out as it appears.
    *
@@ -226,13 +318,76 @@ export function CoachPanel({
       ) : null}
 
       {canSpeak && !hasPersianVoice ? (
-        <p
-          data-testid="coach-voice-hint"
-          className="text-[11px] leading-5 text-[#c98a4b]"
+        <div className="flex items-start gap-1.5">
+          <p
+            data-testid="coach-voice-hint"
+            className="min-w-0 flex-1 text-[11px] leading-5 text-[#c98a4b]"
+          >
+            صدای فارسی روی این دستگاه نصب نیست؛ متن با نزدیک‌ترین صدای موجود خوانده
+            می‌شود.
+          </p>
+          {/* The hint says what is missing; this says how to fix it. Kept beside the
+              sentence rather than in the settings page, because the reader meets the
+              problem here, mid-review, with the line they wanted read on screen. */}
+          <button
+            type="button"
+            aria-expanded={voiceGuide !== null}
+            aria-label="راهنمای نصب صدای فارسی"
+            title="راهنمای نصب صدای فارسی"
+            data-testid="coach-voice-help"
+            onClick={() =>
+              setVoiceGuide((open) => (open === null ? detectPlatform() : null))
+            }
+            className={[
+              // Same reason as the speak button above: a finger needs more than an
+              // icon's width, so the icon stays small inside a 28px target.
+              'flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors',
+              voiceGuide !== null
+                ? 'bg-[#3a3734] text-[#e8c98a]'
+                : 'text-[#c98a4b] hover:bg-[#3a3734] hover:text-[#e8c98a]',
+            ].join(' ')}
+          >
+            <HelpCircle aria-hidden className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : null}
+
+      {canSpeak && !hasPersianVoice && voiceGuide !== null ? (
+        <div
+          data-testid="coach-voice-guide"
+          className="rounded-[4px] border border-[#3a3734] bg-[#1f1d1b] px-2.5 py-2 text-[11px] leading-5 text-[#b9b5ae]"
         >
-          صدای فارسی روی این دستگاه نصب نیست؛ متن با نزدیک‌ترین صدای موجود خوانده
-          می‌شود. برای تلفظ بهتر، صدای فارسی را از تنظیمات زبان دستگاه نصب کن.
-        </p>
+          <p className="mb-1 font-semibold text-[#d8d4ce]">نصب صدای فارسی:</p>
+          <ul className="space-y-1">
+            {[
+              voiceGuide,
+              ...VOICE_GUIDES.map((entry) => entry.id).filter(
+                (id) => id !== voiceGuide,
+              ),
+            ].map((id) => {
+              const guide = VOICE_GUIDES.find((entry) => entry.id === id)
+              if (!guide) return null
+              const mine = id === voiceGuide
+              return (
+                <li key={id} className={mine ? 'text-[#f0f0f0]' : ''}>
+                  <span className="font-semibold">
+                    {guide.label}
+                    {mine ? ' (دستگاه تو)' : ''}:{' '}
+                  </span>
+                  {guide.steps}
+                  {/* The menus are named in the system's language, so a device
+                      whose language is English needs the same path in English. */}
+                  <span
+                    dir="ltr"
+                    className="mt-0.5 block text-[10px] leading-4 text-[#7e766f]"
+                  >
+                    {guide.stepsEn}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
       ) : null}
     </section>
   )

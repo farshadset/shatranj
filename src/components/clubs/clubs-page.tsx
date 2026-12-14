@@ -11,11 +11,12 @@ import {
 } from 'lucide-react'
 
 import { ClubPageShell } from '@/components/clubs/club-shell'
+import { ClubLayersEditor } from '@/components/clubs/club-layers-editor'
 import {
   ClubGuideDialog,
   type ClubGuideRule,
 } from '@/components/clubs/club-guide-dialog'
-import { ClubEmblem, EmblemPicker } from '@/components/clubs/club-emblem'
+import { ClubFlag, EmblemPicker } from '@/components/clubs/club-emblem'
 import {
   ClubClientError,
   createClub,
@@ -107,10 +108,14 @@ export function ClubsPage({
   return (
     <ClubPageShell sidebarVariant="glass" wallpaper theme="royale">
       <div className="mx-auto max-w-5xl">
-        <div className={glassPanel}>
+        <div className={glassPanel} data-club-layer-root="clubs">
           <div className="relative px-4 py-6 lg:px-8 lg:py-8">
-            <header className="text-center">
-              <div className="club-rule mb-4 flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+            <header className="text-center" data-club-layer="clubs-header" data-club-layer-label="سربرگ صفحه">
+              <div
+                data-club-layer="clubs-actions"
+                data-club-layer-label="دکمه‌های بالای صفحه"
+                className="club-rule mb-4 flex flex-wrap items-center justify-between gap-2 border-b pb-3"
+              >
                 {viewer ? (
                   myClub ? (
                     <Link
@@ -144,7 +149,11 @@ export function ClubsPage({
                   <HelpCircle className="h-5 w-5" />
                 </button>
               </div>
-              <h1 className="club-title bg-clip-text text-3xl font-black leading-tight text-transparent lg:text-5xl">
+              <h1
+                data-club-layer="clubs-title"
+                data-club-layer-label="عنوان باشگاه‌ها"
+                className="club-title bg-clip-text text-3xl font-black leading-tight text-transparent lg:text-5xl"
+              >
                 باشگاه‌ها
               </h1>
 
@@ -166,12 +175,24 @@ export function ClubsPage({
             ) : null}
 
             <section className="mt-8">
-              <p className="club-soft mx-auto mb-4 max-w-2xl text-center text-[11px] leading-6 lg:text-xs">
+              <p
+                data-club-layer="clubs-intro"
+                data-club-layer-label="متن معرفی"
+                className="club-soft mx-auto mb-4 max-w-2xl text-center text-[11px] font-bold leading-6 lg:text-xs !text-white"
+              >
                 یک باشگاه بساز یا به یکی بپیوند. با شرکت در رقابت‌ها امتیاز خودت و
                 باشگاهت را بالا ببر.
               </p>
-              <div className={`${glassCard} overflow-hidden`}>
-                <div className="club-rule flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+              <div
+                data-club-layer="clubs-list"
+                data-club-layer-label="کارت فهرست باشگاه‌ها"
+                className={`${glassCard} overflow-hidden`}
+              >
+                <div
+                  data-club-layer="clubs-search"
+                  data-club-layer-label="ردیف جستجو"
+                  className="club-rule flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3"
+                >
                   <label className="relative block w-full max-w-xs">
                     <Search className="club-muted pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2" />
                     <input
@@ -226,6 +247,7 @@ export function ClubsPage({
           onClose={() => setShowGuide(false)}
         />
       ) : null}
+      <ClubLayersEditor />
     </ClubPageShell>
   )
 }
@@ -238,7 +260,6 @@ function ClubCard({ club }: { club: ClubSummary }) {
         club.isMine ? 'club-row-self' : ''
       }`}
     >
-      <ClubEmblem emblem={club.emblem} size="sm" />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h3 className="club-ink truncate text-sm font-black">{club.name}</h3>
@@ -258,9 +279,7 @@ function ClubCard({ club }: { club: ClubSummary }) {
           {club.description || 'توضیحی برای این باشگاه نوشته نشده است.'}
         </p>
       </div>
-      <span className="club-gold shrink-0 text-xs font-bold">
-        {club.rating.toLocaleString('fa-IR')}
-      </span>
+      <ClubFlag emblem={club.emblem} />
     </Link>
   )
 }

@@ -2,7 +2,20 @@
 
 import { usePlanEntitlements } from '@/hooks/use-plan-entitlements'
 import { useReviewDepth } from '@/hooks/use-review-depth'
-import { REVIEW_DEPTHS } from '@/lib/chess/review-depth'
+import { useKeyDepth } from '@/hooks/use-key-depth'
+import { KEY_DEPTH_STEPS, REVIEW_DEPTHS, type KeyDepth } from '@/lib/chess/review-depth'
+
+/**
+ * Names for the key's steps, short because they sit in a pill beside the review's.
+ * 18 is not one of the review steps: it is where the interactive searches stop
+ * matching 16, and only the top plan reaches it.
+ */
+const KEY_DEPTH_LABELS: Record<KeyDepth, string> = {
+  8: 'کلید سریع',
+  12: 'کلید متعادل',
+  16: 'کلید دقیق',
+  18: 'کلید حداکثر',
+}
 
 /**
  * How fast, and how exact, the reader wants their reviews.
@@ -19,10 +32,13 @@ export function AnalysisSpeedPanel() {
   const paid = entitlements !== null && entitlements.plan !== 'free'
   const maxDepth = entitlements?.maxLocalReviewDepth ?? 8
   const { depth, setDepth } = useReviewDepth(maxDepth)
+  const maxKeyDepth = Math.min(18, entitlements?.maxKeyDepth ?? 8)
+  const { depth: keyDepth, setDepth: setKeyDepth } = useKeyDepth(maxKeyDepth)
 
   if (loading || !entitlements || !paid) return null
 
   const options = REVIEW_DEPTHS.filter((step) => step.depth <= maxDepth)
+  const keyOptions = KEY_DEPTH_STEPS.filter((step) => step <= maxKeyDepth)
 
   return (
     <section
@@ -61,6 +77,43 @@ export function AnalysisSpeedPanel() {
           )
         })}
       </div>
+
+      {keyOptions.length > 1 ? (
+        <>
+          <h3 className="mt-5 text-sm font-semibold text-white">عمق کلید (نمایش بهترین حرکات)</h3>
+          <p className="mt-1 text-xs leading-6 text-slate-400">
+            کلید یک جستجوی تک‌پوزیشن است؛ پلهٔ پایین‌تر سریع‌تر جواب می‌دهد و پلهٔ بالاتر
+            نظر واقعی‌تر موتور را نشان می‌دهد. سقف همان سقف پلن است.
+          </p>
+          <div
+            role="radiogroup"
+            aria-label="عمق موتور کلید"
+            className="mt-3 flex flex-wrap gap-2"
+          >
+            {keyOptions.map((step) => {
+              const selected = keyDepth === step
+              return (
+                <button
+                  key={step}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  data-testid={`key-depth-${step}`}
+                  onClick={() => setKeyDepth(step)}
+                  className={[
+                    'rounded-full border px-4 py-2 text-xs font-semibold transition',
+                    selected
+                      ? 'border-[#ffbf18] bg-[#29251a] text-[#ffbf18]'
+                      : 'border-[#3f4147] bg-[#24262b] text-[#c6c6cb] hover:border-[#5c5f66] hover:text-white',
+                  ].join(' ')}
+                >
+                  {KEY_DEPTH_LABELS[step]}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      ) : null}
     </section>
   )
 }

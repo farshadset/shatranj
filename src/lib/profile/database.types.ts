@@ -1563,12 +1563,17 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: undefined
       }
+      close_private_waiting_rooms: {
+        Args: { p_client_id: string }
+        Returns: number
+      }
       close_stale_games: {
         Args: { p_abandoned_after?: string; p_batch_limit?: number }
         Returns: {
           closed_waiting: number
           closed_flag_fall: number
           closed_abandoned: number
+          closed_no_contest: number
         }[]
       }
       list_open_bot_games: {

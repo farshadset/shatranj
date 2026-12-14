@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 import { drainAnalysisQueue } from '@/lib/chess/anti-cheat/worker'
+import { runDailyAudit } from '@/lib/chess/anti-cheat/audit'
+import { processStaleBotStarJobs } from '@/lib/chess/anti-cheat/laptop-jobs'
 
 /**
  * Drains the anti-cheat analysis queue.
@@ -46,6 +48,23 @@ export async function GET(request: Request) {
 
   const started = Date.now()
   try {
+    // The daily sample first: after 02:00 Tehran it enqueues the day's audit
+    // games unless the owner's laptop already covered them, and the drain below
+    // analyses them in this same request. A failure here never blocks the queue.
+    let audit: Awaited<ReturnType<typeof runDailyAudit>> | null = null
+    try {
+      audit = await runDailyAudit()
+    } catch (error) {
+      console.warn('[anti-cheat] daily audit planning failed:', error)
+    }
+    // Star reviews queued for the manager's machine and not finished in time
+    // are taken here, so a laptop that went away never costs a player stars.
+    let staleStarJobs = 0
+    try {
+      staleStarJobs = await processStaleBotStarJobs(2)
+    } catch (error) {
+      console.warn('[anti-cheat] stale star jobs failed:', error)
+    }
     const outcomes = await drainAnalysisQueue(4)
     return NextResponse.json({
       analysed: outcomes.length,
@@ -57,6 +76,8 @@ export async function GET(request: Request) {
         warned: outcome.warned.length,
         reason: outcome.reason ?? null
       })),
+      audit,
+      staleStarJobs,
       elapsedMs: Date.now() - started
     })
   } catch (error) {

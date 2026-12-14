@@ -7,6 +7,24 @@ export const FIRST_MOVE_CONCEDED_REASON = "aborted: opening conceded";
 // A bot game is abandoned when the player starts another one against a different
 // rung. It has no clock, so it must never be recorded as a timeout.
 export const BOT_REPLACED_REASON = "aborted: replaced by a new bot game";
+// A clock ran out on a side that had never moved. There was no contest, so there
+// is no result: no winner, no rating and no king badge.
+export const NO_CONTEST_REASON = "aborted: no contest";
+
+/**
+ * True when a stored timeout is really a no-contest: the side that ran out of
+ * time had made no move at all. Rows written before the rule existed still say
+ * `timeout` with a winner, so every reader checks the shape rather than trusting
+ * the status.
+ */
+export function isNoContestTimeout(snapshot: RoomSnapshot): boolean {
+  if (snapshot.status !== "timeout" || !snapshot.winner) return false;
+  const loser = snapshot.winner === "white" ? "black" : "white";
+  const plies = snapshot.moves.length;
+  // White moves on the odd plies: black has none after one ply, white has none
+  // after zero.
+  return loser === "black" ? plies <= 1 : plies === 0;
+}
 
 /**
  * How each stored draw reason reads on the card.
@@ -40,6 +58,9 @@ export function gameResultText(snapshot: RoomSnapshot): string {
     if (snapshot.drawReason === BOT_REPLACED_REASON) {
       return "بازی لغو شد — بازی با ربات دیگری شروع شد.";
     }
+    if (snapshot.drawReason === NO_CONTEST_REASON) {
+      return "بدون نتیجه";
+    }
     if (snapshot.drawReason?.startsWith("aborted:")) {
       return "بازی لغو شد — بازی بدون نتیجه بسته شد.";
     }
@@ -61,6 +82,8 @@ export function gameResultText(snapshot: RoomSnapshot): string {
       }
       return "بازی لغو شد — بازی بدون نتیجه بسته شد.";
     }
+    // A legacy row: the status still says timeout, but one side never moved.
+    if (isNoContestTimeout(snapshot)) return "بدون نتیجه";
     return `${snapshot.winner === "white" ? "سفید" : "مشکی"} برنده شد (زمان ${
       snapshot.winner === "white" ? "مشکی" : "سفید"
     } تمام شد)`;

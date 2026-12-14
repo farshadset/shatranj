@@ -121,7 +121,9 @@ export function GamesManager({
       setMessage(
         `بسته شدند — انتظار: ${faNumber(result.closedWaiting)}، وقت تمام: ${faNumber(
           result.closedFlagFall,
-        )}، رهاشده: ${faNumber(result.closedAbandoned)}`,
+        )}، رهاشده: ${faNumber(result.closedAbandoned)}، بدون مسابقه: ${faNumber(
+          result.closedNoContest,
+        )}`,
       )
       return
     }

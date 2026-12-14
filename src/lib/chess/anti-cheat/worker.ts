@@ -119,7 +119,17 @@ export async function drainAnalysisQueue(limit = 4): Promise<AnalysisOutcome[]> 
  * what a future calibration is built from, so storing only the flagged ones would
  * destroy the reference the thresholds need.
  */
-export async function analyseRoom(roomId: string): Promise<AnalysisOutcome> {
+/**
+ * Analyses one game.
+ *
+ * `engineDepth` is for the owner's laptop audit, which may search deeper than
+ * the server's screening depth; the queue passes nothing and gets the site's
+ * setting. Everything else - history, verdicts, warnings - is the same path.
+ */
+export async function analyseRoom(
+  roomId: string,
+  options: { engineDepth?: number } = {},
+): Promise<AnalysisOutcome> {
   try {
     const settings = await readSettings()
     const game = await readGameForAnalysis(roomId)
@@ -135,7 +145,7 @@ export async function analyseRoom(roomId: string): Promise<AnalysisOutcome> {
     }
 
     const analysis: GameAnalysis = await analyseGame(game, {
-      engineDepth: settings.engineDepth,
+      engineDepth: options.engineDepth ?? settings.engineDepth,
       skipOpeningPlies: settings.skipOpeningPlies,
       minPlies: settings.minPlies
     })

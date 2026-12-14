@@ -2,6 +2,7 @@
 
 import Image from 'next/image'
 import { useId } from 'react'
+import { Check } from 'lucide-react'
 
 import type { ClubEmblem } from '@/lib/clubs/rules'
 
@@ -141,6 +142,42 @@ export function ClubEmblem({
   )
 }
 
+/**
+ * The club's flag, shrunk to a row: the same banner the club page draws (pole
+ * included) with the manager-chosen emblem sitting on the cloth, at the spot
+ * the full-size page places it (53.33% of the cloth, which is 90% of the
+ * artwork). The emblem is a larger share here than on the club page because at
+ * this size the true proportion would be a few unreadable pixels.
+ */
+export function ClubFlag({
+  emblem,
+  className = '',
+}: {
+  emblem: ClubEmblem
+  className?: string
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`relative inline-block h-14 shrink-0 ${className}`}
+      style={{ aspectRatio: '806 / 1080' }}
+    >
+      <Image
+        src="/club-banner.png?v=4"
+        alt=""
+        width={806}
+        height={1080}
+        draggable={false}
+        className="pointer-events-none h-full w-full select-none object-contain"
+      />
+      <EmblemArtwork
+        emblem={emblem}
+        className="pointer-events-none absolute left-1/2 top-[48%] h-[38%] w-[38%] -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.55)]"
+      />
+    </span>
+  )
+}
+
 export function EmblemPicker({
   value,
   onChange,
@@ -162,13 +199,22 @@ export function EmblemPicker({
             title={emblem.label}
             onClick={() => onChange(emblem.id)}
             className={[
-              'rounded-xl border p-1 transition',
+              'group relative rounded-xl border p-1 outline-none transition duration-150 focus-visible:ring-2 focus-visible:ring-[#e5b757]/70',
               selected
-                ? 'border-[#d9a441] bg-[#d9a441]/10'
-                : 'border-transparent hover:border-[#4a4a4a]',
+                ? 'border-transparent'
+                : 'border-transparent hover:-translate-y-0.5 hover:border-[#d9a441]/40 hover:bg-[#d9a441]/5',
             ].join(' ')}
           >
-            <ClubEmblem emblem={emblem.id} size="sm" />
+            <ClubEmblem
+              emblem={emblem.id}
+              size="sm"
+              className={selected ? '' : 'opacity-75 transition group-hover:opacity-100'}
+            />
+            {selected ? (
+              <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[#d9a441] text-[#1a1408] shadow-[0_1px_3px_rgba(0,0,0,0.45)]">
+                <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
+              </span>
+            ) : null}
           </button>
         )
       })}

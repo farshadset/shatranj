@@ -35,13 +35,14 @@ import {
 } from '@/lib/admin/data'
 import { faDateTime, faNumber } from '@/components/admin/admin-format'
 import {
-  BarList,
   DonutChart,
   RadialGauge,
   StackedBar,
   TrendAreaChart,
 } from '@/components/admin/admin-charts'
 import { AudienceChart } from '@/components/admin/audience-chart'
+import { TimeControlBreakdown } from '@/components/admin/time-control-breakdown'
+import { UsagePanel } from '@/components/admin/usage-panel'
 
 export const metadata: Metadata = {
   title: 'ورود ادمین | Realtime Chess Arena',
@@ -373,7 +374,7 @@ export default async function AdminPage({
               </p>
             ) : null}
           </Panel>
-          <Panel title="ترکیب بازی‌ها" hint="آنلاین · ربات · واردشده">
+          <Panel title="ترکیب بازی‌ها" hint="آنلاین · ربات · واردشده · از ابتدا تا الان">
             <DonutChart
               centerValue={faNumber(sourceTotal)}
               centerLabel="کل بازی‌ها"
@@ -386,6 +387,7 @@ export default async function AdminPage({
             <div className="mt-4 border-t border-[#3f3b38] pt-4">
               <p className="mb-2.5 text-[10px] font-bold text-[#9f9a92]">
                 نتیجهٔ بازی‌های تمام‌شدهٔ سایت
+                <span className="mr-1.5 font-medium text-[#6f6a63]">(از ابتدا تا الان)</span>
               </p>
               <StackedBar
                 emptyLabel="هنوز بازی تمام‌شده‌ای ثبت نشده است"
@@ -399,7 +401,7 @@ export default async function AdminPage({
           </Panel>
         </div>
 
-        <Section title="نیازمند بررسی" hint="صف‌هایی که منتظر تصمیم شما هستند">
+        <Section title="نیازمند بررسی" hint="صف‌های همین حالا که منتظر تصمیم شما هستند">
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             <ActionCard
               title="گزارش‌های تقلب"
@@ -462,7 +464,7 @@ export default async function AdminPage({
         <div className="grid gap-4 xl:grid-cols-3">
           <Panel
             title="ظرفیت موتور امروز"
-            hint="جستجوی موتور روی سرور آروان"
+            hint="جستجوی موتور روی سرور آروان · امروز تا این لحظه"
           >
             <div data-testid="admin-stat-engine-seconds">
               {overview.engineSeconds ? (
@@ -479,47 +481,27 @@ export default async function AdminPage({
             </div>
           </Panel>
 
-          <Panel title="زمان‌بندی‌های محبوب" hint="بیشترین بازی‌های انجام‌شده">
+          <Panel
+            title="زمان‌بندی‌های محبوب"
+            hint="به تفکیک منبع · از ابتدا تا الان"
+          >
             <div data-testid="admin-stat-time-controls">
               {overview.popularTimeControls === null ? (
                 <p className="py-6 text-center text-xs text-[#7f7a73]">در دسترس نیست</p>
-              ) : overview.popularTimeControls.length === 0 ? (
-                <p className="py-6 text-center text-xs text-[#7f7a73]">
-                  هنوز بازی‌ای ثبت نشده است
-                </p>
               ) : (
                 <div data-testid="admin-stat-time-control-list">
-                  <BarList
-                    emptyLabel="هنوز بازی‌ای ثبت نشده است"
-                    items={overview.popularTimeControls.map((control) => ({
-                      label: control.label,
-                      value: control.games,
-                    }))}
-                  />
+                  <TimeControlBreakdown items={overview.popularTimeControls} />
                 </div>
               )}
             </div>
           </Panel>
 
-          <Panel title="ابزارهای تحلیل" hint="از سیگنال مرورگر شمرده می‌شود">
-            <div className="grid grid-cols-2 gap-2" data-testid="admin-stat-usage">
-              <UsageTile
-                label="باز شدن صفحهٔ تحلیل"
-                value={overview.usage.analysisOpen}
-                icon={Activity}
-                testId="admin-stat-usage-analysis"
-              />
-              <UsageTile
-                label="نتیجهٔ کلید حرکت بهتر"
-                value={overview.usage.bestMoveKey}
-                icon={KeyRound}
-                testId="admin-stat-usage-key"
-              />
-            </div>
-            <p className="mt-3 text-[10px] leading-5 text-[#7f7a73]">
-              دفعاتی که صفحهٔ تحلیل باز شده و دفعاتی که کلید «نمایش حرکت‌های بهتر» نتیجه‌ای
-              برگردانده است.
-            </p>
+          <Panel title="ابزارهای تحلیل" hint="بازهٔ انتخابی · مرورگر در برابر سرور">
+            <UsagePanel
+              ranges={overview.audience}
+              windows={overview.usageByWindow}
+              allTime={overview.usage}
+            />
             <div className="mt-4 grid grid-cols-2 gap-1.5 border-t border-[#3f3b38] pt-3">
               {[
                 { href: '/admin/anti-cheat', label: 'ضدتقلب', icon: ShieldCheck },
@@ -805,33 +787,6 @@ function StatTile({
   return (
     <div data-testid={testId} className={TILE}>
       {body}
-    </div>
-  )
-}
-
-function UsageTile({
-  label,
-  value,
-  icon: Icon,
-  testId,
-}: {
-  label: string
-  value: number | null
-  icon: LucideIcon
-  testId: string
-}) {
-  return (
-    <div className="rounded-[4px] border border-[#3f3b38] bg-[#242424] px-3 py-3">
-      <p className="flex items-center gap-1 text-[10px] leading-4 text-[#9f9a92]">
-        <Icon className="h-3 w-3 text-[#6f6a63]" />
-        {label}
-      </p>
-      <p
-        className="mt-2 text-2xl font-black tabular-nums text-[#f0f0f0]"
-        data-testid={testId}
-      >
-        {value === null ? '—' : faNumber(value)}
-      </p>
     </div>
   )
 }

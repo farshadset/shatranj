@@ -17,6 +17,34 @@ export function faDateTime(value: string | null | undefined): string {
   })
 }
 
+/**
+ * The day alone, in Tehran's calendar: a range button's window is described by
+ * its first and last day, and the hour would only add noise to "از … تا …".
+ */
+export function faShortDate(value: string | null | undefined): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleDateString('fa-IR', {
+    timeZone: 'Asia/Tehran',
+    month: 'short',
+    day: 'numeric',
+  })
+}
+
+/**
+ * A window's exact span in words, so a range button never leaves the reader
+ * guessing which days its number covers. Null bounds are open ends.
+ */
+export function faRangeText(
+  range: { since: string | null; until: string | null } | null | undefined,
+): string {
+  if (!range) return ''
+  if (!range.since) return 'از ابتدا تا الان'
+  const from = faShortDate(range.since)
+  return range.until ? `از ${from} تا ${faShortDate(range.until)}` : `از ${from} تا الان`
+}
+
 export function timeControlLabel(timeControlMs: number): string {
   if (!Number.isFinite(timeControlMs) || timeControlMs <= 0) return '—'
   const minutes = Math.round(timeControlMs / 60000)

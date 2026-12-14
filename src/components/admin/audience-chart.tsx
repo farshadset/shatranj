@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useRef, useState } from 'react'
-import { faNumber } from '@/components/admin/admin-format'
+import { faNumber, faRangeText } from '@/components/admin/admin-format'
 
 /**
  * The audience chart, with the reading logic of a trading chart.
@@ -199,6 +199,10 @@ export function AudienceChart({
           })}
         </div>
       </div>
+
+      <p className="mt-2 text-[10px] tabular-nums text-[#7f7a73]">
+        {faRangeText(activeRange)}
+      </p>
 
       <div className="mt-3 flex flex-wrap gap-1.5">
         {METRICS.map((metric) => {

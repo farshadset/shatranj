@@ -72,6 +72,8 @@ export function PlayerStrip({
   connection = null,
   statusNote = null,
   coachLine = null,
+  searchProgress = null,
+  identityAlign = "end",
 }: {
   /** The seat this tag describes. */
   color: PlayerColor;
@@ -181,6 +183,23 @@ export function PlayerStrip({
    * is the opponent's strip when the opponent's move is the one being reviewed.
    */
   coachLine?: string | null;
+  /**
+   * How much of the matchmaking window is left, when the search is running but the
+   * panel that normally carries the bar has been minimized.
+   *
+   * The same determinate bar, scaled down: the reader who closed the panel asked
+   * for the board back, not for the search to become invisible.
+   */
+  searchProgress?: { secondsLeft: number; windowSeconds: number } | null;
+  /**
+   * Where the identity group (name, rating, avatar) sits in the row.
+   *
+   * `end` is the long-standing look: the clock at one edge and the player at the
+   * other. `start` tucks the group against the clock without moving the clock -
+   * used while a room is waiting, where the name is the whole message and the
+   * far side of the strip is empty anyway.
+   */
+  identityAlign?: "start" | "end";
 }) {
   /* The scroll box the history runs in, so the reader can be kept at the freshest
      move: the answer grows one ply at a time and the newest move is the one they are
@@ -359,7 +378,12 @@ export function PlayerStrip({
           {coachLine}
         </p>
       ) : null}
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
+      <div
+        className={[
+          "flex min-w-0 flex-1 items-center gap-3",
+          identityAlign === "start" ? "justify-start" : "justify-end",
+        ].join(" ")}
+      >
         {/* A column rather than a row, so the material a seat has taken sits under the
           name instead of trailing after it. Beside the name it was the longest thing in
           the bar: a late middlegame runs to eight pawns and a queen, and at that length
@@ -481,6 +505,32 @@ export function PlayerStrip({
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-[#3A3A3A] to-transparent"
       />
+
+      {/* The minimized search's countdown, edge to edge along the strip's foot
+          rather than a short bar beside the name: it is the progress of the whole
+          room waiting, and the name column's width was the name's, not the row's.
+          No number is written: the panel that carries the clock is one tap away. */}
+      {searchProgress ? (
+        <span
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-[#E8E2D4]/15"
+          data-testid={`${testIdPrefix}-search-progress`}
+        >
+          <span
+            className="block h-full bg-[#3A7D78] transition-[width] duration-250 ease-linear"
+            style={{
+              width: `${Math.min(
+                100,
+                Math.max(
+                  0,
+                  ((searchProgress.windowSeconds - searchProgress.secondsLeft) /
+                    Math.max(1, searchProgress.windowSeconds)) *
+                    100,
+                ),
+              )}%`,
+            }}
+          />
+        </span>
+      ) : null}
     </div>
   );
 }

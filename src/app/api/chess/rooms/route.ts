@@ -99,6 +99,17 @@ export async function POST(request: Request): Promise<Response> {
     })
   } catch (error: unknown) {
     const apiError = asApiError(error)
-    return jsonResponse({ error: { code: apiError.code, message: apiError.message } }, apiError.status)
+    return jsonResponse(
+      {
+        error: {
+          code: apiError.code,
+          message: apiError.message,
+          // Machine-readable facts (the open game's id, for one) so the page can
+          // act on the refusal instead of only showing it.
+          ...(apiError.details ? { details: apiError.details } : {}),
+        },
+      },
+      apiError.status
+    )
   }
 }

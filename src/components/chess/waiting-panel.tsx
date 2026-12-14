@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, RefreshCw, Share2, X } from "lucide-react";
+import { Bot, RefreshCw, X } from "lucide-react";
 
 /**
  * The panel that covers the board while the room is waiting for an opponent.
@@ -57,7 +57,7 @@ const COPY: Record<
       </svg>
     ),
     title: "در انتظار حریف",
-    body: "این اتاق منتظر حریفه. می‌تونی لینکش رو براش بفرستی.",
+    body: "این اتاق منتظر حریفه.",
   },
   noOpponent: {
     icon: (
@@ -75,7 +75,7 @@ const COPY: Record<
       </svg>
     ),
     title: "حریفی پیدا نشد",
-    body: "می‌تونی دوباره تلاش کنی یا لینک اتاقت رو برای دوستت بفرستی.",
+    body: "می‌تونی دوباره تلاش کنی.",
   },
 };
 
@@ -96,7 +96,6 @@ export interface WaitingPanelProps {
   isRetryingMatch?: boolean;
   /** The bot strength, named on the button so nobody has to ask what they will face. */
   onRetry: () => void;
-  onShare: () => void;
 }
 
 export function WaitingPanel({
@@ -106,7 +105,6 @@ export function WaitingPanel({
   searchWindowSeconds = 60,
   isRetryingMatch = false,
   onRetry,
-  onShare,
 }: WaitingPanelProps) {
   const copy = COPY[variant];
   const isSearching = variant === "searching";
@@ -249,15 +247,6 @@ export function WaitingPanel({
                 ].join(" ")}
               />
               {isRetryingMatch ? "در حال تلاش..." : "تلاش مجدد"}
-            </button>
-            <button
-              type="button"
-              onClick={onShare}
-              data-testid="waiting-share-btn"
-              className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#403d39] px-3 py-2.5 text-sm font-semibold text-[#e6e2da] shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-2px_3px_-2px_rgba(0,0,0,0.5),0_1px_1px_rgba(0,0,0,0.6),0_8px_18px_-10px_rgba(0,0,0,0.55)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#4a4744] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.06),inset_0_-1px_2px_-1px_rgba(0,0,0,0.45),0_1px_2px_rgba(0,0,0,0.5)]"
-            >
-              <Share2 className="h-5 w-5 shrink-0" />
-              اشتراک‌گذاری لینک
             </button>
             <a
               href="/bot"

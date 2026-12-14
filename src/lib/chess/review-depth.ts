@@ -345,3 +345,62 @@ export function setPreferredReviewDepth(next: ReviewDepth): void {
   reviewDepthListeners.forEach((listener) => listener(next))
   writePreferredReviewDepth(next)
 }
+
+/* ---------------------------------------------------------------------------
+ * The key's own depth.
+ *
+ * The key is one MultiPV search on one position, so its cost is a fraction of
+ * a review's and the plan's ceiling (maxKeyDepth) is what caps it. The choice
+ * here is within that ceiling: a reader who wants an instant line picks the low
+ * step, one who wants the engine's real opinion picks the top. It is kept
+ * separate from the review depth because the two questions are different - a
+ * fast full review with a deep key is a sensible combination.
+ * ------------------------------------------------------------------------- */
+
+/** The steps the key may search at; the plan ceiling decides which are offered. */
+export const KEY_DEPTH_STEPS = [8, 12, 16, 18] as const
+export type KeyDepth = (typeof KEY_DEPTH_STEPS)[number]
+
+const KEY_DEPTH_STORAGE_KEY = 'chill-key-depth'
+
+/** The nearest allowed step at or below a plan's ceiling. */
+export function clampKeyDepth(value: number, maxDepth: number): KeyDepth {
+  let allowed: KeyDepth = KEY_DEPTH_STEPS[0]
+  for (const step of KEY_DEPTH_STEPS) {
+    if (step <= maxDepth && step <= value) allowed = step
+  }
+  return allowed
+}
+
+/** Any stored value that is not a step becomes the default, not an error. */
+export function normalizeKeyDepth(raw: unknown): KeyDepth {
+  const value = typeof raw === 'string' ? Number.parseInt(raw, 10) : Number(raw)
+  return KEY_DEPTH_STEPS.find((step) => step === value) ?? KEY_DEPTH_STEPS[0]
+}
+
+export function readStoredKeyDepth(): KeyDepth | null {
+  const raw = store()?.getItem(KEY_DEPTH_STORAGE_KEY)
+  return raw === null || raw === undefined ? null : normalizeKeyDepth(raw)
+}
+
+export function writeKeyDepth(depth: KeyDepth): void {
+  store()?.setItem(KEY_DEPTH_STORAGE_KEY, String(depth))
+}
+
+let currentKeyDepth: KeyDepth | null = null
+export const keyDepthListeners = new Set<(depth: KeyDepth) => void>()
+
+/** The stored choice, or the plan ceiling when there is none (the old default). */
+export function peekKeyDepth(maxDepth: number): KeyDepth {
+  if (currentKeyDepth === null) {
+    const stored = readStoredKeyDepth()
+    currentKeyDepth = stored === null ? clampKeyDepth(maxDepth, maxDepth) : stored
+  }
+  return clampKeyDepth(currentKeyDepth, maxDepth)
+}
+
+export function setKeyDepth(next: KeyDepth, maxDepth: number): void {
+  currentKeyDepth = clampKeyDepth(next, maxDepth)
+  keyDepthListeners.forEach((listener) => listener(currentKeyDepth as KeyDepth))
+  writeKeyDepth(currentKeyDepth)
+}

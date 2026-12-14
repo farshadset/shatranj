@@ -34,6 +34,7 @@ const LAYER_LABELS: Record<string, string> = {
   emblem: 'نشان باشگاه',
   title: 'نام باشگاه',
   tag: 'تگ باشگاه',
+  'tag-ribbon': 'نوار زیر تگ',
   description: 'توضیحات',
   actions: 'دکمه‌های عضویت',
   stats: 'آمار باشگاه',

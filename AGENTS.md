@@ -142,6 +142,20 @@ and break `supabase db reset`. Date-prefixed names (`YYYYMMDD_topic.sql`) avoid 
 **`prune_abandoned_rooms` deletes rows; `close_stale_games` closes them.** A game that
 ran out of time is a result, and results are history. Use the second one.
 
+**The club flag pole must always end exactly on the members box.** In
+`src/components/clubs/club-detail-page.tsx` the pole is a stretched strip whose height
+is a calc that cancels its negative top margin and adds everything between the header
+row and the members box's top edge: nothing below `lg` (the members heading is
+`hidden lg:flex` and the royale wrapper has no top margin on mobile), and 64px at `lg`
+(24px wrapper margin + 28px heading row + 12px heading margin), divided by the 1.1356
+scale. The pole tip must touch the box, never overlap it and never leave a gap. So any
+change to the heading's visibility, the heading margin, or the margins around the
+members box must change the calc in the same commit — and vice versa. The page is
+locked to `theme = 'royale'`; the non-royale branch adds `mt-8` to its section, so
+enabling another theme needs a matching offset or the pole will fall short by 32px.
+Verify by measuring, not by eye: `pole.getBoundingClientRect().bottom` must equal
+`[data-club-layer="members-card"]`'s `top` at 390px, 700px and 1280px.
+
 **Bot games have no clock.** `clocksAfterMove` returns the stored times untouched and
 `settleExpiredTimeout` returns before reading them, so a bot game's `time_control_ms`
 is a column value and never a deadline. Any logic that infers "this game is over

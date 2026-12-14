@@ -40,6 +40,7 @@ import {
   CLUB_MEMBER_CAP,
   CLUB_NAME_MAX,
   CLUB_TAG_MAX,
+  warWindow,
   type ClubEmblem as EmblemId,
 } from '@/lib/clubs/rules'
 import type { ClubDetail, ClubMemberView } from '@/lib/clubs/types'
@@ -300,12 +301,18 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
                       uniform strip in the PNG) stretches to the bottom of the row,
                       so a long description never leaves the pole floating. The
                       height calc cancels the negative top margin and adds what
-                      the members box puts after the row: 40px on mobile (28px
-                      heading + 12px heading margin) and 64px at lg (24px section
-                      margin on top of the same heading), plus the 1.1356 scale
-                      at lg. So the pole tip always lands on the members box's
-                      top edge, not on the heading that sits between them. */}
-                  <div className="pointer-events-none relative left-1/2 z-10 -mt-[107px] flex h-[calc(100%_+_147px)] w-[220px] -translate-x-[55%] flex-col drop-shadow-[0_12px_24px_rgba(0,0,0,0.45)] sm:-mt-[90px] sm:h-[calc(100%_+_130px)] sm:w-60 lg:-mt-[144px] lg:h-[calc((100%_+_208px)/1.1356)] lg:w-[380px] lg:-translate-x-1/2 lg:origin-top lg:scale-[1.1356]">
+                      sits between the row and the members box's top edge: nothing
+                      below lg (the members heading is `hidden lg:flex`, and the
+                      royale wrapper has no top margin on mobile), and 64px at lg
+                      (24px wrapper margin + 28px heading row + 12px heading
+                      margin), divided by the 1.1356 scale so the scaled pole
+                      still lands there. The pole tip must always touch the
+                      members box: if the heading's visibility or the margins
+                      around the members box change, this calc changes with
+                      them. (The non-royale branch adds mt-8 to its section, so
+                      enabling a theme other than royale needs a matching
+                      offset.) */}
+                  <div className="pointer-events-none relative left-1/2 z-10 -mt-[107px] flex h-[calc(100%_+_107px)] w-[220px] -translate-x-[55%] flex-col drop-shadow-[0_12px_24px_rgba(0,0,0,0.45)] sm:-mt-[90px] sm:h-[calc(100%_+_90px)] sm:w-60 lg:-mt-[144px] lg:h-[calc((100%_+_208px)/1.1356)] lg:w-[380px] lg:-translate-x-1/2 lg:origin-top lg:scale-[1.1356]">
                     <div className="relative aspect-[806/972] w-full shrink-0 overflow-hidden">
                       {/* The marker sits on the box, not on the 11px text: the layout
                           editor (`club-layers-editor.tsx`, Cmd+Shift+L) drags whatever
@@ -341,7 +348,7 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
                       </div>
                       <div
                         data-club-layer="tag"
-                        className="pointer-events-auto absolute left-[51%] top-[67.44%] -ml-12 flex min-h-10 min-w-24 items-start justify-center"
+                        className="pointer-events-auto absolute left-[51%] top-[67.44%] -ml-12 flex min-h-10 min-w-24 translate-x-[1px] translate-y-[13px] items-start justify-center sm:translate-x-0 sm:translate-y-0"
                       >
                       <span
                         className="text-[11px] font-bold text-[color:var(--club-chip-text)]"
@@ -349,6 +356,27 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
                       >
                         {club.tag}
                       </span>
+                      </div>
+                      {/* The leader-supplied ribbon strip that runs under the tag:
+                          93.3% of the cloth width (its own 752/806), centred on
+                          the tag's 51% column. The top sits just under the tag
+                          box's bottom edge (67.44% + 40px), plus the 13px base
+                          nudge the tag carries, hence the two calcs. z-20 keeps it
+                          above every other flag layer. The lg translate/scale is
+                          the placement saved from the editor at 1219px. */}
+                      <div
+                        data-club-layer="tag-ribbon"
+                        className="pointer-events-none absolute left-[4.35%] top-[calc(67.44%_+_50px)] z-20 w-[93.3%] [container-type:inline-size] sm:top-[calc(67.44%_+_40px)] lg:origin-top-left lg:translate-x-[85px] lg:translate-y-[111px] lg:scale-[0.508]"
+                      >
+                        <WarRibbonCountdown />
+                        <Image
+                          src="/club-tag-ribbon.png"
+                          alt=""
+                          width={752}
+                          height={125}
+                          aria-hidden="true"
+                          className="pointer-events-none relative z-10 h-auto w-full select-none"
+                        />
                       </div>
                     </div>
                     {/* The pole strip of the same artwork, stretched vertically (the
@@ -444,6 +472,7 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
                     viewer={viewer}
                     isLeader={isLeader}
                     busy={busy}
+                    onOpenManagement={() => setManagementOpen(true)}
                     onTransfer={requestTransfer}
                     onOpenMember={setMemberCard}
                   />
@@ -462,6 +491,7 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
                         viewer={viewer}
                         isLeader={isLeader}
                         busy={busy}
+                        onOpenManagement={() => setManagementOpen(true)}
                         onTransfer={requestTransfer}
                         onOpenMember={setMemberCard}
                       />
@@ -548,7 +578,7 @@ function MembersHeading({
   return (
     <div
       data-club-layer="members-heading"
-      className="mb-3 flex flex-wrap items-center justify-between gap-2"
+      className="mb-3 hidden flex-wrap items-center justify-between gap-2 lg:flex"
     >
       <div className="ms-2 flex items-center gap-2">
         <h2 className="club-gold flex items-center gap-2 text-sm font-black lg:text-base">
@@ -727,6 +757,7 @@ function MembersCard({
   viewer,
   isLeader,
   busy,
+  onOpenManagement,
   onTransfer,
   onOpenMember,
 }: {
@@ -735,6 +766,7 @@ function MembersCard({
   viewer: { username: string; profileId: string } | null
   isLeader: boolean
   busy: boolean
+  onOpenManagement?: () => void
   onTransfer: (member: ClubMemberView) => void
   onOpenMember: (member: ClubMemberView) => void
 }) {
@@ -767,6 +799,17 @@ function MembersCard({
             {club.memberCount.toLocaleString('fa-IR')} /{' '}
             {CLUB_MEMBER_CAP.toLocaleString('fa-IR')}
           </h2>
+          {isLeader && onOpenManagement ? (
+            <button
+              type="button"
+              onClick={onOpenManagement}
+              aria-label="مدیریت باشگاه"
+              title="مدیریت باشگاه"
+              className="club-gold-icon flex h-7 w-7 items-center justify-center rounded-full transition hover:scale-105 lg:hidden"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {club.myRole && typeof club.onlineMemberCount === 'number' ? (
@@ -1142,7 +1185,7 @@ function ManagementCard({
             <span
               className={[
                 'absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all',
-                club.warEnabled ? 'right-6' : 'right-0.5',
+                club.warEnabled ? 'right-0.5' : 'right-6',
               ].join(' ')}
             />
           </button>
@@ -1213,6 +1256,77 @@ function ManagementDialog({
         />
       </div>
     </ClubDialogLayer>
+  )
+}
+
+function WarRibbonCountdown() {
+  const [remaining, setRemaining] = useState<number | null>(null)
+  const [label, setLabel] = useState('تا شروع جنگ باشگاه‌ها')
+
+  useEffect(() => {
+    const tick = () => {
+      const now = new Date()
+      const current = warWindow(now)
+      const next = warWindow(
+        new Date(Date.UTC(current.startsAt.getUTCFullYear(), current.startsAt.getUTCMonth() + 1, 1)),
+      )
+      const phase =
+        now < current.startsAt
+          ? { target: current.startsAt, label: 'تا شروع جنگ باشگاه‌ها' }
+          : now < current.endsAt
+            ? { target: current.endsAt, label: 'تا پایان جنگ باشگاه‌ها' }
+            : { target: next.startsAt, label: 'تا شروع جنگ بعدی' }
+      setLabel(phase.label)
+      setRemaining(Math.max(0, phase.target.getTime() - now.getTime()))
+    }
+    tick()
+    const timer = window.setInterval(tick, 1_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const fa = (value: number) =>
+    value.toLocaleString('fa-IR', { minimumIntegerDigits: 2, useGrouping: false })
+  let text = '—'
+  if (remaining !== null) {
+    const total = Math.floor(remaining / 1_000)
+    text = `${fa(Math.floor(total / 3_600))}:${fa(Math.floor((total % 3_600) / 60))}:${fa(total % 60)}`
+  }
+
+  return (
+    <div
+      role="timer"
+      aria-live="off"
+      aria-label={`${label}: ${text}`}
+      className="pointer-events-none absolute inset-0 select-none"
+    >
+      {/* The glass sits under the ribbon artwork and is masked to the exact
+          opening the ribbon encloses: club-tag-ribbon-inner-mask.png is the
+          flood-filled interior of club-tag-ribbon.png (grown 2px under the
+          art so no seam shows, edge softened). A plain inset rectangle left
+          slivers of page visible around the ornaments' curves. */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 z-0"
+        style={{
+          background:
+            'linear-gradient(135deg, rgba(255,255,255,0.12) 0%, transparent 44%), linear-gradient(180deg, rgba(18,17,15,0.38), rgba(9,9,8,0.55))',
+          backdropFilter: 'blur(var(--club-glass-blur, 10px)) saturate(var(--club-glass-saturate, 1.22))',
+          WebkitBackdropFilter:
+            'blur(var(--club-glass-blur, 10px)) saturate(var(--club-glass-saturate, 1.22))',
+          maskImage: 'url(/club-tag-ribbon-inner-mask.png)',
+          maskSize: '100% 100%',
+          maskRepeat: 'no-repeat',
+          WebkitMaskImage: 'url(/club-tag-ribbon-inner-mask.png)',
+          WebkitMaskSize: '100% 100%',
+          WebkitMaskRepeat: 'no-repeat',
+        }}
+      />
+      <div className="absolute inset-0 z-20 flex items-center justify-center">
+        <span dir="ltr" className="text-[5.4cqw] font-bold leading-none text-[#ffe9a8]">
+          {text}
+        </span>
+      </div>
+    </div>
   )
 }
 

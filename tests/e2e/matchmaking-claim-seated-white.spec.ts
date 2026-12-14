@@ -140,6 +140,23 @@ test('a waiting row with no white seat cannot be claimed', async () => {
   })
   expect(organise.ok, await organise.text()).toBe(true)
 
+  // A seated host is one with a session at the board: the claim also asks
+  // whether that session has been seen recently, so the row is written here
+  // the way joining writes it (last_seen_at defaults to now).
+  const session = await fetch(`${url}/rest/v1/game_sessions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      token_hash: `seated-host-${randomUUID()}`,
+      room_id: roomId,
+      player_id: 'g:seated-host',
+      player_name: 'میزبان',
+      color: 'white',
+      client_id: '',
+    }),
+  })
+  expect(session.ok, await session.text()).toBe(true)
+
   const claimant = `g:seated-claimant-${randomUUID().slice(0, 6)}`
   const claimed = (await claim({ playerId: claimant, timeControlMs, incrementMs })) as Array<{
     out_room_id: string

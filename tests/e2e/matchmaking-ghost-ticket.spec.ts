@@ -125,8 +125,9 @@ test('a second search without abandonRoomId withdraws the previous ticket only',
   const minutes = uniqueMinutes()
   const name = 'Guest-Ghost'
 
-  // An invitation the player made on purpose. Nothing about starting a search
-  // should withdraw it — it is not a queue ticket.
+  // An invitation the player made on purpose. Starting a search spends it
+  // rather than deleting it: the link stops seating people, but the row is
+  // kept so the friend who opens it can be told where the host went.
   const invitation = await postRoom(request, {
     name,
     timeControlMinutes: minutes,
@@ -159,8 +160,8 @@ test('a second search without abandonRoomId withdraws the previous ticket only',
   ).toEqual([second.roomId])
 
   const inviteRow = await roomRow(invitation.roomId!)
-  expect(inviteRow, 'the private invitation must survive the search').not.toBeNull()
-  expect(inviteRow?.status).toBe('waiting')
+  expect(inviteRow, 'the private invitation row is kept, not deleted').not.toBeNull()
+  expect(inviteRow?.status, 'the host moved on, so the link is spent').toBe('draw')
   expect(inviteRow?.lobby_open).toBe(false)
   expect(inviteRow?.matchmaking_open).toBe(false)
 })

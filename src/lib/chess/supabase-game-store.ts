@@ -400,6 +400,109 @@ export async function findClientLobbyRoomIds(
   return [...new Set(rows.map((row) => row.room_id))]
 }
 
+/** A game this client still holds a seat in, and has not finished. */
+export interface ClientOpenGame {
+  roomId: string
+  status: 'waiting' | 'active'
+  correspondence: boolean
+}
+
+/**
+ * The open game this client is already in, if any.
+ *
+ * A client that already holds a seat must not open another one: a waiting room
+ * left behind is a seat two strangers can be handed to, and a second live game
+ * is one the page no longer watches. Bot games are left out on purpose - they
+ * are resumed rather than timed, and starting a new one replaces the previous
+ * one (`close_previous_bot_games`). Private invitation rooms are left out too:
+ * they are links waiting for a friend, not rows the queue or the lobby can
+ * match into, so they cannot double-book anybody.
+ *
+ * A running game wins over a waiting one when a client holds both: the waiting
+ * row could still be cancelled, the running game cannot.
+ */
+export async function findClientOpenGame(clientId: string): Promise<ClientOpenGame | null> {
+  const admin = requireAdmin()
+  const { data, error } = await admin
+    .from('game_sessions')
+    .select(
+      'room_id, games!inner(status, opponent_is_bot, matchmaking_open, lobby_open, correspondence)'
+    )
+    .eq('client_id', clientId)
+    .in('games.status', ['waiting', 'active'])
+  if (error) {
+    // Fail closed: an unreadable list is not permission to open a second room.
+    throw new GamePersistenceError(error.message)
+  }
+  interface SeatedGame {
+    status: string
+    opponent_is_bot: boolean | null
+    matchmaking_open: boolean | null
+    lobby_open: boolean | null
+    correspondence: boolean | null
+  }
+  const rows = (data ?? []) as unknown as Array<{
+    room_id: string
+    games: SeatedGame | SeatedGame[]
+  }>
+  let waiting: ClientOpenGame | null = null
+  for (const row of rows) {
+    const game = Array.isArray(row.games) ? row.games[0] : row.games
+    if (!game || game.opponent_is_bot) continue
+    if (game.status === 'active') {
+      return {
+        roomId: row.room_id,
+        status: 'active',
+        correspondence: Boolean(game.correspondence),
+      }
+    }
+    if (game.status === 'waiting' && (game.matchmaking_open || game.lobby_open)) {
+      waiting ??= {
+        roomId: row.room_id,
+        status: 'waiting',
+        correspondence: Boolean(game.correspondence),
+      }
+    }
+  }
+  return waiting
+}
+
+/**
+ * Closes this client's private waiting rooms, keeping the rows and sessions.
+ *
+ * A private room is a link for a friend. Once its host is in another game the
+ * link must stop seating people, but the friend who opens it should be told
+ * where the host went - so the row is closed, not deleted, and its session
+ * (which names the host's client) survives.
+ */
+export async function closePrivateWaitingRooms(clientId: string): Promise<number> {
+  const admin = requireAdmin()
+  const { data, error } = await admin.rpc('close_private_waiting_rooms', {
+    p_client_id: clientId,
+  })
+  if (error) throw new GamePersistenceError(error.message)
+  return (data as number | null) ?? 0
+}
+
+/**
+ * The client id behind a room's host seat, if one is recorded.
+ *
+ * Read by an invite link, which has no seat of its own and has to find the
+ * host's current game from the old room.
+ */
+export async function readRoomHostClientId(roomId: string): Promise<string | null> {
+  const admin = requireAdmin()
+  const { data, error } = await admin
+    .from('game_sessions')
+    .select('client_id')
+    .eq('room_id', roomId)
+    .neq('client_id', '')
+    .order('created_at')
+    .limit(1)
+  if (error) throw new GamePersistenceError(error.message)
+  return ((data ?? []) as Array<{ client_id: string }>)[0]?.client_id ?? null
+}
+
 /**
  * Whether this client already holds a seat in this room.
  *

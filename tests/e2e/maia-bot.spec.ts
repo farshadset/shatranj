@@ -381,9 +381,10 @@ test.describe("maia bot opponent", () => {
   }) => {
     const roomId = await startBotGame(page, "1100");
 
-    // Liking, sharing and reporting belong to a game with another person in it: a
-    // bot game has no room to share in the history, no saved result to keep and
-    // nobody to report. The row is not drawn at all rather than drawn disabled.
+    // Liking, sharing and reporting belong to a game with another person in it:
+    // a bot game has no room to share in the history, no saved result to keep
+    // and nobody to report. The row is not drawn at all rather than drawn
+    // disabled.
     await expect(page.getByTestId("room-like-btn")).toHaveCount(0);
     await expect(page.getByTestId("room-share-btn")).toHaveCount(0);
     await expect(page.getByTestId("report-opponent-button")).toHaveCount(0);
@@ -711,9 +712,9 @@ test.describe("maia bot opponent", () => {
     // The panel is already up; the escape hatch appears once the countdown expires.
     const botButton = page.getByTestId("waiting-bot-btn");
     await expect(botButton).toBeVisible({ timeout: 60_000 });
-    // It sits with the other two ways out of the search, not somewhere else on screen.
+    // It sits with the other way out of the search, not somewhere else on screen.
     await expect(page.getByTestId("waiting-retry-btn")).toBeVisible();
-    await expect(page.getByTestId("waiting-share-btn")).toBeVisible();
+    await expect(page.getByTestId("waiting-share-btn")).toHaveCount(0);
 
     // It is a link to the bot ladder rather than a second room opened in place:
     // one page that owns "play a bot" is one page that cannot drift from it. The

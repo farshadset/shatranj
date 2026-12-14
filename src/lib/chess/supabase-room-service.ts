@@ -12,10 +12,13 @@ import {
    clientHoldsSeat,
   readSessionPresence,
   closePreviousBotGames,
+  closePrivateWaitingRooms,
   createGame,
   findClientLobbyRoomIds,
+  findClientOpenGame,
   findClientQueueRoomIds,
   findClientWaitingRoomIds,
+  readRoomHostClientId,
   finishGame,
   gameRowToSnapshotParts,
   handOffSessionTokens,
@@ -36,6 +39,7 @@ import {
   type GameRow,
 } from "./supabase-game-store";
 import { notifyRoomChanged } from "@/lib/chess/realtime-notify";
+import { withdrawLobbyAdvertisements, withdrawQueueTickets } from "@/lib/chess/lobby-presence";
 import { CHAT_BLOCKED_MESSAGE, filterChatText, NAME_BLOCKED_MESSAGE } from "@/lib/moderation/chat-filter";
 import { recordModerationBlock } from "@/lib/moderation/events";
 import { readActivePlayBan } from "@/lib/chess/anti-cheat/fair-play";
@@ -79,6 +83,14 @@ import { REMATCH_OFFER_TTL_MS, DRAW_OFFER_DECLINE_LIMIT } from "./types";
  * has nobody behind it to press بله or خیر.
  */
 const OPPONENT_ABSENT_MS = 45_000;
+
+/**
+ * How old a waiting host's presence may be before their row stops being
+ * joinable. Kept equal to claim_waiting_room's window in SQL: the page polls
+ * every few seconds, and a browser that left must stop offering a game almost
+ * at once rather than starting one against an empty chair.
+ */
+const WAITING_HOST_PRESENT_MS = 15_000;
 
 /**
  * A click can already be on the wire when the prompt's own timer hides it, so the
@@ -214,6 +226,39 @@ function lobbyRequestDeadline(): string {
   return new Date(Date.now() + LOBBY_REQUEST_TTL_SECONDS * 1000).toISOString();
 }
 
+/**
+ * Refuses to open another game while this client already holds one.
+ *
+ * A browser can only watch one room, so a second waiting room or a second live
+ * game leaves the first one playing against nobody: the queue hands its seat to
+ * a stranger who then sits opposite an empty chair, and the sweep has to clean
+ * up a game that never was one. This holds for every kind of game - the
+ * correspondence lobby is not an exception - and it is checked after the
+ * caller's own replacements (a new lobby advertisement replaces the old one),
+ * so asking again in the same lobby is not refused by the row it replaces.
+ */
+async function refuseSecondOpenGame(clientId: string | undefined): Promise<void> {
+  if (!clientId) return;
+  const open = await findClientOpenGame(clientId);
+  // Waiting requests are withdrawn by the caller before this runs - a new
+  // game supersedes an old search. What can remain is a running game, which
+  // cannot be cancelled and must not be doubled: its seat is a real game the
+  // player has to finish (or resign from) first.
+  if (!open || open.status !== "active") return;
+  throw new ChessApiError(
+    409,
+    "ALREADY_IN_GAME",
+    "شما در حال یک بازی فعال هستید؛ اول آن را تمام کنید.",
+    {
+      details: {
+        roomId: open.roomId,
+        status: open.status,
+        correspondence: open.correspondence,
+      },
+    },
+  );
+}
+
 interface QuickMatchInput {
   name: string;
   timeControlMs: number;
@@ -339,25 +384,46 @@ export class SupabaseRoomService {
       }
     }
 
-    // At most one advertisement per player, per lobby. Asking again replaces the
-    // previous one in the same list rather than stacking a second row on top of it,
-    // because a player listed twice is two chances for the same person to be handed
-    // to two strangers, and from the lobby there is no way to tell which of your own
-    // rows is the current one. The correspondence lobby is counted separately: it is a
-    // different list, and a fast game somebody is still waiting for is not the row
-    // being replaced here.
+    // At most one advertisement per player. Asking again replaces the previous
+    // one rather than stacking a second row on top of it, because a player listed
+    // twice is two chances for the same person to be handed to two strangers, and
+    // from the lobby there is no way to tell which of your own rows is the current
+    // one. Both lists are replaced: starting another game is what makes an old
+    // advertisement dishonest, whichever tab it was posted in.
     //
     // Strict on purpose: if a row cannot be withdrawn, creating a new one anyway is the
     // one outcome the player did not ask for, so the failure is surfaced instead.
     const isCorrespondence = input.correspondence === true;
     if (input.lobbyOpen && input.clientId) {
-      for (const roomId of await findClientLobbyRoomIds(
-        input.clientId,
-        isCorrespondence,
-      )) {
-        await abandonWaitingRoom(roomId, input.clientId);
+      for (const correspondence of [false, true]) {
+        for (const roomId of await findClientLobbyRoomIds(
+          input.clientId,
+          correspondence,
+        )) {
+          await abandonWaitingRoom(roomId, input.clientId);
+        }
       }
+    } else if (input.clientId) {
+      // Any other new game (bot, friend, quick match) means the player is no
+      // longer waiting in the lobby, so the advertisement is withdrawn here
+      // rather than left to its deadline.
+      await withdrawLobbyAdvertisements(input.clientId).catch((error: unknown) => {
+        console.warn('[rooms] lobby advertisement not withdrawn:', error);
+      });
     }
+    // A new game supersedes every waiting request this browser had: the queue
+    // ticket goes back (a ticket left behind is a seat the queue can still fill
+    // while its owner is somewhere else), and the private invite link is closed
+    // (the row is kept, so its friend can be told where the host went).
+    if (input.clientId) {
+      await withdrawQueueTickets(input.clientId).catch((error: unknown) => {
+        console.warn('[rooms] queue ticket not withdrawn:', error);
+      });
+      await closePrivateWaitingRooms(input.clientId).catch((error: unknown) => {
+        console.warn('[rooms] private waiting room not closed:', error);
+      });
+    }
+    await refuseSecondOpenGame(input.clientId);
 
     const roomId = randomRoomId();
     const playerId = randomUUID();
@@ -511,6 +577,70 @@ export class SupabaseRoomService {
     return { released: await abandonWaitingRoom(input.roomId, input.clientId) };
   }
 
+  /**
+   * What a private invite link leads to now.
+   *
+   * `open`: the room is still waiting and the host has not moved.
+   * `host-elsewhere`: the host is in another game, so the link is spent - the
+   *   friend is shown where the host went instead of an empty board.
+   * `gone`: nothing is left to resolve.
+   *
+   * Only a private waiting room (or what it became when its host moved) is
+   * resolved. An active room id must never become a way to learn where its
+   * players are now.
+   */
+  async resolveInvite(roomId: string): Promise<{
+    state: "open" | "host-elsewhere" | "gone";
+    hostRoomId: string | null;
+  }> {
+    const row = await readGame(roomId);
+    if (!row) return { state: "gone", hostRoomId: null };
+    const wasPrivateWaiting =
+      (row.status === "waiting" &&
+        !row.matchmaking_open &&
+        !row.lobby_open) ||
+      row.draw_reason === "aborted: host started another game";
+    if (!wasPrivateWaiting) return { state: "gone", hostRoomId: null };
+
+    const hostClientId = await readRoomHostClientId(roomId);
+    const hostOpen = hostClientId ? await findClientOpenGame(hostClientId) : null;
+    if (hostOpen && hostOpen.roomId !== roomId) {
+      return { state: "host-elsewhere", hostRoomId: hostOpen.roomId };
+    }
+    if (row.status === "waiting") return { state: "open", hostRoomId: null };
+    return { state: "gone", hostRoomId: null };
+  }
+
+  /**
+   * Mints a read-only spectator seat in the host's current game.
+   *
+   * The invite link is the only credential: it names the old room, whose host
+   * is resolved to the game they are in now. The session has no colour, so
+   * every action in the room refuses it (`requiredColor`), and no client id,
+   * so matchmaking, presence and the one-game rule never count it as a seat.
+   * Its chat is hidden by `hideChatFromSpectator`.
+   */
+  async watchInvite(
+    roomId: string,
+  ): Promise<{ roomId: string; session: RoomSession } | null> {
+    const invite = await this.resolveInvite(roomId);
+    if (invite.state !== "host-elsewhere" || !invite.hostRoomId) return null;
+
+    const playerId = `spectator-${randomUUID()}`;
+    const token = randomUUID();
+    await insertSession({
+      token,
+      roomId: invite.hostRoomId,
+      playerId,
+      playerName: "تماشاچی",
+      color: null,
+    });
+    return {
+      roomId: invite.hostRoomId,
+      session: { token, playerId, color: null, name: "تماشاچی" },
+    };
+  }
+
   async joinRoom(input: {
     roomId: string;
     name: string;
@@ -542,6 +672,27 @@ export class SupabaseRoomService {
       );
     }
 
+    // The queue already refuses a ticket whose host is no longer at the board
+    // (claim_waiting_room); a lobby row is entered by a click instead, so the
+    // same presence question is asked here. Correspondence is exempt: its host
+    // is expected to be away for days. A row whose host left is answered like
+    // any other dead row, and the sweep removes it.
+    const waitingRow = await readGame(input.roomId);
+    if (
+      waitingRow?.status === "waiting" &&
+      !waitingRow.correspondence &&
+      !waitingRow.opponent_is_bot &&
+      waitingRow.white_player_id
+    ) {
+      const presence = await readSessionPresence(input.roomId, waitingRow.white_player_id);
+      const seenAgeMs = presence.lastSeenAt
+        ? Date.now() - presence.lastSeenAt.getTime()
+        : Number.POSITIVE_INFINITY;
+      if (!presence.present || seenAgeMs > WAITING_HOST_PRESENT_MS) {
+        throw new ChessApiError(409, "LOBBY_REQUEST_EXPIRED", "اتاق بسته شده");
+      }
+    }
+
     // Sitting down somewhere withdraws whatever this player was advertising in the
     // lobby. Left standing, their row keeps offering them for a game they are no longer
     // waiting for, and the next person to click it is seated against somebody who is
@@ -552,13 +703,13 @@ export class SupabaseRoomService {
     // would leave them in the lobby instead, which is the thing they just chose to
     // leave.
     if (input.clientId) {
-      for (const roomId of await findClientLobbyRoomIds(input.clientId)) {
-        try {
-          await abandonWaitingRoom(roomId, input.clientId);
-        } catch {
-          // Left standing, and still listed. Nothing else to do about it here.
-        }
-      }
+      await withdrawLobbyAdvertisements(input.clientId).catch(() => {
+        // Left standing, and still listed. Nothing else to do about it here.
+      });
+      // The queue ticket and the invite link are the same kind of claim: sitting
+      // down here makes them dishonest too.
+      await withdrawQueueTickets(input.clientId).catch(() => undefined);
+      await closePrivateWaitingRooms(input.clientId).catch(() => undefined);
     }
 
     const playerId = randomUUID();
@@ -688,22 +839,18 @@ export class SupabaseRoomService {
     }
 
     // Picking a clock to be matched on withdraws whatever this player was advertising
-    // in the lobby. Left standing, their row keeps offering them for a game they are
-    // no longer waiting for, and the next person to click it is seated against
-    // somebody who is already in the queue — which the join would refuse, and which
-    // costs that person the click.
+    // in either lobby. Left standing, their row keeps offering them for a game they are
+    // no longer waiting for, and the next person to click it is seated against somebody
+    // who is already in the queue — which the join would refuse, and which costs that
+    // person the click.
     //
     // Best effort, like the same sweep in joinRoom: a row that will not go is cosmetic,
     // and failing the match over it would leave them in the lobby, which is the thing
     // they just chose to leave.
     if (input.clientId) {
-      for (const roomId of await findClientLobbyRoomIds(input.clientId)) {
-        try {
-          await abandonWaitingRoom(roomId, input.clientId);
-        } catch {
-          // Left standing, and still listed. Nothing else to do about it here.
-        }
-      }
+      await withdrawLobbyAdvertisements(input.clientId).catch((error: unknown) => {
+        console.warn("[matchmaking] lobby advertisement not withdrawn:", error);
+      });
     }
 
     // A stale quick-match ticket is a ghost the moment this search starts: its
@@ -723,6 +870,18 @@ export class SupabaseRoomService {
         }
       }
     }
+
+    if (input.clientId) {
+      // Being matched is a new game too, so the old invite link is spent.
+      await closePrivateWaitingRooms(input.clientId).catch((error: unknown) => {
+        console.warn('[matchmaking] private waiting room not closed:', error);
+      });
+    }
+
+    // Same rule as createRoom, now that this client's own tickets are handed
+    // back: another open game (an advertisement in the other lobby, or a
+    // running one) means no second claim.
+    await refuseSecondOpenGame(input.clientId);
 
     // A client that already holds a waiting seat must never claim another room.
     // claim_waiting_room also refuses the caller's own rooms inside the locked
@@ -941,11 +1100,16 @@ export class SupabaseRoomService {
 
   async getRoomSnapshot(roomId: string, token?: string): Promise<RoomSnapshot> {
     const settled = await this.readSettledRow(roomId, token);
-    return this.hydrate(
+    const snapshot = await this.hydrate(
       settled.row,
       settled.firstMove,
       settled.drained,
       settled.preloaded ?? null,
+    );
+    // The session was resolved inside readSettledRow; its cache answers this.
+    return hideChatFromSpectator(
+      token === undefined ? null : await requireSession(roomId, token),
+      snapshot,
     );
   }
 
@@ -994,11 +1158,14 @@ export class SupabaseRoomService {
       return { snapshot: null, opponentLag: opponentLagState };
     }
     return {
-      snapshot: await this.hydrate(
-        settled.row,
-        settled.firstMove,
-        settled.drained,
-        settled.preloaded ?? null,
+      snapshot: hideChatFromSpectator(
+        session,
+        await this.hydrate(
+          settled.row,
+          settled.firstMove,
+          settled.drained,
+          settled.preloaded ?? null,
+        ),
       ),
       opponentLag: opponentLagState,
     };
@@ -1220,6 +1387,13 @@ export class SupabaseRoomService {
       // method and the question is the same one for all of them.
       const row = await readGame(roomId);
       if (!row) return null;
+      // An aborted game is not a result: the opening window ran out, or one side
+      // never moved. Nothing is won or lost, so nothing moves - the same rule the
+      // opening-window abort already relied on by never reaching this method.
+      if (row.draw_reason?.startsWith("aborted:")) {
+        console.info("[ratings] aborted game, no rating change:", roomId);
+        return null;
+      }
       // A bot game is not a contest between two people and never moves a rating; it
       // still goes through the RPC so the row is marked settled, which is the
       // difference between "finished and accounted for" and "finished, still waiting".
@@ -2305,6 +2479,8 @@ export class SupabaseRoomService {
     value: string;
   }): Promise<RoomSnapshot> {
     const session = await requireSession(input.roomId, input.token);
+    // A spectator holds no seat: the conversation is the players' own.
+    requiredColor(session.color);
     await this.ensureFlushed(input.roomId);
     const row = await readGame(input.roomId);
     if (!row) {
@@ -2539,6 +2715,7 @@ export class SupabaseRoomService {
       // ever adds to the time before the ticket actually lapses, so the browser
       // always reaches zero after the queue does.
       matchmakingExpiresInMs: remainingTicketMs(row),
+      lobbyOpen: row.lobby_open === true,
       createdAt: new Date(row.created_at).getTime(),
       updatedAt: new Date(row.updated_at).getTime(),
     };
@@ -2604,7 +2781,8 @@ async function insertSession(input: {
   roomId: string;
   playerId: string;
   playerName: string;
-  color: PlayerColor;
+  /** Null for a spectator: seated nowhere, so every action refuses them. */
+  color: PlayerColor | null;
   clientId?: string;
 }): Promise<void> {
   const admin = requireAdmin();
@@ -2613,7 +2791,9 @@ async function insertSession(input: {
     p_room_id: input.roomId,
     p_player_id: input.playerId,
     p_player_name: input.playerName,
-    p_color: input.color,
+    // The column is nullable and the RPC takes text as-is; the generated types
+    // do not know about the spectator (null) case yet.
+    p_color: input.color as unknown as string,
     p_client_id: input.clientId ?? "",
   });
   if (error) {
@@ -2775,6 +2955,23 @@ function requiredColor(color: PlayerColor | null): PlayerColor {
     );
   }
   return color;
+}
+
+/**
+ * A spectator reads the board, not the players' conversation.
+ *
+ * A seat-less session (color null) is the only way to watch a room from
+ * outside it, and the chat belongs to the two people playing. Applied where the
+ * snapshot leaves the service rather than in the page, so a modified client
+ * cannot simply ask again.
+ */
+function hideChatFromSpectator(
+  viewer: GameSessionRow | null,
+  snapshot: RoomSnapshot,
+): RoomSnapshot {
+  if (viewer === null || viewer.color !== null) return snapshot;
+  if (snapshot.chatMessages.length === 0) return snapshot;
+  return { ...snapshot, chatMessages: [] };
 }
 
 function assertPlayerIsSeated(

@@ -19,6 +19,7 @@ import {
   fetchBestMove,
   fetchGameAnalysis,
   fetchRoom,
+  recordAnalysisAnswer,
 } from "@/lib/chess/client";
 import { ChessApiError } from "@/lib/chess/api-error";
 import {
@@ -80,6 +81,7 @@ import { explainAt } from "@/lib/coach/explain";
 import { markNote } from "@/lib/chess/lesson-marking";
 import { readStoredSession } from "@/lib/chess/session-storage";
 import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
+import { useKeyDepth } from "@/hooks/use-key-depth";
 import { botSeatLabel } from "@/lib/chess/bot-ladder";
 import {
   bothKingSquares,
@@ -434,7 +436,11 @@ export function GameAnalysisView({
    */
   const [quotaNotice, setQuotaNotice] = useState<QuotaNotice | null>(null);
   const { entitlements } = usePlanEntitlements();
-  const engineAskDepth = Math.min(18, entitlements?.maxKeyDepth ?? 8);
+  // The key's ceiling is the plan's, and within it the reader picks a step in
+  // settings (fast answer or the engine's real opinion). A stored choice above
+  // the ceiling is clamped, never raised.
+  const keyDepthCap = Math.min(18, entitlements?.maxKeyDepth ?? 8);
+  const { depth: engineAskDepth } = useKeyDepth(keyDepthCap);
   /**
    * How many steps below the plan's ceiling the reader asked to go.
    *
@@ -802,6 +808,7 @@ export function GameAnalysisView({
           .then((response) => {
             if (cancelled || canceledByReader.current) return;
             setAnalysis(response.analysis);
+            recordAnalysisAnswer('server', eventId);
             // Opened on the first move, not the last, for the same reason the room's
             // review is: arriving on the final position starts the walk backwards.
             setStep((current) => current ?? 0);
@@ -886,6 +893,7 @@ export function GameAnalysisView({
               const held = await readClientReview(reviewKey, candidate);
               if (held) {
                 setAnalysis(held);
+                recordAnalysisAnswer('browser', eventId);
                 setStep((current) => current ?? 0);
                 return;
               }
@@ -899,6 +907,7 @@ export function GameAnalysisView({
                 if (cancelled || canceledByReader.current) return;
                 await writeClientReview(reviewKey, candidate, analysis);
                 setAnalysis(analysis);
+                recordAnalysisAnswer('browser', eventId);
                 setStep((current) => current ?? 0);
                 return;
               } catch (cause) {
@@ -950,9 +959,10 @@ export function GameAnalysisView({
     // browser can build are charged by the route, under the same id.
     const eventId = eventIdFor(roomId);
 
-    const applyAnalysis = (payload: GameAnalysis) => {
+    const applyAnalysis = (payload: GameAnalysis, source: 'browser' | 'server') => {
       if (cancelled || canceledByReader.current) return;
       setAnalysis(payload);
+      recordAnalysisAnswer(source, eventId);
       // Opened on the first move, not the last: the page is a review, and a review is
       // walked from the beginning. Arriving on the final position with the graph's
       // worst moment already under the reader's eye starts the walk backwards, and the
@@ -974,7 +984,7 @@ export function GameAnalysisView({
         eventId,
         signal: controller.signal,
       })
-        .then((response) => applyAnalysis(response.analysis))
+        .then((response) => applyAnalysis(response.analysis, 'server'))
         .catch((cause: unknown) => {
           if (cancelled || canceledByReader.current) return;
           const quota = quotaNoticeFrom(cause);
@@ -1097,7 +1107,7 @@ export function GameAnalysisView({
         for (const candidate of candidates) {
           const held = await readClientReview(roomId, candidate);
           if (held) {
-            applyAnalysis(held);
+            applyAnalysis(held, 'browser');
             return;
           }
           if (entitlements.plan === "free" && browserEngineUnavailable()) break;
@@ -1105,7 +1115,7 @@ export function GameAnalysisView({
             const built = await buildBrowserReviewWithMeasurement(snapshot, candidate);
             if (cancelled || canceledByReader.current) return;
             await writeClientReview(roomId, candidate, built.analysis);
-            applyAnalysis(built.analysis);
+            applyAnalysis(built.analysis, 'browser');
             // The same engine pass is the anti-cheat claim: it saves the server the
             // work, and the server checks a sample of claims against its own engine.
             // Best effort, and never for a bot game. The status is already a finished
@@ -1701,6 +1711,14 @@ export function GameAnalysisView({
     return allMoves[step - 1] ?? null;
   }, [allMoves, step]);
 
+  /* How far into the answer the board has walked, and from where. Read here rather
+     than where they are first drawn, because the coach below is about the move the
+     board is showing, and while the answer is up that is the answer's own move. */
+  const variationHead = Math.max(0, (variationStart ?? 1) - 1);
+  const revealedLineCount = showBestLine
+    ? Math.max(0, Math.min((step ?? variationHead) - variationHead, engineLine.length))
+    : 0;
+
   /**
    * The coach's reading of the move being looked at, and the squares it names.
    *
@@ -1711,62 +1729,139 @@ export function GameAnalysisView({
    * without hunting for them.
    */
   const { coachId, setCoachId } = useCoachPreference();
-  const coachMover = currentMove
-    ? currentMove.color === "white"
+  /* Whether the coach is reading the engine's answer rather than the game.
+     From the first answer move on, the position on the board is one the game never
+     reached, and the game's move at that ply is not the move that produced it. The
+     sentence, the marked squares and the amber arrow all used to come from that game
+     move, so they talked about a position the reader had already left. */
+  const coachOnAnswer = lineReady && revealedLineCount > 0;
+  /* The move the coach is reading: the answer's last revealed move while it is on
+     the board, the game's move otherwise.
+     The answer's moves are the engine's own choice, so they are classed `best` with
+     no cost, and their evaluation is the one the search that produced them returned. */
+  const coachMove = useMemo((): AnalysisMove | null => {
+    if (!coachOnAnswer || !engineLastMove) return currentMove;
+    const index = revealedLineCount - 1;
+    const ply = variationHead + index + 1;
+    const evalAfter = engineEvals[Math.min(index, engineEvals.length - 1)] ?? 0;
+    const evalBefore = index > 0 ? (engineEvals[index - 1] ?? evalAfter) : evalAfter;
+    return {
+      ply,
+      san: engineLastMove.san,
+      from: engineLastMove.from,
+      to: engineLastMove.to,
+      piece: "",
+      color: ply % 2 === 1 ? "white" : "black",
+      class: "best",
+      expectedPointsLost: 0,
+      cpLoss: 0,
+      isBestMove: true,
+      bestMoveSan: engineLastMove.san,
+      bestMoveFrom: engineLastMove.from,
+      bestMoveTo: engineLastMove.to,
+      note: null,
+      evalBeforeCp: evalBefore,
+      evalAfterCp: evalAfter,
+      thinkMs: 0,
+    };
+  }, [
+    coachOnAnswer,
+    currentMove,
+    engineEvals,
+    engineLastMove,
+    revealedLineCount,
+    variationHead,
+  ]);
+  const coachMover = coachMove
+    ? coachMove.color === "white"
       ? (analysis?.white.name ?? "")
       : (analysis?.black.name ?? "")
     : "";
   const coachGameKey =
     roomId || (gameSource ? `${gameSource.source}/${gameSource.gameId}` : "review");
-  const coachIndex = currentMove
-    ? allMoves.findIndex((move) => move.ply === currentMove.ply)
+  const coachIndex = coachMove
+    ? allMoves.findIndex((move) => move.ply === coachMove.ply)
     : -1;
-  const coachSituation = useMemo(
-    () => (coachIndex >= 0 ? situationAt(allMoves, coachIndex) : undefined),
-    [allMoves, coachIndex],
+  /* The moves before the one being read, for the coach's anti-repeat rule. On the
+     answer they are the game up to the branch: the answer's plies are not reviewed
+     moves and have no classes for the coach to repeat. */
+  const coachHistory = useMemo(
+    () =>
+      coachOnAnswer
+        ? allMoves.slice(0, variationHead)
+        : coachIndex >= 0
+          ? allMoves.slice(0, coachIndex)
+          : [],
+    [allMoves, coachIndex, coachOnAnswer, variationHead],
   );
+  const coachSituation = useMemo(() => {
+    if (coachOnAnswer) {
+      const line = [
+        ...allMoves.slice(0, variationHead),
+        ...engineLine.slice(0, revealedLineCount).map((san) => ({ san })),
+      ];
+      return situationAt(line, line.length - 1);
+    }
+    return coachIndex >= 0 ? situationAt(allMoves, coachIndex) : undefined;
+  }, [allMoves, coachIndex, coachOnAnswer, engineLine, revealedLineCount, variationHead]);
   const coachOpening = useMemo(
     () =>
-      coachIndex >= 0
-        ? openingAt(allMoves.slice(0, coachIndex + 1).map((move) => move.san))
-        : null,
-    [allMoves, coachIndex],
+      coachOnAnswer
+        ? openingAt(allMoves.slice(0, variationHead).map((move) => move.san))
+        : coachIndex >= 0
+          ? openingAt(allMoves.slice(0, coachIndex + 1).map((move) => move.san))
+          : null,
+    [allMoves, coachIndex, coachOnAnswer, variationHead],
   );
   /**
    * The seat the reader played, in the coach's own words, and the engine's best
    * reply when the move being read is the opponent's.
    *
    * The reply is the next move's answer: its played move when that was best, and
-   * its preferred move otherwise. It is what lets the coach say «این فرصت را از
-   * دست نده» and name the move instead of only the mood.
+   * its preferred move otherwise. On the answer it is the next move of the line,
+   * because that is the reply the board is about to play. It is what lets the coach
+   * say «این فرصت را از دست نده» and name the move instead of only the mood.
    */
   const coachReaderColor = ownColor === "w" ? "white" : "black";
   const coachReplySan = useMemo(() => {
-    if (!currentMove || currentMove.color === coachReaderColor) return null;
+    if (!coachMove) return null;
+    if (coachOnAnswer) return engineLine[revealedLineCount] ?? null;
+    if (coachMove.color === coachReaderColor) return null;
     const next = allMoves[coachIndex + 1];
     if (!next) return null;
     return next.isBestMove ? next.san : next.bestMoveSan;
-  }, [currentMove, coachReaderColor, allMoves, coachIndex]);
+  }, [
+    coachMove,
+    coachOnAnswer,
+    engineLine,
+    revealedLineCount,
+    coachReaderColor,
+    allMoves,
+    coachIndex,
+  ]);
   /**
    * The ideas the position proves about this move, if any.
    *
    * The coach's own sentence already grades the move, so only the concept lines are
    * appended: the explanation's opener and closer would say the same thing twice.
+   * The explanation reads the reviewed game, so it is left out on the answer: it
+   * would be explaining the move the board is no longer standing on.
    */
   const coachExplanation = useMemo(() => {
-    if (!currentMove || coachIndex < 0) return null;
+    if (coachOnAnswer || !coachMove || coachIndex < 0) return null;
     return explainAt(allMoves, coachIndex, {
       gameKey: coachGameKey,
       coachId,
-      moveClass: currentMove.class,
-      bestMoveSan: currentMove.bestMoveSan,
+      moveClass: coachMove.class,
+      bestMoveSan: coachMove.bestMoveSan,
       replySan: coachReplySan,
       opening: coachOpening?.name ?? null,
       readerColor: coachReaderColor,
       mover: coachMover,
     });
   }, [
-    currentMove,
+    coachOnAnswer,
+    coachMove,
     coachIndex,
     allMoves,
     coachGameKey,
@@ -1777,12 +1872,12 @@ export function GameAnalysisView({
     coachMover,
   ]);
   const coachText = useMemo(() => {
-    if (!currentMove || coachIndex < 0) return coachIntro(coachId);
+    if (!coachMove) return coachIntro(coachId);
     const line = coachLine(coachId, {
-      move: currentMove,
+      move: coachMove,
       mover: coachMover,
       gameKey: coachGameKey,
-      history: allMoves.slice(0, coachIndex),
+      history: coachHistory,
       situation: coachSituation,
       opening: coachOpening,
       readerColor: coachReaderColor,
@@ -1792,11 +1887,10 @@ export function GameAnalysisView({
     return reason ? `${line} ${reason}` : line;
   }, [
     coachId,
-    currentMove,
+    coachMove,
     coachMover,
     coachGameKey,
-    allMoves,
-    coachIndex,
+    coachHistory,
     coachSituation,
     coachOpening,
     coachReaderColor,
@@ -1812,19 +1906,22 @@ export function GameAnalysisView({
    * every time, and hiding it depending on which variant the sentence picked made
    * it look like the coach agreed with a move it did not. Amber rather than the
    * engine's green so the two kinds of advice cannot be mistaken for each other.
+   * Nothing on the answer: the moves there are the engine's, so there is no
+   * preferred alternative to point at, and the game's one is about another position.
    */
   const coachArrow = useMemo(() => {
-    if (!currentMove?.bestMoveFrom || !currentMove?.bestMoveTo || currentMove.isBestMove) {
+    if (coachOnAnswer) return [];
+    if (!coachMove?.bestMoveFrom || !coachMove?.bestMoveTo || coachMove.isBestMove) {
       return [];
     }
     return [
       {
-        from: currentMove.bestMoveFrom as Square,
-        to: currentMove.bestMoveTo as Square,
+        from: coachMove.bestMoveFrom as Square,
+        to: coachMove.bestMoveTo as Square,
         color: "amber" as const,
       },
     ];
-  }, [currentMove]);
+  }, [coachMove, coachOnAnswer]);
 
   const currentEvalCp = currentMove ? currentMove.evalAfterCp : 0;
 
@@ -1986,10 +2083,6 @@ export function GameAnalysisView({
    * the fallback for positions on the game the engine has not answered yet, which is
    * the review's reading of that exact move.
    */
-  const variationHead = Math.max(0, (variationStart ?? 1) - 1);
-  const revealedLineCount = showBestLine
-    ? Math.max(0, Math.min((step ?? variationHead) - variationHead, engineLine.length))
-    : 0;
   /* The answer is one search per move, so the number that belongs to the position the
      board has reached is the one that search returned. At the last move there is no
      answer about the position after it — the answer stopped being asked for — and the
@@ -2722,7 +2815,7 @@ export function GameAnalysisView({
                 ownColor={perspective}
                 fen={boardFen}
                 coachLine={
-                  currentMove && currentMove.color !== coachReaderColor
+                  coachMove && coachMove.color !== coachReaderColor
                     ? coachText
                     : null
                 }
@@ -2838,7 +2931,7 @@ export function GameAnalysisView({
                 ownColor={perspective}
                 fen={boardFen}
                 coachLine={
-                  currentMove && currentMove.color === coachReaderColor
+                  coachMove && coachMove.color === coachReaderColor
                     ? coachText
                     : null
                 }

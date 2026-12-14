@@ -1018,7 +1018,7 @@ test.describe("elo ratings end to end", () => {
     // now would say nothing (d36af15).
     await expect(page.getByTestId("waiting-searching-text")).toBeVisible();
     await expect(page.getByTestId("waiting-retry-btn")).toBeDisabled();
-    await expect(page.getByTestId("waiting-share-btn")).toBeVisible();
+    await expect(page.getByTestId("waiting-share-btn")).toHaveCount(0);
     await expect(page.getByTestId("waiting-search-progress")).toBeVisible();
 
     // The ticket lapses. Nothing is pressed: the page requeues itself, which

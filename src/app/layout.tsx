@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next'
 import localFont from 'next/font/local'
 import { AppToast } from '@/components/ui/app-toast'
+import { RoomLeaveWatcher } from '@/components/chess/room-leave-watcher'
+import { SeatReturn } from '@/components/chess/seat-return'
 import { PwaClient } from '@/components/pwa/pwa-client'
 import { SoundEffectsInstaller } from '@/components/sound/sound-effects-installer'
 import { TelemetryClient } from '@/components/telemetry/telemetry-client'
@@ -93,6 +95,11 @@ export default function RootLayout({
             puzzles, lobby, profile — answers to the same `showAppToast` call
             instead of growing a strip of its own. */}
         <AppToast />
+        {/* The two page-load decisions the room cannot make itself: closing a
+            search this tab walked away from, and bringing a player back to a
+            game that is still running. Mounted once, like the toast. */}
+        <RoomLeaveWatcher />
+        <SeatReturn />
         {/* Registers the service worker and, on Android, offers to install the
             site as an app. Mounted once at the root, like the toast above. */}
         <PwaClient />

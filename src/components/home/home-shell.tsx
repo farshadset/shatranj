@@ -4882,6 +4882,21 @@ export function HomeShell({
    * yet on this render. A blank argument falls back to the remembered choice, which is
    * what the level prompt path does once it resumes.
    */
+  /**
+   * A refusal that names the game already open.
+   *
+   * The same answer the stored-seat check gives before a request, but from the
+   * server, so it also catches a seat this browser never stored (another
+   * device, cleared storage). Returns true when it has handled the error.
+   */
+  const followOpenGame = (error: unknown): boolean => {
+    if (!(error instanceof ChessApiError) || error.code !== "ALREADY_IN_GAME") return false;
+    const roomId = typeof error.details?.roomId === "string" ? error.details.roomId : null;
+    showAppToast("شما از قبل یک بازی باز داشتید؛ به همان بازی برگشتید.");
+    if (roomId) router.push(`/online?room=${roomId}`);
+    return true;
+  };
+
   const startOnlineGame = async (timeControlId?: string) => {
     const selectedTimeControl =
       ONLINE_TIME_CONTROL_OPTIONS.find(
@@ -4896,9 +4911,11 @@ export function HomeShell({
     setIsStartingOnline(true);
     dismissAppToast();
     try {
-      // A seat already held comes first. Opening a second search while an old
-      // game still runs would leave that game waiting on a player who walked
-      // away from it, so the online button returns to it and says why.
+      // A running game comes first. Opening a second search while it still
+      // runs would leave it waiting on a player who walked away from it, so
+      // the online button returns to it and says why. A waiting room is not
+      // that: the new search supersedes it on the server, and this click is
+      // the player choosing to start again.
       // Only the newest few are checked: old keys whose room is gone are
       // cleared as they are found, and a storage full of dead seats must not
       // turn one click into a dozen requests.
@@ -4909,11 +4926,12 @@ export function HomeShell({
             snapshot.players.white?.isBot || snapshot.players.black?.isBot,
           );
           if (botGame) continue;
-          if (snapshot.status === "waiting" || snapshot.status === "active") {
+          if (snapshot.status === "active") {
             showAppToast("شما از قبل یک بازی باز داشتید؛ به همان بازی برگشتید.");
             router.push(`/online?room=${stored.roomId}`);
             return;
           }
+          if (snapshot.status === "waiting") continue;
           clearStoredSession(stored.roomId);
         } catch (error: unknown) {
           // A room the server says is gone will never be resumed; a network
@@ -4945,6 +4963,7 @@ export function HomeShell({
       // when nobody else is online.
       router.push(`/online?room=${response.snapshot.roomId}`);
     } catch (error: unknown) {
+      if (followOpenGame(error)) return;
       const message =
         error instanceof Error ? error.message : "شروع بازی آنلاین ممکن نشد.";
       showAppToast(message);
@@ -5003,6 +5022,7 @@ export function HomeShell({
       // list cannot see the row turn active because it only lists waiting games.
       router.push(`/online?room=${response.snapshot.roomId}`);
     } catch (error: unknown) {
+      if (followOpenGame(error)) return;
       const message =
         error instanceof Error ? error.message : "ساخت بازی لابی ممکن نشد.";
       showAppToast(message);

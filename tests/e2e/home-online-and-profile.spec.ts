@@ -601,10 +601,10 @@ test.describe('Home actions and profile registration', () => {
   })
 
   /**
-   * A seat already held is not quietly abandoned: pressing online play again
-   * returns to the open game and says so, rather than opening a second search.
+   * A waiting room is a search, not a place: another page is not pulled into
+   * it, and pressing play there starts a fresh search that supersedes it.
    */
-  test('the online button returns to a game already open', async ({ page }) => {
+  test('a waiting room does not take the next page into it', async ({ page, context }) => {
     test.slow()
     const seed = String(Date.now()).slice(-8)
     await registerUser(page, `rejoin-${seed}`)
@@ -614,18 +614,22 @@ test.describe('Home actions and profile registration', () => {
     const roomId = roomIdOf(page)
     expect(roomId).toBeTruthy()
 
-    await page.goto('/')
-    await page.getByTestId('online-time-option-15-10').click()
-    await answerLevelPromptIfShown(page)
-    // The toast lives in the root layout, so it survives the navigation into
-    // the room; it clears itself after a few seconds, which is why it is read
-    // before the URL is awaited.
-    await expect(page.getByTestId('app-toast-message')).toContainText(
-      'شما از قبل یک بازی باز داشتید',
-    )
-    await expect(page).toHaveURL(new RegExp(`/online\\?room=${roomId}`), {
-      timeout: ROOM_URL_TIMEOUT,
-    })
+    const second = await context.newPage()
+    await second.goto('/')
+    // Long enough for a redirect, if there were one.
+    await second.waitForTimeout(2500)
+    expect(new URL(second.url()).pathname).toBe('/')
+
+    await second.getByTestId('online-time-option-15-10').click()
+    await answerLevelPromptIfShown(second)
+    await expect(second).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
+    const secondRoomId = roomIdOf(second)
+    expect(secondRoomId).not.toBe(roomId)
+    await second.close()
+    // Closing the tab loses the note that would withdraw its search, so the
+    // row is cleaned up here - a leftover room on this clock would be claimed
+    // by the next test's quick match.
+    await deleteRooms([roomId, secondRoomId])
   })
 
   /**
@@ -739,10 +743,19 @@ test.describe('Home actions and profile registration', () => {
     // The phone bar asks first too.
     await secondPage.getByTestId('footer-tab-home').click()
     await expect(secondPage.getByTestId('leave-guard-modal')).toBeVisible()
-    await expect(secondPage.getByTestId('leave-guard-message')).toContainText('آیا از خروج بازی مطمئنید؟')
+    await expect(secondPage.getByTestId('leave-guard-message')).toContainText('از بازی خارج می‌شوید؟')
+    await expect(secondPage.getByTestId('leave-guard-note')).toContainText('انصراف از ادامه بازی')
     await secondPage.getByTestId('leave-guard-stay').click()
     await expect(secondPage.getByTestId('leave-guard-modal')).toHaveCount(0)
     await expect(secondPage).toHaveURL(new RegExp(`room=${roomId}`))
+
+    // Browser Back asks too: the room keeps a history entry of its own, so a
+    // back press only pops that entry and the question opens.
+    await page.evaluate(() => window.history.back())
+    await expect(page.getByTestId('leave-guard-modal')).toBeVisible()
+    await page.getByTestId('leave-guard-stay').click()
+    await expect(page.getByTestId('leave-guard-modal')).toHaveCount(0)
+    await expect(page).toHaveURL(new RegExp(`room=${roomId}`))
 
     // The rail asks, and "yes" settles the game before going anywhere.
     await page.getByTestId('sidebar-item-game').click()
@@ -759,7 +772,70 @@ test.describe('Home actions and profile registration', () => {
     await secondContext.close()
   })
 
-  test('waiting actions panel appears with retry and share options', async ({ page }) => {
+  /**
+   * Giving up inside the opening is not a forfeit: neither side has really
+   * played, so leaving asks nothing and the game ends with no result.
+   */
+  test('leaving before the opening aborts without asking and without a winner', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(240_000)
+    const seed = String(Date.now()).slice(-8)
+    const firstUser = `opening-a-${seed}`
+    const secondUser = `opening-b-${seed}`
+    const url = supabaseEnv('SUPABASE_URL')
+    const key = supabaseEnv('SUPABASE_SERVICE_ROLE_KEY')
+    if (!url || !key) {
+      test.skip()
+      return
+    }
+    const headers = { apikey: key, Authorization: `Bearer ${key}` }
+
+    await registerUser(page, firstUser)
+    await page.getByTestId('online-time-option-15-10').click()
+    await answerLevelPromptIfShown(page)
+    await expect(page).toHaveURL(/\/online\?room=/, { timeout: ROOM_URL_TIMEOUT })
+    const roomId = roomIdOf(page)
+    expect(roomId).toBeTruthy()
+
+    const secondContext = await context.browser()?.newContext({ viewport: { width: 390, height: 844 } })
+    if (!secondContext) {
+      throw new Error('Could not create second browser context')
+    }
+    const secondPage = await secondContext.newPage()
+    await registerUser(secondPage, secondUser)
+    await secondPage.getByTestId('mobile-online-time-option-15-10').click()
+    await answerLevelPromptIfShown(secondPage)
+    await expect(secondPage).toHaveURL(new RegExp(`room=${roomId}`), { timeout: ROOM_URL_TIMEOUT })
+    await expect(secondPage.getByTestId('waiting-actions-panel')).toHaveCount(0, { timeout: 15000 })
+
+    // No move has been made: leaving goes straight out, with no question.
+    await secondPage.getByTestId('footer-tab-home').click()
+    await expect(secondPage.getByTestId('leave-guard-modal')).toHaveCount(0)
+    await expect(secondPage).not.toHaveURL(new RegExp(`room=${roomId}`), { timeout: 30_000 })
+
+    // The game is aborted, not decided: no winner, no loser, no rating.
+    const readRow = async () => {
+      const response = await fetch(
+        `${url}/rest/v1/games?room_id=eq.${roomId}&select=status,winner,draw_reason`,
+        { headers, signal: AbortSignal.timeout(30_000) }
+      )
+      const rows: Array<{ status: string; winner: string | null; draw_reason: string | null }> =
+        await response.json()
+      return rows[0]
+    }
+    await expect
+      .poll(async () => (await readRow())?.status, { timeout: 30_000 })
+      .toBe('draw')
+    const finished = await readRow()
+    expect(finished.winner).toBeNull()
+    expect(finished.draw_reason).toContain('opening conceded')
+
+    await secondContext.close()
+  })
+
+  test('waiting actions panel appears with retry and bot options', async ({ page }) => {
     // Quick match claims any waiting room that already exists, and this database is
     // shared with real players, so a room someone else left open would seat us as
     // black and the waiting panel would never render. Retry until quick match finds
@@ -782,7 +858,14 @@ test.describe('Home actions and profile registration', () => {
 
     await expect(page.getByTestId('waiting-actions-panel')).toBeVisible()
     await expect(page.getByTestId('waiting-retry-btn')).toBeVisible()
-    await expect(page.getByTestId('waiting-share-btn')).toBeVisible()
+    await expect(page.getByTestId('waiting-share-btn')).toHaveCount(0)
+
+    // Closing the panel minimizes the search rather than ending it: the panel
+    // goes away, the room stays, and the opponent strip carries the countdown.
+    await page.getByTestId('waiting-close-btn').click()
+    await expect(page.getByTestId('waiting-actions-panel')).toHaveCount(0)
+    await expect(page.getByTestId('opponent-search-progress')).toBeVisible()
+    await expect(page.getByTestId('opponent-name')).toContainText('در انتظار حریف')
   })
 
   test('the sidebar shows either the chat or the move history, never both', async ({ page, context }) => {

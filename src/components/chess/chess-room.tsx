@@ -9,14 +9,17 @@ import {
 } from "@/components/home/page-rail";
 import {
   clearStoredSession,
+  markRoomResultSeen,
   readStoredSession,
   writeStoredSession,
   type StoredSession,
 } from "@/lib/chess/session-storage";
+import { clearRoomLeave, markRoomLeave } from "@/lib/chess/room-exit";
 import { BoardSkinPicker } from "@/components/chess/board-skin-picker";
 import { GameSettingsPanel } from "@/components/chess/game-settings-panel";
 import { ChatReportButton } from "@/components/chat/chat-report-button";
 import { WaitingPanel } from "@/components/chess/waiting-panel";
+import { isNoContestTimeout } from "@/lib/chess/game-result";
 import { useBoardSkin } from "@/lib/chess/board-skin-preference";
 import { usePieceSkin } from "@/lib/chess/piece-skin-preference";
 import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
@@ -96,6 +99,7 @@ import {
   createRoom,
   declineDraw,
   fetchRoom,
+  fetchRoomInvite,
   fetchRoomRatings,
   getGuestName,
   joinRoom,
@@ -115,6 +119,7 @@ import {
   buildPlayerIdentity,
   subscribeToRoom,
   sendChatMessage,
+  watchRoomInvite,
   fetchMyWarning,
   acknowledgeMyWarning,
   type RoomSubscription,
@@ -225,6 +230,22 @@ function rematchPlacement(snapshot: RoomSnapshot): {
   return isCorrespondenceTimeControlMs(snapshot.timeControlMs)
     ? { lobbyOpen: true, correspondence: true }
     : { quickMatch: true };
+}
+
+/**
+ * A waiting room that is a fast search: a queue ticket or a fast lobby
+ * advertisement.
+ *
+ * These are the ones a player means to end when they walk away from the page.
+ * A correspondence advertisement is meant to outlive the visit by days, and a
+ * private invite is a link for a friend, so neither is withdrawn by leaving.
+ */
+function isFastWaitingRoomSnapshot(snapshot: RoomSnapshot): boolean {
+  return (
+    snapshot.status === "waiting" &&
+    !isCorrespondenceTimeControlMs(snapshot.timeControlMs) &&
+    ((snapshot.matchmakingExpiresInMs ?? null) !== null || snapshot.lobbyOpen === true)
+  );
 }
 
 type PromotionPiece = "q" | "r" | "b" | "n";
@@ -877,7 +898,6 @@ export function ChessRoom() {
    * between renders and a stale closure would requeue against an abandoned room.
    */
   const retryMatchRef = useRef<() => void>(() => {});
-  const panelDismissedRef = useRef(false);
   const recoveringSeatRef = useRef(false);
   const leftQueueRef = useRef<string | null>(null);
   /**
@@ -1016,6 +1036,19 @@ export function ChessRoom() {
   const [leaveGuardAsk, setLeaveGuardAsk] =
     useState<NavigationGuardTarget | null>(null);
   const leaveGuardResolveRef = useRef<((allowed: boolean) => void) | null>(null);
+
+  /**
+   * A spent invite link the visitor opened: its host is in another game.
+   *
+   * The page offers to watch that game read-only instead of seating the opener
+   * anywhere - the link is not a seat, and the host is already playing.
+   */
+  const [inviteNotice, setInviteNotice] = useState<{
+    roomId: string;
+    hostRoomId: string | null;
+    dismissed: boolean;
+  } | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
   const [gameOverModalOpen, setGameOverModalOpen] = useState(false);
   const [rematchOfferOpen, setRematchOfferOpen] = useState(false);
   const [rematchReceived, setRematchReceived] = useState<{
@@ -1501,6 +1534,9 @@ export function ChessRoom() {
   const timeoutKings = useMemo(() => {
     if (!hydratedSnapshot || hydratedSnapshot.status !== "timeout") return null;
     if (!hydratedSnapshot.winner || reviewMoveIndex !== null) return null;
+    // A row settled before the no-contest rule can still say timeout with a
+    // winner while one side never moved. No result means no king badge.
+    if (isNoContestTimeout(hydratedSnapshot)) return null;
     const winner = hydratedSnapshot.winner;
     const loser = winner === "white" ? "black" : "white";
     const winnerKing = kingSquareForColor(
@@ -2349,6 +2385,31 @@ export function ChessRoom() {
       const parsed = roomIdFromQuery
         ? readStoredSession(roomIdFromQuery)
         : null;
+      // A room link is not an invitation. Only a browser that already holds this
+      // room's seat may open it; anyone else - the friend a copied link was sent
+      // to, a second account, another device - goes home. Letting them in would
+      // seat them against the link's owner, which is how a game gets handed to
+      // another account and rating is farmed outside matchmaking.
+      //
+      // One exception: when the host has moved to another game, the friend is
+      // told so and offered to watch it read-only instead of being dropped on
+      // the home page with no explanation.
+      if (roomIdFromQuery && !parsed?.session?.token) {
+        const invite = await fetchRoomInvite(roomIdFromQuery).catch(() => null);
+        if (invite?.state === "host-elsewhere") {
+          bootstrapSettledRef.current = true;
+          if (!cancelled) {
+            setInviteNotice({
+              roomId: roomIdFromQuery,
+              hostRoomId: invite.hostRoomId,
+              dismissed: false,
+            });
+          }
+          return;
+        }
+        window.location.assign("/");
+        return;
+      }
       if (parsed) {
         if (parsed.roomId && parsed.session?.token) {
           try {
@@ -3115,6 +3176,9 @@ export function ChessRoom() {
         token: session.token,
       });
       setSnapshot(adoptSnapshot(response.snapshot));
+      // The player made this ending on purpose; returning them to it later
+      // would only show them what they just did.
+      markRoomResultSeen(snapshot.roomId);
       return true;
     } catch (cause) {
       reportError(cause, "Could not resign.");
@@ -3243,39 +3307,34 @@ export function ChessRoom() {
     [recoverSeat],
   );
 
-  const handleLeaveWaitingQueue = async () => {
-    setIsWaitingPanelDismissed(true);
-    const current = snapshot;
+  /**
+   * Withdraws this browser's waiting room, whatever kind it is.
+   *
+   * Used by the panel's own cancel (a queue ticket only) and by the leave guard,
+   * which also covers a lobby advertisement. A private room shared with a friend
+   * is never withdrawn here: its link is the invitation, and deleting the room
+   * would make the link dead while the friend is still expected to follow it.
+   *
+   * Flagged before the cancel, not after: a poll that was already in flight when
+   * the row was deleted comes back 404 at the same moment the cancel resolves,
+   * and without the flag it would paint the room-gone banner over a queue this
+   * browser just left on purpose. Cleared again on failure, because a failed
+   * cancel usually means the room was matched in that instant — a game
+   * recoverSeat has to stay able to take back.
+   */
+  const cancelWaitingRoom = useCallback(async () => {
+    const current = snapshotRef.current;
     if (!current || current.status !== "waiting") return;
-    // A room with no matchmaking ticket is not a queue: it is an advertisement in a
-    // lobby or a link sent to a friend. Closing the panel over it is the player
-    // asking for the board back, not withdrawing the game, and deleting the row
-    // would take the advertised game down or leave the friend with a dead link.
-    // Only a real search ticket is handed back here.
-    if (searchStateRef.current.expiresAt === null) return;
-    // Flagged before the cancel, not after: a poll that was already in flight when
-    // the row was deleted comes back 404 at the same moment the cancel resolves,
-    // and without the flag it would paint the room-gone banner over a queue this
-    // browser just left on purpose. Cleared again on failure, because a failed
-    // cancel usually means the room was matched in that instant — a game
-    // recoverSeat has to stay able to take back.
     leftQueueRef.current = current.roomId;
     try {
       await cancelLobbyRoom({
         roomId: current.roomId,
-        ratingKey: ratingKey ?? null,
+        ratingKey: ratingKeyRef.current,
       });
       // The seat is gone server-side; keeping it here would have the next refresh
       // read a token that can only ever come back 401, which is the error this
       // whole path exists to stop.
       clearPersistedSession(current.roomId);
-      // Nothing should try to give this seat back. The reader closed the panel,
-      // which is how they said they are done waiting; the live channel may still
-      // call once more on its way out, and it must not reopen the queue they left.
-      // Nothing to write back. A snapshot is either a live game or a seat waiting
-      // for one; there is no status for "no longer in the queue", and inventing one
-      // would leave every other reader of this snapshot guessing. The room is out
-      // of line server-side, which is the thing that mattered.
       // The channel itself has to go too: cancelling deleted the row, so the first
       // thing the channel would otherwise do is start polling a room that no longer
       // exists — a 404 every three seconds and the red line above it.
@@ -3287,6 +3346,26 @@ export function ChessRoom() {
       if (!isStaleWaitingRoom(cause)) {
         reportError(cause, "Could not leave the queue.");
       }
+    }
+  }, [disconnectEvents, reportError]);
+
+  /**
+   * Takes the read-only seat behind a spent invite link.
+   *
+   * Stored like any other seat and followed with a full load, so the room page
+   * boots it through the same path: the session has no colour, the room shows
+   * the board, and every action and the chat are refused for it.
+   */
+  const handleWatchInvite = async () => {
+    if (!inviteNotice?.hostRoomId || inviteBusy) return;
+    setInviteBusy(true);
+    try {
+      const result = await watchRoomInvite(inviteNotice.roomId);
+      writeStoredSession({ roomId: result.roomId, session: result.session });
+      window.location.assign(`/online?room=${result.roomId}`);
+    } catch (cause) {
+      reportError(cause, "Could not watch the game.");
+      setInviteBusy(false);
     }
   };
 
@@ -3422,27 +3501,6 @@ export function ChessRoom() {
       reportError(cause, "Could not start a new search.");
     } finally {
       setIsRetryingMatch(false);
-    }
-  };
-
-  const handleShareRoom = async () => {
-    if (!hydratedSnapshot) return;
-    try {
-      if (typeof navigator.share === "function") {
-        await navigator.share({
-          title: "Chess room",
-          text: "برای بازی آنلاین شطرنج با من وارد این لینک شو.",
-          url: roomShareUrl,
-        });
-        return;
-      }
-      await navigator.clipboard.writeText(roomShareUrl);
-    } catch (cause) {
-      const shareError = cause as { name?: string } | undefined;
-      if (shareError?.name === "AbortError") {
-        return;
-      }
-      setError("Could not share room link.");
     }
   };
 
@@ -3796,6 +3854,46 @@ export function ChessRoom() {
   }, []);
 
   /**
+   * Walking away from a fast search, without guessing whether it was a reload.
+   *
+   * `pagehide` fires for a reload and for a navigation away alike, and the two
+   * need opposite answers: a reload keeps the search, leaving ends it. So the
+   * page only writes a note in sessionStorage (per tab, survives a reload),
+   * and `RoomLeaveWatcher` decides on the next page: landing back on this room
+   * clears it, any other page withdraws the room. A history back or forward is
+   * a client-side navigation with no `pagehide` at all, so the same note is
+   * written from `popstate`.
+   *
+   * Only a fast ticket or a fast lobby advertisement is noted. A correspondence
+   * advertisement is meant to outlive the visit by days, and a private invite
+   * is a link for a friend, so neither is withdrawn.
+   */
+  useEffect(() => {
+    const noteLeaving = () => {
+      const snap = snapshotRef.current;
+      if (!snap || !isFastWaitingRoomSnapshot(snap)) return;
+      markRoomLeave(snap.roomId, buildPlayerIdentity(ratingKeyRef.current));
+    };
+    const onPopState = () => {
+      noteLeaving();
+      // The watcher acts on a path change. A history step that stays on this
+      // room (a hash, a trapped entry) is not a leave, so the note is dropped.
+      const snap = snapshotRef.current;
+      if (!snap) return;
+      const here = window.location.pathname.startsWith("/online")
+        ? new URLSearchParams(window.location.search).get("room")
+        : null;
+      if (here === snap.roomId) clearRoomLeave(snap.roomId);
+    };
+    window.addEventListener("pagehide", noteLeaving);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("pagehide", noteLeaving);
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, []);
+
+  /**
    * This side's own standing draw offer, felt only while the room is asking.
    */
   const ownDrawOfferStanding =
@@ -3854,7 +3952,9 @@ export function ChessRoom() {
   useEffect(() => {
     if (!isWaitingForOpponent || isWaitingPanelDismissed) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") void handleLeaveWaitingQueue();
+      // Escape minimizes like the panel's own close: the search keeps running
+      // and the compact timeline beside the opponent's name shows it.
+      if (event.key === "Escape") setIsWaitingPanelDismissed(true);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -3895,14 +3995,14 @@ export function ChessRoom() {
   /**
    * Whether the bar has a right to exist for this reader.
    *
-   * A free reader whose browser could not start the engine gets no live bar at all
-   * rather than a server-backed one. The post-game review is the free plan's engine
-   * answer, and it is a single depth-8 pass; a live bar that asks the server after
-   * every move turns the same game into dozens of engine searches on a device that
-   * already told us it cannot help. A paid plan keeps the old fallback, because the
-   * server work is part of what was bought.
+   * Only when this browser can run the engine, paid plan or not. The bar is the
+   * browser engine's: a device that already told us it cannot help gets no bar
+   * rather than a server-backed one, because a live bar asks the server after
+   * every move and a bot game has no clock or rating that would justify that
+   * load. The post-game review and the star check are the server's answers, and
+   * each is a single pass.
    */
-  const showLiveEval = isBotGame && (!isFreePlan || browserEngineReady);
+  const showLiveEval = isBotGame && browserEngineReady;
 
   /**
    * The reading the bar shows: the evaluation of the position the pieces are in.
@@ -3940,22 +4040,28 @@ export function ChessRoom() {
     return null;
   }, [showLiveEval, hydratedSnapshot, reviewMoveIndex, liveEval, evalByPly]);
 
+  /** Plays out over days, so it is treated differently from a fast room. */
+  const isCorrespondenceRoom = Boolean(
+    hydratedSnapshot && isCorrespondenceTimeControlMs(hydratedSnapshot.timeControlMs),
+  );
+
   /**
    * Who the leave guard is for: a seated player inside a real-time game that is
-   * still being played, where walking out is the forfeit itself.
+   * past its opening, where walking out is the forfeit itself.
    *
    * A bot game is left freely — it has no clock, it waits where it stands and the
    * ladder offers it back on return. A correspondence game goes on without the
    * reader for days by design; leaving it is not a decision about the game at
-   * all. A seat still waiting for an opponent is asked about by its own panel.
-   * None of those is a forfeit, so none of them is held for an answer.
+   * all. And inside the opening there is no game to forfeit yet: leaving aborts
+   * it instead of asking (see guardLeaveDestination).
    */
   const leaveNeedsAnAnswer = Boolean(
     session?.color &&
       hydratedSnapshot &&
       hydratedSnapshot.status === "active" &&
       !isBotGame &&
-      !isCorrespondenceTimeControlMs(hydratedSnapshot.timeControlMs),
+      !isCorrespondenceRoom &&
+      (hydratedSnapshot.moves?.length ?? 0) >= 2,
   );
 
   /**
@@ -3970,20 +4076,39 @@ export function ChessRoom() {
     resolve?.(allowed);
   }, []);
 
-  const guardLeaveDestination = useCallback(
-    (target: NavigationGuardTarget): Promise<boolean> | boolean => {
-      if (!leaveNeedsAnAnswer) return true;
-      // A second tap while one ask is still open replaces it — the latest tap is
-      // the one the reader is looking at, and the first resolver is answered no
-      // so its navigation never half-fires later.
-      leaveGuardResolveRef.current?.(false);
-      return new Promise<boolean>((resolve) => {
-        leaveGuardResolveRef.current = resolve;
-        setLeaveGuardAsk(target);
-      });
-    },
-    [leaveNeedsAnAnswer],
-  );
+  /**
+   * The browser's own "leave this page?" prompt while a real game is running.
+   *
+   * It cannot say more than the browser allows, and it does not resign:
+   * a refresh is not a forfeit, and an unload handler that did one would turn a
+   * mis-aimed reload into a loss. What it does is make closing the tab a decision
+   * rather than an accident; the clock settles what happens next. A waiting room
+   * gets no prompt: a reload continues the search and leaving it is handled by
+   * the note the watcher reads.
+   */
+  useEffect(() => {
+    if (!leaveNeedsAnAnswer) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [leaveNeedsAnAnswer]);
+
+  /**
+   * A result that has been on screen counts as seen.
+   *
+   * The seat outlives the game, so `SeatReturn` would otherwise reopen a
+   * finished room on every visit. Marked the moment the finished board is
+   * shown, so only a result the player never saw pulls them back.
+   */
+  useEffect(() => {
+    const snap = hydratedSnapshot;
+    if (!snap) return;
+    if (snap.status === "waiting" || snap.status === "active") return;
+    markRoomResultSeen(snap.roomId);
+  }, [hydratedSnapshot?.roomId, hydratedSnapshot?.status]);
 
   /**
    * The opening countdown, as chess.com shows it: once both players are seated
@@ -4063,12 +4188,97 @@ export function ChessRoom() {
         token: session.token,
       });
       setSnapshot(adoptSnapshot(response.snapshot));
+      markRoomResultSeen(snapshot.roomId);
     } catch (cause) {
       reportError(cause, "Could not abandon the opening.");
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  /** A fast search that leaving hands back (see isFastWaitingRoomSnapshot). */
+  const leavingEndsFastSearch = Boolean(
+    hydratedSnapshot && isFastWaitingRoomSnapshot(hydratedSnapshot),
+  );
+
+  /**
+   * Asked before the rail or the tab bar navigates away.
+   *
+   * Inside a real game past its opening it opens the question below. The other
+   * two cases need no question: leaving a fast search hands it back (the ticket
+   * or advertisement is what is being left), and leaving a game still in its
+   * opening aborts it - neither side has really played, so there is nothing to
+   * forfeit and no winner to hand the clock to.
+   */
+  const guardLeaveDestination = useCallback(
+    (target: NavigationGuardTarget): Promise<boolean> | boolean => {
+      if (leaveNeedsAnAnswer) {
+        // A second tap while one ask is still open replaces it — the latest tap
+        // is the one the reader is looking at, and the first resolver is
+        // answered no so its navigation never half-fires later.
+        leaveGuardResolveRef.current?.(false);
+        return new Promise<boolean>((resolve) => {
+          leaveGuardResolveRef.current = resolve;
+          setLeaveGuardAsk(target);
+        });
+      }
+      if (leavingEndsFastSearch) {
+        // Awaited so the room is gone before the next page can list it.
+        return cancelWaitingRoom().then(() => true);
+      }
+      if (canAbandonOpening && !isCorrespondenceRoom && session?.color) {
+        return handleAbortFirstMove().then(() => true);
+      }
+      return true;
+    },
+    [
+      leaveNeedsAnAnswer,
+      leavingEndsFastSearch,
+      canAbandonOpening,
+      isCorrespondenceRoom,
+      session?.color,
+      cancelWaitingRoom,
+      handleAbortFirstMove,
+    ],
+  );
+
+  /**
+   * Browser Back is the one exit the rail does not see.
+   *
+   * A history entry of our own is kept on top of the room while the question
+   * applies, so Back pops that entry instead of leaving: the router never
+   * navigates until the question is answered. The popped entry is put back
+   * before the ask, "ماندن" keeps the room where it is, and "خروج" resigns
+   * first (the guard only resolves true once that landed) and then steps over
+   * both entries.
+   */
+  const backSentinelRoomRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!leaveNeedsAnAnswer) return;
+    const roomId = snapshotRef.current?.roomId ?? "";
+    const arm = () => {
+      window.history.pushState({ leaveGuard: true }, "", window.location.href);
+    };
+    // One entry per room, not one per effect run: StrictMode mounts effects
+    // twice in development and a second entry would make the confirmed exit
+    // land back in this room.
+    if (backSentinelRoomRef.current !== roomId) {
+      backSentinelRoomRef.current = roomId;
+      arm();
+    }
+    const onPopState = () => {
+      arm();
+      void (async () => {
+        const allowed = await guardLeaveDestination({
+          id: "history-back",
+          href: "/",
+        });
+        if (allowed) window.history.go(-2);
+      })();
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [guardLeaveDestination, leaveNeedsAnAnswer]);
 
   /**
    * Bumped four times a second purely to re-render the seconds left on the ticket.
@@ -4133,7 +4343,6 @@ export function ChessRoom() {
   // The mirrors the renewal timer reads, kept current the way the search state is:
   // written in render, read between renders.
   retryMatchRef.current = () => void handleRetryMatch();
-  panelDismissedRef.current = isWaitingPanelDismissed;
   autoRetryFailedRef.current = autoRetryFailed;
   ratingKeyRef.current = ratingKey;
 
@@ -4194,16 +4403,26 @@ export function ChessRoom() {
     // panel — that is what closing means — and a renewal that failed leaves the
     // panel in its failed state rather than spinning on.
     const timer = window.setTimeout(() => {
-      if (
-        panelDismissedRef.current ||
-        autoRetryFailedRef.current ||
-        roomGoneRef.current
-      )
-        return;
+      // A minimized panel is still a running search, so it is renewed too.
+      if (autoRetryFailedRef.current || roomGoneRef.current) return;
       retryMatchRef.current();
     }, 1_500);
     return () => window.clearTimeout(timer);
   }, [isOpponentSearchOver]);
+
+  /**
+   * The minimized panel comes back when the ticket runs out.
+   *
+   * Closing it is a request to get it out of the way while the countdown runs,
+   * not to stop watching: at zero the reader gets the panel again (with the
+   * renewed search or the retry it offers). The `expiresAt` check keeps a room
+   * that never had a ticket - a challenge sent to a friend - from opening it.
+   */
+  useEffect(() => {
+    if (!isWaitingForOpponent || !isOpponentSearchOver) return;
+    if (searchStateRef.current.expiresAt === null) return;
+    setIsWaitingPanelDismissed(false);
+  }, [isWaitingForOpponent, isOpponentSearchOver]);
 
   const isBoardDisabled =
     !hydratedSnapshot ||
@@ -4855,7 +5074,7 @@ export function ChessRoom() {
    */
   useEffect(() => {
     if (!isBotGame || reviewMoveIndex === null || !reviewRoomId) return;
-    if (isFreePlan && !browserEngineReady) return;
+    if (!browserEngineReady) return;
     const room = hydratedSnapshot;
     const token = session?.token;
     if (!room || !token || reviewMoveCount === 0) return;
@@ -5024,7 +5243,15 @@ export function ChessRoom() {
           stars?: number | null;
           awarded?: number;
           accuracy?: number | null;
+          pending?: boolean;
         };
+        if (body.pending) {
+          // The review was queued for the manager's machine (or the server's
+          // fallback). The modal says it is being checked and that leaving is
+          // fine; the stars are added to the ladder when it finishes.
+          settle("pending");
+          return;
+        }
         console.info("[ChessRoom] bot-stars answered", {
           roomId: room.roomId,
           stars: body.stars,
@@ -5492,8 +5719,6 @@ export function ChessRoom() {
     );
   }
 
-  const roomShareUrl = `${window.location.origin}/online?room=${hydratedSnapshot.roomId}`;
-
   const opponentColor: PlayerColor =
     playerColor === "white" ? "black" : "white";
 
@@ -5581,6 +5806,50 @@ export function ChessRoom() {
         "flex min-h-screen flex-col bg-[#1E1E1E] px-0 pb-0 pt-0 text-[#f0f0f0] sm:px-0 sm:pb-0 sm:pt-0 lg:flex-row lg:gap-4 lg:bg-[#262626] lg:pb-2",
       ].join(" ")}
     >
+      {inviteNotice ? (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 px-4"
+          data-testid="invite-notice"
+        >
+          <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 text-center shadow-2xl">
+            <p className="mb-1 text-sm font-semibold text-[#f3efe8]">
+              دوستت در حال بازی است
+            </p>
+            <p className="text-[10px] leading-5 text-[#8f8a84]">
+              لینک قبلی منقضی شده است
+            </p>
+            {inviteNotice.dismissed ? (
+              <p className="mt-4 text-[11px] leading-5 text-[#b9b5ae]">
+                منتظر لینک جدید بمانید.
+              </p>
+            ) : (
+              <div className="mt-4 flex items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => void handleWatchInvite()}
+                  disabled={inviteBusy || !inviteNotice.hostRoomId}
+                  data-testid="invite-watch"
+                  className="rounded-[4px] bg-[#2F6A66] px-5 py-2 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  مشاهده بازی
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInviteNotice((notice) =>
+                      notice ? { ...notice, dismissed: true } : notice,
+                    )
+                  }
+                  data-testid="invite-close"
+                  className="rounded-[4px] bg-[#403d39] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
+                >
+                  بستن
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
       {/* The rail belongs to the room as well as to the home page: a game is where
           somebody realises they want to leave for the puzzles, and making them walk back
           through the home page to get there is the sort of detour that ends with them
@@ -5748,6 +6017,20 @@ export function ChessRoom() {
               <PlayerStrip
                 color={opponentColor}
                 name={seatName(opponentColor, "در انتظار حریف")}
+                identityAlign={isWaitingForOpponent ? "start" : "end"}
+                searchProgress={
+                  isWaitingForOpponent &&
+                  isWaitingPanelDismissed &&
+                  searchSecondsLeft !== null
+                    ? {
+                        secondsLeft: searchSecondsLeft,
+                        windowSeconds: Math.max(
+                          1,
+                          Math.ceil(searchStateRef.current.windowMs / 1000),
+                        ),
+                      }
+                    : null
+                }
                 playerId={
                   opponentColor === "black"
                     ? (hydratedSnapshot.players.black?.id ?? null)
@@ -5930,14 +6213,13 @@ export function ChessRoom() {
                           ? "waitingFriend"
                           : "searching"
                   }
-                  onClose={() => void handleLeaveWaitingQueue()}
+                  onClose={() => setIsWaitingPanelDismissed(true)}
                   searchSecondsLeft={searchSecondsLeft}
                   searchWindowSeconds={Math.ceil(
                     searchStateRef.current.windowMs / 1000,
                   )}
                   isRetryingMatch={isRetryingMatch}
                   onRetry={() => void handleRetryMatch()}
-                  onShare={() => void handleShareRoom()}
                 />
               ) : null}
             </div>
@@ -6570,10 +6852,16 @@ export function ChessRoom() {
               >
                 <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
                   <p
-                    className="mb-2 text-center text-sm font-semibold text-[#f3efe8]"
+                    className="mb-1 text-center text-sm font-semibold text-[#f3efe8]"
                     data-testid="leave-guard-message"
                   >
-                    آیا از خروج بازی مطمئنید؟
+                    از بازی خارج می‌شوید؟
+                  </p>
+                  <p
+                    className="mb-3 text-center text-[11px] leading-5 text-[#b9b5ae]"
+                    data-testid="leave-guard-note"
+                  >
+                    خروج از بازی به معنی انصراف از ادامه بازی است.
                   </p>
                   <div className="flex items-center justify-center gap-3">
                     {/* Leaving settles the game first: the resign is sent and the
@@ -6590,7 +6878,7 @@ export function ChessRoom() {
                       data-testid="leave-guard-leave"
                       className="rounded-[4px] bg-[#df3c2c] px-5 py-2 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#c53a2b]"
                     >
-                      خروج و انصراف
+                      خروج
                     </button>
                     <button
                       type="button"
@@ -6598,7 +6886,7 @@ export function ChessRoom() {
                       data-testid="leave-guard-stay"
                       className="rounded-[4px] bg-[#403d39] px-5 py-2 text-sm font-semibold text-[#e6e2da] transition hover:bg-[#3f3b38]"
                     >
-                      ماندن در بازی
+                      ماندن
                     </button>
                   </div>
                 </div>

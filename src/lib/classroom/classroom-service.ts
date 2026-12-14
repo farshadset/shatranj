@@ -44,6 +44,7 @@ import {
 } from './types'
 import { filterChatText, NAME_BLOCKED_MESSAGE } from '@/lib/moderation/chat-filter'
 import { recordModerationBlock } from '@/lib/moderation/events'
+import { withdrawLobbyAdvertisements, withdrawQueueTickets } from '@/lib/chess/lobby-presence'
 
 type RoomRow = Tables<'classroom_rooms'>
 type ParticipantRow = Tables<'classroom_participants'>
@@ -761,6 +762,19 @@ export async function createClassroom(input: {
 }): Promise<{ session: ClassroomSession; token: string }> {
   const admin = requireAdmin()
   const token = mintToken()
+  // A player entering a classroom is no longer waiting in the chess lobby; the
+  // advertisement is withdrawn here rather than left to its deadline. Best
+  // effort: the classroom has already been created.
+  if (input.clientId) {
+    await withdrawLobbyAdvertisements(input.clientId).catch((error: unknown) => {
+      console.warn('[classroom] lobby advertisement not withdrawn', error)
+    })
+    // The queue ticket is the same kind of claim: a seat the queue can still
+    // fill while its owner is in a classroom.
+    await withdrawQueueTickets(input.clientId).catch((error: unknown) => {
+      console.warn('[classroom] queue ticket not withdrawn', error)
+    })
+  }
   const hostName = normalizeClassroomName(input.hostName, 'مربی')
   const title = (input.title?.trim() || 'کلاس درس').slice(0, 80)
   const hostUsername = input.hostUsername?.trim().toLowerCase() || null
@@ -980,6 +994,17 @@ export async function joinClassroom(
   await insertSystemEvent(roomId, `${name} به کلاس پیوست.`)
   notifyClassroomChanged(roomId)
 
+  if (clientId) {
+    // Joining a class is an activity like starting a game: the lobby
+    // advertisement and the queue ticket are no longer honest. Best effort,
+    // after the seat exists.
+    await withdrawLobbyAdvertisements(clientId).catch((error: unknown) => {
+      console.warn('[classroom] lobby advertisement not withdrawn', error)
+    })
+    await withdrawQueueTickets(clientId).catch((error: unknown) => {
+      console.warn('[classroom] queue ticket not withdrawn', error)
+    })
+  }
   const session = await getClassroomSession(roomId, token)
   return { session, token }
 }

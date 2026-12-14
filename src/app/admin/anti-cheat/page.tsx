@@ -3,6 +3,9 @@ import { notFound } from 'next/navigation'
 import { requireAdminPage } from '@/lib/admin/guard'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { AntiCheatView } from '@/components/admin/anti-cheat-view'
+import { AuditDesk } from '@/components/admin/audit-desk'
+import { LaptopWorkerDesk } from '@/components/admin/laptop-worker-desk'
+import { hasPermission } from '@/lib/admin/permissions'
 
 export const metadata: Metadata = {
   title: 'ضدتقلب | پنل مدیریت',
@@ -23,7 +26,11 @@ export default async function AdminAntiCheatPage() {
       title="ضدتقلب"
       description="خوانش‌های تحلیلگر قدرت و گزارش‌های بازیکنان — فقط نمایش، بدون دکمهٔ تصمیم."
     >
-      <AntiCheatView />
+      <div className="space-y-10">
+        <AntiCheatView />
+        <LaptopWorkerDesk canManage={hasPermission(principal.permissions, 'anti-cheat.manage')} />
+        <AuditDesk canManage={hasPermission(principal.permissions, 'anti-cheat.manage')} />
+      </div>
     </AdminShell>
   )
 }

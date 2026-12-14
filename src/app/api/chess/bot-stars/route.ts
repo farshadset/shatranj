@@ -1,38 +1,21 @@
 import { asApiError, jsonResponse, normalizeRoomId } from '@/lib/chess/http'
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
-import { getGameAnalysis } from '@/lib/chess/analysis/review-service'
-import { effectiveReviewDepth } from '@/lib/chess/review-depth'
-import { awardBotStars, readBotStars } from '@/lib/chess/bot-stars-store'
+import { hasCachedAnalysis } from '@/lib/chess/analysis/review-service'
+import {
+  BOT_STAR_REVIEW_DEPTH,
+  reviewAndAwardBotStars,
+} from '@/lib/chess/bot-star-award'
+import { readBotStars } from '@/lib/chess/bot-stars-store'
+import { enqueueBotStarJob } from '@/lib/chess/anti-cheat/laptop-jobs'
+import { readLaptopWorkerState } from '@/lib/chess/anti-cheat/laptop-worker'
 import { TaskLimitError } from '@/lib/server/task-limiter'
+import { apiRateLimitResponse, consumeApiRateLimit } from '@/lib/security/api-rate-limit'
 
 // The award can turn into a full engine review on first call, which is seconds of
 // work per move; the analysis route's budget covers the same work for the same
 // reason. Next must not serve a second award of one room from its own disk cache.
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
-
-/**
- * The depth the star review runs at.
- *
- * Stars are a win badge, not the paid analysis page: depth 8 is the fastest pass and
- * the same ceiling the free plan already gives a full review. The old depth 12 made
- * every first win cost roughly three times the engine work for a badge nobody reads
- * move by move, and on a phone that had to fall back to the server it was the
- * difference between a result and a timeout.
- */
-const BOT_STAR_REVIEW_DEPTH = 8 as const
-
-/**
- * The accuracy bands, as thirds of the scale so no band is rarer by design.
- *
- * 1–33 → one star, 34–66 → two, 67–100 → three. The split lives here and nowhere
- * else: it is a tuning decision, not a table shape, and tuning it is code review.
- */
-function starsForAccuracy(accuracy: number): 1 | 2 | 3 {
-  if (accuracy >= 67) return 3
-  if (accuracy >= 34) return 2
-  return 1
-}
 
 /**
  * The human's color in the room, from the seat the bot is not on.
@@ -106,6 +89,15 @@ export async function POST(request: Request): Promise<Response> {
     )
   }
 
+  // The star review is a whole-game engine pass, so one player finishing bot
+  // games in a loop must not be able to fill the review queue with them.
+  const limited = consumeApiRateLimit({
+    scope: 'bot-star',
+    request,
+    identity: `client:${clientId}`,
+  })
+  if (!limited.allowed) return apiRateLimitResponse(limited)
+
   try {
     const room = await getSupabaseRoomService().getRoomSnapshot(roomId, token)
     const humanColor = humanColorOf(room)
@@ -147,16 +139,42 @@ export async function POST(request: Request): Promise<Response> {
       return jsonResponse({ stars: null, reason: 'not-won' }, 200)
     }
 
-    const reviewDepth = effectiveReviewDepth(BOT_STAR_REVIEW_DEPTH, room.moves?.length ?? 0)
-    const analysis = await getGameAnalysis(roomId, {
-      snapshot: {
-        status: room.status,
-        winner: room.winner,
-        drawReason: room.drawReason,
-      },
-      engineDepth: reviewDepth,
+    const reviewDepth = BOT_STAR_REVIEW_DEPTH
+    const cached = await hasCachedAnalysis(roomId, reviewDepth)
+    if (!cached) {
+      // The review is a whole-game engine pass. When the manager's machine is
+      // on with a good link it does that pass, and this request only queues it:
+      // the modal stays in "checking" because the answer arrives later. The
+      // server's fallback in the analyse cron takes the job if no machine does.
+      const worker = await readLaptopWorkerState().catch(() => null)
+      const laptopReady = Boolean(worker?.enabled && worker.online && worker.quality === 'good')
+      if (laptopReady) {
+        await enqueueBotStarJob({
+          roomId,
+          payload: {
+            clientId,
+            botTierId: String(botRating),
+            humanColor,
+            status: room.status,
+            winner: room.winner,
+            drawReason: room.drawReason,
+          },
+        })
+        return jsonResponse({ stars: null, pending: true }, 202)
+      }
+    }
+
+    const award = await reviewAndAwardBotStars({
+      roomId,
+      humanColor,
+      clientId,
+      botTierId: String(botRating),
+      status: room.status,
+      winner: room.winner,
+      drawReason: room.drawReason,
+      depth: reviewDepth,
     })
-    if (!analysis.available) {
+    if (!award) {
       // The engine never produced verdicts: there is no honest accuracy to band
       // and no star to award. The stored cached answer is the downside guard —
       // the row that exists is only ever the one the analysis page would show.
@@ -166,25 +184,10 @@ export async function POST(request: Request): Promise<Response> {
       )
     }
 
-    const seat = analysis[humanColor]
-    const accuracy = seat.accuracy
-    if (accuracy === null) {
-      return jsonResponse(
-        { error: { code: 'REVIEW_UNAVAILABLE', message: 'دقت بازی محاسبه نشد.' } },
-        503,
-      )
-    }
-
-    const stars = starsForAccuracy(accuracy)
-    const stored = await awardBotStars({
-      clientId,
-      botTierId: String(botRating),
-      stars,
-      accuracy,
-      roomId,
-    })
-
-    return jsonResponse({ stars: stored, accuracy, awarded: stars }, 200)
+    return jsonResponse(
+      { stars: award.stars, accuracy: award.accuracy, awarded: award.earned },
+      200,
+    )
   } catch (error) {
     // A refused room (expired token, deleted room) is an api error with its own
     // status; anything else is a genuine server fault and gets logged. Either way

@@ -193,11 +193,17 @@ test('a flag that has fallen is settled by the next read, on the database clock'
   const version = Number(row?.version)
 
   // White's clock sits at half a second and its anchor is two seconds in the
-  // past. White is the side to move, so the next read — a poll, a move, any
-  // look at the room — is what records the loss.
+  // past. White is the side to move, so the next read - a poll, a move, any
+  // look at the room - is what records the loss. move_count says two half-moves
+  // are on the board, so this is a real flag fall: a flag on a side that never
+  // moved is closed as no contest instead, which is a different test.
   await plantRow(
     roomId,
-    { white_time_ms: 500, active_since: new Date(Date.now() - 2000).toISOString() },
+    {
+      white_time_ms: 500,
+      move_count: 2,
+      active_since: new Date(Date.now() - 2000).toISOString(),
+    },
     version + 1,
   )
 

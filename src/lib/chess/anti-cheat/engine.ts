@@ -562,6 +562,20 @@ export async function analysePositions(
     } catch (error: unknown) {
       if (error instanceof EngineBusyError) throw error
       if (error instanceof EnginePoolUnavailableError) {
+        // The pool may have been released while idle between being read and
+        // being used. Ask once more, which builds a fresh one; only a pool
+        // that still cannot start falls back to the in-process engine.
+        const fresh = await getSharedEnginePool()
+        if (fresh?.usable) {
+          return analysePositionsPooled(
+            fresh,
+            fens,
+            depth,
+            width,
+            options.priority ?? 'low',
+            options.budgetSeconds,
+          )
+        }
         console.warn(
           '[anti-cheat] the engine pool became unavailable; retrying the batch in-process:',
           error,

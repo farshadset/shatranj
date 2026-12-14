@@ -96,6 +96,23 @@ test.describe('native engine pool', () => {
     }
   })
 
+  test('an idle pool is released and refuses further work until rebuilt', async () => {
+    const pool = new EnginePool(4, 5_000, 60)
+    let released = 0
+    pool.onIdle(() => {
+      released += 1
+      pool.close()
+    })
+    await pool.spawnNative(FAKE_ENGINE, 0)
+    await pool.run('search', { fen: 'start', depth: 2 }, { timeoutMs: 5_000 })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(released).toBe(1)
+    expect(pool.usable).toBe(false)
+    await expect(
+      pool.run('search', { fen: 'start', depth: 2 }, { timeoutMs: 5_000 }),
+    ).rejects.toThrow()
+  })
+
   test('a binary that cannot start fails the spawn', async () => {
     const pool = new EnginePool(4, 5_000)
     try {

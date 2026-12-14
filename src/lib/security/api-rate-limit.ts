@@ -25,6 +25,7 @@ export type ApiRateScope =
   | 'appeal-submit'
   | 'chat-report'
   | 'account-delete'
+  | 'bot-star'
 
 interface ScopeLimits {
   perIp: number
@@ -93,6 +94,15 @@ const LIMITS: Record<ApiRateScope, ScopeLimits> = {
     perIdentity: 3,
     windowMs: 60 * MINUTE,
     blockMs: 30 * MINUTE,
+  },
+  // A star review is a depth-8 engine pass over a whole game, so it is the one
+  // cost a player can ask for repeatedly by finishing bot games. The window
+  // allows normal play and stops a loop from filling the review queue.
+  'bot-star': {
+    perIp: 40,
+    perIdentity: 12,
+    windowMs: 10 * MINUTE,
+    blockMs: 5 * MINUTE,
   },
 }
 

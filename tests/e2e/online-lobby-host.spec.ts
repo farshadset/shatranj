@@ -47,6 +47,17 @@ const supabaseHeaders = (): Record<string, string> | null => {
   return { apikey: key, Authorization: `Bearer ${key}` }
 }
 
+/** Whether the room row is still in the database (a deleted ad answers false). */
+const roomStillThere = async (roomId: string): Promise<boolean> => {
+  const url = supabaseEnv('SUPABASE_URL')
+  const headers = supabaseHeaders()
+  if (!url || !headers) return false
+  const response = await fetch(`${url}/rest/v1/games?room_id=eq.${roomId}&select=room_id`, {
+    headers,
+  })
+  return ((await response.json()) as unknown[]).length > 0
+}
+
 const deleteTrackedRooms = async () => {
   const roomIds = [...CREATED_ROOMS]
   if (roomIds.length === 0) return
@@ -109,27 +120,63 @@ test('creating a lobby game takes the host into its room', async ({ page }) => {
   )
 })
 
-test("the creator's own lobby row reopens the room", async ({ page }) => {
+test("the creator's own lobby row reopens the room", async ({ page, context }) => {
   const roomId = await startLobbyGameFromHome(page)
   await expect(page.getByTestId('waiting-actions-panel')).toBeVisible({
     timeout: 30_000,
   })
 
-  // Back to the home page the way a host returns to it, then through the lobby
-  // tab: the row says "بازی شما" and used to be a dead end. Both layouts ship in
-  // the document, so the desktop row is the first of the two.
-  await page.goto('/')
-  await page.getByTestId('lobby-tab-lobby').click()
-  const ownRow = page.getByTestId(`lobby-game-open-${roomId}`).first()
+  // The lobby is browsed from a second tab, because leaving the room page
+  // itself withdraws the advertisement (`pagehide`) - the row only exists
+  // while the room is still open somewhere. Both layouts ship in the document,
+  // so the desktop row is the first of the two.
+  const lobby = await context.newPage()
+  await lobby.goto('/')
+  await lobby.getByTestId('lobby-tab-lobby').click()
+  const ownRow = lobby.getByTestId(`lobby-game-open-${roomId}`).first()
   await expect(ownRow).toBeVisible({ timeout: 30_000 })
   await ownRow.click()
 
-  await expect(page).toHaveURL(new RegExp(`/online\\?room=${roomId}`), {
+  await expect(lobby).toHaveURL(new RegExp(`/online\\?room=${roomId}`), {
     timeout: 30_000,
   })
+  await expect(lobby.getByTestId('waiting-actions-panel')).toBeVisible({
+    timeout: 30_000,
+  })
+  await lobby.close()
+})
+
+/**
+ * A reload is not a leave: the ticket (or advertisement) keeps running and the
+ * page comes back to the same board.
+ */
+test('a reload keeps the lobby search', async ({ page }) => {
+  const roomId = await startLobbyGameFromHome(page)
   await expect(page.getByTestId('waiting-actions-panel')).toBeVisible({
     timeout: 30_000,
   })
+
+  await page.reload()
+
+  await expect(page.getByTestId('waiting-actions-panel')).toBeVisible({
+    timeout: 30_000,
+  })
+  expect(await roomStillThere(roomId)).toBe(true)
+})
+
+/**
+ * Walking away from the room ends the search: the advertisement is withdrawn so
+ * nobody is matched into a room its host has left.
+ */
+test('leaving the room for the home page withdraws the lobby search', async ({ page }) => {
+  const roomId = await startLobbyGameFromHome(page)
+  await expect(page.getByTestId('waiting-actions-panel')).toBeVisible({
+    timeout: 30_000,
+  })
+
+  await page.goto('/')
+
+  await expect.poll(() => roomStillThere(roomId), { timeout: 30_000 }).toBe(false)
 })
 
 test('the host sees the black seat fill from inside the room', async ({

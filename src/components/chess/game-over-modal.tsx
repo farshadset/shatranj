@@ -5,7 +5,11 @@ import type { ReactNode } from "react";
 
 import { toPersianDigits } from "@/lib/news/format";
 import type { RoomSnapshot } from "@/lib/chess/types";
-import { gameResultText } from "@/lib/chess/game-result";
+import {
+  gameResultText,
+  isNoContestTimeout,
+  NO_CONTEST_REASON,
+} from "@/lib/chess/game-result";
 
 /**
  * How the finished game looks from this player's seat.
@@ -14,12 +18,18 @@ import { gameResultText } from "@/lib/chess/game-result";
  * played them and the reward or the loss colour would be a verdict on a game
  * that never happened.
  */
-export type GameOverOutcome = "won" | "lost" | "drawn" | "aborted";
+export type GameOverOutcome = "won" | "lost" | "drawn" | "aborted" | "noResult";
 
 export function gameOverOutcome(
   snapshot: RoomSnapshot,
   playerColor: "white" | "black" | null,
 ): GameOverOutcome {
+  // One side never moved and the clock ran out on it: nothing was played, so
+  // nothing was won - the same neutral card as an aborted opening, worded for
+  // what happened.
+  if (snapshot.drawReason === NO_CONTEST_REASON || isNoContestTimeout(snapshot)) {
+    return "noResult";
+  }
   if (snapshot.drawReason?.startsWith("aborted:")) return "aborted";
   // A timeout with no winner was not a flag fall — the room was closed without a
   // result. Calling that a draw put a «مساوی» title over a reason that named a
@@ -66,6 +76,12 @@ const OUTCOME_STYLES: Record<GameOverOutcome, OutcomeStyle> = {
     medallion:
       "bg-gradient-to-b from-[#6fbdb4] via-[#3A7D78] to-[#24514e] text-[#0c1517] shadow-[0_10px_30px_rgba(58,125,120,0.35)]",
     title: "بازی لغو شد",
+  },
+  noResult: {
+    icon: <MinusCircle strokeWidth={2.2} />,
+    medallion:
+      "bg-gradient-to-b from-[#6fbdb4] via-[#3A7D78] to-[#24514e] text-[#0c1517] shadow-[0_10px_30px_rgba(58,125,120,0.35)]",
+    title: "بازی به اتمام رسید",
   },
 };
 
@@ -142,7 +158,9 @@ export function GameOverModal({
 
   const outcome = gameOverOutcome(snapshot, playerColor);
   const style = OUTCOME_STYLES[outcome];
-  const isAborted = outcome === "aborted";
+  // Both are games nobody really played: no mating line to review, and no
+  // opponent left to answer a rematch offer.
+  const isAborted = outcome === "aborted" || outcome === "noResult";
   const moveCount = snapshot.moves.length;
   // No first move means no board time to measure: the numbers row would count
   // from the room being created and be a lie in both directions.

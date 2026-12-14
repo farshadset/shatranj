@@ -247,7 +247,7 @@ test.describe('the search keeps itself alive', () => {
     // requeueing on its own, and it never claims failure.
     await expect(page.getByTestId('waiting-retry-btn')).toBeVisible()
     await expect(page.getByTestId('waiting-retry-btn')).toBeDisabled()
-    await expect(page.getByTestId('waiting-share-btn')).toBeVisible()
+    await expect(page.getByTestId('waiting-share-btn')).toHaveCount(0)
     await expect(page.getByTestId('waiting-bot-btn')).toBeVisible()
     await expect(page.getByTestId('waiting-title-not-found')).toHaveCount(0)
 

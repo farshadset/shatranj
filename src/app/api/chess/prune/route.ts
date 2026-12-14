@@ -36,6 +36,10 @@ const ENGINE_ANSWERS_RETENTION_DAYS = 30
 const MODERATION_EVENTS_RETENTION_DAYS = 180
 /** A report is evidence; it is kept a year in case a ban or dispute is questioned. */
 const CHAT_REPORTS_RETENTION_DAYS = 365
+/** The audit trail of who analysed which game; metadata only, kept two years. */
+const AUDIT_GAMES_RETENTION_DAYS = 730
+/** Finished laptop jobs; a quarter is enough to answer questions about them. */
+const LAPTOP_JOBS_RETENTION_DAYS = 90
 
 function isAuthorised(request: Request): boolean {
   const secret = process.env.CRON_SECRET?.trim()
@@ -78,7 +82,12 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   const row = (Array.isArray(closeResult.data) ? closeResult.data[0] : closeResult.data) as
-    | { closed_waiting?: number; closed_flag_fall?: number; closed_abandoned?: number }
+    | {
+        closed_waiting?: number
+        closed_flag_fall?: number
+        closed_abandoned?: number
+        closed_no_contest?: number
+      }
     | null
 
   // Bot games are exempt from the sweep above because they are resumed, not timed.
@@ -160,6 +169,8 @@ export async function GET(request: Request): Promise<Response> {
   // the telemetry above, and with the same bounded batches.
   let prunedModerationEvents = 0
   let prunedChatReports = 0
+  let prunedAuditGames = 0
+  let prunedLaptopJobs = 0
   for (const { fn, retainDays, onRemoved } of [
     {
       fn: 'prune_moderation_events_batch',
@@ -173,6 +184,20 @@ export async function GET(request: Request): Promise<Response> {
       retainDays: CHAT_REPORTS_RETENTION_DAYS,
       onRemoved: (removed: number) => {
         prunedChatReports += removed
+      },
+    },
+    {
+      fn: 'prune_anti_cheat_audit_games_batch',
+      retainDays: AUDIT_GAMES_RETENTION_DAYS,
+      onRemoved: (removed: number) => {
+        prunedAuditGames += removed
+      },
+    },
+    {
+      fn: 'prune_laptop_jobs_batch',
+      retainDays: LAPTOP_JOBS_RETENTION_DAYS,
+      onRemoved: (removed: number) => {
+        prunedLaptopJobs += removed
       },
     },
   ] as const) {
@@ -213,6 +238,7 @@ export async function GET(request: Request): Promise<Response> {
         waiting: row?.closed_waiting ?? 0,
         flagFell: row?.closed_flag_fall ?? 0,
         abandoned: row?.closed_abandoned ?? 0,
+        noContest: row?.closed_no_contest ?? 0,
         idleBotGames: closedIdleBotGames,
       },
       prunedClientEvents: prunedEvents,
@@ -224,6 +250,10 @@ export async function GET(request: Request): Promise<Response> {
       moderationEventsRetentionDays: MODERATION_EVENTS_RETENTION_DAYS,
       prunedChatReports,
       chatReportsRetentionDays: CHAT_REPORTS_RETENTION_DAYS,
+      prunedAuditGames,
+      auditGamesRetentionDays: AUDIT_GAMES_RETENTION_DAYS,
+      prunedLaptopJobs,
+      laptopJobsRetentionDays: LAPTOP_JOBS_RETENTION_DAYS,
       abandonedAfterHours: hours,
     },
     200

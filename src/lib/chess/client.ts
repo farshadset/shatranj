@@ -303,6 +303,42 @@ export async function joinRoom(input: {
   return parseApiResponse<SessionResponse>(response)
 }
 
+/**
+ * What a private invite link leads to now.
+ *
+ * `host-elsewhere` means the link is spent and `hostRoomId` is where the host
+ * is playing now; the page offers to watch that room read-only.
+ */
+export interface RoomInvite {
+  state: 'open' | 'host-elsewhere' | 'gone'
+  hostRoomId: string | null
+}
+
+export async function fetchRoomInvite(roomId: string): Promise<RoomInvite> {
+  const response = await fetch(apiUrl(`/api/chess/invite/${roomId}`), {
+    method: 'GET',
+    cache: 'no-store',
+  })
+  return parseApiResponse<RoomInvite>(response)
+}
+
+/**
+ * Takes the read-only seat behind an invite link.
+ *
+ * The answer is stored like any other seat, so the room page opens it with the
+ * same bootstrap. The seat has no colour: the room shows the board, refuses
+ * every action and hides the players' chat.
+ */
+export async function watchRoomInvite(roomId: string): Promise<{
+  roomId: string
+  session: RoomSession
+}> {
+  const response = await fetch(apiUrl(`/api/chess/invite/${roomId}/watch`), {
+    method: 'POST',
+  })
+  return parseApiResponse(response)
+}
+
 export async function fetchRoom(
   roomId: string,
   token = '',
@@ -1030,17 +1066,42 @@ export async function consumeAnalysisUse(
  * depended on by the reader, and a failure here must never surface as an error the
  * analysis page cannot show an answer without. `keepalive` so a use registered while
  * the tab is closing still reaches the server.
+ *
+ * `source` says where the answer was computed, for the uses that have a choice (the
+ * review and the key run in the browser when it can, on the server when it cannot).
+ * `eventId` is the click's id, so a retry of the same use is not counted twice.
  */
-export function recordFeatureUsage(feature: string): void {
+export function recordFeatureUsage(
+  feature: string,
+  options?: { source?: 'browser' | 'server'; eventId?: string }
+): void {
   fetch(apiUrl('/api/chess/usage'), {
     method: 'POST',
     cache: 'no-store',
     keepalive: true,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ feature }),
+    body: JSON.stringify({
+      feature,
+      ...(options?.source ? { source: options.source } : {}),
+      ...(options?.eventId ? { eventId: options.eventId } : {}),
+    }),
   }).catch(() => {
     // The beacon's failure is not the reader's business; silence is the honest shape.
   })
+}
+
+/**
+ * Counts one shown analysis answer, split by the engine that produced it.
+ *
+ * Called once the review is actually on screen, not when it is asked for: a
+ * fallback from the browser to the server is one click, and only the engine that
+ * answered it is counted.
+ */
+export function recordAnalysisAnswer(
+  source: 'browser' | 'server',
+  eventId?: string
+): void {
+  recordFeatureUsage('analysis.answer', { source, eventId })
 }
 
 /**

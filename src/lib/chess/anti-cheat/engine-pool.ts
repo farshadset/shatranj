@@ -79,10 +79,55 @@ export class EnginePool {
   private nextSeq = 1
   private closed = false
 
+  private idleTimer: ReturnType<typeof setTimeout> | null = null
+  private idleCallback: (() => void) | null = null
+
   constructor(
     private readonly maxQueue: number,
     private readonly queueTimeoutMs: number,
+    private readonly idleTimeoutMs = 0,
   ) {}
+
+  /**
+   * Runs `callback` once after the pool has been idle for the configured time.
+   *
+   * The engine processes hold memory but no CPU while idle, so on a small box
+   * the right default is to keep them while play is likely and then let them
+   * go: a warm engine during a session, no permanent cost during a quiet hour.
+   * Zero disables it and keeps the pool for the process's life.
+   * The callback is expected to close the pool; the owner also drops its
+   * reference so the next request builds a fresh one.
+   */
+  onIdle(callback: () => void): void {
+    this.idleCallback = callback
+    this.armIdleTimer()
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = null
+    }
+  }
+
+  private armIdleTimer(): void {
+    this.clearIdleTimer()
+    if (this.closed || this.idleTimeoutMs <= 0 || !this.idleCallback) return
+    if (this.queue.length > 0 || this.busy > 0) return
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      if (this.closed) return
+      if (this.queue.length > 0 || this.busy > 0) {
+        this.armIdleTimer()
+        return
+      }
+      const callback = this.idleCallback
+      this.idleCallback = null
+      callback?.()
+    }, this.idleTimeoutMs)
+    // A background timer must not keep a short-lived process alive.
+    this.idleTimer.unref?.()
+  }
 
   get size(): number {
     return this.slots.filter((slot) => !slot.removed).length
@@ -235,6 +280,7 @@ export class EnginePool {
     if (!this.usable) {
       return Promise.reject(new EnginePoolUnavailableError())
     }
+    this.clearIdleTimer()
     if (this.queue.length >= this.maxQueue) {
       return Promise.reject(
         new EngineBusyError('صف موتور تحلیل پر است. کمی بعد دوباره تلاش کنید.', 10),
@@ -274,6 +320,8 @@ export class EnginePool {
 
   close(): void {
     this.closed = true
+    this.clearIdleTimer()
+    this.idleCallback = null
     this.rejectQueue(new EnginePoolUnavailableError('استخر موتور تحلیل بسته شد.'))
     for (const slot of this.slots) {
       if (slot.removed) continue
@@ -331,6 +379,7 @@ export class EnginePool {
           slot.busy = null
           task.resolve(result)
           this.pump()
+          this.armIdleTimer()
         },
         (error: unknown) => {
           if (slot.busy !== task) return
@@ -364,6 +413,7 @@ export class EnginePool {
     if (message.ok) task.resolve(message.result)
     else task.reject(new Error(message.error ?? 'engine task failed'))
     this.pump()
+    this.armIdleTimer()
   }
 
   private dropSlot(slot: Slot, error: Error): void {
@@ -391,6 +441,7 @@ export class EnginePool {
     if (this.slots.length === 0) {
       this.rejectQueue(new EnginePoolUnavailableError('هیچ worker موتوری باقی نماند.'))
     }
+    this.armIdleTimer()
   }
 
   private rejectQueue(error: Error): void {
@@ -463,6 +514,22 @@ function positiveInt(name: string, fallback: number, min: number, max: number): 
   return Math.min(max, Math.max(min, Math.round(parsed)))
 }
 
+/**
+ * How long a pool survives with nothing to do.
+ *
+ * One hour: a break between games keeps the engine warm, and a quiet stretch
+ * gives the memory back instead of holding two full NNUE processes on a 2GB
+ * box. `0` keeps it for the process's life. The processes use no CPU while
+ * idle, so this is about memory, not load.
+ */
+function readIdleTimeoutMs(): number {
+  const raw = process.env.ENGINE_IDLE_TIMEOUT_MS
+  if (raw === undefined || raw.trim() === '') return 60 * 60 * 1000
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed < 0) return 60 * 60 * 1000
+  return Math.round(parsed)
+}
+
 async function createPool(): Promise<EnginePool | null> {
   // Until an engine actually starts, the cache key says WASM: a failed native
   // attempt must never leave answers labelled as native.
@@ -493,7 +560,8 @@ async function createPool(): Promise<EnginePool | null> {
   const queueTimeoutMs = positiveInt('ENGINE_QUEUE_TIMEOUT_MS', 45_000, 1_000, 300_000)
   const variant = process.env.STOCKFISH_VARIANT === 'single' ? 'single' : 'lite-single'
 
-  const pool = new EnginePool(maxQueue, queueTimeoutMs)
+  const idleTimeoutMs = readIdleTimeoutMs()
+  const pool = new EnginePool(maxQueue, queueTimeoutMs, idleTimeoutMs)
   const native = nativeUnavailable ? null : nativeEngineConfig()
   if (native) {
     await Promise.allSettled(
@@ -519,7 +587,7 @@ async function createPool(): Promise<EnginePool | null> {
     pool.close()
   }
 
-  const wasmPool = new EnginePool(maxQueue, queueTimeoutMs)
+  const wasmPool = new EnginePool(maxQueue, queueTimeoutMs, idleTimeoutMs)
   await Promise.allSettled(
     Array.from({ length: workers }, (_, index) =>
       wasmPool.spawn(WorkerCtor, workerPath, variant, index),
@@ -539,29 +607,53 @@ async function createPool(): Promise<EnginePool | null> {
   return wasmPool
 }
 
+type EnginePoolGlobal = {
+  __chillichessEnginePool?: Promise<EnginePool | null>
+}
+
+/**
+ * Starts a pool and installs it as the process-wide one.
+ *
+ * The idle callback drops the reference before closing, so the next request
+ * builds a fresh pool instead of finding a closed one. The identity check keeps
+ * an old pool's timer from clearing a newer pool that was built in the meantime.
+ */
+function startPool(globals: EnginePoolGlobal): Promise<EnginePool | null> {
+  const promise = createPool().catch((error: unknown) => {
+    console.warn('[engine] pool creation failed:', error)
+    return null
+  })
+  globals.__chillichessEnginePool = promise
+  void promise.then((pool) => {
+    if (!pool) return
+    pool.onIdle(() => {
+      if (globals.__chillichessEnginePool !== promise) return
+      globals.__chillichessEnginePool = undefined
+      pool.close()
+      console.info('[engine] pool released after being idle; the next request starts it again')
+    })
+  })
+  return promise
+}
+
 /**
  * The process-wide pool. A rejected creation is cached as null for the same reason a
  * successful one is cached: a missing worker file should not be retried on every move.
  */
 export async function getSharedEnginePool(): Promise<EnginePool | null> {
-  const globals = globalThis as unknown as {
-    __chillichessEnginePool?: Promise<EnginePool | null>
-  }
+  const globals = globalThis as unknown as EnginePoolGlobal
   if (!globals.__chillichessEnginePool) {
-    globals.__chillichessEnginePool = createPool().catch((error: unknown) => {
-      console.warn('[engine] worker pool creation failed:', error)
-      return null
-    })
+    return startPool(globals)
   }
-  const pool = await globals.__chillichessEnginePool
+  const promise = globals.__chillichessEnginePool
+  const pool = await promise
   if (!pool || pool.usable) return pool
+  if (globals.__chillichessEnginePool !== promise) {
+    return globals.__chillichessEnginePool
+  }
   // Every slot died (a native process crashed, for instance). Rebuild once: if
   // native is what failed, it is marked unavailable and this lands on WASM.
   // A null pool stays cached, as before, so a missing engine is not retried
   // on every request.
-  globals.__chillichessEnginePool = createPool().catch((error: unknown) => {
-    console.warn('[engine] pool rebuild failed:', error)
-    return null
-  })
-  return globals.__chillichessEnginePool
+  return startPool(globals)
 }

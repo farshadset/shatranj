@@ -94,10 +94,34 @@ export type Overview = {
     analysisOpen: number | null
     bestMoveKey: number | null
   }
-  /** The most-played time controls, read from the games table; null without the migration. */
+  /**
+   * Uses of the interactive tools per window, from `usage_events`.
+   *
+   * `analysisBrowser` and `analysisServer` split the shown reviews by the engine
+   * that answered them; `analysisOpen` and `bestMoveKey` are the same uses the
+   * running counters total, but per window. A metric is null when the read
+   * failed, which is not the same as zero. Null as a whole when the migration is
+   * not applied where the panel reads.
+   */
+  usageByWindow: Array<{
+    id: string
+    analysisBrowser: number | null
+    analysisServer: number | null
+    analysisOpen: number | null
+    bestMoveKey: number | null
+  }> | null
+  /**
+   * The most-played time controls, read from the games table and the imported
+   * history; null without the migration. Each control carries its games split by
+   * source, so a control that is only popular on a provider is not read as this
+   * site's own taste.
+   */
   popularTimeControls: Array<{
     label: string
     games: number
+    site: number
+    lichess: number
+    chesscom: number
   }> | null
   /** Games created per day for the last seven days, oldest first. */
   activityLast7Days: Array<{
@@ -228,6 +252,7 @@ export async function getOverview(): Promise<Overview> {
     engineSecondsResult,
     paidProfiles,
     audienceResult,
+    usageWindowsResult,
   ] = await Promise.all([
     countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true })),
     countOfQuery(admin.from('games').select('room_id', { count: 'exact', head: true }).eq('status', 'waiting')),
@@ -298,7 +323,7 @@ export async function getOverview(): Promise<Overview> {
       data: Array<{ feature?: unknown; uses?: unknown }> | null
       error: { message: string } | null
     }>,
-    (admin.rpc('popular_time_controls' as 'prune_stale_games') as unknown) as Promise<{
+    (admin.rpc('popular_time_controls_by_source' as 'prune_stale_games') as unknown) as Promise<{
       data: Array<Record<string, unknown>> | null
       error: { message: string } | null
     }>,
@@ -351,6 +376,17 @@ export async function getOverview(): Promise<Overview> {
         ),
       ],
     }),
+    // The same nine windows over the usage timeline, so the analysis panel's
+    // numbers change with the range selector instead of being running totals.
+    ((admin.rpc as unknown) as (
+      fn: string,
+      args: Record<string, unknown>,
+    ) => Promise<{
+      data: Array<Record<string, unknown>> | null
+      error: { message: string } | null
+    }>)('admin_usage_counts', {
+      p_windows: windows.map(({ id, since, until }) => ({ id, since, until })),
+    }),
   ])
 
   const { data: settingsRow, error: settingsError } = await admin
@@ -401,16 +437,42 @@ export async function getOverview(): Promise<Overview> {
 
   const controlRows = controlsResult.data ?? []
   if (controlsResult.error) {
-    console.warn('[admin/overview] popular_time_controls unreadable', controlsResult.error.message)
+    console.warn(
+      '[admin/overview] popular_time_controls_by_source unreadable',
+      controlsResult.error.message,
+    )
+  }
+  // One row per (control, source); the card reads one entry per control. The
+  // sources are exactly these three: our own games, and the two providers the
+  // imported_games provider check allows.
+  const controlsByKey = new Map<
+    string,
+    { label: string; site: number; lichess: number; chesscom: number }
+  >()
+  for (const row of controlRows) {
+    const timeControlMs = Number(row.time_control_ms ?? 0)
+    const incrementMs = Number(row.increment_ms ?? 0)
+    const key = `${timeControlMs}:${incrementMs}`
+    const entry = controlsByKey.get(key) ?? {
+      label: formatLobbyTimeControl(timeControlMs, incrementMs),
+      site: 0,
+      lichess: 0,
+      chesscom: 0,
+    }
+    const games = Number(row.games ?? 0)
+    const source = String(row.source ?? '')
+    if (source === 'site') entry.site += games
+    else if (source === 'lichess') entry.lichess += games
+    else if (source === 'chesscom') entry.chesscom += games
+    controlsByKey.set(key, entry)
   }
   const popularTimeControls = Array.isArray(controlsResult.data)
-    ? controlRows.map((row) => ({
-        label: formatLobbyTimeControl(
-          Number(row.time_control_ms ?? 0),
-          Number(row.increment_ms ?? 0),
-        ),
-        games: Number(row.games ?? 0),
-      }))
+    ? [...controlsByKey.values()]
+        .map((entry) => ({
+          ...entry,
+          games: entry.site + entry.lichess + entry.chesscom,
+        }))
+        .sort((a, b) => b.games - a.games)
     : null
 
   const latestBackupRows = ((latestBackupResult.data ?? []) as unknown) as BackupRunRow[]
@@ -483,6 +545,40 @@ export async function getOverview(): Promise<Overview> {
     monthly: toSeries('monthly'),
   }
 
+  // The usage timeline, windowed the same way. A failed call leaves every
+  // metric null (a dash) rather than drawing zeroes that would claim the tools
+  // were never used.
+  const usageWindowRows = usageWindowsResult.data ?? []
+  if (usageWindowsResult.error) {
+    console.warn(
+      '[admin/overview] admin_usage_counts unreadable',
+      usageWindowsResult.error.message,
+    )
+  }
+  const usageByWindow: Overview['usageByWindow'] = usageWindowsResult.error
+    ? null
+    : windows.map((window) => {
+        const rows = usageWindowRows.filter(
+          (row) => String(row.window_id ?? '') === window.id,
+        )
+        const sum = (feature: string, source: string | null): number =>
+          rows.reduce(
+            (total, row) =>
+              String(row.feature ?? '') === feature &&
+              (source === null || String(row.source ?? '') === source)
+                ? total + Number(row.uses ?? 0)
+                : total,
+            0,
+          )
+        return {
+          id: window.id,
+          analysisBrowser: sum('analysis.answer', 'browser'),
+          analysisServer: sum('analysis.answer', 'server'),
+          analysisOpen: sum('analysis.open', null),
+          bestMoveKey: sum('best-move.key', null),
+        }
+      })
+
   const analyses = reviewActivity()
 
   return {
@@ -517,6 +613,7 @@ export async function getOverview(): Promise<Overview> {
     activityLast7Days,
     audience,
     audienceSeries,
+    usageByWindow,
     paidProfiles,
     live: {
       analysesRunning: analyses.active,
@@ -727,6 +824,7 @@ export type CloseStaleResult = {
   closedWaiting: number
   closedFlagFall: number
   closedAbandoned: number
+  closedNoContest: number
 }
 
 /**
@@ -750,6 +848,7 @@ export async function closeStaleGames(hours: number): Promise<CloseStaleResult> 
     closedWaiting: row?.closed_waiting ?? 0,
     closedFlagFall: row?.closed_flag_fall ?? 0,
     closedAbandoned: row?.closed_abandoned ?? 0,
+    closedNoContest: row?.closed_no_contest ?? 0,
   }
 }
 

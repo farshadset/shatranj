@@ -63,6 +63,36 @@ export function clearStoredSession(roomId: string): void {
   }
 }
 
+const RESULT_SEEN_PREFIX = "realtime-chess-result-seen";
+
+/**
+ * Whether the result of this room has already been on screen in this browser.
+ *
+ * The seat survives a game's end, so a page that finds a finished room among
+ * the stored seats would otherwise pull the player back to it on every visit,
+ * forever. The room marks its result seen the moment it shows one, and the
+ * return check only follows a finished room that has not been marked.
+ */
+export function roomResultSeen(roomId: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(`${RESULT_SEEN_PREFIX}:${roomId}`) !== null;
+  } catch {
+    // Unreadable storage: answer "seen" so a broken store cannot trap the
+    // player in a redirect loop.
+    return true;
+  }
+}
+
+export function markRoomResultSeen(roomId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(`${RESULT_SEEN_PREFIX}:${roomId}`, String(Date.now()));
+  } catch {
+    // Not remembering this is harmless: the next visit redirects once more.
+  }
+}
+
 /**
  * Every seat this browser holds, on any room, newest first.
  *

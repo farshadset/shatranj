@@ -101,17 +101,24 @@ export function BotWinModal({
           </div>
 
           {status !== "ready" ? (
-            <p
-              className={[
-                "mt-3 text-sm font-semibold",
-                status === "failed" ? "text-[#c9a3a0]" : "text-[#f0e2a8]",
-                status === "pending" ? "animate-pulse" : "",
-              ].join(" ")}
-            >
-              {status === "pending"
-                ? "در حال محاسبه ستاره‌ها…"
-                : "ستاره‌ها این بار ثبت نشدند."}
-            </p>
+            <div className="mt-3">
+              <p
+                className={[
+                  "text-sm font-semibold",
+                  status === "failed" ? "text-[#c9a3a0]" : "text-[#f0e2a8]",
+                  status === "pending" ? "animate-pulse" : "",
+                ].join(" ")}
+              >
+                {status === "pending"
+                  ? "در حال بررسی ستاره‌ها…"
+                  : "ستاره‌ها این بار ثبت نشدند."}
+              </p>
+              {status === "pending" ? (
+                <p className="mt-1 text-[11px] leading-5 text-[#8f8a84]">
+                  می‌تونی از این صفحه خارج بشی؛ بعد از بررسی، ستاره‌ها اضافه می‌شن.
+                </p>
+              ) : null}
+            </div>
           ) : null}
 
           {status === "ready" && accuracy !== null ? (

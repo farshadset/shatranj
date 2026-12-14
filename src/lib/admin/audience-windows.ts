@@ -168,8 +168,15 @@ export interface AudienceBucketGroups {
 }
 
 const HOUR_MS = 60 * 60 * 1000
-const DAYS = 90
-const WEEKS = 53
+// Sized by the longest range that reads each list, not by a round number. The
+// ranges are Persian-calendar months: "۳ ماه گذشته" reaches back three months
+// plus the elapsed part of this one (at most 31+31+31+30 = 123 days), and
+// "سال گذشته" reaches twelve months plus it (at most 366+30 = 396 days, or 57
+// weeks). A shorter list does not fail loudly — the chart's filter simply drops
+// everything before its first bucket, so the oldest days of the range silently
+// went missing.
+const DAYS = 130
+const WEEKS = 60
 const MONTHS = 60
 
 export function audienceBuckets(now = new Date()): AudienceBucketGroups {

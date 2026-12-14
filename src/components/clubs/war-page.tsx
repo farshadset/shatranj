@@ -286,7 +286,7 @@ export function WarPage() {
   )
 
   return (
-    <ClubPageShell sidebarVariant="glass">
+    <ClubPageShell sidebarVariant="glass" theme="classic">
       <div className="relative -mx-3 -my-5 overflow-hidden bg-[#040b17] px-3 py-5 text-[#f4e7c3] lg:-mx-8 lg:-my-10 lg:px-8 lg:py-8">
         <div
           aria-hidden="true"
@@ -306,70 +306,39 @@ export function WarPage() {
           style={{ backgroundColor: 'rgba(0,0,0,0.04)' }}
         />
         <div className="relative z-10 mx-auto max-w-5xl">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <Link
-              href="/clubs"
-              className="inline-flex items-center gap-1 rounded-full border border-[#c9a24a]/30 bg-[#08182d]/80 px-3 py-1.5 text-[11px] font-bold text-[#f2dfae] transition hover:border-[#e2b34a]/70 hover:text-white"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              همهٔ باشگاه‌ها
-            </Link>
-            <span className="rounded-full border border-[#c9a24a]/20 bg-[#08182d]/70 px-3 py-1.5 text-[10px] text-[#8fa9c9]">
-              {war?.name ?? 'جنگ باشگاه‌ها'}
-            </span>
-          </div>
-          <header className="text-center">
-            <div className="flex justify-center">
-              <Crown
-                className="h-14 w-14 text-[#f5cf6a] drop-shadow-[0_0_18px_rgba(245,207,106,0.45)] lg:h-20 lg:w-20"
-                strokeWidth={1.4}
-              />
+          <header className="club-panel rounded-[28px] text-center">
+            <div className="club-rule flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 lg:px-6">
+              <div className="flex items-center gap-2">
+                {state.myClub ? (
+                  <Link
+                    href={`/clubs/${state.myClub.id}`}
+                    className="club-btn-secondary inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition"
+                  >
+                    باشگاه من
+                  </Link>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowGuide(true)}
+                  className="club-gold-icon inline-flex h-8 w-8 items-center justify-center rounded-full transition hover:scale-105"
+                  aria-label="راهنمای جنگ باشگاه‌ها"
+                  title="راهنمای جنگ باشگاه‌ها"
+                >
+                  <HelpCircle className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-            <p className="text-[10px] font-black tracking-[0.45em] text-[#87b3ee]">
-              جنگ باشگاه‌ها
-            </p>
-            <h1 className="mt-1 bg-gradient-to-b from-[#fff8d2] via-[#f4ce68] to-[#b97822] bg-clip-text text-3xl font-black leading-tight text-transparent drop-shadow-[0_3px_0_rgba(73,38,0,0.55)] lg:text-5xl">
-              جنگ باشگاه‌ها
-              <span className="mx-2 text-[#f7e3a4]">—</span>
-              هفتهٔ اول
-            </h1>
-            <p className="mx-auto mt-2 max-w-2xl text-[11px] leading-6 text-[#a9c3e3] lg:text-xs">
-              {war ? `از ${formatDate(war.startsAt)} تا ${formatDate(war.endsAt)}` : 'جنگ این ماه'}
-              {state.myGroup ? ` · گروه ${state.myGroup.name}` : ''}
-            </p>
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-              <StatusPill status={war?.status ?? 'upcoming'} />
-              <button
-                type="button"
-                onClick={() => void load()}
-                className={secondaryButton}
-                title="تازه‌سازی"
-              >
-                <RefreshCw className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowGuide(true)}
-                className={secondaryButton}
-                aria-label="راهنمای جنگ باشگاه‌ها"
-                title="راهنمای جنگ باشگاه‌ها"
-              >
-                <HelpCircle className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mx-auto mt-3 flex w-fit max-w-full items-center gap-3 rounded-xl border-2 border-[#c9a24a]/70 bg-[linear-gradient(180deg,#4a2d0d,#1b1104)] px-4 py-2 shadow-[0_0_26px_rgba(217,164,65,0.22)]">
-              <Hourglass className="h-4 w-4 text-[#f5cf6a]" />
-              <span className="text-[11px] font-bold text-[#d9c08e]">
-                {war?.status === 'upcoming' ? 'شروع تا:' : 'پایان تا:'}
-              </span>
-              <WarCountdown
-                target={
-                  war?.status === 'upcoming'
-                    ? (war?.startsAt ?? null)
-                    : (war?.endsAt ?? null)
-                }
-                status={war?.status ?? 'upcoming'}
-              />
+
+            <div className="px-4 py-6 lg:px-8 lg:py-8">
+              <h1 className="club-title mt-1 bg-clip-text text-3xl font-black leading-tight text-transparent lg:text-5xl">
+                جنگ باشگاه‌ها
+              </h1>
+              <p className="club-soft mx-auto mt-2 max-w-2xl text-[11px] leading-6 lg:text-xs">
+                {war ? `از ${formatDate(war.startsAt)} تا ${formatDate(war.endsAt)}` : 'جنگ این ماه'}
+                {state.myGroup ? ` · گروه ${state.myGroup.name}` : ''}
+              </p>
             </div>
           </header>
 
@@ -409,19 +378,6 @@ export function WarPage() {
               hasStoredSeat={hasStoredSeat}
               claiming={claiming}
               onClaim={() => void claim()}
-            />
-          ) : state.blockReason ? (
-            <Notice
-              tone="slate"
-              title="در این لحظه نمی‌توانی صف بزنی"
-              body={state.blockReason}
-              action={
-                !state.myClub?.warEnabled ? (
-                  <Link href={`/clubs/${state.myClub.id}`} className={secondaryButton}>
-                    تنظیمات باشگاه
-                  </Link>
-                ) : null
-              }
             />
           ) : null}
 
@@ -707,7 +663,6 @@ function WarLobby({
 }) {
   return (
     <section className="relative mt-5 overflow-hidden rounded-[1.5rem] border-2 border-[#c9a24a]/35 bg-[#061426]/55 px-4 py-10 text-center shadow-[0_0_36px_rgba(23,61,115,0.25)] backdrop-blur-[2px]">
-      <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(4,11,23,0.2),rgba(4,11,23,0.85))]" />
       <div className="relative">
         <Crown
           className="mx-auto h-12 w-12 text-[#f5cf6a] drop-shadow-[0_0_18px_rgba(245,207,106,0.4)]"
@@ -1071,55 +1026,6 @@ function WarArt({
   )
 }
 
-function WarCountdown({
-  target,
-  status,
-}: {
-  target: string | null
-  status: WarStatus
-}) {
-  const [remaining, setRemaining] = useState<number | null>(null)
-
-  useEffect(() => {
-    if (!target) {
-      setRemaining(null)
-      return
-    }
-    const end = new Date(target).getTime()
-    const tick = () => setRemaining(Math.max(0, end - Date.now()))
-    tick()
-    const timer = window.setInterval(tick, 1_000)
-    return () => window.clearInterval(timer)
-  }, [target])
-
-  if (!target || remaining === null) {
-    return (
-      <span className="font-mono text-base font-black text-[#ffe9a8]" dir="ltr">
-        —
-      </span>
-    )
-  }
-  if (status === 'finished' || remaining <= 0) {
-    return <span className="text-sm font-black text-[#ffe9a8]">پایان یافت</span>
-  }
-
-  const total = Math.floor(remaining / 1_000)
-  const hours = Math.floor(total / 3_600)
-  const minutes = Math.floor((total % 3_600) / 60)
-  const seconds = total % 60
-  const fa = (value: number) =>
-    value.toLocaleString('fa-IR', { minimumIntegerDigits: 2, useGrouping: false })
-
-  return (
-    <span
-      className="font-mono text-base font-black tracking-widest text-[#ffe9a8]"
-      dir="ltr"
-    >
-      {fa(hours)}:{fa(minutes)}:{fa(seconds)}
-    </span>
-  )
-}
-
 function Notice({
   tone,
   title,
@@ -1149,22 +1055,6 @@ function Notice({
       </div>
       {action}
     </section>
-  )
-}
-
-function StatusPill({ status }: { status: WarStatus }) {
-  const classes =
-    status === 'active'
-      ? 'border-[#8fb04b]/50 bg-[#8fb04b]/10 text-[#c4e58a]'
-      : status === 'finished'
-        ? 'border-[#55708f]/50 bg-[#0a1b33] text-[#a9c0da]'
-        : 'border-[#d9a441]/50 bg-[#3a2608] text-[#f0c96d]'
-  return (
-    <span
-      className={`inline-flex items-center rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${classes}`}
-    >
-      {STATUS_LABEL[status]}
-    </span>
   )
 }
 
@@ -1199,22 +1089,10 @@ function ChallengeCard({
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.16),transparent_55%)]"
       />
       <div className="relative flex flex-col items-center text-center">
-        <span
-          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${theme.badge}`}
-        >
-          {challenge.category === 'bullet'
-            ? 'بولت'
-            : challenge.category === 'blitz'
-              ? 'بلیتز'
-              : 'سریع'}
-        </span>
         <h3 className="mt-2 text-base font-black text-white">{challenge.name}</h3>
         <div className="relative mt-3 flex h-16 w-16 items-center justify-center rounded-full border border-white/15 bg-black/25">
           <span className={theme.icon}>{theme.fallback}</span>
         </div>
-        <p className="mt-2 font-mono text-sm font-black text-white" dir="ltr">
-          {timeControlLabel(challenge.timeControlMs, challenge.incrementMs)}
-        </p>
         <div className="mt-3 grid w-full grid-cols-3 rounded-xl border border-white/10 bg-black/25 px-2 py-2 text-[10px] text-[#c9d8ea]">
           <span>
             برد <b className="text-white">{challenge.winPoints.toLocaleString('fa-IR')}</b>
@@ -1326,12 +1204,6 @@ function MatchPanel({
 
 function challengeName(challenges: WarChallenge[], challengeId: string): string {
   return challenges.find((challenge) => challenge.id === challengeId)?.name ?? 'چالش'
-}
-
-function timeControlLabel(timeControlMs: number, incrementMs: number): string {
-  const minutes = Math.round(timeControlMs / 60_000)
-  const increment = Math.round(incrementMs / 1_000)
-  return `${minutes} دقیقه${increment > 0 ? ` + ${increment} ثانیه` : ''}`
 }
 
 function formatDate(value: string): string {
