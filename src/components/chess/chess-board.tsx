@@ -812,7 +812,7 @@ function PromotionColumn({
       <button
         type="button"
         data-testid="promotion-cancel"
-        title="انصراف"
+        title="لغو ارتقا"
         onPointerDown={(event) => {
           event.stopPropagation()
           prompt.onCancel()
@@ -1004,11 +1004,13 @@ function FragmentRow({
               backgroundColor: isLight ? skin.light : skin.dark,
               /* A touch that starts on a piece is a drag, not a page scroll. Empty
                  squares keep letting the page pan, so the board is still reachable
-                 on a phone held in one hand. */
+                 on a phone held in one hand; pinch is not one of the pans they
+                 allow, because a second thumb landing on the board during the first
+                 move is what used to zoom the page. */
               touchAction: piece && !disabled ? 'none' : undefined,
             }}
             className={[
-              'cc-square relative aspect-square w-full touch-manipulation select-none',
+              'cc-square relative aspect-square w-full touch-pan-x touch-pan-y select-none',
               isLight ? 'bg-[#eeeed2]' : 'bg-[#769656]',
               disabled ? 'cursor-not-allowed' : 'cursor-pointer',
             ].join(' ')}

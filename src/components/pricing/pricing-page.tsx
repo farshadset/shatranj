@@ -560,7 +560,7 @@ export function PricingPage({
           <span className="h-px flex-1 bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.165))]" />
         </div>
 
-        <ul className="grid gap-[14px]">
+        <ul className="grid grid-cols-[minmax(0,1fr)] gap-[14px]">
           {plan.features.map((feature) => (
             <li
               key={feature}

@@ -10,9 +10,11 @@ import { PlayerStrip } from "../chess/player-strip";
 import { AnalysisMoveList } from "./analysis-move-list";
 import { CoachPanel } from "./coach-panel";
 import { AccuracyOverview, AnalysisTakeaways } from "./analysis-summary";
+import { CoachBubble } from "./coach-bubble";
 import { EvaluationBar } from "./evaluation-bar";
 import { GameArcChart, toArcData } from "./game-arc-chart";
 import {
+  buildPlayerIdentity,
   consumeAnalysisUse,
   consumeKeyUse,
   createUsageEventId,
@@ -74,12 +76,14 @@ import type {
 } from "@/lib/chess/types";
 import type { MoveClass } from "@/lib/chess/anti-cheat/review";
 import { coachIntro, coachLine } from "@/lib/coach/commentary";
+import { useCoachEnabledPreference } from "@/lib/coach/enabled-preference";
 import { useCoachPreference } from "@/lib/coach/preference";
 import { situationAt } from "@/lib/coach/situation";
 import { openingAt } from "@/lib/coach/openings";
 import { explainAt } from "@/lib/coach/explain";
 import { markNote } from "@/lib/chess/lesson-marking";
 import { readStoredSession } from "@/lib/chess/session-storage";
+import { fetchRatingKey } from "@/lib/profile/rating-key";
 import { usePlanEntitlements } from "@/hooks/use-plan-entitlements";
 import { useKeyDepth } from "@/hooks/use-key-depth";
 import { botSeatLabel } from "@/lib/chess/bot-ladder";
@@ -836,9 +840,11 @@ export function GameAnalysisView({
         .then((response) => {
           if (cancelled) return null;
           setMoves(buildTimeline(response.game.startFen, response.game.moves).moves);
-          // The reader sits where they sat in the game, as the watch page does.
-          setPerspective(ownColorOf(response.game, owner));
-          return response.game;
+          // The reader sits where they sat in the game, as the watch page does. The
+          // route answers the seat from the provider link, so a site username that
+          // differs from the provider one cannot put the reader on the wrong side.
+          setPerspective(response.ownerColor ?? ownColorOf(response.game, owner));
+          return response;
         })
         .catch(() => {
           // Nothing to replay, and the analysis request is still worth waiting for.
@@ -847,9 +853,43 @@ export function GameAnalysisView({
           return null;
         });
 
-      void historyGame.then(async (game) => {
+      void historyGame.then(async (loaded) => {
         if (cancelled || canceledByReader.current) return;
+        const game = loaded?.game
         if (game) {
+          const savePersonalPuzzles = (analysis: GameAnalysis) => {
+            // The route answers the seat from the provider link. A null seat means
+            // this reader is not one of the two players, so the review is not theirs
+            // to cut puzzles out of.
+            const playerColor = loaded?.ownerColor
+            if (!playerColor) return
+            void (async () => {
+              try {
+                const ratingKey =
+                  owner.kind === 'account'
+                    ? await fetchRatingKey(owner.username)
+                    : null
+                if (owner.kind === 'account' && !ratingKey) return
+                const { savePlayerPuzzlesFromHistory } = await import(
+                  '@/lib/chess/player-puzzles-browser'
+                )
+                await savePlayerPuzzlesFromHistory({
+                  game,
+                  analysis,
+                  playerKey: buildPlayerIdentity(ratingKey),
+                  playerColor,
+                  source: gameSource.source,
+                  sourceGameId: gameSource.gameId,
+                  gameUrl:
+                    gameSource.source === 'lichess'
+                      ? `https://lichess.org/${gameSource.gameId}`
+                      : null,
+                })
+              } catch (cause) {
+                console.info('[analysis] personal puzzle save skipped', cause)
+              }
+            })()
+          }
           try {
             // The plan sells the page, not the engine pass: a review answered from
             // this browser's cache is still a review. The server fallback below reuses
@@ -893,6 +933,7 @@ export function GameAnalysisView({
               const held = await readClientReview(reviewKey, candidate);
               if (held) {
                 setAnalysis(held);
+                savePersonalPuzzles(held);
                 recordAnalysisAnswer('browser', eventId);
                 setStep((current) => current ?? 0);
                 return;
@@ -907,6 +948,7 @@ export function GameAnalysisView({
                 if (cancelled || canceledByReader.current) return;
                 await writeClientReview(reviewKey, candidate, analysis);
                 setAnalysis(analysis);
+                savePersonalPuzzles(analysis);
                 recordAnalysisAnswer('browser', eventId);
                 setStep((current) => current ?? 0);
                 return;
@@ -959,9 +1001,38 @@ export function GameAnalysisView({
     // browser can build are charged by the route, under the same id.
     const eventId = eventIdFor(roomId);
 
+    let personalSnapshot: RoomSnapshot | null = null;
+    let personalSeat: PlayerColor | null = null;
+    const saveRoomPuzzles = (payload: GameAnalysis) => {
+      if (!personalSnapshot || !personalSeat) return;
+      const snapshot = personalSnapshot;
+      const playerColor = personalSeat;
+      void (async () => {
+        try {
+          const owner = readHistoryOwner();
+          if (!owner) return;
+          const ratingKey =
+            owner.kind === 'account' ? await fetchRatingKey(owner.username) : null;
+          if (owner.kind === 'account' && !ratingKey) return;
+          const { savePlayerPuzzlesFromSnapshot } = await import(
+            '@/lib/chess/player-puzzles-browser'
+          );
+          await savePlayerPuzzlesFromSnapshot({
+            snapshot,
+            analysis: payload,
+            playerKey: buildPlayerIdentity(ratingKey),
+            playerColor,
+          });
+        } catch (cause) {
+          console.info('[analysis] personal puzzle save skipped', cause);
+        }
+      })();
+    };
+
     const applyAnalysis = (payload: GameAnalysis, source: 'browser' | 'server') => {
       if (cancelled || canceledByReader.current) return;
       setAnalysis(payload);
+      if (source === 'browser') saveRoomPuzzles(payload);
       recordAnalysisAnswer(source, eventId);
       // Opened on the first move, not the last: the page is a review, and a review is
       // walked from the beginning. Arriving on the final position with the graph's
@@ -1009,6 +1080,7 @@ export function GameAnalysisView({
       try {
         const response = await fetchRoom(roomId, stored, controller.signal);
         snapshot = response.snapshot;
+        personalSnapshot = response.snapshot;
         if (cancelled) return;
         setMoves(snapshot.moves ?? []);
         // The reader sits where they sat in the game, as the watch page does. The
@@ -1023,7 +1095,10 @@ export function GameAnalysisView({
                 ? "black"
                 : null
             : null);
-        if (seat) setPerspective(seat);
+        if (seat) {
+          setPerspective(seat);
+          personalSeat = seat;
+        }
       } catch {
         // Nothing to replay, and the analysis request is still worth waiting for. The
         // loading screen it falls back to is the one this page had before.
@@ -1729,6 +1804,7 @@ export function GameAnalysisView({
    * without hunting for them.
    */
   const { coachId, setCoachId } = useCoachPreference();
+  const { enabled: coachEnabled } = useCoachEnabledPreference();
   /* Whether the coach is reading the engine's answer rather than the game.
      From the first answer move on, the position on the board is one the game never
      reached, and the game's move at that ply is not the move that produced it. The
@@ -1813,32 +1889,8 @@ export function GameAnalysisView({
           : null,
     [allMoves, coachIndex, coachOnAnswer, variationHead],
   );
-  /**
-   * The seat the reader played, in the coach's own words, and the engine's best
-   * reply when the move being read is the opponent's.
-   *
-   * The reply is the next move's answer: its played move when that was best, and
-   * its preferred move otherwise. On the answer it is the next move of the line,
-   * because that is the reply the board is about to play. It is what lets the coach
-   * say «این فرصت را از دست نده» and name the move instead of only the mood.
-   */
+  /** The seat the reader played, so the coach can tell their moves from the opponent's. */
   const coachReaderColor = ownColor === "w" ? "white" : "black";
-  const coachReplySan = useMemo(() => {
-    if (!coachMove) return null;
-    if (coachOnAnswer) return engineLine[revealedLineCount] ?? null;
-    if (coachMove.color === coachReaderColor) return null;
-    const next = allMoves[coachIndex + 1];
-    if (!next) return null;
-    return next.isBestMove ? next.san : next.bestMoveSan;
-  }, [
-    coachMove,
-    coachOnAnswer,
-    engineLine,
-    revealedLineCount,
-    coachReaderColor,
-    allMoves,
-    coachIndex,
-  ]);
   /**
    * The ideas the position proves about this move, if any.
    *
@@ -1849,15 +1901,29 @@ export function GameAnalysisView({
    */
   const coachExplanation = useMemo(() => {
     if (coachOnAnswer || !coachMove || coachIndex < 0) return null;
+    if (
+      coachSituation &&
+      (coachSituation.mateDelivered ||
+        coachSituation.stalemate ||
+        coachSituation.threefold ||
+        coachSituation.repetition ||
+        coachSituation.insufficient ||
+        coachSituation.fiftyMove)
+    ) {
+      return null;
+    }
     return explainAt(allMoves, coachIndex, {
       gameKey: coachGameKey,
       coachId,
       moveClass: coachMove.class,
       bestMoveSan: coachMove.bestMoveSan,
-      replySan: coachReplySan,
       opening: coachOpening?.name ?? null,
       readerColor: coachReaderColor,
       mover: coachMover,
+      evalBeforeCp: coachMove.evalBeforeCp,
+      evalAfterCp: coachMove.evalAfterCp,
+      expectedPointsLost: coachMove.expectedPointsLost,
+      note: coachMove.note,
     });
   }, [
     coachOnAnswer,
@@ -1866,8 +1932,8 @@ export function GameAnalysisView({
     allMoves,
     coachGameKey,
     coachId,
-    coachReplySan,
     coachOpening,
+    coachSituation,
     coachReaderColor,
     coachMover,
   ]);
@@ -1881,10 +1947,10 @@ export function GameAnalysisView({
       situation: coachSituation,
       opening: coachOpening,
       readerColor: coachReaderColor,
-      replySan: coachReplySan,
     });
     const reason = coachExplanation?.reasons.slice(0, 2).join(" ");
-    return reason ? `${line} ${reason}` : line;
+    const danger = coachExplanation?.danger;
+    return `${line}${reason ? ` ${reason}` : ""}${danger ? ` ${danger}` : ""}`;
   }, [
     coachId,
     coachMove,
@@ -1894,7 +1960,6 @@ export function GameAnalysisView({
     coachSituation,
     coachOpening,
     coachReaderColor,
-    coachReplySan,
     coachExplanation,
   ]);
   const coachMarks = useMemo(() => markNote(coachText), [coachText]);
@@ -2809,16 +2874,12 @@ export function GameAnalysisView({
               board's ground would carry on down the page past the board. */}
           <div className="order-first flex flex-col items-center gap-3 bg-[#1e1e1e] pt-4 pb-4 lg:order-first lg:self-start">
             <div className="relative mx-auto w-full" style={PANEL_WIDTH}>
+              <CoachBubble line={coachText} visible={coachEnabled} />
               <AnalysisPlayerTag
                 player={topSeat}
                 edge="top"
                 ownColor={perspective}
                 fen={boardFen}
-                coachLine={
-                  coachMove && coachMove.color !== coachReaderColor
-                    ? coachText
-                    : null
-                }
                 variationToggle={{
                   active: showBestLine,
                   onToggle: toggleVariation,
@@ -2877,7 +2938,7 @@ export function GameAnalysisView({
                     /* The squares the coach's sentence names, marked the way a lesson
                        marks them: the played move and the engine's alternative are
                        written in notation, so both light up as the reader reads. */
-                    markedSquares={coachMarks.squares}
+                    markedSquares={coachEnabled ? coachMarks.squares : undefined}
                     perspective={perspective}
                     selectedSquare={selectedSquare}
                     highlightedMoves={legalTargets}
@@ -2895,7 +2956,7 @@ export function GameAnalysisView({
                        it is the move the sentence beside the board is about, and
                        two arrows pointing at two different "best" moves would
                        make the reader choose between them. */
-                    coachArrows={coachArrow}
+                    coachArrows={coachEnabled ? coachArrow : []}
                     greenArrow={
                       coachArrow.length === 0 && engineArrow?.tone === "green"
                         ? engineArrow
@@ -2930,11 +2991,6 @@ export function GameAnalysisView({
                 edge="bottom"
                 ownColor={perspective}
                 fen={boardFen}
-                coachLine={
-                  coachMove && coachMove.color === coachReaderColor
-                    ? coachText
-                    : null
-                }
                 /* Given to both tags and placed by the one that is the reader's own
                    seat: which tag that is is a question about the board's direction, and
                    the key belongs beside the reader's own name whichever way it is
@@ -3008,7 +3064,6 @@ function AnalysisPlayerTag({
   ownColor,
   fen,
   variationToggle = null,
-  coachLine = null,
 }: {
   player: AnalysisPlayer;
   edge: "top" | "bottom";
@@ -3032,8 +3087,6 @@ function AnalysisPlayerTag({
      *  numbers the answer's plies with the game's own numbering. */
     startPly?: number;
   } | null;
-  /** What the coach says about this seat's move, when this seat played it. */
-  coachLine?: string | null;
 }) {
   return (
     <div
@@ -3062,7 +3115,6 @@ function AnalysisPlayerTag({
            would be two things that look as though they could disagree. It goes on the
            reader's own strip beside the reader's name, whatever way the board is turned. */
         variationToggle={player.color === ownColor ? variationToggle : null}
-        coachLine={coachLine}
         showClock={false}
       />
     </div>

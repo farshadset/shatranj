@@ -268,3 +268,30 @@ test('a matched game lights both names bars', async ({ browser }) => {
   await first.close()
   await second.close()
 })
+
+test('the opponent mark is gone once the game is over', async ({ browser }) => {
+  const first = await browser.newContext()
+  const pageA = await first.newPage()
+  const roomId = await enterQueue(pageA, '3-0')
+
+  const second = await browser.newContext()
+  const pageB = await second.newPage()
+  await enterQueue(pageB, '3-0')
+
+  await expect(pageA).toHaveURL(new RegExp(`room=${roomId}`))
+  await expect(pageA.getByTestId('opponent-connection')).toBeVisible({ timeout: 30_000 })
+  await expect(pageB.getByTestId('opponent-connection')).toBeVisible({ timeout: 30_000 })
+
+  // One side walks away before the first move: the room is decided, so there is
+  // no wire left for a mark to warn about.
+  await pageA.getByTestId('abort-first-move-btn').click({ timeout: 20_000 })
+  await expect(pageA.getByTestId('game-abort-reason')).toBeVisible({ timeout: 20_000 })
+
+  await expect(pageA.getByTestId('opponent-connection')).toHaveCount(0, { timeout: 15_000 })
+  await expect(pageB.getByTestId('opponent-connection')).toHaveCount(0, { timeout: 15_000 })
+  // The reader's own mark speaks about this page's polls, not the game; it stays.
+  await expect(pageA.getByTestId('own-connection')).toBeVisible()
+
+  await first.close()
+  await second.close()
+})

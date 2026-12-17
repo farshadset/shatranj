@@ -11,6 +11,7 @@ export interface ClubSummary {
   emblem: ClubEmblem
   rating: number
   warsPlayed: number
+  warPoints: number
   memberCount: number
   leaderUsername: string | null
   createdAt: string
@@ -28,7 +29,6 @@ export interface ClubMemberView {
 
 export interface ClubDetail extends ClubSummary {
   members: ClubMemberView[]
-  warPoints: number
   myRole: ClubRole | null
   warEnabled: boolean
   canManage: boolean

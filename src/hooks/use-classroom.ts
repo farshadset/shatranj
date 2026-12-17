@@ -18,6 +18,7 @@ import type {
   ClassroomSignal,
   ClassroomStateAction,
 } from '@/lib/classroom/types'
+import { reportAutoRecovery } from '@/lib/telemetry/recovery'
 
 export type ClassroomConnection = 'connecting' | 'live' | 'retrying'
 
@@ -38,8 +39,18 @@ export interface ClassroomController {
   close: () => Promise<void>
 }
 
+function isAbort(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error as { name?: unknown }).name === 'AbortError'
+  )
+}
+
 function messageOf(error: unknown): string {
   if (error instanceof ClassroomClientError) return error.message
+  if (isAbort(error)) return 'ارتباط با کلاس قطع شد.'
   if (error instanceof Error && error.message) return error.message
   return 'ارتباط با کلاس قطع شد.'
 }
@@ -58,6 +69,29 @@ function wait(ms: number): Promise<void> {
 const MAX_CHAT_EVENTS = 200
 const MAX_OTHER_EVENTS = 200
 const MAX_BROWSED_CHAT_EVENTS = 1_000
+
+/**
+ * The held doorbell answers within the server's 15-second hold plus one round
+ * trip. A channel can fail quietly: a proxy that holds the request without
+ * forwarding it, or a network that drops without the browser noticing, leaves
+ * the request parked instead of failing. The watchdog turns that silence into a
+ * retry, and while the held request is unusable the loop falls back to polling
+ * snapshots directly — the same arrangement the chess room uses.
+ */
+const CHANNEL_WATCHDOG_MS = 20_000
+const REQUEST_DEADLINE_MS = 20_000
+const POLL_FALLBACK_MS = 5_000
+const CHANNEL_RETRY_EVERY_POLLS = 4
+
+/**
+ * After this long continuously unable to read the room, one guarded page rebuild
+ * is the last resort. The guard keeps a page whose network stays down from
+ * reloading itself in a loop; a network that comes back heals through the
+ * polling fallback before the guard expires.
+ */
+const STUCK_RELOAD_MS = 50_000
+const RELOAD_GUARD_MS = 120_000
+const RELOAD_PREFIX = 'chillichess.classroom.room-reload.'
 
 function boundedEvents(events: ClassroomEvent[], chatLimit: number): ClassroomEvent[] {
   const chats: ClassroomEvent[] = []
@@ -150,6 +184,11 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
 
     let stopped = false
     let controller: AbortController | null = null
+    let unhealthySince: number | null = null
+    let reloadRequested = false
+    let idleTurns = 0
+    let channelHealthy = true
+    let pollsSinceProbe = 0
     sessionRef.current = null
     lastEventId.current = undefined
     browsedOlderRef.current = false
@@ -160,84 +199,202 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
     setLoadingOlderChats(false)
     setConnection('connecting')
 
+    const requestReload = () => {
+      if (reloadRequested) return
+      reloadRequested = true
+      try {
+        const key = `${RELOAD_PREFIX}${roomId}`
+        const last = Number(window.sessionStorage.getItem(key) ?? 0)
+        if (Number.isFinite(last) && last > 0 && Date.now() - last < RELOAD_GUARD_MS) {
+          console.warn('[classroom] room recovery exhausted; reload guard is active')
+          return
+        }
+        window.sessionStorage.setItem(key, String(Date.now()))
+      } catch {
+        return
+      }
+      reportAutoRecovery('page-reload', {
+        roomId,
+        detail: { reason: 'classroom-session-stuck' },
+      })
+      console.warn('[classroom] room could not be recovered; reloading the page')
+      window.location.reload()
+    }
+
+    const markHealthy = () => {
+      unhealthySince = null
+      setError(null)
+      setErrorCode(null)
+      setConnection('live')
+    }
+
+    const markUnhealthy = (cause: unknown): boolean => {
+      if (unhealthySince === null) unhealthySince = Date.now()
+      const terminal =
+        cause instanceof ClassroomClientError &&
+        (cause.status === 401 || cause.code === 'CLASSROOM_BANNED')
+      setError(messageOf(cause))
+      setErrorCode(cause instanceof ClassroomClientError ? cause.code : null)
+      setConnection('retrying')
+      if (!terminal && Date.now() - unhealthySince >= STUCK_RELOAD_MS) requestReload()
+      return terminal
+    }
+
+    const withDeadline = <T,>(run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+      const deadline = new AbortController()
+      const timer = window.setTimeout(() => deadline.abort(), REQUEST_DEADLINE_MS)
+      return run(deadline.signal).finally(() => window.clearTimeout(timer))
+    }
+
+    const readSnapshot = (): Promise<ClassroomSession> =>
+      withDeadline((signal) =>
+        fetchClassroomSession(roomId, token, lastEventId.current, undefined, signal),
+      )
+
+    const openDoorbell = () => {
+      const doorbellController = new AbortController()
+      controller = doorbellController
+      return {
+        controller: doorbellController,
+        promise: waitForClassroomChange(roomId, token, doorbellController.signal),
+      }
+    }
+
+    const pollRoom = async (): Promise<void> => {
+      await withDeadline((signal) => heartbeatClassroomRoom(roomId, token, signal))
+      const next = await readSnapshot()
+      if (stopped) return
+      commit(next, false)
+      markHealthy()
+    }
+
     const loop = async () => {
       try {
-        const first = await fetchClassroomSession(roomId, token)
+        const first = await withDeadline((signal) =>
+          fetchClassroomSession(roomId, token, undefined, undefined, signal),
+        )
         if (stopped) return
         commit(first, true)
         setLoading(false)
-        setErrorCode(null)
-        setConnection('live')
+        markHealthy()
       } catch (firstError: unknown) {
         if (stopped) return
         setLoading(false)
-        setError(messageOf(firstError))
-        setErrorCode(firstError instanceof ClassroomClientError ? firstError.code : null)
-        setConnection('retrying')
-        if (
-          firstError instanceof ClassroomClientError &&
-          (firstError.status === 401 || firstError.code === 'CLASSROOM_BANNED')
-        ) {
-          return
-        }
+        if (markUnhealthy(firstError)) return
+        channelHealthy = false
       }
 
-      let idleTurns = 0
       while (!stopped) {
-        controller = new AbortController()
-        try {
-          const { changed } = await waitForClassroomChange(roomId, token, controller.signal)
+        if (!channelHealthy) {
+          await wait(POLL_FALLBACK_MS)
           if (stopped) break
-          if (changed) {
-            idleTurns = 0
-            const next = await fetchClassroomSession(roomId, token, lastEventId.current)
+          try {
+            await pollRoom()
+            pollsSinceProbe += 1
+          } catch (pollError: unknown) {
             if (stopped) break
-            commit(next, false)
-          } else {
-            idleTurns += 1
-            // The held request already refreshed presence. A periodic snapshot is
-            // the recovery path for a doorbell that was missed, not the idle path:
-            // fetching the whole room every fifteen seconds was the idle cost.
-            if (idleTurns >= 4) {
-              idleTurns = 0
-              const next = await fetchClassroomSession(roomId, token, lastEventId.current)
-              if (stopped) break
-              commit(next, false)
-            }
+            if (markUnhealthy(pollError)) break
+            continue
           }
-          setError(null)
-          setErrorCode(null)
-          setConnection('live')
-        } catch (loopError: unknown) {
           if (stopped) break
-          if (loopError instanceof DOMException && loopError.name === 'AbortError') break
-          if (
-            loopError instanceof ClassroomClientError &&
-            (loopError.status === 401 || loopError.code === 'CLASSROOM_BANNED')
-          ) {
-            setError(loopError.message)
-            setErrorCode(loopError.code)
+          if (pollsSinceProbe < CHANNEL_RETRY_EVERY_POLLS) continue
+          pollsSinceProbe = 0
+          const probe = openDoorbell()
+          const probeWatchdog = window.setTimeout(
+            () => probe.controller.abort(),
+            CHANNEL_WATCHDOG_MS,
+          )
+          try {
+            const { changed } = await probe.promise
+            if (stopped) break
+            channelHealthy = true
+            idleTurns = 0
+            if (changed) {
+              try {
+                const next = await readSnapshot()
+                if (stopped) break
+                commit(next, false)
+                markHealthy()
+              } catch (fetchError: unknown) {
+                if (stopped) break
+                if (markUnhealthy(fetchError)) break
+                channelHealthy = false
+              }
+            }
+          } catch {
+            // The held channel is still unusable; keep polling.
+          } finally {
+            window.clearTimeout(probeWatchdog)
+          }
+          continue
+        }
+
+        const doorbell = openDoorbell()
+        let timedOut = false
+        const watchdog = window.setTimeout(() => {
+          timedOut = true
+          doorbell.controller.abort()
+        }, CHANNEL_WATCHDOG_MS)
+        let answered = false
+        let changed = false
+        let doorbellError: unknown = null
+        try {
+          const response = await doorbell.promise
+          answered = true
+          changed = response.changed === true
+        } catch (caught: unknown) {
+          doorbellError = caught
+        } finally {
+          window.clearTimeout(watchdog)
+        }
+        if (stopped) break
+
+        if (!answered) {
+          doorbell.controller.abort()
+          channelHealthy = false
+          pollsSinceProbe = 0
+          if (timedOut) {
+            // Silence is not an error to print yet — the poll below will either
+            // sync the room and clear this or report why it could not.
+            if (unhealthySince === null) unhealthySince = Date.now()
             setConnection('retrying')
+          } else if (markUnhealthy(doorbellError)) {
             break
           }
-          setConnection('retrying')
-          setError(messageOf(loopError))
-          setErrorCode(loopError instanceof ClassroomClientError ? loopError.code : null)
-          await wait(2_500)
+          continue
+        }
+
+        if (changed) {
+          idleTurns = 0
           try {
-            await heartbeatClassroomRoom(roomId, token)
-            const next = await fetchClassroomSession(roomId, token, lastEventId.current)
+            const next = await readSnapshot()
             if (stopped) break
             commit(next, false)
-            setError(null)
-            setErrorCode(null)
-            setConnection('live')
-          } catch {
-            // The next turn of the loop tries the doorbell again; a second failure is
-            // reported by that turn, not by a second copy of the same message.
+            markHealthy()
+          } catch (fetchError: unknown) {
+            if (stopped) break
+            if (markUnhealthy(fetchError)) break
+            channelHealthy = false
+            pollsSinceProbe = 0
           }
-        } finally {
-          controller = null
+        } else {
+          idleTurns += 1
+          if (idleTurns >= 4) {
+            idleTurns = 0
+            try {
+              const next = await readSnapshot()
+              if (stopped) break
+              commit(next, false)
+              markHealthy()
+            } catch (fetchError: unknown) {
+              if (stopped) break
+              if (markUnhealthy(fetchError)) break
+              channelHealthy = false
+              pollsSinceProbe = 0
+            }
+          } else {
+            markHealthy()
+          }
         }
       }
     }

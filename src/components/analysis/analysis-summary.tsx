@@ -294,7 +294,7 @@ export function AnalysisTakeaways({
                 key={moveClass}
                 aria-hidden={shown ? undefined : true}
                 className={[
-                  'grid',
+                  'grid grid-cols-[minmax(0,1fr)]',
                   collapsible
                     ? 'transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none'
                     : '',

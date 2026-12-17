@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Bot, User } from "lucide-react";
@@ -18,11 +18,11 @@ import type { PromotionSource } from "@/lib/chess/captured";
  * the round avatar, then the username with its rating in parentheses, then the
  * material that seat has taken, and the clock pushed to the far end of the row.
  *
- * The page is RTL, so the order is mirrored from chess.com rather than copied: the
- * avatar sits at the start of the row (the right, where a Persian reader starts) and
- * the clock is pushed to the end. Everything inside the name block is left to right
- * on purpose, because a username, a rating and a rating change are Latin text and
- * digits, and "(1450) +12" reads wrongly the moment the row is flipped.
+ * The avatar sits at the left edge of the row, like chess.com: the picture first,
+ * then the username with its rating running away from it towards the clock at the
+ * far end. The identity group is left-to-right on purpose, because a username, a
+ * rating and a rating change are Latin text and digits, and "(1450) +12" reads
+ * wrongly the moment the row is flipped.
  *
  * The two seats share one background, `#1e1e1e`, so the row reads as a single dark
  * band framing the board rather than as two panels of different weights.
@@ -49,6 +49,36 @@ export type PlayerStripResult = {
   delta?: number | null;
 };
 
+/**
+ * The looping dots after a searching seat's name: one dot, then two, then three,
+ * then back to one, for as long as this is mounted — which is as long as the search
+ * is running, because callers only mount it while searching.
+ */
+export function SearchingDots({
+  testId,
+  className = "",
+}: {
+  testId?: string;
+  className?: string;
+}) {
+  const [dots, setDots] = useState(1);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setDots((count) => (count % 3) + 1);
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <span
+      aria-hidden="true"
+      data-testid={testId}
+      className={["inline-block w-[1em] shrink-0 font-semibold leading-tight", className].join(" ")}
+    >
+      {".".repeat(dots)}
+    </span>
+  );
+}
+
 export function PlayerStrip({
   color,
   name,
@@ -71,8 +101,8 @@ export function PlayerStrip({
   showClock = true,
   connection = null,
   statusNote = null,
-  coachLine = null,
   searchProgress = null,
+  searching = false,
   identityAlign = "end",
 }: {
   /** The seat this tag describes. */
@@ -175,15 +205,6 @@ export function PlayerStrip({
    */
   statusNote?: string | null;
   /**
-   * What the coach says about the move this seat has just played.
-   *
-   * Drawn in the free space opposite the name rather than in a bubble over the
-   * board, so a reader on a phone sees the sentence and the position together. It is
-   * the seat's own line: the strip of the player the coach is talking about, which
-   * is the opponent's strip when the opponent's move is the one being reviewed.
-   */
-  coachLine?: string | null;
-  /**
    * How much of the matchmaking window is left, when the search is running but the
    * panel that normally carries the bar has been minimized.
    *
@@ -192,12 +213,17 @@ export function PlayerStrip({
    */
   searchProgress?: { secondsLeft: number; windowSeconds: number } | null;
   /**
-   * Where the identity group (name, rating, avatar) sits in the row.
+   * True while this seat is being searched for, so the name carries the looping
+   * one-two-three dots. Only the search draws them: a seat that is empty for any
+   * other reason shows no searching text at all.
+   */
+  searching?: boolean;
+  /**
+   * Where the identity group (avatar, name, rating) sits in the row.
    *
-   * `end` is the long-standing look: the clock at one edge and the player at the
-   * other. `start` tucks the group against the clock without moving the clock -
-   * used while a room is waiting, where the name is the whole message and the
-   * far side of the strip is empty anyway.
+   * `end` is the long-standing look: the clock at the right edge and the player,
+   * avatar first, at the left. `start` tucks the group against the clock without
+   * moving the clock.
    */
   identityAlign?: "start" | "end";
 }) {
@@ -214,13 +240,7 @@ export function PlayerStrip({
   }, [lineLength]);
   return (
     <div
-      className={[
-        "relative flex items-center gap-3 bg-[#1e1e1e] px-3",
-        // The coach's sentence wraps to two lines on a phone, so the row is a
-        // minimum rather than a fixed height: it stays the old height when there is
-        // nothing to say and grows a little when there is.
-        coachLine ? "min-h-[80px] py-2 sm:min-h-[72px] sm:py-0" : "h-[72px]",
-      ].join(" ")}
+      className="relative flex h-[72px] items-center gap-3 bg-[#1e1e1e] px-3"
       data-testid={`player-strip-${testIdPrefix}`}
     >
       {/* The clock comes first in the source, which is what puts it on the right of a
@@ -360,38 +380,61 @@ export function PlayerStrip({
           testId={`${testIdPrefix}-clock`}
         />
       ) : null}
-      {/* `flex-1` takes the room left over from the clock, and a right-to-left row puts
-          the first of its children against the right-hand end of that room, which left
-          the avatar and the name pressed up against the clock with the far side of the
-          strip empty. `justify-end` moves them to the other end, so the clock sits at one
-          edge and the player at the other. */}
-      {/* The coach speaks in the free space between the clock and the identity. Two
-          lines at most, the rest on hover, because the strip is a summary and the full
-          sentence has a panel of its own. */}
-      {coachLine ? (
-        <p
-          dir="rtl"
-          title={coachLine}
-          data-testid={`${testIdPrefix}-coach-line`}
-          className="line-clamp-2 min-w-0 flex-1 self-center text-xs leading-5 text-[#d8d4ce]"
-        >
-          {coachLine}
-        </p>
-      ) : null}
+      {/* `flex-1` takes the room left over from the clock. The identity group itself
+          is left-to-right: by default `justify-start` packs it against the left edge -
+          avatar first, at the far end from the clock - and while the seat is being
+          searched for, `justify-between` leaves the avatar at that edge but puts the
+          waiting name against the clock. */}
       <div
+        dir="ltr"
         className={[
           "flex min-w-0 flex-1 items-center gap-3",
-          identityAlign === "start" ? "justify-start" : "justify-end",
+          searching
+            ? "justify-between"
+            : identityAlign === "start"
+              ? "justify-end"
+              : "justify-start",
         ].join(" ")}
       >
+        {/* The avatar comes first in the source, which is what puts it on the left
+            of the row: the picture is the outermost thing at the left edge of the
+            strip, with the name, the rating and the captured pieces running away
+            from it towards the clock. */}
+        {profileHref ? (
+          <Link
+            href={profileHref}
+            aria-label={`پروفایل ${name}`}
+            data-testid={`${testIdPrefix}-avatar-link`}
+            className="shrink-0 rounded-[4px] transition-opacity hover:opacity-90"
+          >
+            <PlayerAvatar
+              name={name}
+              playerId={playerId}
+              isBot={isBot}
+              botRating={botRating ?? (isBot ? rating : null)}
+              testId={`${testIdPrefix}-avatar`}
+            />
+          </Link>
+        ) : (
+          <PlayerAvatar
+            name={name}
+            playerId={playerId}
+            isBot={isBot}
+            botRating={botRating ?? (isBot ? rating : null)}
+            testId={`${testIdPrefix}-avatar`}
+          />
+        )}
         {/* A column rather than a row, so the material a seat has taken sits under the
           name instead of trailing after it. Beside the name it was the longest thing in
           the bar: a late middlegame runs to eight pawns and a queen, and at that length
           it pushed the rating and the name along with it and shortened the name to
           whatever was left. Underneath, the name gets the width of the bar and the
           material gets a line of its own, and the two no longer compete for either. */}
-        <div dir="ltr" className="flex min-w-0 flex-col items-start gap-0.5">
-          <div className="flex min-w-0 items-center gap-2">
+        <div dir="ltr" className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+          <div
+            dir={searching ? "rtl" : "ltr"}
+            className="flex min-w-0 max-w-full items-center gap-2"
+          >
             {profileHref ? (
               // The name and the number beside it are one identity, so the whole pair
               // opens the profile. The result label stays outside: it is what happened
@@ -403,7 +446,7 @@ export function PlayerStrip({
                 title={name}
               >
                 <span
-                  className="truncate text-base font-semibold leading-tight text-[#f0f0f0]"
+                  className="block min-w-0 max-w-full truncate text-base font-semibold leading-tight text-[#f0f0f0]"
                   data-testid={`${testIdPrefix}-name`}
                 >
                   {name}
@@ -417,7 +460,7 @@ export function PlayerStrip({
             ) : (
               <>
                 <span
-                  className="truncate text-base font-semibold leading-tight text-[#f0f0f0]"
+                  className="block min-w-0 max-w-full truncate text-base font-semibold leading-tight text-[#f0f0f0]"
                   data-testid={`${testIdPrefix}-name`}
                 >
                   {name}
@@ -431,6 +474,9 @@ export function PlayerStrip({
                 )}
               </>
             )}
+            {searching ? (
+              <SearchingDots testId={`${testIdPrefix}-searching-dots`} />
+            ) : null}
             <RatingSuspicionMark
               deviation={deviation}
               ownRating={testIdPrefix === "own"}
@@ -468,34 +514,6 @@ export function PlayerStrip({
             lead={lead}
           />
         </div>
-        {/* After the name in the source, which is what puts it on the left of a
-            right-to-left row: the picture then reads as the outermost thing at the left
-            edge of the strip, with the name, the rating and the captured pieces running
-            away from it towards the clock. */}
-        {profileHref ? (
-          <Link
-            href={profileHref}
-            aria-label={`پروفایل ${name}`}
-            data-testid={`${testIdPrefix}-avatar-link`}
-            className="shrink-0 rounded-[4px] transition-opacity hover:opacity-90"
-          >
-            <PlayerAvatar
-              name={name}
-              playerId={playerId}
-              isBot={isBot}
-              botRating={botRating ?? (isBot ? rating : null)}
-              testId={`${testIdPrefix}-avatar`}
-            />
-          </Link>
-        ) : (
-          <PlayerAvatar
-            name={name}
-            playerId={playerId}
-            isBot={isBot}
-            botRating={botRating ?? (isBot ? rating : null)}
-            testId={`${testIdPrefix}-avatar`}
-          />
-        )}
       </div>
 
       {/* The games-page divider rather than a pressed-in band: a hairline that fades
@@ -597,7 +615,7 @@ export function PlayerIdentityBar({
           end, which is where the clock used to be. */}
       <div dir="ltr" className="flex min-w-0 flex-1 items-center gap-2">
         <span
-          className="truncate text-base font-semibold leading-tight text-[#f0f0f0]"
+          className="min-w-0 max-w-full truncate text-base font-semibold leading-tight text-[#f0f0f0]"
           data-testid={`${testId}-name`}
         >
           {name}

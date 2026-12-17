@@ -54,8 +54,12 @@ import {
   type RatingCategoryStat,
 } from "@/components/profile/rating-cards";
 import { toPersianDigits } from "@/lib/news/format";
-import { formatLobbyTimeControl } from "@/lib/chess/time-control";
+import {
+  formatLobbyTimeControl,
+  isCorrespondenceTimeControlMs,
+} from "@/lib/chess/time-control";
 import type { LobbyGame, RoomSnapshot } from "@/lib/chess/types";
+import { reportAutoRecovery } from "@/lib/telemetry/recovery";
 import {
   PROFILE_USERNAME_STORAGE_KEY,
   USERNAME_MAX_LENGTH,
@@ -553,7 +557,7 @@ function CustomGamePanel({
         className="w-full rounded-xl border border-[#749bbf]/50 bg-[#749bbf]/10 px-4 py-3 text-base font-semibold text-[#E8E2D4] transition hover:bg-[#749bbf]/20 disabled:cursor-not-allowed disabled:opacity-60"
       >
         {isStarting ? (
-          "در حال ساخت..."
+          "در حال ساخت…"
         ) : (
           // The same writing the clock pools use: no increment reads `X min`, any
           // increment reads `X|Y` — the `+` is this page's slider label, not the way
@@ -608,7 +612,7 @@ function LobbyGameList({
     <div data-testid={`${testIdPrefix}-list`}>
       {isLoading && games.length === 0 ? (
         <p className="rounded-xl border border-[#2b3536] bg-[#1E1E1E] px-3 py-6 text-center text-sm text-[#b9b5ae]">
-          در حال بارگذاری بازی‌های باز...
+          در حال بارگذاری بازی‌های باز…
         </p>
       ) : games.length === 0 ? (
         <p
@@ -662,7 +666,7 @@ function LobbyGameList({
                     className="shrink-0 rounded-lg border border-[#3c484a] px-2.5 py-1 text-xs font-semibold text-[#d6d3ce] transition hover:border-rose-400/60 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {cancellingRoomId === game.roomId
-                      ? "در حال لغو..."
+                      ? "در حال لغو…"
                       : "لغو درخواست"}
                   </button>
                 </div>
@@ -879,9 +883,9 @@ function AccountLinkPrompt({
         <p className="text-xs leading-6 text-slate-300">
           حساب شما هنوز به Gmail یا شماره موبایل متصل نیست. با توجه به ارتقای
           سامانه ورود، لطفاً تا پایان مهلت اعلام‌شده یکی از آن‌ها را اضافه کنید؛
-          در غیر این صورت دسترسی شما به این اکانت محدود خواهد شد.
+          در غیر این صورت دسترسی شما به این حساب محدود می‌شود.
         </p>
-        <div className="grid gap-2">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
           <a
             href="/api/auth/google/start?intent=link&next=%2F%3Ftab%3Dprofile"
             data-testid="account-link-google"
@@ -3651,7 +3655,7 @@ function ProfileContent(props: ProfileContentProps) {
       ) : (
         <>
           <label className="block space-y-2">
-            <span className="text-sm text-slate-300">نام اکانت</span>
+            <span className="text-sm text-slate-300">نام کاربری</span>
             <input
               value={draftName}
               onChange={(event) => onDraftNameChange(event.target.value)}
@@ -3681,7 +3685,7 @@ function ProfileContent(props: ProfileContentProps) {
             data-testid="profile-login-btn"
             className="flex min-h-[48px] w-full items-center justify-center rounded-[13px] border border-[#67e8f9]/40 bg-[linear-gradient(145deg,#22d3ee,#0e7490)] px-4 text-[14px] font-semibold text-slate-950 shadow-[inset_0_1px_rgba(255,255,255,0.22),0_5px_18px_rgba(8,145,178,0.35)] transition hover:-translate-y-0.5 hover:brightness-[1.12] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:brightness-100"
           >
-            {isSubmitting ? "در حال پردازش..." : "ورود"}
+            {isSubmitting ? "در حال پردازش…" : "ورود"}
           </button>
           <button
             type="button"
@@ -3741,7 +3745,7 @@ function ProfileContent(props: ProfileContentProps) {
         className="w-full rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] px-4 py-3 text-sm font-semibold text-slate-200 transition hover:bg-[#333333] hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
       >
         {isStartingOnline
-          ? "در حال ادامه به عنوان مهمان..."
+          ? "در حال ادامه به عنوان مهمان…"
           : "ادامه به عنوان مهمان"}
       </button>
       {profileName ? (
@@ -4912,10 +4916,13 @@ export function HomeShell({
     dismissAppToast();
     try {
       // A running game comes first. Opening a second search while it still
-      // runs would leave it waiting on a player who walked away from it, so
-      // the online button returns to it and says why. A waiting room is not
-      // that: the new search supersedes it on the server, and this click is
-      // the player choosing to start again.
+      // runs would leave it waiting on a player who walked away from it. The
+      // server refuses that authoritatively with ALREADY_IN_GAME and names the room
+      // (`followOpenGame` resumes it below); deciding it here from a snapshot
+      // raced with the game finishing between the check and the create, which
+      // sent the player into an old finished game instead of a new search.
+      // A waiting room is not kept: the new search supersedes it on the server,
+      // and this click is the player choosing to start again.
       // Only the newest few are checked: old keys whose room is gone are
       // cleared as they are found, and a storage full of dead seats must not
       // turn one click into a dozen requests.
@@ -4926,21 +4933,25 @@ export function HomeShell({
             snapshot.players.white?.isBot || snapshot.players.black?.isBot,
           );
           if (botGame) continue;
-          if (snapshot.status === "active") {
-            showAppToast("شما از قبل یک بازی باز داشتید؛ به همان بازی برگشتید.");
-            router.push(`/online?room=${stored.roomId}`);
-            return;
-          }
-          if (snapshot.status === "waiting") continue;
+          if (snapshot.status === "active" || snapshot.status === "waiting") continue;
           clearStoredSession(stored.roomId);
         } catch (error: unknown) {
-          // A room the server says is gone will never be resumed; a network
-          // failure might, so only the former is cleared.
+          // A room the server says is gone will never be resumed, and a refused
+          // token will keep being refused; a network failure might not, so it is
+          // the only answer that leaves the seat in storage.
           if (
             error instanceof ChessApiError &&
-            (error.status === 404 || error.status === 410)
+            (error.status === 401 ||
+              error.status === 404 ||
+              error.status === 410)
           ) {
             clearStoredSession(stored.roomId);
+            if (error.status === 401) {
+              reportAutoRecovery("stale-seat-token", {
+                roomId: stored.roomId,
+                detail: { status: 401, context: "home-online" },
+              });
+            }
           }
         }
       }
@@ -5195,16 +5206,48 @@ export function HomeShell({
    * A creator cannot join their own game as the opponent, but their own row is the
    * way back to it: the seat token is the one this browser stored when it made the
    * room, so the click re-enters the room instead of trying to take the black seat.
-   * Without that token the room page would fall through to its join path and seat
-   * the creator against themselves, so a browser that lost the token is told so
-   * rather than sent there.
+   * Without that token the room cannot be entered at all, so the orphan row is
+   * withdrawn and the same clock opens a fresh search instead of asking the player
+   * to refresh a page that has nothing to recover from.
    */
   const handleJoinLobbyGame = async (roomId: string) => {
-    const isOwn = lobbyGames.find((game) => game.roomId === roomId)?.isOwn;
-    if (isOwn) {
+    const ownGame = lobbyGames.find((game) => game.roomId === roomId);
+    if (ownGame?.isOwn) {
       if (!readStoredSession(roomId)) {
-        showAppToast(
-          "نشست این بازی در این مرورگر پیدا نشد. صفحه را تازه کن تا دوباره در دسترس باشد.",
+        clearStoredSession(roomId);
+        let cancelFailed = false;
+        try {
+          await cancelLobbyRoom({
+            roomId,
+            ratingKey: await ensureRatingKey(),
+          });
+        } catch {
+          // The replacement below withdraws whatever waiting room this browser
+          // still owns before it creates the new one; a failed explicit cancel
+          // must not strand the player on a row that can never be opened.
+          cancelFailed = true;
+        }
+        reportAutoRecovery("own-lobby-seat-missing", {
+          roomId,
+          detail: {
+            timeControlMs: ownGame.timeControlMs,
+            incrementMs: ownGame.incrementMs,
+            correspondence: isCorrespondenceTimeControlMs(ownGame.timeControlMs),
+            cancelFailed,
+          },
+        });
+        await startLobbyGame(
+          {
+            minutes: Math.max(
+              1,
+              Math.round(ownGame.timeControlMs / 60_000),
+            ),
+            increment: Math.max(
+              0,
+              Math.round(ownGame.incrementMs / 1_000),
+            ),
+          },
+          isCorrespondenceTimeControlMs(ownGame.timeControlMs),
         );
         void refreshVisibleLobbyGames();
         return;
@@ -5646,7 +5689,7 @@ export function HomeShell({
   const handleSubmitAuth = async () => {
     const normalized = draftName.trim();
     if (normalized.length < 3) {
-      showAppToast("نام اکانت باید حداقل ۳ کاراکتر باشد.");
+      showAppToast("نام کاربری باید حداقل ۳ کاراکتر باشد.");
       return;
     }
     if (password.length < 6) {
@@ -6519,7 +6562,7 @@ export function HomeShell({
                   className="w-full rounded-lg bg-[#3A7D78] px-4 py-2 text-sm font-bold text-[#0c1517] transition hover:bg-[#2F6A66] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isInviteActionLoading
-                    ? "در حال ارسال..."
+                    ? "در حال ارسال…"
                     : "ارسال درخواست بازی"}
                 </button>
               </div>

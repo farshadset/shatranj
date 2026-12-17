@@ -84,8 +84,8 @@ export function describeOutcome(
 
   if (status === 'checkmate') {
     if (resigned) {
-      if (winner === playerColor) return L(language, 'حریف انصراف داد.', 'Your opponent resigned.')
-      return L(language, 'شما انصراف دادید.', 'You resigned.')
+      if (winner === playerColor) return L(language, 'حریف تسلیم شد.', 'Your opponent resigned.')
+      return L(language, 'شما تسلیم شدید.', 'You resigned.')
     }
     if (winner === playerColor) return L(language, 'کیش و مات! شما برنده شدید.', 'Checkmate! You won.')
     return L(language, 'کیش و مات. حریف برنده شد.', 'Checkmate. Your opponent won.')
@@ -98,8 +98,8 @@ export function describeOutcome(
 
   if (status === 'draw') {
     if (resigned) {
-      if (winner === playerColor) return L(language, 'حریف انصراف داد.', 'Your opponent resigned.')
-      return L(language, 'شما انصراف دادید.', 'You resigned.')
+      if (winner === playerColor) return L(language, 'حریف تسلیم شد.', 'Your opponent resigned.')
+      return L(language, 'شما تسلیم شدید.', 'You resigned.')
     }
     if (drawReason?.includes('opening')) {
       return L(language, 'بازی لغو شد.', 'The game was cancelled.')

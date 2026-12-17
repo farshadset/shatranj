@@ -258,3 +258,49 @@ function closestTo(
   scored.sort((a, b) => a.distance - b.distance || a.puzzle.id.localeCompare(b.puzzle.id))
   return scored[0].puzzle
 }
+
+/**
+ * Picks a puzzle from the player's own generated pool.
+ *
+ * Personal puzzles are not filtered by the public difficulty bands: they were
+ * generated at the player's level when the game was reviewed, and the pool is
+ * ordered by nothing the solver chose. The rules that still apply are the two
+ * that matter for this mode — never repeat until the pool is exhausted, and when
+ * it is, repeat rather than show nothing.
+ */
+export function selectPersonalPuzzle(input: {
+  catalogue: PuzzleCatalogueEntry[]
+  playedIds: ReadonlySet<string>
+  rating: number
+  avoidIds?: ReadonlySet<string>
+  random?: () => number
+}): PuzzleSelection {
+  const random = input.random ?? Math.random
+  const avoid = input.avoidIds ?? EMPTY
+  const window = ratingWindow(input.rating)
+
+  if (input.catalogue.length === 0) {
+    return { puzzle: null, window, exhausted: false, available: 0 }
+  }
+
+  const unplayed = input.catalogue.filter(
+    (puzzle) => !input.playedIds.has(puzzle.id) && !avoid.has(puzzle.id)
+  )
+  if (unplayed.length > 0) {
+    return {
+      puzzle: randomOf(unplayed, random),
+      window,
+      exhausted: false,
+      available: unplayed.length,
+    }
+  }
+
+  const repeatable = input.catalogue.filter((puzzle) => !avoid.has(puzzle.id))
+  const pool = repeatable.length > 0 ? repeatable : input.catalogue
+  return {
+    puzzle: randomOf(pool, random),
+    window,
+    exhausted: true,
+    available: pool.length,
+  }
+}

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Ban,
   ChevronRight,
@@ -149,7 +149,6 @@ export function ClassroomMemberMenu({
   onModerate: (patch: {
     chatMuted?: boolean
     micMuted?: boolean
-    cameraMuted?: boolean
   }) => void
   onKick: (durationMs: number) => void
   onStartMatch: () => void
@@ -162,18 +161,30 @@ export function ClassroomMemberMenu({
   )
   const manualKickValid = manualKickMs > 0 && manualKickMs <= MAX_MANUAL_KICK_MS
 
+  const menuRef = useRef<HTMLDivElement>(null)
+
   useEffect(() => {
+    const isInsideMenu = (target: EventTarget | null) =>
+      target instanceof Node && menuRef.current?.contains(target) === true
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
     }
-    const onViewportChange = () => onClose()
+    const onViewportChange = () => {
+      if (menuRef.current?.contains(document.activeElement)) return
+      onClose()
+    }
+    const onScroll = (event: Event) => {
+      if (isInsideMenu(event.target)) return
+      if (menuRef.current?.contains(document.activeElement)) return
+      onClose()
+    }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('resize', onViewportChange)
-    window.addEventListener('scroll', onViewportChange, true)
+    window.addEventListener('scroll', onScroll, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('resize', onViewportChange)
-      window.removeEventListener('scroll', onViewportChange, true)
+      window.removeEventListener('scroll', onScroll, true)
     }
   }, [onClose])
 
@@ -181,6 +192,7 @@ export function ClassroomMemberMenu({
     <>
       <div className="fixed inset-0 z-[80]" aria-hidden="true" onClick={onClose} />
       <div
+        ref={menuRef}
         role="menu"
         aria-label={`مدیریت ${participant.name}`}
         dir="rtl"

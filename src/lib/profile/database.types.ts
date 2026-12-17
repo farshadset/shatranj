@@ -1174,6 +1174,60 @@ export type Database = {
         }
         Relationships: []
       }
+      player_puzzles: {
+        Row: {
+          created_at: string
+          fen: string
+          game_url: string | null
+          id: string
+          moves: string[]
+          player_key: string
+          rating: number
+          rating_deviation: number
+          setup_san: string | null
+          solution_san: string | null
+          solver_color: string
+          source: string
+          source_game_id: string
+          source_ply: number
+          themes: string[]
+        }
+        Insert: {
+          created_at?: string
+          fen: string
+          game_url?: string | null
+          id: string
+          moves: string[]
+          player_key: string
+          rating: number
+          rating_deviation?: number
+          setup_san?: string | null
+          solution_san?: string | null
+          solver_color: string
+          source: string
+          source_game_id: string
+          source_ply: number
+          themes?: string[]
+        }
+        Update: {
+          created_at?: string
+          fen?: string
+          game_url?: string | null
+          id?: string
+          moves?: string[]
+          player_key?: string
+          rating?: number
+          rating_deviation?: number
+          setup_san?: string | null
+          solution_san?: string | null
+          solver_color?: string
+          source?: string
+          source_game_id?: string
+          source_ply?: number
+          themes?: string[]
+        }
+        Relationships: []
+      }
       account_links: {
         Row: {
           auto_sync: boolean

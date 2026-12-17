@@ -31,13 +31,16 @@ import { DEFAULT_PUZZLE_RATING } from '@/lib/chess/puzzle-glicko'
 import {
   ALL_DIFFICULTIES_LABEL,
   ratingWindow,
+  selectPersonalPuzzle,
   selectPuzzle,
   type PuzzleDifficultyId,
 } from '@/lib/chess/puzzle-selection'
 import {
   buildPlayerIdentity,
+  fetchMyPuzzles,
   fetchPuzzleState,
   submitPuzzleAttempt,
+  type MyPuzzleStateResponse,
 } from '@/lib/chess/client'
 import {
   readPuzzleStartLevel,
@@ -161,8 +164,8 @@ const THEME_LABELS: Record<string, string> = {
   defensiveMove: 'حرکت دفاعی',
   deflection: 'انحراف',
   discoveredAttack: 'کشف حمله',
-  discoveredCheck: 'کشف شاه',
-  doubleCheck: 'کشف شاه دوتایی',
+  discoveredCheck: 'کیش کشف‌شده',
+  doubleCheck: 'کیش دوگانه',
   enPassant: 'گرفتن ان‌پاسان',
   endgame: 'آخر بازی',
   exposedKing: 'شاه در معرض خطر',
@@ -185,7 +188,7 @@ const THEME_LABELS: Record<string, string> = {
   oneMove: 'با یک حرکت',
   opening: 'شروع بازی',
   pawnEndgame: 'آخر بازی سرباز',
-  pin: 'قید',
+  pin: 'آچمز',
   promotion: 'ارتقا',
   queenEndgame: 'آخر بازی وزیر',
   queenRookEndgame: 'آخر بازی وزیر و رخ',
@@ -194,13 +197,13 @@ const THEME_LABELS: Record<string, string> = {
   rookEndgame: 'آخر بازی رخ',
   sacrifice: 'فدا',
   short: 'کوتاه',
-  skewer: 'نیزه',
+  skewer: 'سیخ',
   superGM: 'ابر استاد بزرگ',
-  trappedPiece: 'به دام افتاده',
+  trappedPiece: 'مهرهٔ به دام افتاده',
   underPromotion: 'ارتقای کمتر',
   veryLong: 'خیلی بلند',
-  xRayAttack: 'حمله ایکس‌ری',
-  zugzwang: 'زگ‌زوانگ',
+  xRayAttack: 'ایکس‌ری',
+  zugzwang: 'زوگ‌زوانگ',
 }
 function themeLabel(theme: string): string {
   if (THEME_LABELS[theme]) return THEME_LABELS[theme]
@@ -558,6 +561,16 @@ export function PuzzleContent({
     () => readPuzzleStartLevel(ratingKey) ?? 'all'
   )
   /**
+   * The public catalogue or the puzzles cut from this player's own games.
+   *
+   * Kept apart from the difficulty id on purpose: the bands describe the public
+   * catalogue, and a personal puzzle is already at the level of the game it came
+   * from.
+   */
+  const [mode, setMode] = useState<'catalog' | 'mine'>('catalog')
+  const [myPuzzles, setMyPuzzles] = useState<MyPuzzleStateResponse | null>(null)
+  const [myPuzzlesSettled, setMyPuzzlesSettled] = useState(false)
+  /**
    * Whether the start question has been answered. `difficultyId` alone cannot say
    * it: the fallback for a browser that was never asked is also 'all', and the
    * two are different facts — one is a choice, the other a silence.
@@ -822,6 +835,27 @@ export function PuzzleContent({
     }
   }, [ratingKey])
 
+  useEffect(() => {
+    let cancelled = false
+    setMyPuzzlesSettled(false)
+    const playerKey = buildPlayerIdentity(ratingKey)
+    void (async () => {
+      try {
+        const payload = await fetchMyPuzzles(playerKey)
+        if (!cancelled) setMyPuzzles(payload)
+      } catch {
+        if (!cancelled) {
+          setMyPuzzles({ count: 0, unlocked: false, persisted: false, puzzles: [] })
+        }
+      } finally {
+        if (!cancelled) setMyPuzzlesSettled(true)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [ratingKey])
+
   /**
    * Pick up where the last session left off.
    *
@@ -882,6 +916,35 @@ export function PuzzleContent({
     [database]
   )
 
+  /** Personal puzzles in the shape the board and move list already draw. */
+  const personalPuzzles = useMemo<Puzzle[]>(
+    () =>
+      (myPuzzles?.puzzles ?? []).map((puzzle) => ({
+        id: puzzle.id,
+        fen: puzzle.fen,
+        moves: puzzle.moves,
+        rating: puzzle.rating,
+        ratingDeviation: puzzle.ratingDeviation,
+        solverColor: puzzle.solverColor,
+        themes: puzzle.themes,
+        gameUrl: puzzle.gameUrl ?? '',
+      })),
+    [myPuzzles]
+  )
+
+  const activePuzzles = useMemo(
+    () => (mode === 'mine' ? personalPuzzles : database?.puzzles ?? []),
+    [mode, personalPuzzles, database]
+  )
+  const activeCatalogue = useMemo(
+    () =>
+      activePuzzles.map((puzzle) => ({
+        id: puzzle.id,
+        rating: puzzle.rating,
+      })),
+    [activePuzzles]
+  )
+
   /**
    * Choose the puzzle to show, from the ones this player has not seen, inside the
    * window their rating puts them in.
@@ -901,28 +964,35 @@ export function PuzzleContent({
     // the gate comparing two answers that disagree. Once dropped, selection is
     // the ordinary throw of the dice again.
     const held = stickyPuzzleId
-      ? catalogue.find((entry) => entry.id === stickyPuzzleId) ?? null
+      ? activeCatalogue.find((entry) => entry.id === stickyPuzzleId) ?? null
       : null
     if (held) {
       return {
         puzzle: held,
         window: ratingWindow(playerRating),
         exhausted: false,
-        available: catalogue.length,
+        available: activeCatalogue.length,
       }
     }
+    if (mode === 'mine') {
+      return selectPersonalPuzzle({
+        catalogue: activeCatalogue,
+        playedIds: seenIds,
+        rating: playerRating,
+      })
+    }
     return selectPuzzle({
-      catalogue,
+      catalogue: activeCatalogue,
       playedIds: seenIds,
       difficulty: difficultyId,
       rating: playerRating,
     })
-  }, [stickyPuzzleId, catalogue, seenIds, difficultyId, playerRating])
+  }, [stickyPuzzleId, activeCatalogue, seenIds, difficultyId, playerRating, mode])
 
   const puzzle = useMemo(() => {
-    if (!database || !puzzleId) return null
-    return database.puzzles.find((entry) => entry.id === puzzleId) ?? null
-  }, [database, puzzleId])
+    if (!puzzleId) return null
+    return activePuzzles.find((entry) => entry.id === puzzleId) ?? null
+  }, [activePuzzles, puzzleId])
 
   /**
    * The game's moves, read only for the puzzle they belong to.
@@ -934,6 +1004,8 @@ export function PuzzleContent({
    * board is what keeps that one render from playing the wrong game.
    */
   const gameMoves = gameHistory.puzzleId === puzzle?.id ? gameHistory.moves : NO_MOVES
+  const gameHistoryForPuzzle =
+    gameHistory.puzzleId === puzzle?.id ? gameHistoryStatus : 'idle'
 
   /**
    * How far the line has been walked, for the same reason: the next puzzle starts
@@ -963,13 +1035,20 @@ export function PuzzleContent({
       // with the current puzzle ruled out: a repeat is a fallback, not a way to be
       // stuck on the one puzzle in reach.
       if (!selection.exhausted) return
-      const rerolled = selectPuzzle({
-        catalogue,
-        playedIds: seenIds,
-        difficulty: difficultyId,
-        rating: playerRating,
-        avoidIds: new Set([puzzleId]),
-      })
+      const rerolled = mode === 'mine'
+        ? selectPersonalPuzzle({
+            catalogue: activeCatalogue,
+            playedIds: seenIds,
+            rating: playerRating,
+            avoidIds: new Set([puzzleId]),
+          })
+        : selectPuzzle({
+            catalogue: activeCatalogue,
+            playedIds: seenIds,
+            difficulty: difficultyId,
+            rating: playerRating,
+            avoidIds: new Set([puzzleId]),
+          })
       if (!rerolled.puzzle || rerolled.puzzle.id === puzzleId) return
       setPuzzleId(rerolled.puzzle.id)
       setServedWindow(rerolled.window)
@@ -977,7 +1056,7 @@ export function PuzzleContent({
     }
     setPuzzleId(settled.id)
     setServedWindow(selection.window)
-  }, [selection, puzzleId, status, catalogue, seenIds, difficultyId, playerRating])
+  }, [selection, puzzleId, status, activeCatalogue, seenIds, difficultyId, playerRating, mode])
 
   /**
    * The game's own moves, then the puzzle's: one line the board can be walked
@@ -1180,6 +1259,15 @@ export function PuzzleContent({
     }
     goToNextPuzzle()
   }, [difficultyId, goToNextPuzzle])
+
+  const modeInitialized = useRef(false)
+  useEffect(() => {
+    if (!modeInitialized.current) {
+      modeInitialized.current = true
+      return
+    }
+    goToNextPuzzle()
+  }, [mode, goToNextPuzzle])
 
   const registerResult = useCallback((solved: boolean) => {
     setStats((previous) => {
@@ -1617,6 +1705,14 @@ export function PuzzleContent({
     if (requestedPuzzleRef.current === target.id) return
     requestedPuzzleRef.current = target.id
 
+    // Personal puzzles have no provider game to walk back into. Say so once,
+    // rather than asking a route that can only answer with an error.
+    if (target.gameUrl.trim().length === 0) {
+      setGameHistory({ puzzleId: target.id, moves: [] })
+      setGameHistoryStatus('missing')
+      return
+    }
+
     setGameHistoryStatus('loading')
     void (async () => {
       let moves: string[] | null = null
@@ -1757,7 +1853,61 @@ export function PuzzleContent({
    * a black screen with nothing loaded underneath.
    */
   const showStartLevelIntro =
-    playerStateSettled && ratingProvisional && !startLevelAnswered
+    mode === 'catalog' && playerStateSettled && ratingProvisional && !startLevelAnswered
+
+  if (mode === 'mine' && !myPuzzlesSettled) {
+    return (
+      <section
+        className="mx-auto w-full max-w-md rounded-2xl border border-[#403d39] bg-[#1B1B1F] p-6 text-center"
+        data-testid="my-puzzles-loading"
+      >
+        <p className="text-sm text-[#E8E2D4]">در حال آماده‌سازی پازل‌های شما…</p>
+      </section>
+    )
+  }
+
+  if (mode === 'mine' && myPuzzles && !myPuzzles.unlocked) {
+    return (
+      <section
+        className="mx-auto w-full max-w-md space-y-3 rounded-2xl border border-[#403d39] bg-[#1B1B1F] p-6 text-center"
+        data-testid="my-puzzles-locked"
+      >
+        <p className="text-sm leading-6 text-[#E8E2D4]">
+          هنوز پازلی از بازی‌های شما ساخته نشده است.
+        </p>
+        <p className="text-xs leading-5 text-[#b9b5ae]">
+          بعد از تحلیل بازی‌هایتان، پازل‌های ساخته‌شده از آن‌ها اینجا نمایش داده می‌شوند.
+        </p>
+        <button
+          type="button"
+          onClick={() => setMode('catalog')}
+          data-testid="my-puzzles-back"
+          className="rounded-xl bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-cyan-300"
+        >
+          بازگشت به پازل‌های عمومی
+        </button>
+      </section>
+    )
+  }
+
+  if (mode === 'mine' && myPuzzlesSettled && activePuzzles.length === 0) {
+    return (
+      <section
+        className="mx-auto w-full max-w-md space-y-3 rounded-2xl border border-[#403d39] bg-[#1B1B1F] p-6 text-center"
+        data-testid="my-puzzles-empty"
+      >
+        <p className="text-sm text-[#E8E2D4]">فعلاً پازلی از بازی‌های شما باقی نمانده است.</p>
+        <button
+          type="button"
+          onClick={() => setMode('catalog')}
+          data-testid="my-puzzles-back"
+          className="rounded-xl bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-cyan-300"
+        >
+          بازگشت به پازل‌های عمومی
+        </button>
+      </section>
+    )
+  }
 
   // Both gates, deliberately. The catalogue decides whether there is a puzzle at
   // all; playerStateSettled decides whether this is the right puzzle for this
@@ -1827,11 +1977,12 @@ export function PuzzleContent({
     <section
       className="w-full lg:grid lg:flex-1 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-x-4"
       data-testid="puzzle-content"
+      data-mode={mode}
       // Where the fetch of the game's past has got to. On the section because the
       // state is the tab's and nothing else on the page draws it: what is waiting,
       // what arrived and what will never arrive are all silent, so this is what
       // makes them sayable to a test and to anyone reading the page's markup.
-      data-game-history={gameHistoryStatus}
+      data-game-history={gameHistoryForPuzzle}
     >
       {/* The room's board band, in the room's own terms: the whole flexible column in
           the board's own colour, with the board itself centred inside it rather than
@@ -1920,6 +2071,21 @@ export function PuzzleContent({
           </span>
         </span>
 
+        <button
+          type="button"
+          onClick={() => setMode((current) => (current === 'mine' ? 'catalog' : 'mine'))}
+          aria-pressed={mode === 'mine'}
+          data-testid="puzzle-mode-toggle"
+          className={[
+            'shrink-0 rounded-[4px] px-2.5 py-1 text-[12px] font-bold transition-colors',
+            mode === 'mine'
+              ? 'bg-[#3A7D78] text-[#E8E2D4]'
+              : 'bg-[#403d39] text-[#b9b5ae] hover:bg-[#4a4744] hover:text-[#f0f0f0]',
+          ].join(' ')}
+        >
+          {mode === 'mine' ? 'پازل‌های عمومی' : 'پازل من'}
+        </button>
+
         {/* The tally, in the row's own grey: these are what the session is, not what
             the position is, and they read the same way the rating reads in the row
             below. Wraps on a phone, where four counters and a control do not fit
@@ -1969,7 +2135,9 @@ export function PuzzleContent({
         {/* Also not shown: which band the puzzles came from is a selection detail,
             not feedback. Kept for the tests that assert the window. */}
         <span data-testid="puzzle-serving-window" className="sr-only">
-          پازل‌ها از {servedWindow.min} تا {servedWindow.max}
+          {mode === 'mine'
+            ? 'پازل‌های ساخته‌شده از بازی‌های شما'
+            : `پازل‌ها از ${servedWindow.min} تا ${servedWindow.max}`}
         </span>
       </header>
 
@@ -2308,47 +2476,56 @@ export function PuzzleContent({
                 It folds shut like the two pickers below, so the panel reads as
                 one list of sections rather than a row of one kind and then two
                 of another. */}
-            <button
-              type="button"
-              aria-expanded={settingsSection === 'level'}
-              data-testid="puzzle-difficulty-toggle"
-              onClick={() =>
-                setSettingsSection((current) => (current === 'level' ? null : 'level'))
-              }
-              className="flex w-full items-center justify-between gap-2 rounded-[4px] p-1.5 text-right transition hover:bg-[#403d39]"
-            >
-              <span className="min-w-0">
-                <span className="block text-sm font-semibold text-[#ffffff]">سطح پازل</span>
-              </span>
-              <span
-                aria-hidden="true"
-                className={`shrink-0 text-[#ffffff] transition-transform duration-200 ${
-                  settingsSection === 'level' ? 'rotate-180' : ''
-                }`}
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="h-4 w-4"
+            {mode === 'catalog' ? (
+              <>
+                <button
+                  type="button"
+                  aria-expanded={settingsSection === 'level'}
+                  data-testid="puzzle-difficulty-toggle"
+                  onClick={() =>
+                    setSettingsSection((current) => (current === 'level' ? null : 'level'))
+                  }
+                  className="flex w-full items-center justify-between gap-2 rounded-[4px] p-1.5 text-right transition hover:bg-[#403d39]"
                 >
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </span>
-            </button>
-            <FoldPanel open={settingsSection === 'level'}>
-              <div className="mt-2.5">
-                <PuzzleLevelSelect
-                  difficultyId={difficultyId}
-                  onChange={setDifficultyId}
-                  testId="puzzle-difficulty"
-                />
-              </div>
-            </FoldPanel>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-[#ffffff]">سطح پازل</span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={`shrink-0 text-[#ffffff] transition-transform duration-200 ${
+                      settingsSection === 'level' ? 'rotate-180' : ''
+                    }`}
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="h-4 w-4"
+                    >
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </span>
+                </button>
+                <FoldPanel open={settingsSection === 'level'}>
+                  <div className="mt-2.5">
+                    <PuzzleLevelSelect
+                      difficultyId={difficultyId}
+                      onChange={setDifficultyId}
+                      testId="puzzle-difficulty"
+                    />
+                  </div>
+                </FoldPanel>
+              </>
+            ) : (
+              <p className="p-1.5 text-xs leading-5 text-[#b9b5ae]">
+                پازل‌های شما از بازی‌های خودتان انتخاب می‌شوند و سطح عمومی روی آن‌ها اعمال
+                نمی‌شود.
+              </p>
+            )}
             <BoardSkinPicker
               selectedSkinId={boardSkinId}
               onSelect={setBoardSkinId}
@@ -2416,7 +2593,7 @@ export function PuzzleContent({
           dir="ltr"
         >          <PuzzleNavButton
             onClick={handleGoToGameStart}
-            disabled={gameHistoryStatus === 'loading' || appliedCount <= 0}
+            disabled={gameHistoryForPuzzle === 'loading' || appliedCount <= 0}
             title={gameMoves.length > 0 ? 'شروع بازی' : 'بازگشت به شروع بازی'}
             icon={<PuzzleNavIcon name="first" />}
           />          <PuzzleNavButton

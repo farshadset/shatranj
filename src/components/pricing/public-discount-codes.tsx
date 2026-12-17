@@ -73,7 +73,7 @@ export function PublicDiscountCodes({
         </p>
       </div>
 
-      <ul className="mt-4 grid gap-2">
+      <ul className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-2">
         {visible.map((code) => {
           const expiry = expiryLabel(code.endsAt);
           const details = [

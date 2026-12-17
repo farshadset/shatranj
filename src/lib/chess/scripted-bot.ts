@@ -1,20 +1,19 @@
 /**
- * The scripted bot: the bottom of the bot ladder, and the offline room's opponent.
+ * The scripted bot: the bottom of the bot ladder, and the offline beginner.
  *
- * Maia models how a human of a given rating plays, and it is a better opponent
- * than this everywhere from 1100 upwards. Below that it has nothing to say, so
- * the bottom of the ladder is played by a heuristic instead: take material, take
- * the centre, take the free capture, and — at the ratings that need it — play a
- * random legal move often enough to hang something.
+ * Maia models how a human of a given rating plays from 600 upwards — Maia-3 was
+ * trained on Lichess players rated 600 to 2600 — so every rung from 600 is
+ * played by the model. Below that there is no trained human to ask, and the
+ * bottom of the ladder is played by this heuristic instead: take material, take
+ * the centre, take the free capture, and play a random legal move often enough
+ * to hang something.
  *
  * ## What this is not
  *
  * A strength ladder. It does not search, it does not see a move further than the
- * reply, and it plays the same way at 1000 as at 300 with less noise. The rating
- * it is shown under describes how much it blunders, not what it understands.
- * That is honest at the rungs the ladder offers it, which is why the ladder stops
- * handing it anything above 1000: from there up, Maia takes over, and Maia really
- * does vary with the rating it is given.
+ * reply, and its rating only controls how often it blunders and how noisy its
+ * scoring is. That is why the ladder stops handing it anything at 600: from there
+ * up, Maia takes over, and Maia really does vary with the rating it is given.
  *
  * ## Why it is a module rather than a function in the offline room
  *
@@ -49,11 +48,11 @@ export interface ScriptedProfile {
 /**
  * Where the bot plays like this.
  *
- * These are the five levels the offline room has always offered, moved here
- * rather than restated: an offline game at 1600 played exactly this before, and
- * it still does. Everything between is interpolated, and everything below the
- * first is extrapolated along the same slope, which is what gives the ladder its
- * 300–1000 rungs.
+ * These are the five levels the offline room has always offered, kept as anchors
+ * rather than restated: the 400 rung it still plays by this heuristic, and the
+ * slope below it for the ladder's 300 and 500 rungs, are interpolated from them.
+ * Everything below the first is extrapolated along the same slope, which is what
+ * gives the ladder its 300 and 500 rungs.
  */
 const PROFILE_ANCHORS: Array<[number, ScriptedProfile]> = [
   [400, { blunderChance: 0.38, randomNoise: 260, thinkTimeMs: 280 }],
@@ -154,7 +153,11 @@ function scoreMove(
     return 100000
   }
 
-  let score = evaluateMaterial(candidate)
+  // evaluateMaterial is black-positive. Turn it around for White so both sides
+  // value their own material; without the flip White scored its own pieces as a
+  // liability and would give away captures that Black took eagerly.
+  const perspective = move.color === 'b' ? 1 : -1
+  let score = perspective * evaluateMaterial(candidate)
   score += centerBonus(result.to)
   if (candidate.isCheck()) {
     score += 35

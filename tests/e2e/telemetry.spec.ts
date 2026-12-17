@@ -244,6 +244,7 @@ test('the admin page shows a reported event to a signed-in administrator', async
 
   const clientId = uniqueClientId()
   const probe = `e2e-admin-probe-${Date.now()}`
+  const recoveryProbe = `e2e-admin-recovery-${Date.now()}`
   const posted = await request.post('/api/telemetry', {
     data: {
       clientId,
@@ -255,11 +256,19 @@ test('the admin page shows a reported event to a signed-in administrator', async
           route: '/e2e-admin',
           detail: { spec: 'telemetry' },
         },
+        {
+          kind: 'frustration',
+          name: 'auto-recovery',
+          message: recoveryProbe,
+          route: '/e2e-admin',
+          detail: { problem: 'own-lobby-seat-missing' },
+        },
       ],
     },
   })
   expect(posted.status()).toBe(202)
   expect(await findEvent(clientId, (row) => row.message === probe)).not.toBeNull()
+  expect(await findEvent(clientId, (row) => row.message === recoveryProbe)).not.toBeNull()
 
   const signedIn = await page.request.post('/api/admin/session', { data: { password } })
   expect(signedIn.ok(), 'the local admin password should sign this browser in').toBe(true)
@@ -269,4 +278,44 @@ test('the admin page shows a reported event to a signed-in administrator', async
   await expect(panel).toBeVisible()
   await expect(panel).toContainText(probe)
   await expect(panel).toContainText('/e2e-admin')
+  await expect(panel).toContainText('بازیابی خودکار')
+  await expect(panel).toContainText(recoveryProbe)
+})
+
+test('an auto-recovery report is accepted and keeps the problem detail', async ({
+  request,
+}) => {
+  const clientId = uniqueClientId()
+  const response = await request.post('/api/telemetry', {
+    data: {
+      clientId,
+      events: [
+        {
+          kind: 'frustration',
+          name: 'auto-recovery',
+          message: 'بازی لابی بدون نشست ذخیره‌شده بازیابی شد.',
+          roomId: 'recovered-room',
+          detail: {
+            problem: 'own-lobby-seat-missing',
+            timeControlMs: 300000,
+            correspondence: false,
+          },
+        },
+      ],
+    },
+  })
+  expect(response.status()).toBe(202)
+  expect(await response.json()).toMatchObject({ ok: true, accepted: 1 })
+
+  const row = await findEvent(clientId, (event) => event.name === 'auto-recovery')
+  expect(row, 'the recovery report should be visible to the admin feed').not.toBeNull()
+  expect(row).toMatchObject({
+    kind: 'frustration',
+    room_id: 'recovered-room',
+  })
+  expect(row?.detail).toMatchObject({
+    problem: 'own-lobby-seat-missing',
+    timeControlMs: 300000,
+    correspondence: false,
+  })
 })

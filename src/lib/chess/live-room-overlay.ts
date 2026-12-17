@@ -11,6 +11,7 @@ import {
 import { dbClockNow, ensureDbClockFresh } from "./db-clock";
 import { notifyRoomChanged } from "@/lib/chess/realtime-notify";
 import { resolveOutcome } from "./outcome";
+import { chessFromStoredGame } from "./stored-position";
 import type {
   LastMove,
   MoveHistoryEntry,
@@ -196,8 +197,7 @@ export function seedLiveRoom(row: GameRow): Promise<LiveRoom | null> {
         readGameChat(row.room_id),
         ensureDbClockFresh(),
       ]);
-      const chess = new Chess();
-      chess.load(row.fen);
+      const chess = chessFromStoredGame(row, moves);
       const live: LiveRoom = {
         row,
         chess,
@@ -301,8 +301,10 @@ export function applyLiveMove(
     return { code: "INVALID_MOVE" };
   }
 
-  // The row is the position before this move, so the ply after it is one more.
-  const outcome = resolveOutcome(live.chess, Number(row.move_count ?? 0) + 1);
+  // The row's move_count counts plies across checkpoints and restarts; the
+  // chess object may have been hydrated from a FEN without its history.
+  const nextPly = Number(row.move_count ?? 0) + 1;
+  const outcome = resolveOutcome(live.chess, nextPly);
 
   let whiteMs = row.white_time_ms;
   let blackMs = row.black_time_ms;
@@ -365,6 +367,7 @@ export function applyLiveMove(
 
   row.fen = buffered.fen;
   row.pgn = buffered.pgn;
+  row.move_count = nextPly;
   row.turn = buffered.turn;
   row.winner = buffered.winner;
   row.draw_reason = buffered.drawReason;
@@ -459,9 +462,10 @@ function settleTimeout(live: LiveRoom): void {
   // opponent had nothing to answer. It ends with no result, no winner and no
   // rating, the same shape the opening-window abort writes, instead of handing
   // the other side a win for a game only one player ever touched.
-  const moverMoves = moverIsWhite
-    ? Math.ceil(Number(row.move_count ?? 0) / 2)
-    : Math.floor(Number(row.move_count ?? 0) / 2);
+  // The row's move_count is the durable ply count: a room seeded or adopted
+  // from a FEN has an empty chess history even though moves were played.
+  const plies = Number(row.move_count ?? 0);
+  const moverMoves = moverIsWhite ? Math.ceil(plies / 2) : Math.floor(plies / 2);
   if (moverMoves === 0) {
     row.status = "draw";
     row.winner = null;
@@ -666,7 +670,7 @@ async function adoptExternallyChangedRow(
     return "active";
   }
   if (!row) return "missing";
-  return adoptRow(live, row) ? "adopted" : "missing";
+  return (await adoptRow(live, row)) ? "adopted" : "missing";
 }
 
 /**
@@ -676,22 +680,35 @@ async function adoptExternallyChangedRow(
  * the row while this buffer was waiting, so the buffered moves were prepared
  * against a position the database no longer holds and must not be replayed.
  */
-function adoptRow(live: LiveRoom, row: GameRow): boolean {
+async function adoptRow(live: LiveRoom, row: GameRow): Promise<boolean> {
   console.warn(
     "[live-room] row changed outside the mirror, adopting it:",
     live.row.room_id,
     row.status,
     row.winner,
   );
+  let persistedMoves: MoveHistoryEntry[] | null = null;
+  try {
+    persistedMoves = (await readGameMoves(row.room_id)).map(toMoveEntry);
+  } catch {
+    persistedMoves = null;
+  }
   clearCheckpointTimer(live);
   live.pending = [];
-  live.row = row;
   live.persistedVersion = row.version;
   live.lastCheckedAt = Date.now();
+  const persistedPlies = Number(row.move_count ?? 0);
+  if (persistedMoves) {
+    live.moveEntries = persistedMoves;
+  } else if (live.moveEntries.length > persistedPlies) {
+    live.moveEntries.length = persistedPlies;
+  }
+  live.row = row;
   try {
-    live.chess.load(row.fen);
+    live.chess = chessFromStoredGame(row, live.moveEntries);
   } catch {
     dropLiveRoom(live.row.room_id);
+    return false;
   }
   notifyRoomChanged(live.row.room_id);
   return true;
@@ -712,7 +729,7 @@ export function maybeReconcileLiveRow(live: LiveRoom): void {
   void (async () => {
     try {
       const row = await readGame(live.row.room_id);
-      if (row && row.status !== "active") adoptRow(live, row);
+      if (row && row.status !== "active") await adoptRow(live, row);
     } catch {
       // Unreachable this window; the next one past the window looks again.
     }

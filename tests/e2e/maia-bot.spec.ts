@@ -297,6 +297,21 @@ test.describe("the bot ladder", () => {
     expect([...ratings].sort((a, b) => a - b)).toEqual(ratings);
   });
 
+  test("the rungs below Maia's floor are the scripted heuristic and the rest are engine-backed", () => {
+    // The model covers 600–2600. Below 600 there is no human model to ask, so the
+    // scripted heuristic plays; above 1900 Stockfish does. The 600–1000 rungs once
+    // fell into the scripted band by accident, which is how a 1000 opponent ended
+    // up playing like a 500.
+    const engineAt = (rating: number) =>
+      BOT_TIERS.find((tier) => tier.rating === rating)?.engine;
+    expect(engineAt(300)).toBe("scripted");
+    expect(engineAt(500)).toBe("scripted");
+    expect(engineAt(600)).toBe("maia");
+    expect(engineAt(1000)).toBe("maia");
+    expect(engineAt(1900)).toBe("maia");
+    expect(engineAt(2000)).toBe("stockfish");
+  });
+
   test("a face on the ladder is a file that is there, and no two rungs share one", () => {
     const faces = BOT_TIERS.map((tier) => tier.face).filter(
       (face): face is string => Boolean(face),
@@ -327,17 +342,18 @@ test.describe("maia bot opponent", () => {
 
     // Every rung is offered with the rating it will actually play at, so the choice
     // is informed rather than a vague "easy/hard".
-    for (const levelId of ["1100", "1300", "1500", "1700", "1900"]) {
+    for (const levelId of ["600", "1000", "1100", "1500", "1900"]) {
       const button = page.getByTestId(`bot-level-${levelId}`);
       await expect(button).toBeVisible();
       await expect(button).toContainText(levelId);
       await expect(button).toBeEnabled();
     }
 
-    // The rungs named after a player are named by surname and playable: an engine
-    // rung the site cannot serve would be listed but not offered.
+    // The rungs named after a player are named and playable: an engine rung the
+    // site cannot serve would be listed but not offered. Read the name off the
+    // ladder rather than writing it here, where a rename would outlive it.
     const named = page.getByTestId("bot-level-2800");
-    await expect(named).toContainText("فیروزجا");
+    await expect(named).toContainText(getBotTierByRating(2800).label);
     await expect(named).toContainText("2800");
     await expect(named).toBeEnabled();
 
@@ -435,14 +451,17 @@ test.describe("maia bot opponent", () => {
   });
 
   /**
-   * Both ends of the range, not just one.
+   * Both ends of the model's band, and the rung that was reported: 600 is Maia's
+   * floor, 1900 its ceiling on this ladder, and 1000 used to be served by the
+   * scripted heuristic while the picker still called it a 1000.
    *
    * A single level would pass even with the strength still hardcoded, as long as the
-   * hardcoded value happened to be the one being tested. Checking the weakest and the
-   * strongest means no single constant can satisfy both.
+   * hardcoded value happened to be the one being tested. Checking several means no
+   * single constant can satisfy all of them.
    */
   for (const [levelId, rating] of [
-    ["1100", 1100],
+    ["600", 600],
+    ["1000", 1000],
     ["1900", 1900],
   ] as const) {
     test(`the ${levelId} level is stored and is the rating actually given to the model`, async ({
@@ -482,13 +501,45 @@ test.describe("maia bot opponent", () => {
     });
   }
 
+  test("the offline room's 1200 level is played by Maia, not the scripted heuristic", async ({
+    page,
+  }) => {
+    // The offline room used to hand every level to the scripted heuristic, which
+    // made its «متوسط 1200» a 1200 in name only. It resolves the engine from the
+    // same ladder as the online board now, so the model has to be the one that
+    // answers this move.
+    await page.goto("/offline");
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.getByTestId("offline-settings-btn").click();
+    await page.getByTestId("offline-level-medium").click();
+    await page.getByTestId("offline-reset-btn").click();
+    await page.getByTestId("chess-square-e2").click();
+    await page.getByTestId("chess-square-e4").click();
+
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () =>
+              (
+                (window as unknown as { __maiaRatings?: number[] })
+                  .__maiaRatings ?? []
+              ).slice(),
+          ),
+        { timeout: 60_000 },
+      )
+      .toContain(1200);
+  });
+
   /**
-   * The rungs above the model's band, where a real engine plays instead.
+   * The rungs above the model's band, where Stockfish plays instead.
    *
    * These are a different path end to end, not just a different number: the move is
-   * computed on the server and the client is never told what it was, so a test that
-   * only checked the stored rating would pass on a rung whose engine was never
-   * wired up. Asserting that the bot actually answered is what separates the two.
+   * computed by the engine in a Web Worker (or the server fallback) and the model
+   * never sees it, so a test that only checked the stored rating would pass on a
+   * rung whose engine was never wired up. Asserting that the bot actually answered
+   * is what separates the two.
    */
   for (const [levelId, rating] of [
     ["2600", 2600],
@@ -554,12 +605,12 @@ test.describe("maia bot opponent", () => {
     expect(serverReviews, "the free plan must not ask the server for live eval").toBe(0);
   });
 
-  test("a paid bot game keeps the live evaluation on a device without the browser engine", async ({
+  test("a paid bot game also hides the live evaluation when the browser engine cannot start", async ({
     page,
   }) => {
-    // The paid plan bought the server fallback. A device that cannot start the
-    // browser engine still gets the bar, and the request goes to the server the way
-    // it did before the free plan stopped paying for a live engine per move.
+    // The live bar is the browser engine's, paid plan or not. A device that cannot
+    // start it gets no bar and the room does not ask the server per move; a paid
+    // plan's engine work is the post-game review and the star check, each one pass.
     await page.route("**/api/plans/me", (route) =>
       route.fulfill({
         status: 200,
@@ -574,32 +625,32 @@ test.describe("maia bot opponent", () => {
         }),
       }),
     );
-    await page.route("**/engine/**", (route) => route.abort());
-    const reviewedPlies: number[] = [];
+    let engineAttempts = 0;
+    await page.route("**/engine/**", (route) => {
+      engineAttempts += 1;
+      return route.abort();
+    });
+    const roomId = await startBotGame(page, "1100");
+    let serverReviews = 0;
     await page.route("**/api/chess/bot-live-review", async (route) => {
-      try {
-        const body = route.request().postDataJSON() as { ply?: unknown };
-        if (typeof body.ply === "number") reviewedPlies.push(body.ply);
-      } catch {
-        // A request whose body cannot be read still deserves its answer.
-      }
+      serverReviews += 1;
       await route.continue();
     });
 
-    const roomId = await startBotGame(page, "1100");
     await page.getByTestId("chess-square-e2").click();
     await page.getByTestId("chess-square-e4").click();
 
-    const bar = page.getByTestId("evaluation-bar");
-    await expect(bar).toBeVisible({ timeout: 60_000 });
-    await expect
-      .poll(async () => (await bar.textContent())?.trim() ?? "", { timeout: 60_000 })
-      .not.toBe("");
-    expect(reviewedPlies).toContain(1);
-
+    await expect.poll(() => engineAttempts, { timeout: 60_000 }).toBeGreaterThan(0);
     await expect
       .poll(async () => (await storedMoves(roomId)).length, { timeout: 60_000 })
       .toBeGreaterThanOrEqual(2);
+
+    await expect(page.getByTestId("evaluation-bar")).toHaveCount(0);
+    await expect(page.getByTestId("bot-live-eval-popup")).toHaveCount(0);
+    expect(
+      serverReviews,
+      "the paid plan must not ask the server for the live bar without the browser engine",
+    ).toBe(0);
   });
 
   test("a bot game's live evaluation is answered by the browser, not the server", async ({
@@ -712,8 +763,8 @@ test.describe("maia bot opponent", () => {
     // The panel is already up; the escape hatch appears once the countdown expires.
     const botButton = page.getByTestId("waiting-bot-btn");
     await expect(botButton).toBeVisible({ timeout: 60_000 });
-    // It sits with the other way out of the search, not somewhere else on screen.
-    await expect(page.getByTestId("waiting-retry-btn")).toBeVisible();
+    // The search repairs itself in the background; there is no retry button.
+    await expect(page.getByTestId("waiting-retry-btn")).toHaveCount(0);
     await expect(page.getByTestId("waiting-share-btn")).toHaveCount(0);
 
     // It is a link to the bot ladder rather than a second room opened in place:

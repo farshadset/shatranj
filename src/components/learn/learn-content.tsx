@@ -476,7 +476,7 @@ export function LearnContent() {
        that utility at the Estedad variable the layout declares, so the lessons are set
        in Persian without a second copy of the font-family written here. */
     <div className="w-full font-sans">
-      <div className="grid gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
           <aside className="order-2 space-y-3 lg:order-1">
             <h1 className="px-1 text-sm font-bold text-slate-300">آموزش</h1>
             <div className="relative">
@@ -484,7 +484,7 @@ export function LearnContent() {
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="جست‌وجوی آغاز..."
+                placeholder="جست‌وجوی آغاز…"
                 aria-label="جست‌وجوی آغاز"
                 data-testid="learn-lesson-search"
                 className="w-full rounded-lg border border-[#3a3a3a] bg-[#1e1e1e] px-3 py-2 text-xs text-slate-200 placeholder:text-[#6b655d] focus:border-teal-300/70 focus:outline-none"
@@ -704,7 +704,7 @@ export function LearnContent() {
             {/* The board column and the history column. The board comes first, so in a
                 right-to-left page it lands on the right and the history on the left,
                 which is where a score sheet would sit next to the position. */}
-            <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">
               <div className="min-w-0 space-y-3">
             <div className="rounded-[6px] border border-[#3a3a3a] bg-[#1e1e1e] p-3">
               {/* The board takes what the viewport has left once the rest of the

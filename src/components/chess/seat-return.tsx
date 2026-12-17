@@ -11,6 +11,7 @@ import {
 import { ChessApiError } from '@/lib/chess/api-error'
 import { isRoomBeingClosed } from '@/lib/chess/room-exit'
 import { isCorrespondenceTimeControlMs } from '@/lib/chess/time-control'
+import { reportAutoRecovery } from '@/lib/telemetry/recovery'
 
 /** A finished game older than this is history, not something to be pulled into. */
 const RESULT_RETURN_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -71,13 +72,22 @@ export function SeatReturn() {
             return
           }
         } catch (error: unknown) {
-          // A room the server says is gone will never come back; a network
-          // failure might, so only the former is cleared.
+          // A room the server says is gone will never come back, and a refused
+          // token is just as final; a network failure might not be, so it is the
+          // only answer that leaves the seat in storage.
           if (
             error instanceof ChessApiError &&
-            (error.status === 404 || error.status === 410)
+            (error.status === 401 ||
+              error.status === 404 ||
+              error.status === 410)
           ) {
             clearStoredSession(stored.roomId)
+            if (error.status === 401) {
+              reportAutoRecovery('stale-seat-token', {
+                roomId: stored.roomId,
+                detail: { status: 401, context: 'seat-return' },
+              })
+            }
           }
         }
       }

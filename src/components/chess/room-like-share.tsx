@@ -59,17 +59,27 @@ export function RoomLikeShare({
     }
   }
 
+  // The link is copied, always: no share sheet, no second step. The clipboard
+  // API needs a secure context, so a page served over plain http falls back to
+  // the selection copy instead of silently doing nothing.
   const share = async () => {
     if (gate() || !roomId) return
     const url = `${window.location.origin}/online?room=${encodeURIComponent(roomId)}`
     try {
-      if (navigator.share) {
-        await navigator.share({ url, title: 'بازی چیل‌شس' })
-        return
-      }
       await navigator.clipboard.writeText(url)
     } catch {
-      return
+      const area = document.createElement('textarea')
+      area.value = url
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      try {
+        document.execCommand('copy')
+      } finally {
+        area.remove()
+      }
     }
   }
 

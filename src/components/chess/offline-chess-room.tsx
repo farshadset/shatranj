@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, Square } from 'chess.js'
+import { chessFromStoredGame } from '@/lib/chess/stored-position'
 import { ChessBoard } from './chess-board'
 import { MoveList } from './move-list'
 import { PlayerBar } from './player-bar'
@@ -13,6 +14,7 @@ import {
   OFFLINE_BOT_LEVEL_STORAGE_KEY,
   OFFLINE_NEW_GAME_STORAGE_KEY,
 } from '@/lib/chess/bot-levels'
+import { getBotTierByRating, type BotTier } from '@/lib/chess/bot-ladder'
 import { chooseScriptedBotMove, scriptedProfileFor } from '@/lib/chess/scripted-bot'
 import { bothKingSquares, kingState } from '@/lib/chess/check-square'
 import { capturedBy } from '@/lib/chess/captured'
@@ -21,6 +23,31 @@ import { SoundToggle } from '@/components/sound/sound-toggle'
 import { MobileTabBar } from "@/components/home/mobile-tab-bar";
 
 const BOT_ROOM_ID = 'BOT'
+const OFFLINE_BOT_OPPONENT_RATING = 1500
+
+/**
+ * The bot's move for a level, played by the same engine the online ladder uses
+ * for that rating: scripted at 400, Maia for 800–1600, Stockfish at 2000.
+ */
+async function chooseOfflineBotMove(position: string, tier: BotTier): Promise<string | null> {
+  if (tier.engine === 'scripted') {
+    return chooseScriptedBotMove(position, scriptedProfileFor(tier.rating))
+  }
+  if (tier.engine === 'maia') {
+    const { suggestMaiaMove } = await import('@/lib/chess/maia/engine')
+    return suggestMaiaMove({
+      position,
+      rating: tier.rating,
+      opponentRating: OFFLINE_BOT_OPPONENT_RATING,
+    })
+  }
+  const [{ suggestEngineMoveBrowser }, { engineOptionsForRating }] = await Promise.all([
+    import('@/lib/chess/browser-engine'),
+    import('@/lib/chess/anti-cheat/engine-protocol'),
+  ])
+  return suggestEngineMoveBrowser(position, engineOptionsForRating(tier.rating))
+}
+
 type PromotionPiece = 'q' | 'r' | 'b' | 'n'
 type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k'
 type BotStatus = RoomSnapshot['status'] | 'resigned'
@@ -243,6 +270,8 @@ function collectCapturedPieces(chess: Chess, capturer: 'w' | 'b'): string[] {
 
 export function OfflineChessRoom() {
   const botTimerRef = useRef<number | null>(null)
+  /** Invalidates a bot move whose timer fired and whose engine is still thinking. */
+  const botRequestRef = useRef(0)
   const clockTimerRef = useRef<number | null>(null)
   const lastTickRef = useRef<number | null>(null)
   /** The status the last sound answered, so a finished game is announced once. */
@@ -269,11 +298,8 @@ export function OfflineChessRoom() {
   const [showSettings, setShowSettings] = useState(false)
 
   const botLevel = useMemo(() => getBotLevel(botLevelId), [botLevelId])
-  const botProfile = useMemo(
-    () => scriptedProfileFor(botLevel.rating),
-    [botLevel.rating]
-  )
-  const chessState = useMemo(() => new Chess(snapshot.fen), [snapshot.fen])
+  const botTier = useMemo(() => getBotTierByRating(botLevel.rating), [botLevel.rating])
+  const chessState = useMemo(() => chessFromStoredGame(snapshot, snapshot.moves), [snapshot.fen, snapshot.pgn])
   const king = kingState(snapshot.fen)
   const checkSquare = king?.square ?? null
   const checkmateSquare = king?.checkmate ? king.square : null
@@ -289,6 +315,7 @@ export function OfflineChessRoom() {
   }
 
   const clearTimers = useCallback(() => {
+    botRequestRef.current += 1
     if (botTimerRef.current) {
       window.clearTimeout(botTimerRef.current)
       botTimerRef.current = null
@@ -401,6 +428,7 @@ export function OfflineChessRoom() {
 
   useEffect(() => {
     return () => {
+      botRequestRef.current += 1
       if (botTimerRef.current) {
         window.clearTimeout(botTimerRef.current)
         botTimerRef.current = null
@@ -505,55 +533,67 @@ export function OfflineChessRoom() {
         return
       }
 
+      const requestId = ++botRequestRef.current
       setIsBotThinking(true)
-      const delayMs = botProfile.thinkTimeMs + Math.floor(Math.random() * 180)
+      const position = chessAfterPlayer.fen()
+      const delayMs = botLevel.thinkTimeMs + Math.floor(Math.random() * 180)
       botTimerRef.current = window.setTimeout(() => {
-        const botMove = chooseScriptedBotMove(chessAfterPlayer.fen(), botProfile)
-        if (!botMove) {
-          setIsBotThinking(false)
-          botTimerRef.current = null
-          return
-        }
-        const result = chessAfterPlayer.move({
-          from: botMove.slice(0, 2),
-          to: botMove.slice(2, 4),
-          promotion: (botMove.slice(4, 5) || undefined) as PromotionPiece,
-        })
-        if (!result) {
-          setIsBotThinking(false)
-          botTimerRef.current = null
-          return
-        }
-        playMoveSound(result.san)
-        setSnapshot((current) => {
-          const nextMoves: MoveHistoryEntry[] = [
-            ...baseMoves,
-            {
-              from: result.from,
-              to: result.to,
-              san: result.san,
-              piece: `${result.color}${result.piece}` as PieceCode,
-              createdAt: Date.now(),
-              whiteTimeMs: current.whiteTimeMs,
-              blackTimeMs: current.blackTimeMs,
-            },
-          ]
-          return buildSnapshot({
-            chess: chessAfterPlayer,
-            lastMove: { from: result.from, to: result.to, san: result.san },
-            moves: nextMoves,
-            botName: botLevel.label,
-            timeControlMs: current.timeControlMs,
-            incrementMs: current.incrementMs,
-            whiteTimeMs: current.whiteTimeMs + current.incrementMs,
-            blackTimeMs: current.blackTimeMs,
-          })
-        })
-        setIsBotThinking(false)
         botTimerRef.current = null
+        void (async () => {
+          let botMove: string | null
+          try {
+            botMove = await chooseOfflineBotMove(position, botTier)
+          } catch (cause: unknown) {
+            if (requestId !== botRequestRef.current) return
+            console.warn('[offline] the bot could not pick a move', cause)
+            setError('ربات نتوانست حرکت کند. «بازی جدید» را بزن یا سطح دیگری انتخاب کن.')
+            setIsBotThinking(false)
+            return
+          }
+          if (requestId !== botRequestRef.current) return
+          if (!botMove) {
+            setIsBotThinking(false)
+            return
+          }
+          const result = chessAfterPlayer.move({
+            from: botMove.slice(0, 2),
+            to: botMove.slice(2, 4),
+            promotion: (botMove.slice(4, 5) || undefined) as PromotionPiece,
+          })
+          if (!result) {
+            setIsBotThinking(false)
+            return
+          }
+          playMoveSound(result.san)
+          setSnapshot((current) => {
+            const nextMoves: MoveHistoryEntry[] = [
+              ...baseMoves,
+              {
+                from: result.from,
+                to: result.to,
+                san: result.san,
+                piece: `${result.color}${result.piece}` as PieceCode,
+                createdAt: Date.now(),
+                whiteTimeMs: current.whiteTimeMs,
+                blackTimeMs: current.blackTimeMs,
+              },
+            ]
+            return buildSnapshot({
+              chess: chessAfterPlayer,
+              lastMove: { from: result.from, to: result.to, san: result.san },
+              moves: nextMoves,
+              botName: botLevel.label,
+              timeControlMs: current.timeControlMs,
+              incrementMs: current.incrementMs,
+              whiteTimeMs: current.whiteTimeMs + current.incrementMs,
+              blackTimeMs: current.blackTimeMs,
+            })
+          })
+          setIsBotThinking(false)
+        })()
       }, delayMs)
     },
-    [botProfile, botLevel.label]
+    [botLevel.label, botLevel.thinkTimeMs, botTier]
   )
 
   /**
@@ -567,7 +607,7 @@ export function OfflineChessRoom() {
       return
     }
     resumeBotRef.current = false
-    applyBotMove(new Chess(snapshot.fen), snapshot.moves)
+    applyBotMove(chessFromStoredGame(snapshot, snapshot.moves), snapshot.moves)
   }, [applyBotMove, didResign, hydrated, snapshot.fen, snapshot.moves, snapshot.status, snapshot.turn])
 
   const commitPlayerMove = (
@@ -722,15 +762,15 @@ export function OfflineChessRoom() {
 
   const statusLine = useMemo(() => {
     if (gameStatus === 'checkmate') {
-      return snapshot.winner === 'white' ? 'مات شدی — برنده شدی!' : 'مات شدی — بات برنده شد.'
+      return snapshot.winner === 'white' ? 'مات شدی — برنده شدی!' : 'مات شدی — ربات برنده شد.'
     }
-    if (gameStatus === 'resigned') return 'تسلیم شدی — بات برنده شد.'
+    if (gameStatus === 'resigned') return 'تسلیم شدی — ربات برنده شد.'
     if (gameStatus === 'timeout') {
-      return snapshot.winner === 'white' ? 'وقت تمام شد — برنده شدی!' : 'وقت تمام شد — بات برنده شد.'
+      return snapshot.winner === 'white' ? 'زمان تمام شد — برنده شدی!' : 'زمان تمام شد — ربات برنده شد.'
     }
     if (gameStatus === 'draw') return snapshot.drawReason ?? 'بازی مساوی شد.'
-    if (isBotThinking) return 'بات در حال فکر کردن است...'
-    return isPlayerTurn ? 'نوبت شماست.' : 'نوبت بات است.'
+    if (isBotThinking) return 'ربات در حال فکر کردن است…'
+    return isPlayerTurn ? 'نوبت شماست.' : 'نوبت ربات است.'
   }, [gameStatus, isBotThinking, isPlayerTurn, snapshot.drawReason, snapshot.winner])
 
   const boardDisabled = isGameOver || !isPlayerTurn || isBotThinking
@@ -744,7 +784,7 @@ export function OfflineChessRoom() {
               ♟
             </span>
             <div className="space-y-1">
-              <p className="text-xs uppercase tracking-[0.24em] text-[#7e766f]">بازی با بات</p>
+              <p className="text-xs uppercase tracking-[0.24em] text-[#7e766f]">بازی با ربات</p>
               <h2 className="text-lg font-black tracking-tight text-[#f0f0f0]" data-testid="offline-status-label">
                 {statusLine}
               </h2>
@@ -783,11 +823,11 @@ export function OfflineChessRoom() {
 
         {showSettings ? (
           <section
-            className="grid gap-3 rounded-[4px] bg-[#262421] p-4 sm:grid-cols-2"
+            className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-[4px] bg-[#262421] p-4 sm:grid-cols-2"
             data-testid="offline-settings-panel"
           >
             <div>
-              <p className="mb-2 text-xs font-semibold text-[#7e766f]">سطح بات</p>
+              <p className="mb-2 text-xs font-semibold text-[#7e766f]">سطح ربات</p>
               <div className="flex flex-wrap gap-1.5">
                 {BOT_LEVELS.map((level) => (
                   <button
@@ -837,7 +877,7 @@ export function OfflineChessRoom() {
 
         {error ? <p className="rounded-[4px] bg-[#b91b1b]/40 px-4 py-3 text-sm text-red-100">{error}</p> : null}
 
-        <section className="grid gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-y-5">
+        <section className="grid grid-cols-[minmax(0,1fr)] gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-y-5">
           <div className="flex flex-col items-center gap-3">
             {/* As wide as the column allows, bounded by the window's height
                 rather than by a number of pixels. The 660px cap it replaces left
@@ -886,7 +926,7 @@ export function OfflineChessRoom() {
               />
               {isBotThinking ? (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-sm font-semibold text-[#f0f0f0]">
-                  بات در حال فکر کردن...
+                  ربات در حال فکر کردن…
                 </div>
               ) : null}
             </div>
@@ -898,7 +938,7 @@ export function OfflineChessRoom() {
             {pendingPromotion ? (
               <section className="w-full rounded-[4px] bg-[#262421] p-3">
                 <p className="mb-3 text-sm font-semibold text-[#f0f0f0]" data-testid="offline-promotion-picker-title">
-                  مهره ارتقا را انتخاب کن:
+                  مهرهٔ ارتقا را انتخاب کن
                 </p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {pendingPromotion.options.map((promotion) => (
@@ -924,7 +964,7 @@ export function OfflineChessRoom() {
                   onClick={() => setPendingPromotion(null)}
                   className="mt-3 rounded-[4px] bg-[#403d39] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
                 >
-                  انصراف
+                  لغو
                 </button>
               </section>
             ) : null}
@@ -962,7 +1002,7 @@ export function OfflineChessRoom() {
                     ].join(' ')}
                     data-testid="offline-bot-state"
                   >
-                    {isGameActive ? (snapshot.turn === 'black' ? 'نوبت بات' : 'نوبت شما') : 'بازی تمام'}
+                    {isGameActive ? (snapshot.turn === 'black' ? 'نوبت ربات' : 'نوبت شما') : 'بازی تمام'}
                   </span>
                 </div>
               </div>
@@ -974,7 +1014,7 @@ export function OfflineChessRoom() {
                   </p>
                 </div>
                 <div className="rounded-[4px] bg-[#1e1e1e] px-3 py-2">
-                  <p className="text-xs text-[#7e766f]">حرکات بات</p>
+                  <p className="text-xs text-[#7e766f]">حرکات ربات</p>
                   <p className="text-base font-bold tabular-nums text-[#f0f0f0]">
                     {Math.ceil(snapshot.moves.filter((move) => move.piece.startsWith('b')).length)}
                   </p>

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Crown, LogIn, QrCode, Timer, Video } from 'lucide-react'
+import { Crown, LogIn, Mic, QrCode, Timer } from 'lucide-react'
 
 import { PageRail } from '@/components/home/page-rail'
 import { ClassroomConfirmDialog } from '@/components/classroom/classroom-confirm-dialog'
@@ -410,12 +410,12 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
         <header className="border-b border-[#3f3b38] pb-5">
           <div className="flex items-start gap-3">
             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[4px] bg-[#2F6A66] text-[#E8E2D4]">
-              <Video className="h-5 w-5" />
+              <Mic className="h-5 w-5" />
             </span>
             <div className="min-w-0">
               <h1 className="text-xl font-bold lg:text-2xl">کلاس درس</h1>
               <p className="mt-1 max-w-2xl text-xs leading-6 text-[#b9b5ae] lg:text-sm">
-                تحلیل لحظه‌ای، رسم روی تخته، چت گروهی، ارتباط صوتی و تصویری
+                تحلیل لحظه‌ای، رسم روی تخته، چت گروهی، ارتباط صوتی
               </p>
             </div>
           </div>
@@ -494,7 +494,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
             id="classroom-panel-online"
             role="tabpanel"
             aria-labelledby="classroom-tab-online"
-            className="mt-5 grid gap-4 lg:grid-cols-2"
+            className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2"
           >
             {hostedRooms.length > 0 ? (
               hostedClassCard
@@ -572,7 +572,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
             id="classroom-panel-offline"
             role="tabpanel"
             aria-labelledby="classroom-tab-offline"
-            className="mt-5 grid gap-4 lg:grid-cols-2"
+            className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2"
           >
             {hostedRooms.length > 0 ? (
               hostedClassCard

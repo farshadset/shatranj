@@ -349,6 +349,11 @@ export function toTermination(
   status: string,
   drawReason: string | null
 ): HistoryEntry['termination'] {
+  // A room closed without a contest is not a draw, whatever status column it
+  // carries: the opening window ran out, one side never moved, or the room was
+  // abandoned. Labeling it «تساوی» in the history is the same lie the game-over
+  // card stopped telling.
+  if (drawReason?.startsWith('aborted:')) return 'aborted'
   if (drawReason) {
     if (/resigned/i.test(drawReason)) return 'resignation'
     if (/ran out of time/i.test(drawReason)) return 'timeout'
@@ -600,8 +605,8 @@ export interface SiteHeadToHeadEntry {
  * chess.com keeps a match score between two players and shows it beside the name,
  * and the honest basis is every finished game these two played together, not just
  * the page on screen: a rematch last night completes the record the row belongs to.
- * Games with no scoreable result (a timeout nobody won) count as played but award
- * neither side anything.
+ * Games with no scoreable result (a timeout nobody won, or an aborted room) count as
+ * played but award neither side anything.
  */
 export async function listSiteHeadToHead(
   identity: SitePlayerIdentity,
@@ -640,7 +645,11 @@ export async function listSiteHeadToHead(
       (row.winner as string | null) ?? null,
       isWhite ? 'white' : 'black'
     )
-    const points = result === 'win' ? 1 : result === 'draw' ? 0.5 : 0
+    // An aborted room is played but not scored: the status column says draw, yet
+    // nobody drew anything. Awarding ½ here would let rooms that closed without a
+    // contest pad the match score.
+    const aborted = String(row.draw_reason ?? '').startsWith('aborted:')
+    const points = aborted ? 0 : result === 'win' ? 1 : result === 'draw' ? 0.5 : 0
 
     const timeClass = toTimeClass(
       row.correspondence === true,
@@ -660,7 +669,7 @@ export async function listSiteHeadToHead(
     groups.set(key, entry)
     entry.games += 1
     entry.playerPoints += points
-    entry.opponentPoints += result === 'unknown' ? 0 : 1 - points
+    entry.opponentPoints += aborted || result === 'unknown' ? 0 : 1 - points
   }
 
   return Array.from(groups.values()).sort(

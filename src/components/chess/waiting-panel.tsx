@@ -1,6 +1,8 @@
 "use client";
 
-import { Bot, RefreshCw, X } from "lucide-react";
+import { Bot, X } from "lucide-react";
+
+import { SearchingDots } from "./player-strip";
 
 /**
  * The panel that covers the board while the room is waiting for an opponent.
@@ -75,7 +77,7 @@ const COPY: Record<
       </svg>
     ),
     title: "حریفی پیدا نشد",
-    body: "می‌تونی دوباره تلاش کنی.",
+    body: "در حال تازه‌سازی خودکار صفحه…",
   },
 };
 
@@ -93,9 +95,6 @@ export interface WaitingPanelProps {
    * number must not be used to decide when a search is over.
    */
   searchWindowSeconds?: number;
-  isRetryingMatch?: boolean;
-  /** The bot strength, named on the button so nobody has to ask what they will face. */
-  onRetry: () => void;
 }
 
 export function WaitingPanel({
@@ -103,8 +102,6 @@ export function WaitingPanel({
   onClose,
   searchSecondsLeft = null,
   searchWindowSeconds = 60,
-  isRetryingMatch = false,
-  onRetry,
 }: WaitingPanelProps) {
   const copy = COPY[variant];
   const isSearching = variant === "searching";
@@ -185,7 +182,14 @@ export function WaitingPanel({
               isSearching ? "waiting-searching-text" : "waiting-panel-body"
             }
           >
-            {copy.body}
+            {isSearching ? (
+              <>
+                در انتظار حریف
+                <SearchingDots testId="waiting-searching-dots" />
+              </>
+            ) : (
+              copy.body
+            )}
           </p>
 
           {/* A minute is past the ten-second line where a spinner stops being
@@ -220,34 +224,11 @@ export function WaitingPanel({
           {/* The exits sit with the search from its first second, not only after it
               has failed: a queue that renews its own ticket can run for minutes, and
               its ways out — share the link, switch to the bot — must stay within
-              reach the whole time. "Try again" stays on the panel through the live
-              search too, but inert and washed out: the page is requeueing on the
-              reader's behalf, so pressing it now would say nothing, and the faded
-              face is what tells the reader the button is resting rather than gone.
-              It comes back to life when the renewal could not run and the search
-              really has stopped. */}
+              reach the whole time. There is deliberately no retry button: a page
+              that cannot renew its own ticket repairs itself in the background, so a
+              control that only repeats what the page is already doing would be noise
+              the reader has to decide about. */}
           <div className="mt-6 flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={onRetry}
-              disabled={isRetryingMatch || isSearching}
-              data-testid="waiting-retry-btn"
-              className={[
-                "flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#2F6A66] px-3 py-2.5 text-sm font-semibold text-[#E8E2D4] shadow-[inset_0_1px_0_rgba(232,226,212,0.18),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45),0_1px_1px_rgba(20,44,42,0.75),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,background-color] duration-150 hover:bg-[#3A7D78] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgba(232,226,212,0.12),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4),0_1px_2px_rgba(20,44,42,0.5)] disabled:cursor-not-allowed",
-                // A resting control is dimmer than a busy one: the standard disabled
-                // wash is 60%, the resting search drops it to 40% so the difference
-                // between "waiting" and "cannot be used at all" survives the glance.
-                isSearching ? "opacity-40" : "disabled:opacity-60",
-              ].join(" ")}
-            >
-              <RefreshCw
-                className={[
-                  "h-5 w-5 shrink-0",
-                  isRetryingMatch ? "animate-spin" : "",
-                ].join(" ")}
-              />
-              {isRetryingMatch ? "در حال تلاش..." : "تلاش مجدد"}
-            </button>
             <a
               href="/bot"
               data-testid="waiting-bot-btn"

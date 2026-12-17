@@ -10,18 +10,39 @@ import type { CoachId } from '../personas'
  */
 export type ConceptKind =
   | 'mate'
+  | 'smothered-mate'
   | 'back-rank'
   | 'mate-threat'
+  | 'opponent-mate-threat'
   | 'double-check'
   | 'discovered-check'
   | 'fork'
   | 'pin'
   | 'skewer'
+  | 'x-ray'
+  | 'battery'
+  | 'opponent-battery'
+  | 'discovered-attack'
+  | 'remove-defender'
+  | 'sacrifice'
   | 'hanging'
   | 'exposed'
   | 'promotion'
   | 'en-passant'
   | 'castle'
+  | 'passed-pawn'
+  | 'isolated-pawn'
+  | 'doubled-pawns'
+  | 'backward-pawn'
+  | 'hanging-pawns'
+  | 'iqp'
+  | 'fianchetto'
+  | 'pawn-chain'
+  | 'pawn-majority'
+  | 'outpost'
+  | 'open-file'
+  | 'semi-open-file'
+  | 'stonewall'
 
 export interface Concept {
   kind: ConceptKind
@@ -41,10 +62,8 @@ export interface ExplainOptions {
   coachId?: CoachId
   /** The review's class for this move, when the caller has one. */
   moveClass?: string | null
-  /** The engine's preferred move in SAN, when it differed from the one played. */
+  /** The mover's preferred move in SAN, when it differed from the one played. */
   bestMoveSan?: string | null
-  /** The engine's reply after this move, when the page knows it. */
-  replySan?: string | null
   /** The named opening, when the game is still inside one. */
   opening?: string | null
   /** The seat the reader played, so the coach can tell their moves from the opponent's. */
@@ -53,6 +72,14 @@ export interface ExplainOptions {
   mover?: string
   /** The ply being explained, which only feeds the variation seed. */
   ply?: number
+  /** The review's engine evaluation before the move, White's frame. */
+  evalBeforeCp?: number
+  /** The review's engine evaluation after the move, White's frame. */
+  evalAfterCp?: number
+  /** Winning chances the mover gave up, 0 to 1. */
+  expectedPointsLost?: number
+  /** The review's sacrifice note on a brilliant move. */
+  note?: string | null
 }
 
 export interface CoachExplanation {
@@ -70,4 +97,10 @@ export interface CoachExplanation {
   reasons: string[]
   /** The sentences joined, ready for the bubble. */
   text: string
+  /**
+   * The warning that has to close the reading when the position after the move
+   * leaves the reader facing mate or a severe engine drop. It is kept separate so
+   * the analysis page can put it after the concept lines rather than before them.
+   */
+  danger: string | null
 }

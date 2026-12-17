@@ -138,17 +138,28 @@ export function fetchClassroomSession(
   token: string,
   since?: number,
   before?: number,
+  signal?: AbortSignal,
 ): Promise<ClassroomSession> {
   const params = new URLSearchParams()
   if (since !== undefined) params.set('since', String(since))
   if (before !== undefined) params.set('before', String(before))
   const encoded = params.toString()
   const query = encoded ? `?${encoded}` : ''
-  return request(`/api/classroom/rooms/${encodeURIComponent(roomId)}${query}`, { token })
+  return request(`/api/classroom/rooms/${encodeURIComponent(roomId)}${query}`, {
+    token,
+    signal,
+  })
 }
 
-export function heartbeatClassroomRoom(roomId: string, token: string): Promise<{ ok: boolean }> {
-  return request(`/api/classroom/rooms/${encodeURIComponent(roomId)}?heartbeat=1`, { token })
+export function heartbeatClassroomRoom(
+  roomId: string,
+  token: string,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean }> {
+  return request(`/api/classroom/rooms/${encodeURIComponent(roomId)}?heartbeat=1`, {
+    token,
+    signal,
+  })
 }
 
 export function sendClassroomAction(

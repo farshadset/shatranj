@@ -110,7 +110,7 @@ test.describe('classroom leave and close', () => {
 test.describe('classroom channel moderation', () => {
   test.beforeAll(requireDataApi)
 
-  test('the coach blocks chat, mic and camera independently', async ({ request }) => {
+  test('the coach blocks chat and mic independently', async ({ request }) => {
     const suffix = `${Date.now() % 100000}${Math.random().toString(36).slice(2, 5)}`
     const hostCookie = await registerAccount(`mod${suffix}h`)
     const studentCookie = await registerAccount(`mod${suffix}s`)
@@ -146,7 +146,6 @@ test.describe('classroom channel moderation', () => {
     type ParticipantState = {
       chatMuted: boolean
       micMuted: boolean
-      cameraMuted: boolean
     }
     const participant = (session: { participants: (ParticipantState & { id: string })[] }) => {
       const found = session.participants.find((entry) => entry.id === studentId)
@@ -165,7 +164,6 @@ test.describe('classroom channel moderation', () => {
       expect(participant(await blockChat.json())).toMatchObject({
         chatMuted: true,
         micMuted: false,
-        cameraMuted: false,
       })
 
       const blockedChat = await request.post(`/api/classroom/rooms/${roomId}/chat`, {
@@ -184,7 +182,6 @@ test.describe('classroom channel moderation', () => {
             type: 'moderate',
             participantId: studentId,
             micMuted: true,
-            cameraMuted: true,
           },
         },
       })
@@ -192,7 +189,6 @@ test.describe('classroom channel moderation', () => {
       expect(participant(await blockMedia.json())).toMatchObject({
         chatMuted: true,
         micMuted: true,
-        cameraMuted: true,
       })
 
       const unblockChat = await request.post(`/api/classroom/rooms/${roomId}`, {
@@ -205,7 +201,6 @@ test.describe('classroom channel moderation', () => {
       expect(participant(await unblockChat.json())).toMatchObject({
         chatMuted: false,
         micMuted: true,
-        cameraMuted: true,
       })
 
       const allowedChat = await request.post(`/api/classroom/rooms/${roomId}/chat`, {

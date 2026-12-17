@@ -116,7 +116,7 @@ export function ClassroomLeaveDialog({
         ) : null}
 
         {isHost && !confirmingClose && !confirmingLeave ? (
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => setConfirmingLeave(true)}
@@ -149,7 +149,7 @@ export function ClassroomLeaveDialog({
         ) : null}
 
         {confirmingClose && isHost ? (
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => setConfirmingClose(false)}
@@ -170,7 +170,7 @@ export function ClassroomLeaveDialog({
         ) : null}
 
         {confirmingLeave && isHost ? (
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => setConfirmingLeave(false)}
@@ -191,7 +191,7 @@ export function ClassroomLeaveDialog({
         ) : null}
 
         {!isHost ? (
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-2">
             <button
               type="button"
               onClick={onClose}

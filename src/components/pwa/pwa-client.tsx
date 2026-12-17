@@ -9,15 +9,18 @@ import { showAppToast } from "@/components/ui/app-toast"
  *
  * The card is mobile-only, which is where an install prompt is an actual
  * question: on a desktop the site is already a tab. It is shown on every visit
- * until the app is installed, with an explicit «بعداً» for the current page load
- * only (nothing is remembered between visits). iOS Safari fires no install event,
- * so there the card explains the Share → Add to Home Screen route instead of
- * pretending it can install on its own.
+ * until the app is installed, except that «بعداً» silences it for 24 hours so a
+ * player who is not ready to install is not asked again on every reload. iOS
+ * Safari fires no install event, so there the card explains the Share → Add to
+ * Home Screen route instead of pretending it can install on its own.
  *
  * Registration is skipped in dev on purpose: the worker would cache dev
  * chunks, which is another path to the stale-`.next`-serves-old-code wound
  * this project has taken twice. Only a production build registers.
  */
+
+const DISMISS_STORAGE_KEY = "pwa-install-dismissed-at"
+const DISMISS_TTL_MS = 24 * 60 * 60 * 1000
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>
@@ -63,6 +66,16 @@ export function PwaClient() {
   }, [])
 
   useEffect(() => {
+    const lastDismissedAt = Number(
+      window.localStorage.getItem(DISMISS_STORAGE_KEY) ?? 0,
+    )
+    if (
+      Number.isFinite(lastDismissedAt) &&
+      lastDismissedAt > 0 &&
+      Date.now() - lastDismissedAt < DISMISS_TTL_MS
+    ) {
+      setDismissed(true)
+    }
     setVisible(true)
 
     if (process.env.NODE_ENV !== "production") {
@@ -108,8 +121,12 @@ export function PwaClient() {
     }
   }, [])
 
-  // A dismissal lasts this page load only: the next visit asks again.
-  const dismiss = () => setDismissed(true)
+  // «بعداً» silences the card for a day: the app is still worth offering, just
+  // not on every visit.
+  const dismiss = () => {
+    setDismissed(true)
+    window.localStorage.setItem(DISMISS_STORAGE_KEY, String(Date.now()))
+  }
 
   const install = async () => {
     if (!promptEvent) {

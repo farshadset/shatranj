@@ -598,24 +598,27 @@ async function myClubView(
   const club = clubData as ClubRow | null
   if (!club || club.disbanded_at) return { membership: null, club: null }
 
-  const [memberCount, settingsResult, leaderResult] = await Promise.all([
-    countRows(
-      table('club_members')
-        .select('id', { count: 'exact', head: true })
-        .eq('club_id', club.id),
-    ),
-    table('club_war_settings')
-      .select('enabled')
-      .eq('club_id', club.id)
-      .maybeSingle(),
-    table('profiles')
-      .select('username')
-      .eq('id', club.leader_profile_id)
-      .maybeSingle(),
-  ])
+  const [memberCount, settingsResult, leaderResult, scoreResult] =
+    await Promise.all([
+      countRows(
+        table('club_members')
+          .select('id', { count: 'exact', head: true })
+          .eq('club_id', club.id),
+      ),
+      table('club_war_settings')
+        .select('enabled')
+        .eq('club_id', club.id)
+        .maybeSingle(),
+      table('profiles')
+        .select('username')
+        .eq('id', club.leader_profile_id)
+        .maybeSingle(),
+      table('club_war_scores').select('points').eq('club_id', club.id),
+    ])
 
   if (settingsResult.error) throw settingsResult.error
   if (leaderResult.error) throw leaderResult.error
+  if (scoreResult.error) throw scoreResult.error
 
   return {
     membership: { clubId: member.club_id, role: member.role },
@@ -627,6 +630,10 @@ async function myClubView(
       emblem: (isClubEmblem(club.emblem) ? club.emblem : 'bolt') as ClubEmblem,
       rating: Number(club.rating ?? 1000),
       warsPlayed: Number(club.wars_played ?? 0),
+      warPoints: ((scoreResult.data ?? []) as { points: number }[]).reduce(
+        (total, score) => total + Number(score.points ?? 0),
+        0,
+      ),
       memberCount,
       leaderUsername:
         (leaderResult.data as { username?: string } | null)?.username ?? null,

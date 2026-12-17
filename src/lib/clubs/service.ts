@@ -207,6 +207,7 @@ function toClubSummary(
     leaderUsername: string | null
     isMine: boolean
     rating?: number
+    warPoints?: number
   },
 ): ClubSummary {
   const emblem: ClubEmblem = isClubEmblem(row.emblem) ? row.emblem : 'bolt'
@@ -218,6 +219,7 @@ function toClubSummary(
     emblem,
     rating: extras.rating ?? Number(row.rating ?? 1000),
     warsPlayed: Number(row.wars_played ?? 0),
+    warPoints: extras.warPoints ?? 0,
     memberCount: extras.memberCount,
     leaderUsername: extras.leaderUsername,
     createdAt: row.created_at,
@@ -444,14 +446,17 @@ export async function getClubsOverview(
     ? allRows.filter((club) => club.name.toLowerCase().includes(term))
     : allRows
 
-  const [memberRows, ratingResult, leaderMap, myMembership] = await Promise.all([
-    memberRowsForClubs(rows.map((club) => club.id)),
-    table('club_rating_averages').select('club_id, rating'),
-    profilesByIds(rows.map((club) => club.leader_profile_id)),
-    viewer ? fetchMembership(viewer.profileId) : Promise.resolve(null),
-  ])
+  const [memberRows, ratingResult, leaderMap, myMembership, warScoreResult] =
+    await Promise.all([
+      memberRowsForClubs(rows.map((club) => club.id)),
+      table('club_rating_averages').select('club_id, rating'),
+      profilesByIds(rows.map((club) => club.leader_profile_id)),
+      viewer ? fetchMembership(viewer.profileId) : Promise.resolve(null),
+      table('club_war_scores').select('club_id, points'),
+    ])
   const { data: ratingData, error: ratingError } = ratingResult
   if (ratingError) throw ratingError
+  if (warScoreResult.error) throw warScoreResult.error
   const counts = new Map<string, number>()
   for (const member of memberRows) {
     counts.set(member.club_id, (counts.get(member.club_id) ?? 0) + 1)
@@ -462,6 +467,16 @@ export async function getClubsOverview(
       Number(row.rating ?? 1000),
     ]),
   )
+  const warPoints = new Map<string, number>()
+  for (const score of (warScoreResult.data ?? []) as {
+    club_id: string
+    points: number
+  }[]) {
+    warPoints.set(
+      score.club_id,
+      (warPoints.get(score.club_id) ?? 0) + Number(score.points ?? 0),
+    )
+  }
 
   const clubs = rows
     .map((club) =>
@@ -470,6 +485,7 @@ export async function getClubsOverview(
         leaderUsername: leaderMap.get(club.leader_profile_id)?.username ?? null,
         isMine: myMembership?.club_id === club.id,
         rating: ratings.get(club.id),
+        warPoints: warPoints.get(club.id) ?? 0,
       }),
     )
     .sort((left, right) => {

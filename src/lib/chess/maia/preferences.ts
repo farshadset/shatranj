@@ -21,7 +21,8 @@ const BOT_LEVEL_STORAGE_KEY = 'realtime-chess-bot-level'
  *
  * Validated against the whole ladder rather than against Maia's share of it,
  * because a remembered strength can now be any rung: the bottom of the ladder is
- * played by the scripted bot, and a player who chose 600 must still be given 600.
+ * played by the scripted heuristic, and a player who chose 300 must still be
+ * given 300.
  */
 export function readPreferredMaiaLevel(): string {
   try {

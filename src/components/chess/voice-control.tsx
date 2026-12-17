@@ -309,12 +309,12 @@ export function VoiceControl({
 
   const note =
     status === "starting"
-      ? "در حال آماده‌سازی میکروفون..."
+      ? "در حال آماده‌سازی میکروفون…"
       : status === "error"
         ? "میکروفون در دسترس نیست. از تنظیمات خاموشش کنید."
         : choiceLabels.length > 0
           ? `چند مهره می‌توانند این حرکت را انجام دهند: ${choiceLabels.join("، ")}. حرفش را بگو یا روی مهره بزن.`
-          : (hint ?? lastHeard ?? "در حال شنیدن...");
+          : (hint ?? lastHeard ?? "در حال شنیدن…");
 
   return (
     <div className={["relative", className].filter(Boolean).join(" ")}>

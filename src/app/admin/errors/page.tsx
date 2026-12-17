@@ -12,7 +12,8 @@ import { faDateTime, faNumber } from '@/components/admin/admin-format'
 
 export const metadata: Metadata = {
   title: 'خطاها | پنل مدیریت',
-  description: 'خطاهای مرورگر، درخواست‌های ناموفق و نشانه‌های نارضایتی بازیکنان.',
+  description:
+    'خطاهای مرورگر، درخواست‌های ناموفق، نشانه‌های نارضایتی و بازیابی‌های خودکار بازیکنان.',
 }
 
 /** Not cached: this page's whole point is what happened in the last few hours. */
@@ -36,14 +37,26 @@ const KIND_CLASSES: Record<string, string> = {
   network: 'border-sky-500/40 bg-sky-500/10 text-sky-200',
 }
 
-function KindBadge({ kind }: { kind: string }) {
+/**
+ * Some events are reports from the page that it repaired itself. They travel in
+ * the frustration bucket because they are still friction, but the label must say
+ * what they are so a repair is not mistaken for a new failure.
+ */
+const EVENT_NAME_LABELS: Record<string, string> = {
+  'auto-recovery': 'بازیابی خودکار',
+}
+
+function KindBadge({ kind, name }: { kind: string; name?: string }) {
+  const isRecovery = name === 'auto-recovery'
   return (
     <span
       className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-        KIND_CLASSES[kind] ?? 'border-slate-600 bg-slate-800 text-slate-300'
+        isRecovery
+          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+          : (KIND_CLASSES[kind] ?? 'border-slate-600 bg-slate-800 text-slate-300')
       }`}
     >
-      {KIND_LABELS[kind] ?? kind}
+      {isRecovery ? 'بازیابی خودکار' : (KIND_LABELS[kind] ?? kind)}
     </span>
   )
 }
@@ -79,12 +92,18 @@ export default async function AdminErrorsPage({
         : 'خواندن رویدادها ممکن نشد.'
   }
 
+  const autoRecoveryCount = summary
+    ? summary.groups
+        .filter((group) => group.name === 'auto-recovery')
+        .reduce((total, group) => total + group.count, 0)
+    : 0
+
   return (
     <AdminShell
       active="errors"
       permissions={principal.permissions}
       title="خطاها"
-      description="خطاهای ثبت‌شده از مرورگر بازیکنان، درخواست‌های ناموفق، و نشانه‌هایی مثل کلیک تکراری یا کلیکی که کاری نکرده — پیش از آنکه بازیکن آن را گزارش کند."
+      description="خطاهای ثبت‌شده از مرورگر بازیکنان، درخواست‌های ناموفق، نشانه‌هایی مثل کلیک تکراری یا کلیکی که کاری نکرده، و بازیابی‌های خودکاری که صفحه بدون آزار بازیکن انجام داده — پیش از آنکه بازیکن آن را گزارش کند."
     >
       <div data-testid="admin-errors" className="space-y-6">
         <div className="flex flex-wrap items-center gap-2">
@@ -121,11 +140,12 @@ export default async function AdminErrorsPage({
           </div>
         ) : summary ? (
           <>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               {[
                 { label: 'رویدادها', value: summary.total },
                 { label: 'مرورگرهای درگیر', value: summary.distinctClients },
-                { label: 'گروه‌های خطا', value: summary.groups.length },
+                { label: 'گروه‌ها', value: summary.groups.length },
+                { label: 'بازیابی خودکار', value: autoRecoveryCount },
                 {
                   label: 'آخرین رویداد',
                   text: summary.recent[0] ? faDateTime(summary.recent[0].createdAt) : '—',
@@ -169,11 +189,14 @@ export default async function AdminErrorsPage({
                     {summary.groups.map((group) => (
                       <tr key={group.fingerprint} className="align-top">
                         <td className="px-3 py-3">
-                          <KindBadge kind={group.kind} />
+                          <KindBadge kind={group.kind} name={group.name} />
                         </td>
                         <td className="px-3 py-3">
-                          <p className="font-mono text-[11px] text-slate-200">{group.name}</p>
+                          <p className="text-[11px] font-bold text-slate-200">
+                            {EVENT_NAME_LABELS[group.name] ?? group.name}
+                          </p>
                           <p className="mt-1 font-mono text-[10px] text-slate-500">
+                            {EVENT_NAME_LABELS[group.name] ? `${group.name} · ` : ''}
                             {group.fingerprint}
                           </p>
                         </td>
@@ -234,7 +257,7 @@ export default async function AdminErrorsPage({
                           {faDateTime(event.createdAt)}
                         </td>
                         <td className="px-3 py-2">
-                          <KindBadge kind={event.kind} />
+                          <KindBadge kind={event.kind} name={event.name} />
                           {event.source === 'server' ? (
                             <span className="mr-1 inline-flex rounded-full border border-slate-600 px-2 py-0.5 text-[10px] text-slate-400">
                               سرور
@@ -242,7 +265,7 @@ export default async function AdminErrorsPage({
                           ) : null}
                         </td>
                         <td className="px-3 py-2 font-mono text-[11px] text-slate-200">
-                          {event.name}
+                          {EVENT_NAME_LABELS[event.name] ?? event.name}
                         </td>
                         <td className="px-3 py-2 font-mono text-[11px] text-slate-400">
                           {event.route ?? '—'}

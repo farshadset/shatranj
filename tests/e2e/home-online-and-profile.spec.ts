@@ -744,7 +744,7 @@ test.describe('Home actions and profile registration', () => {
     await secondPage.getByTestId('footer-tab-home').click()
     await expect(secondPage.getByTestId('leave-guard-modal')).toBeVisible()
     await expect(secondPage.getByTestId('leave-guard-message')).toContainText('از بازی خارج می‌شوید؟')
-    await expect(secondPage.getByTestId('leave-guard-note')).toContainText('انصراف از ادامه بازی')
+    await expect(secondPage.getByTestId('leave-guard-note')).toContainText('تسلیم')
     await secondPage.getByTestId('leave-guard-stay').click()
     await expect(secondPage.getByTestId('leave-guard-modal')).toHaveCount(0)
     await expect(secondPage).toHaveURL(new RegExp(`room=${roomId}`))
@@ -835,7 +835,7 @@ test.describe('Home actions and profile registration', () => {
     await secondContext.close()
   })
 
-  test('waiting actions panel appears with retry and bot options', async ({ page }) => {
+  test('waiting actions panel appears with bot option and no retry button', async ({ page }) => {
     // Quick match claims any waiting room that already exists, and this database is
     // shared with real players, so a room someone else left open would seat us as
     // black and the waiting panel would never render. Retry until quick match finds
@@ -857,7 +857,8 @@ test.describe('Home actions and profile registration', () => {
     expect(visible, 'quick match never produced a room this player created').toBe(true)
 
     await expect(page.getByTestId('waiting-actions-panel')).toBeVisible()
-    await expect(page.getByTestId('waiting-retry-btn')).toBeVisible()
+    // The page renews and repairs the search itself; there is no retry button.
+    await expect(page.getByTestId('waiting-retry-btn')).toHaveCount(0)
     await expect(page.getByTestId('waiting-share-btn')).toHaveCount(0)
 
     // Closing the panel minimizes the search rather than ending it: the panel

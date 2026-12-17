@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, Square } from 'chess.js'
+import { chessFromStoredGame } from '@/lib/chess/stored-position'
 import { ChessBoard } from './chess-board'
 import { MoveList } from './move-list'
 import { MoveNavButton, MoveNavIcon, RematchIcon } from './move-nav'
@@ -301,7 +302,7 @@ export function PersonalChessRoom({
   const voiceSupported = useMemo(() => isSpeechRecognitionSupported(), [])
   const announceSupported = useMemo(() => isSpeechSynthesisSupported(), [])
 
-  const chessState = useMemo(() => new Chess(snapshot.fen), [snapshot.fen])
+  const chessState = useMemo(() => chessFromStoredGame(snapshot, snapshot.moves), [snapshot.fen, snapshot.pgn])
   const moveCount = snapshot.moves.length
 
   /**
@@ -347,6 +348,14 @@ export function PersonalChessRoom({
    *  بازنده، و مساوی به هر دو. A resigned game ends as مات with a reason, so the
    *  winner's seat still gets برد. */
   const seatResult = (seatColor: PlayerColor): PlayerStripResult | null => {
+    // A cancelled game is not a draw: aborted reasons and games with fewer than
+    // two plies were never played, so neither seat gets a result word for one.
+    if (
+      snapshot.drawReason?.startsWith('aborted:') ||
+      (snapshot.status === 'draw' && snapshot.moves.length < 2)
+    ) {
+      return { label: '0', tone: 'draw' }
+    }
     if (snapshot.status === 'draw') return { label: 'مساوی', tone: 'draw' }
     if (
       (snapshot.status === 'checkmate' || snapshot.status === 'timeout') &&
@@ -439,7 +448,7 @@ export function PersonalChessRoom({
       promotion: move.promotion,
     })
     if (!moveResult) {
-      setError('Move failed.')
+      setError('حرکت انجام نشد.')
       clearSelection()
       setPendingPromotion(null)
       return
@@ -830,7 +839,7 @@ const resetGame = () => {
             the row is only as tall as the board, so the list stops short of the page's
             end. The `1fr` row is what hands that height to the aside rather than
             leaving it stacked at the top of a taller grid box. */}
-        <section className="grid flex-1 grid-rows-[auto_1fr] gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:gap-y-5">
+        <section className="grid flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr] gap-x-5 gap-y-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:gap-y-5">
           <div className="flex min-h-0 flex-col items-center gap-4">
             {/* نوارهای بازیکن هم‌عرض تخته‌اند و به آن چسبیده‌اند: هر سه در یک جعبه
                 با همان سقف عرضِ ارتفاع صفحه‌اند، همان قابی که اتاق آنلاین به کار
@@ -858,7 +867,7 @@ const resetGame = () => {
             {pendingPromotion ? (
               <section className="w-full rounded-[4px] bg-[#262421] p-3">
                 <p className="mb-3 text-sm font-semibold text-[#f0f0f0]" data-testid="personal-promotion-picker-title">
-                  انتخاب مهره ارتقای سرباز
+                  مهرهٔ ارتقا را انتخاب کن
                 </p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {pendingPromotion.options.map((promotion) => {
@@ -885,7 +894,7 @@ const resetGame = () => {
                   onClick={() => setPendingPromotion(null)}
                   className="mt-3 rounded-[4px] bg-[#403d39] px-3 py-1.5 text-xs font-semibold text-[#f0f0f0] transition-colors hover:bg-[#4a4744]"
                 >
-                  انصراف
+                  لغو
                 </button>
               </section>
             ) : null}
@@ -1008,7 +1017,7 @@ const resetGame = () => {
                   onClick={() => setResignConfirmOpen(true)}
                   data-testid="chat-resign-btn"
                   className="mr-auto rounded-[4px] px-2 py-2 transition-colors hover:bg-[#403d39] disabled:cursor-not-allowed disabled:opacity-40"
-                  title="انصراف"
+                  title="تسلیم"
                 >
                   <img
                     src="/icons/enseraf.webp"
@@ -1062,7 +1071,7 @@ const resetGame = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
           <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
             <p className="mb-4 text-center text-sm font-semibold text-[#f3efe8]">
-              مطمئنید میخواهید انصراف دهید؟
+              مطمئنی می‌خواهی تسلیم شوی؟
             </p>
             <div className="flex items-center justify-center gap-3">
               <button
@@ -1073,7 +1082,7 @@ const resetGame = () => {
                 }}
                 className="rounded-[4px] bg-[#df3c2c] px-5 py-2 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#c53a2b]"
               >
-                انصراف
+                تسلیم
               </button>
               <button
                 type="button"

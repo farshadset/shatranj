@@ -407,6 +407,20 @@ export function UserProfilePage({ target }: { target: string }) {
     }
   }
 
+  /**
+   * Takes the reader to the game room to play the account on screen. The
+   * presence chip is the only word on whether the friend is here: an account
+   * that is offline (or hides its presence from this reader) is told so
+   * instead of being handed a room nobody will answer in.
+   */
+  const handlePlayWithFriend = () => {
+    if (targetOnline !== true) {
+      showAppToast(`${trimmedTarget} در حال حاضر آفلاین است؛ لطفاً بعداً دوباره تلاش کنید.`)
+      return
+    }
+    router.push('/?tab=game')
+  }
+
   const joinedLabel = joinedAt
     ? new Intl.DateTimeFormat('fa-IR', { day: 'numeric', month: 'short', year: 'numeric' }).format(
         new Date(joinedAt),
@@ -554,7 +568,7 @@ export function UserProfilePage({ target }: { target: string }) {
                     would lie. Accepting makes them friends and the row becomes
                     the undo; rejecting dissolves the request and the row
                     returns to its offer. */
-                <div className="mt-3 -ml-2 flex w-[calc(100%_-_0.5rem)] gap-2 lg:mx-auto lg:w-[480px]">
+                <div className="mt-3 -ml-2 flex w-[calc(100%_-_0.5rem)] gap-2 lg:mx-0 lg:ml-0 lg:w-full">
                   <button
                     type="button"
                     onClick={() => handleRespondToTargetRequest('accept')}
@@ -581,18 +595,44 @@ export function UserProfilePage({ target }: { target: string }) {
                   </button>
                 </div>
               ) : targetRelation === 'friend' ? (
-                <button
-                  type="button"
-                  onClick={handleRemoveTargetFriend}
-                  disabled={isResponding}
-                  data-testid="profile-remove-friend"
-                  className={`${relationButtonClass} mt-3 w-[calc(100%_-_0.5rem)] bg-[#2A2A2A] hover:bg-[#333333] lg:mx-auto lg:w-[480px]`}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
-                    <path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z" fill="currentColor" />
-                  </svg>
-                  {isResponding ? '…' : 'لغو دوستی'}
-                </button>
+                <div className="mt-3 flex w-[calc(100%_-_0.5rem)] items-stretch gap-2 lg:mx-0 lg:w-full">
+                  <button
+                    type="button"
+                    onClick={handlePlayWithFriend}
+                    data-testid="profile-play-friend"
+                    aria-label="بازی با دوست"
+                    title="بازی با دوست"
+                    className="group relative flex w-8 shrink-0 items-center justify-center overflow-hidden rounded-[4px] shadow-[0_1px_1px_rgba(0,0,0,0.7),0_8px_18px_-10px_rgba(0,0,0,0.6)] transition-[transform,box-shadow,filter] duration-150 hover:brightness-110 active:translate-y-[2px] active:shadow-[0_1px_2px_rgba(0,0,0,0.5)]"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 scale-110 [background-image:conic-gradient(#d6d6d6_0_25%,#8a8a8a_0_50%,#d6d6d6_0_75%,#8a8a8a_0_100%)] [background-size:16px_16px] blur-[1px]"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 rounded-[4px] shadow-[inset_0_1px_0_rgba(255,255,255,0.3),inset_0_-2px_3px_-2px_rgba(0,0,0,0.45)] group-active:shadow-[inset_0_1px_0_rgba(255,255,255,0.18),inset_0_-1px_2px_-1px_rgba(0,0,0,0.4)]"
+                    />
+                    <svg
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      className="relative h-6 w-6 shrink-0 overflow-visible [filter:drop-shadow(0_-1px_0_rgba(255,255,255,0.75))_drop-shadow(0_1px_1px_rgba(0,0,0,0.55))]"
+                    >
+                      <path d="M15 2H9V9H2V15H9V22H15V15H22V9H15Z" fill="#3A7D78" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRemoveTargetFriend}
+                    disabled={isResponding}
+                    data-testid="profile-remove-friend"
+                    className={`${relationButtonClass} flex-1 bg-[#2A2A2A] hover:bg-[#333333]`}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
+                      <path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z" fill="currentColor" />
+                    </svg>
+                    {isResponding ? '…' : 'لغو دوستی'}
+                  </button>
+                </div>
               ) : targetRelation === 'outgoing' ? (
                 /* The reader's own request is still on the account's desk: the
                     offer would send a second one that the route refuses, so
@@ -601,7 +641,7 @@ export function UserProfilePage({ target }: { target: string }) {
                   type="button"
                   disabled
                   data-testid="profile-outgoing-request"
-                  className={`${relationButtonClass} mt-3 w-[calc(100%_-_0.5rem)] bg-[#2F5F8F] lg:mx-auto lg:w-[480px]`}
+                  className={`${relationButtonClass} mt-3 w-[calc(100%_-_0.5rem)] bg-[#2F5F8F] lg:mx-0 lg:w-full`}
                 >
                   درخواست ارسال شده
                 </button>
@@ -611,7 +651,7 @@ export function UserProfilePage({ target }: { target: string }) {
                   onClick={handleSendFriendRequest}
                   disabled={isSendingFriendRequest}
                   data-testid="profile-add-friend"
-                  className={`${relationButtonClass} mt-3 -ml-2 w-[calc(100%_-_0.5rem)] bg-[#2F5F8F] hover:bg-[#3A73A8] lg:mx-auto lg:w-[480px]`}
+                  className={`${relationButtonClass} mt-3 -ml-2 w-[calc(100%_-_0.5rem)] bg-[#2F5F8F] hover:bg-[#3A73A8] lg:mx-0 lg:ml-0 lg:w-full`}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
                     <path d="M19 11H13V5h-2v6H5v2h6v6h2v-6h6z" fill="currentColor" />

@@ -5,6 +5,7 @@ import { RoomLeaveWatcher } from '@/components/chess/room-leave-watcher'
 import { SeatReturn } from '@/components/chess/seat-return'
 import { VisitBeacon } from '@/components/visits/visit-beacon'
 import { PwaClient } from '@/components/pwa/pwa-client'
+import { ZoomLock } from '@/components/pwa/zoom-lock'
 import { SoundEffectsInstaller } from '@/components/sound/sound-effects-installer'
 import { TelemetryClient } from '@/components/telemetry/telemetry-client'
 import { WarmupClient } from '@/components/warmup/warmup-client'
@@ -66,8 +67,11 @@ export const metadata: Metadata = {
  * card's buttons zoomed again. Declared once here in the typed form Next
  * renders exactly once.
  *
- * `maximumScale: 1` is what stops the unwanted zoom (iOS keeps pinch-to-zoom
- * for accessibility regardless; Android reads `userScalable: false` too).
+ * `maximumScale: 1` is what stops the unwanted zoom on Android, which also
+ * reads `userScalable: false`. iOS Safari keeps pinch-to-zoom for
+ * accessibility whatever this tag says, so the gesture is cancelled in the
+ * browser instead — that is what `ZoomLock` beside the toast is for, and the
+ * zoom-lock spec holds both halves of it.
  */
 export const viewport: Viewport = {
   width: 'device-width',
@@ -107,6 +111,9 @@ export default function RootLayout({
         {/* Registers the service worker and, on Android, offers to install the
             site as an app. Mounted once at the root, like the toast above. */}
         <PwaClient />
+        {/* Cancels the phone gestures the viewport tag cannot: Safari's pinch and
+            Android's two-finger pinch. Mounted once, like the worker. */}
+        <ZoomLock />
         {/* The browser's error feed. Mounted once, like the toast and the worker,
             so a page's failure is reported without the page having to know how. */}
         <TelemetryClient />

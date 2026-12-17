@@ -344,8 +344,10 @@ test.describe("elo ratings end to end", () => {
     await seed(request, blackGuest, 1600);
 
     // Stalemate needs a position no opening reaches in a handful of moves, so the
-    // stored FEN is set to one where a single queen move ends the game: Qe6-f7 leaves
-    // the black king on h8 with no legal square and no check. The clock and the
+    // stored FEN is set to a two-ply miniature: white's knight steps to b3 and
+    // black's queen takes it from d5, leaving the lone white king on a1 with no
+    // legal square and no check. Both seats make a half-move, so the ladder counts
+    // the game and the stalemate is rated as the draw it was. The clock and the
     // opening timer are cleared so only the stalemate decides the game.
     //
     // The room itself is also built directly in the database: an active room that
@@ -371,7 +373,7 @@ test.describe("elo ratings end to end", () => {
       body: JSON.stringify({
         room_id: roomId,
         status: "active",
-        fen: "7k/8/4Q1K1/8/8/8/8/8 w - - 0 1",
+        fen: "8/8/8/3qk3/8/8/3N4/K7 w - - 0 1",
         turn: "white",
         white_player_id: whiteGuest,
         black_player_id: blackGuest,
@@ -386,6 +388,7 @@ test.describe("elo ratings end to end", () => {
     });
     expect(placed.ok, "the stalemate position should be storable").toBe(true);
     const whiteToken = `elo-stale-white-${stamp}`;
+    const blackToken = `elo-stale-black-${stamp}`;
     for (const seat of ["white", "black"]) {
       const res = await fetch(`${url}/rest/v1/rpc/create_game_session`, {
         method: "POST",
@@ -406,10 +409,18 @@ test.describe("elo ratings end to end", () => {
       headers,
     });
 
-    const played = await post(request, `/api/chess/rooms/${roomId}/move`, {
+    const opened = await post(request, `/api/chess/rooms/${roomId}/move`, {
       token: whiteToken,
-      from: "e6",
-      to: "f7",
+      from: "d2",
+      to: "b3",
+    });
+    expect(opened.status).toBe(200);
+    expect(opened.body.snapshot.status).toBe("active");
+
+    const played = await post(request, `/api/chess/rooms/${roomId}/move`, {
+      token: blackToken,
+      from: "d5",
+      to: "b3",
     });
     expect(played.status).toBe(200);
     expect(played.body.snapshot.status).toBe("draw");
@@ -491,18 +502,18 @@ test.describe("elo ratings end to end", () => {
         : route.continue(),
     );
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("button", { name: /تلاش مجدد/ })).toBeVisible({
+    await expect(page.getByTestId("room-boot-error")).toBeVisible({
       timeout: 20_000,
     });
+    await expect(page.getByRole("button", { name: /تلاش مجدد/ })).toHaveCount(0);
     const kept = await page.evaluate(
       (room) => localStorage.getItem(`realtime-chess-session:${room}`),
       roomId,
     );
     expect(kept, "the seat token must survive a failed reconnect").toBeTruthy();
 
-    // And the retry the page offers has to bring this same game back.
+    // The page rebuilds itself from the stored token; no button and no click.
     await page.unroute("**/api/chess/rooms/*");
-    await page.getByRole("button", { name: /تلاش مجدد/ }).click();
     await expect(moveList).toContainText("e4", { timeout: 30_000 });
     expect((await moveList.innerText()).replace(/\s+/g, " ").trim()).toBe(
       before,
@@ -1013,11 +1024,10 @@ test.describe("elo ratings end to end", () => {
     const panel = page.getByTestId("waiting-actions-panel");
     await expect(panel).toBeVisible();
 
-    // While it is still looking, the exits stay on the panel but the retry
-    // button rests: the page requeues on the reader's behalf, so pressing it
-    // now would say nothing (d36af15).
+    // While it is still looking, the exits stay on the panel and the page
+    // requeues on the reader's behalf; there is no retry button to press.
     await expect(page.getByTestId("waiting-searching-text")).toBeVisible();
-    await expect(page.getByTestId("waiting-retry-btn")).toBeDisabled();
+    await expect(page.getByTestId("waiting-retry-btn")).toHaveCount(0);
     await expect(page.getByTestId("waiting-share-btn")).toHaveCount(0);
     await expect(page.getByTestId("waiting-search-progress")).toBeVisible();
 
@@ -1038,7 +1048,7 @@ test.describe("elo ratings end to end", () => {
 
     await expect(page.getByTestId("waiting-actions-panel")).toBeVisible();
     await expect(page.getByTestId("waiting-searching-text")).toBeVisible();
-    await expect(page.getByTestId("waiting-retry-btn")).toBeDisabled();
+    await expect(page.getByTestId("waiting-retry-btn")).toHaveCount(0);
     await expect(page.getByTestId("waiting-search-progress")).toBeVisible();
     await expect(page.getByTestId("waiting-title-not-found")).toHaveCount(0);
   });
@@ -1456,7 +1466,7 @@ test.describe("elo ratings end to end", () => {
 
     // The board reports it in Persian, and says plainly that no rating moved.
     await expect(blackPage.getByTestId("game-abort-reason")).toHaveText(
-      "بازی لغو شد — یکی از بازیکنان انصراف داد. ریتینگ تغییری نکرد.",
+      "بازی لغو شد — یکی از بازیکنان آن را لغو کرد. ریتینگ تغییری نکرد.",
       { timeout: 20_000 },
     );
     // The opponent is told the same thing, without having asked for it.

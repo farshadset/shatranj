@@ -1,0 +1,6 @@
+[Unit]
+Description=chillichess site watchdog (one check per run)
+
+[Service]
+Type=oneshot
+ExecStart=/opt/chillichess/deploy/arvan/watchdog.sh

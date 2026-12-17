@@ -31,6 +31,17 @@ export function gameOverOutcome(
     return "noResult";
   }
   if (snapshot.drawReason?.startsWith("aborted:")) return "aborted";
+  // Fewer than two plies and no winner: both seats must have made a half-move
+  // before there is a result to call a draw, so the unfinished game is a
+  // cancellation rather than a مساوی.
+  if (
+    !snapshot.winner &&
+    snapshot.moves.length < 2 &&
+    snapshot.status !== "active" &&
+    snapshot.status !== "waiting"
+  ) {
+    return "aborted";
+  }
   // A timeout with no winner was not a flag fall — the room was closed without a
   // result. Calling that a draw put a «مساوی» title over a reason that named a
   // winner, which is the contradiction this guard removes.
@@ -81,7 +92,7 @@ const OUTCOME_STYLES: Record<GameOverOutcome, OutcomeStyle> = {
     icon: <MinusCircle strokeWidth={2.2} />,
     medallion:
       "bg-gradient-to-b from-[#6fbdb4] via-[#3A7D78] to-[#24514e] text-[#0c1517] shadow-[0_10px_30px_rgba(58,125,120,0.35)]",
-    title: "بازی به اتمام رسید",
+    title: "بازی بدون نتیجه ماند",
   },
 };
 
@@ -117,10 +128,17 @@ export interface GameOverModalProps {
    *
    * A finished game that was too short to count, or one played against the bot,
    * earns nothing — and a card that simply leaves the number out reads as a bug to
-   * a player who just watched the result land. The reason is shown as a word and
-   * kept as the tooltip, so the card never invents an explanation.
+   * a player who just watched the result land. The reason is kept as the tooltip,
+   * so the card never invents an explanation.
    */
   ratingUnratedReason?: string | null;
+  /**
+   * True when the card should say «بدون امتیاز» even without an explanation.
+   *
+   * A short agreed draw is one the ladder ignores; the player needs the status but
+   * not a paragraph explaining a decision they cannot act on.
+   */
+  ratingUnrated?: boolean;
   onRematch: () => void;
   onNewGame: () => void;
   onClose: () => void;
@@ -148,6 +166,7 @@ export function GameOverModal({
   rematchLocked = false,
   ratingDelta = null,
   ratingUnratedReason = null,
+  ratingUnrated = false,
   onRematch,
   onNewGame,
   onClose,
@@ -158,8 +177,8 @@ export function GameOverModal({
 
   const outcome = gameOverOutcome(snapshot, playerColor);
   const style = OUTCOME_STYLES[outcome];
-  // Both are games nobody really played: no mating line to review, and no
-  // opponent left to answer a rematch offer.
+  // Both are games nobody really played, so there is no mating line to
+  // review. The rematch stays: the opponent is usually still in the room.
   const isAborted = outcome === "aborted" || outcome === "noResult";
   const moveCount = snapshot.moves.length;
   // No first move means no board time to measure: the numbers row would count
@@ -228,7 +247,16 @@ export function GameOverModal({
             className="mt-3 text-sm leading-6 text-[#b9b5ae]"
             data-testid="game-abort-reason"
           >
-            {gameResultText(snapshot)}
+            {gameResultText(snapshot)
+              .split("\n")
+              .map((line, index) => (
+                <span
+                  key={index}
+                  className={index === 0 ? "block" : "mt-0.5 block text-xs leading-5"}
+                >
+                  {line}
+                </span>
+              ))}
           </p>
 
           <dl className="mt-5 flex items-center justify-center gap-6">
@@ -274,7 +302,7 @@ export function GameOverModal({
                   {ratingDelta > 0 ? `+${ratingDelta}` : ratingDelta}
                 </dd>
               </div>
-            ) : !isAborted && ratingUnratedReason ? (
+            ) : !isAborted && (ratingUnrated || ratingUnratedReason) ? (
               // Nothing was won or lost, and this is the card that has to say so:
               // a missing column reads as an unfinished screen, while «بدون امتیاز»
               // says the game itself was not one the ladder counts.
@@ -283,7 +311,7 @@ export function GameOverModal({
                 <dd
                   className="mt-0.5 text-lg font-bold text-[#8f8a84]"
                   data-testid="game-over-rating-unrated"
-                  title={ratingUnratedReason}
+                  title={ratingUnratedReason ?? undefined}
                 >
                   بدون امتیاز
                 </dd>
@@ -292,65 +320,64 @@ export function GameOverModal({
           </dl>
 
           <div className="mt-6 flex flex-col gap-2">
-            {/* An aborted game has no mating line to review and — an un-played
-                room being dead — no opponent to answer a rematch offer, so only
-                the way forward it has is offered. */}
+            {/* An aborted game has no mating line to review, so the analysis
+                action is withheld — but the rematch is not: both seats are
+                usually still sitting in the room when a game that never
+                started is cancelled, and asking again is the same offer the
+                room's own rematch key sends. An opponent who is in fact gone
+                is refused by the server and the button locks. */}
             {!isAborted ? (
-              <>
-                <a
-                  href={`/analysis?room=${snapshot.roomId}`}
-                  onClick={onClose}
-                  data-testid="game-over-analysis-btn"
-                  className={PRIMARY_BUTTON}
-                >
-                  <LineChart className="h-5 w-5 shrink-0" />
-                  تحلیل بازی
-                </a>
-                {rematchPending || rematchLocked ? (
-                  <button
-                    type="button"
-                    disabled
-                    data-testid="game-over-rematch-btn"
-                    title={
-                      rematchLocked
-                        ? "حریف شما از اتاق بازی خارج شده است."
-                        : undefined
-                    }
-                    className={`${SECONDARY_BUTTON} cursor-not-allowed opacity-60`}
-                  >
-                    <RefreshCw
-                      className={`h-5 w-5 shrink-0 ${
-                        rematchPending ? "animate-spin" : ""
-                      }`}
-                    />
-                    {rematchLocked
-                      ? "حریف خارج شده است"
-                      : "در انتظار پاسخ حریف"}
-                    {!rematchLocked &&
-                    rematchPendingSecondsLeft !== null
-                      ? ` (${toPersianDigits(String(rematchPendingSecondsLeft))} ثانیه)`
-                      : ""}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onRematch}
-                    data-testid="game-over-rematch-btn"
-                    className={SECONDARY_BUTTON}
-                  >
-                    <RefreshCw className="h-5 w-5 shrink-0" />
-                    بازی مجدد
-                  </button>
-                )}
-              </>
+              <a
+                href={`/analysis?room=${snapshot.roomId}`}
+                onClick={onClose}
+                data-testid="game-over-analysis-btn"
+                className={PRIMARY_BUTTON}
+              >
+                <LineChart className="h-5 w-5 shrink-0" />
+                تحلیل بازی
+              </a>
             ) : null}
+            {rematchPending || rematchLocked ? (
+              <button
+                type="button"
+                disabled
+                data-testid="game-over-rematch-btn"
+                title={
+                  rematchLocked
+                    ? "حریف شما از اتاق بازی خارج شده است."
+                    : undefined
+                }
+                className={`${SECONDARY_BUTTON} cursor-not-allowed opacity-60`}
+              >
+                <RefreshCw
+                  className={`h-5 w-5 shrink-0 ${
+                    rematchPending ? "animate-spin" : ""
+                  }`}
+                />
+                {rematchLocked
+                  ? "حریف خارج شده است"
+                  : "در انتظار پاسخ حریف"}
+                {!rematchLocked &&
+                rematchPendingSecondsLeft !== null
+                  ? ` (${toPersianDigits(String(rematchPendingSecondsLeft))} ثانیه)`
+                  : ""}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onRematch}
+                data-testid="game-over-rematch-btn"
+                className={isAborted ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+              >
+                <RefreshCw className="h-5 w-5 shrink-0" />
+                بازی مجدد
+              </button>
+            )}
             <button
               type="button"
               onClick={onNewGame}
-              data-testid={
-                isAborted ? "game-over-rematch-btn" : "game-over-new-game-btn"
-              }
-              className={isAborted ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+              data-testid="game-over-new-game-btn"
+              className={SECONDARY_BUTTON}
             >
               <Swords className="h-5 w-5 shrink-0" />
               بازی جدید

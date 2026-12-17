@@ -14,6 +14,13 @@ import {
   normalizeClassroomName,
 } from './http'
 import {
+  clearStudentLayers,
+  replaceLayer,
+  sanitizeDrawing,
+  sanitizeStoredDrawing,
+  withoutLayer,
+} from './drawing'
+import {
   finishMatch,
   MATCH_MAX_INCREMENT_MS,
   MATCH_MAX_TIME_MS,
@@ -69,7 +76,6 @@ const SYSTEM_HISTORY = 40
 const EVENT_BATCH = 200
 const MAX_CHAT_LENGTH = 2_000
 const MAX_SIGNAL_BYTES = 96_000
-const MAX_DRAWING_ITEMS = 32
 
 const ROOM_ADJECTIVES = [
   'calm',
@@ -211,6 +217,8 @@ function initialState(): ClassroomState {
     shareAnalysis: false,
     analysis: null,
     drawing: emptyDrawing(),
+    studentDrawing: false,
+    drawingEpoch: 0,
     match: null,
     updatedAt: Date.now(),
   }
@@ -248,13 +256,12 @@ function stateOf(row: RoomRow): ClassroomState {
     onlyCoach,
     shareAnalysis,
     analysis: shareAnalysis ? sanitizeAnalysis(value.analysis) : null,
-    drawing:
-      value.drawing && typeof value.drawing === 'object'
-        ? {
-            arrows: Array.isArray(value.drawing.arrows) ? value.drawing.arrows : [],
-            highlights: Array.isArray(value.drawing.highlights) ? value.drawing.highlights : [],
-          }
-        : emptyDrawing(),
+    drawing: sanitizeStoredDrawing(value.drawing),
+    studentDrawing: value.studentDrawing === true,
+    drawingEpoch:
+      typeof value.drawingEpoch === 'number' && Number.isFinite(value.drawingEpoch)
+        ? Math.max(0, Math.floor(value.drawingEpoch))
+        : 0,
     match: sanitizeMatch(value.match),
   }
 }
@@ -270,7 +277,6 @@ function toParticipant(row: ParticipantRow): ClassroomParticipant {
       : 'none') as ClassroomControl,
     chatMuted: row.chat_muted === true,
     micMuted: row.mic_muted === true,
-    cameraMuted: row.camera_muted === true,
     inCall: (row as ParticipantRow & { in_call?: boolean }).in_call === true,
     joinedAt: epoch(row.joined_at),
     lastSeenAt,
@@ -607,39 +613,16 @@ function moveFromChess(move: Move): ClassroomMove {
 function withPosition(state: ClassroomState, ply: number, patch: Partial<ClassroomState> = {}): ClassroomState {
   const bounded = Math.max(0, Math.min(ply, state.moves.length))
   const position = derivePosition(state, bounded)
+  const clearsDrawing = patch.drawing !== undefined
   return {
     ...state,
     ...patch,
     ply: bounded,
     fen: position.fen,
     pgn: position.pgn,
+    drawingEpoch: clearsDrawing ? (state.drawingEpoch ?? 0) + 1 : state.drawingEpoch ?? 0,
     updatedAt: Date.now(),
   }
-}
-
-function sanitizeDrawing(drawing: ClassroomDrawing): ClassroomDrawing {
-  const validSquare = (value: unknown): value is Square =>
-    typeof value === 'string' && /^[a-h][1-8]$/.test(value)
-  const validColor = (value: unknown): value is 'amber' | 'green' | 'blue' =>
-    value === 'amber' || value === 'green' || value === 'blue'
-  const arrows = Array.isArray(drawing.arrows)
-    ? drawing.arrows
-        .filter(
-          (arrow) =>
-            arrow &&
-            validSquare(arrow.from) &&
-            validSquare(arrow.to) &&
-            arrow.from !== arrow.to &&
-            validColor(arrow.color),
-        )
-        .slice(-MAX_DRAWING_ITEMS)
-    : []
-  const highlights = Array.isArray(drawing.highlights)
-    ? drawing.highlights
-        .filter((highlight) => highlight && validSquare(highlight.square) && validColor(highlight.color))
-        .slice(-MAX_DRAWING_ITEMS)
-    : []
-  return { arrows, highlights }
 }
 
 function loadState(
@@ -667,6 +650,7 @@ function loadState(
       fen: startFen,
       pgn: '',
       drawing: emptyDrawing(),
+      drawingEpoch: (state.drawingEpoch ?? 0) + 1,
       updatedAt: Date.now(),
     }
   }
@@ -689,6 +673,7 @@ function loadState(
       fen: startFen,
       pgn: parsed.pgn(),
       drawing: emptyDrawing(),
+      drawingEpoch: (state.drawingEpoch ?? 0) + 1,
       match: null,
       updatedAt: Date.now(),
     }
@@ -709,6 +694,7 @@ function loadState(
       fen: chess.fen(),
       pgn: '',
       drawing: emptyDrawing(),
+      drawingEpoch: (state.drawingEpoch ?? 0) + 1,
       match: null,
       updatedAt: Date.now(),
     }
@@ -1234,7 +1220,6 @@ async function assignMatchSeats(
 type ParticipantChannelPatch = {
   chat_muted?: boolean
   mic_muted?: boolean
-  camera_muted?: boolean
 }
 
 async function updateParticipantChannels(
@@ -1430,26 +1415,57 @@ export async function applyClassroomAction(
     if (matchActive) {
       throw new ChessApiError(409, 'CLASSROOM_MATCH_LOCKED', 'ابتدا مسابقه را پایان دهید.')
     }
-    const updated = await writeState(roomId, roomRow.version, initialState())
+    const next: ClassroomState = {
+      ...initialState(),
+      studentDrawing: state.studentDrawing,
+      drawingEpoch: (state.drawingEpoch ?? 0) + 1,
+    }
+    const updated = await writeState(roomId, roomRow.version, next)
     notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
   if (action.type === 'drawing') {
-    if (!isHost && me.control !== 'full') {
-      throw new ChessApiError(403, 'CLASSROOM_HOST_ONLY', 'رسم روی تخته فقط توسط مربی یا دارنده کنترل کامل انجام می‌شود.')
+    const coachLevel = isHost || me.control === 'full'
+    if (!coachLevel && !state.studentDrawing) {
+      throw new ChessApiError(
+        403,
+        'CLASSROOM_DRAWING_CLOSED',
+        'دسترسی رسم روی تخته برای دانش‌آموزان فعال نیست.',
+      )
     }
-    const next = { ...state, drawing: sanitizeDrawing(action.drawing), updatedAt: Date.now() }
+    if (typeof action.fen === 'string' && action.fen !== state.fen) {
+      return getClassroomSession(roomId, token)
+    }
+    const ownerId = coachLevel ? null : me.id
+    const next = {
+      ...state,
+      drawing: replaceLayer(state.drawing, ownerId, sanitizeDrawing(action.drawing)),
+      updatedAt: Date.now(),
+    }
     const updated = await writeState(roomId, roomRow.version, next)
     notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
   }
 
   if (action.type === 'clearDrawing') {
-    if (!isHost && me.control !== 'full') {
-      throw new ChessApiError(403, 'CLASSROOM_HOST_ONLY', 'پاک کردن رسم فقط توسط مربی انجام می‌شود.')
+    const coachLevel = isHost || me.control === 'full'
+    if (!coachLevel) {
+      const next = {
+        ...state,
+        drawing: withoutLayer(state.drawing, me.id),
+        updatedAt: Date.now(),
+      }
+      const updated = await writeState(roomId, roomRow.version, next)
+      notifyClassroomChanged(roomId)
+      return sessionFrom(updated, roomId, token)
     }
-    const next = { ...state, drawing: emptyDrawing(), updatedAt: Date.now() }
+    const next = {
+      ...state,
+      drawing: emptyDrawing(),
+      drawingEpoch: (state.drawingEpoch ?? 0) + 1,
+      updatedAt: Date.now(),
+    }
     const updated = await writeState(roomId, roomRow.version, next)
     notifyClassroomChanged(roomId)
     return sessionFrom(updated, roomId, token)
@@ -1506,6 +1522,7 @@ export async function applyClassroomAction(
     const openEnrollment = booleanField(action.openEnrollment)
     const onlyCoach = booleanField(action.onlyCoach)
     const shareAnalysis = booleanField(action.shareAnalysis)
+    const studentDrawing = booleanField(action.studentDrawing)
 
     if (coachInMatch && (onlyCoach === true || shareAnalysis === true)) {
       throw new ChessApiError(
@@ -1539,6 +1556,13 @@ export async function applyClassroomAction(
     if (shareAnalysis !== undefined) {
       patch.shareAnalysis = shareAnalysis && (patch.onlyCoach ?? state.onlyCoach)
       if (!patch.shareAnalysis) patch.analysis = null
+    }
+    if (studentDrawing !== undefined) {
+      patch.studentDrawing = studentDrawing
+      // Marks are shared only while access is open. Closing it removes the shared
+      // copies; each student's own client keeps its private layer and republishes it
+      // when the coach opens access again.
+      if (!studentDrawing) patch.drawing = clearStudentLayers(state.drawing)
     }
     if (Object.keys(patch).length === 0) {
       notifyClassroomChanged(roomId)
@@ -1585,7 +1609,6 @@ export async function applyClassroomAction(
     const patch: ParticipantChannelPatch = {}
     if (typeof action.chatMuted === 'boolean') patch.chat_muted = action.chatMuted
     if (typeof action.micMuted === 'boolean') patch.mic_muted = action.micMuted
-    if (typeof action.cameraMuted === 'boolean') patch.camera_muted = action.cameraMuted
     if (Object.keys(patch).length === 0) {
       throw new ChessApiError(400, 'CLASSROOM_MODERATION_EMPTY', 'دسترسی‌ای برای تغییر انتخاب نشده است.')
     }
@@ -1601,13 +1624,6 @@ export async function applyClassroomAction(
     if (patch.mic_muted !== undefined) {
       changes.push(
         patch.mic_muted ? `صدای «${target.name}» بسته شد.` : `صدای «${target.name}» باز شد.`,
-      )
-    }
-    if (patch.camera_muted !== undefined) {
-      changes.push(
-        patch.camera_muted
-          ? `تصویر «${target.name}» بسته شد.`
-          : `تصویر «${target.name}» باز شد.`,
       )
     }
     await insertSystemEvent(roomId, changes.join(' '))
@@ -1706,6 +1722,8 @@ export async function applyClassroomAction(
       onlyCoach: state.onlyCoach,
       shareAnalysis: state.shareAnalysis,
       analysis: null,
+      studentDrawing: state.studentDrawing,
+      drawingEpoch: (state.drawingEpoch ?? 0) + 1,
       match,
       updatedAt: now,
     }

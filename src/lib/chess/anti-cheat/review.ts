@@ -270,7 +270,7 @@ function findSoundSacrifice(
      changed nothing is not what this class is for. */
   if (winBefore >= ALREADY_WON) return null
 
-  return `قربانی ${pieceNameFor(loss)}`
+  return `فدای ${pieceNameFor(loss)}`
 }
 
 /**

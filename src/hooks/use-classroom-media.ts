@@ -8,8 +8,17 @@ import { classroomCallLimit } from '@/lib/classroom/limits'
 import type { ClassroomEvent, ClassroomSession, ClassroomSignal } from '@/lib/classroom/types'
 
 const STUN_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
+  {
+    urls: [
+      'stun:stun.l.google.com:19302',
+      'stun:stun1.l.google.com:19302',
+      'stun:stun2.l.google.com:19302',
+      'stun:stun3.l.google.com:19302',
+      'stun:stun4.l.google.com:19302',
+      'stun:stun.cloudflare.com:3478',
+      'stun:stun.nextcloud.com:443',
+    ],
+  },
 ]
 
 /**
@@ -20,6 +29,24 @@ const STUN_SERVERS: RTCIceServer[] = [
  * direct/STUN path: a relay is only selected when that path fails.
  */
 
+/**
+ * Recovery ladder for one peer connection.
+ *
+ * `disconnected` is usually transient, so it gets a grace window. A `failed`
+ * connection is first asked to restart ICE in place; if that does not bring it
+ * back the peer is rebuilt from scratch. Backoff keeps a flapping link from
+ * flooding the signal table, and the total (~37s) stays under the 45s presence
+ * window so a participant who closed their tab is pruned before it can trigger
+ * a reload for everyone still in the call.
+ */
+const PEER_DISCONNECT_GRACE_MS = 4_000
+const PEER_RECOVERY_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000] as const
+const CALL_WATCHDOG_MS = 3_000
+const CALL_STUCK_RELOAD_MS = 50_000
+const CALL_RELOAD_GUARD_MS = 120_000
+const CALL_REJOIN_PREFIX = 'chillichess.classroom.call-rejoin.'
+const CALL_RELOAD_PREFIX = 'chillichess.classroom.call-reload.'
+
 export interface ClassroomMedia {
   inCall: boolean
   joining: boolean
@@ -27,6 +54,7 @@ export interface ClassroomMedia {
   permissionError: string | null
   localStream: MediaStream | null
   remoteStreams: Record<string, MediaStream>
+  remoteAudio: Record<string, boolean>
   joinCall: () => Promise<void>
   leaveCall: () => Promise<void>
   toggleMic: () => void
@@ -51,7 +79,6 @@ function signalOf(event: ClassroomEvent): ClassroomSignal | null {
     return {
       type: 'media',
       audio: Boolean(event.payload.audio),
-      video: Boolean(event.payload.video),
     }
   }
   if (type === 'hangup') return { type: 'hangup' }
@@ -79,10 +106,14 @@ export function useClassroomMedia(
   const [permissionError, setPermissionError] = useState<string | null>(null)
   const [localStream, setLocalStream] = useState<MediaStream | null>(null)
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({})
+  const [remoteAudio, setRemoteAudio] = useState<Record<string, boolean>>({})
 
   const inCallRef = useRef(false)
   const micOnRef = useRef(true)
   const iceServersRef = useRef<RTCIceServer[]>(STUN_SERVERS)
+  const turnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const turnTtlRef = useRef(0)
+  const refreshTurnRef = useRef<() => void>(() => {})
   const localStreamRef = useRef<MediaStream | null>(null)
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map())
   const remoteCallsRef = useRef<Set<string>>(new Set())
@@ -90,6 +121,16 @@ export function useClassroomMedia(
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map())
   const outgoingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map())
   const outgoingIceTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const recoveryAttemptsRef = useRef<Map<string, number>>(new Map())
+  const recoveryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const unhealthySinceRef = useRef<Map<string, number>>(new Map())
+  const recoverPeerRef = useRef<(participantId: string, attempt: number) => Promise<void>>(
+    async () => {},
+  )
+  const refreshCallbackRef = useRef<() => Promise<void>>(async () => {})
+  const stuckRefreshRequestedRef = useRef<Set<string>>(new Set())
+  const reloadRequestedRef = useRef(false)
+  const rejoinAttemptedRef = useRef(false)
   const sessionRef = useRef(session)
   const signalRef = useRef(controller.signal)
 
@@ -102,6 +143,10 @@ export function useClassroomMedia(
   }, [controller.signal])
 
   useEffect(() => {
+    refreshCallbackRef.current = controller.refresh
+  }, [controller.refresh])
+
+  useEffect(() => {
     const timers = outgoingIceTimersRef.current
     return () => {
       for (const timer of timers.values()) clearTimeout(timer)
@@ -109,13 +154,31 @@ export function useClassroomMedia(
     }
   }, [])
 
+  const clearTurnTimer = useCallback(() => {
+    if (turnTimerRef.current) {
+      clearTimeout(turnTimerRef.current)
+      turnTimerRef.current = null
+    }
+  }, [])
+
+  const scheduleTurnRefresh = useCallback(() => {
+    clearTurnTimer()
+    const ttl = turnTtlRef.current
+    if (!inCallRef.current || ttl <= 0) return
+    const delay = Math.max(60_000, (ttl - 300) * 1000)
+    turnTimerRef.current = setTimeout(() => {
+      turnTimerRef.current = null
+      refreshTurnRef.current()
+    }, delay)
+  }, [clearTurnTimer])
+
   useEffect(() => {
     const stream = localStreamRef.current
     if (!stream || session?.me.micMuted !== true || !micOnRef.current) return
     for (const track of stream.getAudioTracks()) track.enabled = false
     micOnRef.current = false
     setMicOn(false)
-    void signalRef.current(null, { type: 'media', audio: false, video: false })
+    void signalRef.current(null, { type: 'media', audio: false })
   }, [session?.me.micMuted])
 
   /**
@@ -153,6 +216,62 @@ export function useClassroomMedia(
       )
     },
     [flushOutgoingIce],
+  )
+
+  const clearPeerRecovery = useCallback((participantId: string) => {
+    const timer = recoveryTimersRef.current.get(participantId)
+    if (timer) {
+      clearTimeout(timer)
+      recoveryTimersRef.current.delete(participantId)
+    }
+    recoveryAttemptsRef.current.delete(participantId)
+    unhealthySinceRef.current.delete(participantId)
+    stuckRefreshRequestedRef.current.delete(participantId)
+  }, [])
+
+  /**
+   * Last resort when every in-place repair failed.
+   *
+   * The reload is guarded per tab: if this tab already reloaded recently and the
+   * call is still broken, reloading again would only loop. A one-shot flag tells
+   * the fresh page to rejoin the call it was in.
+   */
+  const requestPageReload = useCallback(() => {
+    if (reloadRequestedRef.current || typeof window === 'undefined') return
+    const roomId = sessionRef.current?.room.roomId
+    if (!roomId) return
+    reloadRequestedRef.current = true
+    try {
+      const last = Number(window.sessionStorage.getItem(`${CALL_RELOAD_PREFIX}${roomId}`) ?? 0)
+      if (Number.isFinite(last) && last > 0 && Date.now() - last < CALL_RELOAD_GUARD_MS) {
+        console.warn('[classroom] call recovery exhausted; reload guard is active')
+        return
+      }
+      window.sessionStorage.setItem(`${CALL_RELOAD_PREFIX}${roomId}`, String(Date.now()))
+      window.sessionStorage.setItem(`${CALL_REJOIN_PREFIX}${roomId}`, '1')
+    } catch {
+      return
+    }
+    console.warn('[classroom] call could not be recovered; reloading the page')
+    window.location.reload()
+  }, [])
+
+  const scheduleRecovery = useCallback(
+    (participantId: string, immediate = false) => {
+      if (!inCallRef.current || !localStreamRef.current) return
+      if (!remoteCallsRef.current.has(participantId)) return
+      if (recoveryTimersRef.current.has(participantId)) return
+      const attempt = recoveryAttemptsRef.current.get(participantId) ?? 0
+      if (attempt >= PEER_RECOVERY_BACKOFF_MS.length) return
+      recoveryAttemptsRef.current.set(participantId, attempt + 1)
+      const delay = immediate ? 0 : PEER_RECOVERY_BACKOFF_MS[attempt]
+      const timer = setTimeout(() => {
+        recoveryTimersRef.current.delete(participantId)
+        void recoverPeerRef.current(participantId, attempt)
+      }, delay)
+      recoveryTimersRef.current.set(participantId, timer)
+    },
+    [],
   )
 
   const closePeer = useCallback((participantId: string) => {
@@ -205,20 +324,43 @@ export function useClassroomMedia(
         setRemoteStreams((previous) => ({ ...previous, [participantId]: incoming }))
       }
       peer.onconnectionstatechange = () => {
-        if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
-          remoteCallsRef.current.delete(participantId)
-          closePeer(participantId)
+        const state = peer.connectionState
+        if (state === 'connected') {
+          clearPeerRecovery(participantId)
+          return
+        }
+        if (state === 'disconnected') {
+          if (recoveryTimersRef.current.has(participantId)) return
+          const timer = setTimeout(() => {
+            recoveryTimersRef.current.delete(participantId)
+            const current = peersRef.current.get(participantId)
+            if (current?.connectionState === 'connected') {
+              clearPeerRecovery(participantId)
+              return
+            }
+            scheduleRecovery(participantId, true)
+          }, PEER_DISCONNECT_GRACE_MS)
+          recoveryTimersRef.current.set(participantId, timer)
+          return
+        }
+        if (state === 'failed' || state === 'closed') {
+          scheduleRecovery(participantId)
         }
       }
       peersRef.current.set(participantId, peer)
       return peer
     },
-    [closePeer, flushOutgoingIce, queueOutgoingIce],
+    [clearPeerRecovery, flushOutgoingIce, queueOutgoingIce, scheduleRecovery],
   )
 
   const makeOffer = useCallback(
     async (participantId: string): Promise<void> => {
-      if (peersRef.current.has(participantId)) return
+      const existing = peersRef.current.get(participantId)
+      if (existing) {
+        const state = existing.connectionState
+        if (state !== 'failed' && state !== 'closed') return
+        closePeer(participantId)
+      }
       const peer = ensurePeer(participantId)
       if (!peer) return
       try {
@@ -236,6 +378,73 @@ export function useClassroomMedia(
     },
     [ensurePeer, closePeer],
   )
+
+  /**
+   * Repairs one dead peer connection in place, or rebuilds it from scratch.
+   *
+   * The smaller id owns negotiation, so only it can restart ICE. The larger id
+   * cannot send an offer; it drops its half and sends a targeted hangup followed
+   * by a media announcement, which makes the offerer discard its stale peer and
+   * negotiate a fresh one. The announcement also re-claims the answerer's seat,
+   * which the server released on the hangup signal.
+   */
+  const recoverPeer = useCallback(
+    async (participantId: string, attempt: number): Promise<void> => {
+      if (!inCallRef.current || !localStreamRef.current) return
+      if (!remoteCallsRef.current.has(participantId)) return
+      const me = sessionRef.current?.me
+      if (!me) return
+      const peer = peersRef.current.get(participantId)
+      const state = peer?.connectionState
+      if (state === 'connected') {
+        clearPeerRecovery(participantId)
+        return
+      }
+      if (peer && attempt === 0 && (state === 'new' || state === 'connecting')) {
+        scheduleRecovery(participantId)
+        return
+      }
+      if (peer && attempt === 0 && me.id < participantId && peer.signalingState === 'stable') {
+        try {
+          const offer = await peer.createOffer({ iceRestart: true })
+          await peer.setLocalDescription(offer)
+          if (peer.localDescription) {
+            await signalRef.current(participantId, {
+              type: 'offer',
+              sdp: peer.localDescription.sdp,
+            })
+            scheduleRecovery(participantId)
+            return
+          }
+        } catch (error: unknown) {
+          console.warn('[classroom] ice restart failed', participantId, error)
+        }
+      }
+      if (!unhealthySinceRef.current.has(participantId)) {
+        unhealthySinceRef.current.set(participantId, Date.now())
+      }
+      closePeer(participantId)
+      try {
+        if (me.id < participantId) {
+          await makeOffer(participantId)
+        } else {
+          await signalRef.current(participantId, { type: 'hangup' })
+          await signalRef.current(participantId, {
+            type: 'media',
+            audio: micOnRef.current,
+          })
+        }
+      } catch (error: unknown) {
+        console.warn('[classroom] could not recover peer', participantId, error)
+      }
+      scheduleRecovery(participantId)
+    },
+    [clearPeerRecovery, closePeer, makeOffer, scheduleRecovery],
+  )
+
+  useEffect(() => {
+    recoverPeerRef.current = recoverPeer
+  }, [recoverPeer])
 
   const flushIce = useCallback(async (participantId: string, peer: RTCPeerConnection) => {
     const queued = pendingIceRef.current.get(participantId)
@@ -256,6 +465,11 @@ export function useClassroomMedia(
       if (!me || senderId === me.id) return
 
       if (signal.type === 'media') {
+        setRemoteAudio((previous) =>
+          previous[senderId] === signal.audio
+            ? previous
+            : { ...previous, [senderId]: signal.audio },
+        )
         const wasKnown = remoteCallsRef.current.has(senderId)
         remoteCallsRef.current.add(senderId)
         if (!inCallRef.current || !localStreamRef.current) return
@@ -263,7 +477,6 @@ export function useClassroomMedia(
           await signalRef.current(senderId, {
             type: 'media',
             audio: micOnRef.current,
-            video: false,
           })
         }
         if (me.id < senderId) {
@@ -274,6 +487,13 @@ export function useClassroomMedia(
 
       if (signal.type === 'hangup') {
         remoteCallsRef.current.delete(senderId)
+        clearPeerRecovery(senderId)
+        setRemoteAudio((previous) => {
+          if (!(senderId in previous)) return previous
+          const next = { ...previous }
+          delete next[senderId]
+          return next
+        })
         closePeer(senderId)
         return
       }
@@ -282,6 +502,13 @@ export function useClassroomMedia(
 
       if (signal.type === 'offer') {
         if (me.id < senderId) return
+        const existing = peersRef.current.get(senderId)
+        if (
+          existing &&
+          (existing.connectionState === 'failed' || existing.connectionState === 'closed')
+        ) {
+          closePeer(senderId)
+        }
         const peer = ensurePeer(senderId)
         if (!peer) return
         try {
@@ -332,7 +559,7 @@ export function useClassroomMedia(
         }
       }
     },
-    [ensurePeer, makeOffer, flushIce, closePeer],
+    [ensurePeer, makeOffer, flushIce, closePeer, clearPeerRecovery],
   )
 
   useEffect(() => {
@@ -357,13 +584,20 @@ export function useClassroomMedia(
     for (const participantId of [...remoteCallsRef.current]) {
       if (!online.has(participantId)) {
         remoteCallsRef.current.delete(participantId)
+        clearPeerRecovery(participantId)
+        setRemoteAudio((previous) => {
+          if (!(participantId in previous)) return previous
+          const next = { ...previous }
+          delete next[participantId]
+          return next
+        })
         closePeer(participantId)
       }
     }
     for (const participantId of remoteCallsRef.current) {
       if (me.id < participantId) void makeOffer(participantId)
     }
-  }, [inCall, session, makeOffer, closePeer])
+  }, [inCall, session, makeOffer, closePeer, clearPeerRecovery])
 
   const stopLocal = useCallback(() => {
     const stream = localStreamRef.current
@@ -376,17 +610,26 @@ export function useClassroomMedia(
 
   const cleanupCall = useCallback(() => {
     for (const participantId of [...peersRef.current.keys()]) closePeer(participantId)
+    for (const timer of recoveryTimersRef.current.values()) clearTimeout(timer)
+    recoveryTimersRef.current.clear()
+    recoveryAttemptsRef.current.clear()
+    unhealthySinceRef.current.clear()
+    reloadRequestedRef.current = false
     remoteCallsRef.current.clear()
     pendingIceRef.current.clear()
     setRemoteStreams({})
+    setRemoteAudio({})
     stopLocal()
+    clearTurnTimer()
+    turnTtlRef.current = 0
     inCallRef.current = false
     setInCall(false)
-  }, [closePeer, stopLocal])
+  }, [clearTurnTimer, closePeer, stopLocal])
 
   const loadTurnServers = useCallback(async (): Promise<void> => {
     const roomId = sessionRef.current?.room.roomId
     if (!roomId || !roomToken) return
+    clearTurnTimer()
     try {
       const response = await fetch(
         `/api/classroom/rooms/${encodeURIComponent(roomId)}/turn`,
@@ -400,6 +643,7 @@ export function useClassroomMedia(
         urls?: unknown
         username?: unknown
         credential?: unknown
+        ttl?: unknown
       }
       const urls = Array.isArray(data.urls)
         ? data.urls.filter((value): value is string => typeof value === 'string' && Boolean(value))
@@ -409,17 +653,38 @@ export function useClassroomMedia(
         typeof data.username === 'string' &&
         typeof data.credential === 'string'
       ) {
+        const ttl =
+          typeof data.ttl === 'number' && Number.isFinite(data.ttl) && data.ttl > 0
+            ? data.ttl
+            : 14_400
         iceServersRef.current = [
           ...STUN_SERVERS,
           { urls, username: data.username, credential: data.credential },
         ]
+        turnTtlRef.current = ttl
+        scheduleTurnRefresh()
+      } else {
+        turnTtlRef.current = 0
       }
     } catch (error: unknown) {
       // The direct/STUN path is the free default; a TURN outage must not stop the
       // call from being attempted where a peer-to-peer route exists.
       console.warn('[classroom] turn credentials unavailable', error)
+      if (inCallRef.current) {
+        clearTurnTimer()
+        turnTimerRef.current = setTimeout(() => {
+          turnTimerRef.current = null
+          refreshTurnRef.current()
+        }, 300_000)
+      }
     }
-  }, [roomToken])
+  }, [clearTurnTimer, roomToken, scheduleTurnRefresh])
+
+  useEffect(() => {
+    refreshTurnRef.current = () => {
+      void loadTurnServers()
+    }
+  }, [loadTurnServers])
 
   const joinCall = useCallback(async () => {
     if (inCallRef.current || joining) return
@@ -460,10 +725,10 @@ export function useClassroomMedia(
         await signalRef.current(null, {
           type: 'media',
           audio: !micBlocked,
-          video: false,
         })
         inCallRef.current = true
         setInCall(true)
+        scheduleTurnRefresh()
       } catch (signalError: unknown) {
         cleanupCall()
         throw signalError
@@ -478,7 +743,28 @@ export function useClassroomMedia(
     } finally {
       setJoining(false)
     }
-  }, [cleanupCall, joining, loadTurnServers])
+  }, [cleanupCall, joining, loadTurnServers, scheduleTurnRefresh])
+
+  /**
+   * Rejoins the call after the reload triggered by `requestPageReload`. The room
+   * itself comes back by itself (the seat token is in localStorage); the one-shot
+   * session flag is the only thing that says this page load was a call recovery.
+   */
+  useEffect(() => {
+    if (!session || !roomToken || inCall || joining) return
+    if (rejoinAttemptedRef.current || typeof window === 'undefined') return
+    let pending = false
+    try {
+      const key = `${CALL_REJOIN_PREFIX}${session.room.roomId}`
+      pending = window.sessionStorage.getItem(key) === '1'
+      if (pending) window.sessionStorage.removeItem(key)
+    } catch {
+      return
+    }
+    if (!pending) return
+    rejoinAttemptedRef.current = true
+    void joinCall()
+  }, [session, roomToken, inCall, joining, joinCall])
 
   const leaveCall = useCallback(async () => {
     await signalRef.current(null, { type: 'hangup' })
@@ -496,17 +782,93 @@ export function useClassroomMedia(
     void signalRef.current(null, {
       type: 'media',
       audio: enabled,
-      video: false,
     })
   }, [])
+
+  /**
+   * Periodic health check for the call.
+   *
+   * It reads only the room snapshot already in memory, so it adds no requests:
+   * every few seconds it reconciles the local peers with the server's roster
+   * (`online && inCall`), re-arms recovery for any peer that is not connected, and
+   * drops peers whose participant has left the call. A call that stays
+   * unrecoverable past the presence window is handed to the reload path.
+   */
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!inCallRef.current || !localStreamRef.current) return
+      const current = sessionRef.current
+      const me = current?.me
+      if (!current || !me) return
+      const inCallNow = new Set(
+        current.participants
+          .filter((entry) => entry.id !== me.id && entry.online && entry.inCall)
+          .map((entry) => entry.id),
+      )
+      for (const participantId of inCallNow) {
+        if (remoteCallsRef.current.has(participantId)) continue
+        remoteCallsRef.current.add(participantId)
+        void signalRef
+          .current(participantId, {
+            type: 'media',
+            audio: micOnRef.current,
+          })
+          .catch((error: unknown) => {
+            console.warn('[classroom] could not announce call presence', error)
+          })
+        if (me.id < participantId) void makeOffer(participantId)
+      }
+      for (const participantId of [...remoteCallsRef.current]) {
+        if (!inCallNow.has(participantId)) {
+          remoteCallsRef.current.delete(participantId)
+          clearPeerRecovery(participantId)
+          setRemoteAudio((previous) => {
+            if (!(participantId in previous)) return previous
+            const next = { ...previous }
+            delete next[participantId]
+            return next
+          })
+          closePeer(participantId)
+          continue
+        }
+        const peer = peersRef.current.get(participantId)
+        if (peer?.connectionState === 'connected') {
+          unhealthySinceRef.current.delete(participantId)
+          stuckRefreshRequestedRef.current.delete(participantId)
+          continue
+        }
+        const since = unhealthySinceRef.current.get(participantId) ?? Date.now()
+        unhealthySinceRef.current.set(participantId, since)
+        if (Date.now() - since >= CALL_STUCK_RELOAD_MS) {
+          if (!stuckRefreshRequestedRef.current.has(participantId)) {
+            // Make sure the peer is still in the call on a fresh snapshot before
+            // reloading; a stale roster can list someone whose tab is long gone.
+            stuckRefreshRequestedRef.current.add(participantId)
+            void refreshCallbackRef.current().catch(() => {})
+            continue
+          }
+          requestPageReload()
+          return
+        }
+        if (!peer || peer.connectionState === 'failed' || peer.connectionState === 'closed') {
+          scheduleRecovery(participantId)
+        }
+      }
+    }, CALL_WATCHDOG_MS)
+    return () => clearInterval(timer)
+  }, [clearPeerRecovery, closePeer, makeOffer, requestPageReload, scheduleRecovery])
 
   useEffect(() => {
     const peers = peersRef.current
     const calls = remoteCallsRef.current
+    const recoveryTimers = recoveryTimersRef.current
     return () => {
       if (inCallRef.current) {
         void signalRef.current(null, { type: 'hangup' })
       }
+      clearTurnTimer()
+      for (const timer of recoveryTimers.values()) clearTimeout(timer)
+      recoveryTimers.clear()
       for (const peer of peers.values()) {
         peer.close()
       }
@@ -518,7 +880,7 @@ export function useClassroomMedia(
       }
       localStreamRef.current = null
     }
-  }, [])
+  }, [clearTurnTimer])
 
   return {
     inCall,
@@ -527,6 +889,7 @@ export function useClassroomMedia(
     permissionError,
     localStream,
     remoteStreams,
+    remoteAudio,
     joinCall,
     leaveCall,
     toggleMic,

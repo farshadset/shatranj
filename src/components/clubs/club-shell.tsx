@@ -8,11 +8,13 @@ export function ClubPageShell({
   sidebarVariant = 'default',
   wallpaper = false,
   theme,
+  mobileBarVariant = 'default',
 }: {
   children: React.ReactNode
   sidebarVariant?: 'default' | 'glass'
   wallpaper?: boolean | 'clubs' | 'club'
   theme?: ClubThemeId
+  mobileBarVariant?: 'default' | 'clubs'
 }) {
   const wallpaperVariant = wallpaper === 'club' ? 'club' : 'clubs'
   const mobileWallpaper =
@@ -54,7 +56,11 @@ export function ClubPageShell({
           />
         </div>
       ) : null}
-      <PageRail activeDestinationId="clubs" sidebarVariant={sidebarVariant} />
+      <PageRail
+        activeDestinationId="clubs"
+        sidebarVariant={sidebarVariant}
+        mobileBarVariant={mobileBarVariant}
+      />
       <main
         className={[
           'mx-auto w-full max-w-6xl flex-1 overflow-x-clip px-3 py-5 lg:px-8 lg:py-10',

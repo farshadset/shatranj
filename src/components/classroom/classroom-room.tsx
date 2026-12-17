@@ -59,10 +59,16 @@ import { CLASSROOM_OPENINGS, OPENING_CATEGORY_LABELS } from '@/data/classroom-op
 import type { ClassroomOpeningCategory } from '@/data/classroom-openings'
 import type { ClassroomController } from '@/hooks/use-classroom'
 import { useClassroomMedia } from '@/hooks/use-classroom-media'
+import {
+  drawingsEqual,
+  hasDrawing,
+  layerOf,
+  withoutLayer,
+} from '@/lib/classroom/drawing'
 import { classroomCallLimit } from '@/lib/classroom/limits'
 import { matchOrientationForViewer } from '@/lib/classroom/match'
 import { canMoveForColour } from '@/lib/classroom/seats'
-import { START_FEN } from '@/lib/classroom/types'
+import { EMPTY_DRAWING, START_FEN } from '@/lib/classroom/types'
 import type {
   ClassroomAnalysis,
   ClassroomControl,
@@ -74,7 +80,7 @@ import type {
 } from '@/lib/classroom/types'
 import { materialByColour } from '@/lib/chess/captured'
 import type { PieceCode } from '@/lib/chess/types'
-import { fetchBestMove } from '@/lib/chess/client'
+import { fetchBestMoveBrowserOnly } from '@/lib/chess/client'
 import { evaluationAfterBestMove } from '@/lib/chess/analysis/engine-opinion'
 import { formatLobbyTimeControl } from '@/lib/chess/time-control'
 
@@ -489,20 +495,47 @@ function ToolToggle({
   )
 }
 
+type ClassroomSeatResult = 'winner' | 'loser' | 'draw'
+
+const SEAT_RESULT_LABELS: Record<ClassroomSeatResult, string> = {
+  winner: 'برنده',
+  loser: 'بازنده',
+  draw: 'مساوی',
+}
+
+const SEAT_RESULT_STYLES: Record<ClassroomSeatResult, string> = {
+  winner: 'border-[#7a623b] bg-[#3a3020] text-[#f0dca8]',
+  loser: 'border-[#4a3a3a] bg-[#2b2323] text-[#c9a3a3]',
+  draw: 'border-[#3f3b38] bg-[#2F2C29] text-[#b9b5ae]',
+}
+
+function seatMatchResult(
+  match: ClassroomMatch | null,
+  colour: 'white' | 'black',
+): ClassroomSeatResult | null {
+  if (!match || match.status !== 'finished' || match.endReason === 'ended') return null
+  if (!match.winner) return 'draw'
+  return match.winner === colour ? 'winner' : 'loser'
+}
+
 function ClassroomSeatStrip({
   name,
   playerId,
   online,
   slot,
   isOwn = false,
+  connection: reportedConnection = null,
   captured = null,
   clock = null,
+  result = null,
+  drawingTools = null,
 }: {
   name: string
   playerId: string | null
   online: boolean
   slot: 'host' | 'self'
   isOwn?: boolean
+  connection?: ConnectionState | null
   captured?: {
     fen: string
     capturer: 'white' | 'black'
@@ -514,8 +547,20 @@ function ClassroomSeatStrip({
     activeSince: number | null
     running: boolean
   } | null
+  result?: ClassroomSeatResult | null
+  /**
+   * The student's drawing controls, shown in the strip only while the coach has
+   * opened drawing access. Their presence is how the class knows access is open,
+   * and the buttons are how a touch screen draws and erases without a right click.
+   */
+  drawingTools?: {
+    drawMode: boolean
+    canClear: boolean
+    onToggleDraw: () => void
+    onClear: () => void
+  } | null
 }) {
-  const connection: ConnectionState = {
+  const connection: ConnectionState = reportedConnection ?? {
     lagMs: online ? 0 : null,
     down: false,
   }
@@ -529,12 +574,55 @@ function ClassroomSeatStrip({
           testId={`classroom-clock-${slot}`}
         />
       ) : null}
+      {drawingTools ? (
+        <div className="flex shrink-0 items-center gap-1.5" data-testid={`classroom-drawing-tools-${slot}`}>
+          <button
+            type="button"
+            onClick={drawingTools.onToggleDraw}
+            aria-pressed={drawingTools.drawMode}
+            aria-label="قلم رسم"
+            title={
+              drawingTools.drawMode
+                ? 'قلم رسم روشن است؛ برای خاموش‌کردن دوباره بزنید'
+                : 'قلم رسم'
+            }
+            className={[
+              'flex h-9 w-9 items-center justify-center rounded-[5px] transition-colors',
+              drawingTools.drawMode
+                ? 'bg-[#3A7D78]/30 text-[#E8E2D4]'
+                : 'bg-[#2F2C29] text-[#b9b5ae] hover:bg-[#403d39] hover:text-[#f0f0f0]',
+            ].join(' ')}
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={drawingTools.onClear}
+            disabled={!drawingTools.canClear}
+            aria-label="پاک‌کردن رسم"
+            title="پاک‌کردن رسم‌های شما"
+            className="flex h-9 w-9 items-center justify-center rounded-[5px] bg-[#2F2C29] text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Eraser className="h-4 w-4" />
+          </button>
+        </div>
+      ) : null}
       <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
         <div dir="ltr" className="flex min-w-0 flex-col items-start gap-0.5">
           <div className="flex min-w-0 max-w-full items-center gap-2">
             <span className="truncate text-base font-semibold leading-tight text-[#f0f0f0]">
               {name}
             </span>
+            {result ? (
+              <span
+                className={[
+                  'shrink-0 rounded-[3px] border px-1.5 py-0.5 text-[10px] font-semibold',
+                  SEAT_RESULT_STYLES[result],
+                ].join(' ')}
+              >
+                {SEAT_RESULT_LABELS[result]}
+              </span>
+            ) : null}
             <ConnectionBars
               state={connection}
               isOwn={isOwn}
@@ -658,6 +746,7 @@ export function ClassroomRoomView({
   const callTooLarge = !session.me.inCall && inCallCount >= callLimit
   const [tab, setTab] = useState<PanelTab>('moves')
   const [drawMode, setDrawMode] = useState(false)
+  const [localDrawing, setLocalDrawing] = useState<ClassroomDrawing>(EMPTY_DRAWING)
   const [autoPlay, setAutoPlay] = useState(false)
   const [loadOpen, setLoadOpen] = useState(false)
   const [openingQuery, setOpeningQuery] = useState('')
@@ -675,6 +764,7 @@ export function ClassroomRoomView({
   const [engineDepth, setEngineDepth] = useState<ClassroomEngineDepth>(
     DEFAULT_CLASSROOM_ENGINE_DEPTH,
   )
+  const [engineUnsupported, setEngineUnsupported] = useState(false)
   const [isMac, setIsMac] = useState(false)
   const [memberMenu, setMemberMenu] = useState<{
     participantId: string
@@ -692,6 +782,116 @@ export function ClassroomRoomView({
   const matchActive = match?.status === 'active'
   const coachPlayingMatch =
     isHost && matchActive && (match?.whiteId === session.me.id || match?.blackId === session.me.id)
+  const isCoachLevel = isHost || session.me.control === 'full'
+
+  const stateFenRef = useRef(state.fen)
+  stateFenRef.current = state.fen
+  const localDrawingRef = useRef<ClassroomDrawing>(EMPTY_DRAWING)
+  const confirmedDrawingRef = useRef<ClassroomDrawing>(EMPTY_DRAWING)
+  const pendingStudentDrawingRef = useRef<ClassroomDrawing | null>(null)
+  const publishingStudentDrawingRef = useRef(false)
+  const studentAccessRef = useRef(state.studentDrawing)
+  const seenDrawingPositionRef = useRef({ fen: state.fen, epoch: state.drawingEpoch })
+
+  const publishStudentDrawing = useCallback(
+    (drawing: ClassroomDrawing) => {
+      pendingStudentDrawingRef.current = drawing
+      const pump = () => {
+        if (publishingStudentDrawingRef.current) return
+        const next = pendingStudentDrawingRef.current
+        if (!next) return
+        pendingStudentDrawingRef.current = null
+        publishingStudentDrawingRef.current = true
+        void act({ type: 'drawing', drawing: next, fen: stateFenRef.current }, { silent: true })
+          .then((ok) => {
+            if (ok && localDrawingRef.current === next) {
+              confirmedDrawingRef.current = next
+            }
+          })
+          .finally(() => {
+            publishingStudentDrawingRef.current = false
+            if (pendingStudentDrawingRef.current) pump()
+          })
+      }
+      pump()
+    },
+    [act],
+  )
+
+  /**
+   * Keeps a student's own layer in step with the room. While access is closed the
+   * layer lives only in this tab; the moment the coach opens access (or the board
+   * is refreshed) whatever was drawn privately is published so the class sees it.
+   */
+  useEffect(() => {
+    if (isCoachLevel) return
+    const wasAccess = studentAccessRef.current
+    studentAccessRef.current = state.studentDrawing
+
+    const seen = seenDrawingPositionRef.current
+    const positionChanged = seen.fen !== state.fen || seen.epoch !== state.drawingEpoch
+    if (positionChanged) {
+      seenDrawingPositionRef.current = { fen: state.fen, epoch: state.drawingEpoch }
+      pendingStudentDrawingRef.current = null
+      localDrawingRef.current = EMPTY_DRAWING
+      confirmedDrawingRef.current = EMPTY_DRAWING
+      setLocalDrawing(EMPTY_DRAWING)
+    }
+
+    if (!state.studentDrawing) return
+
+    if (!wasAccess || positionChanged) {
+      const local = localDrawingRef.current
+      if (hasDrawing(local)) {
+        publishStudentDrawing(local)
+        return
+      }
+    }
+
+    if (publishingStudentDrawingRef.current || pendingStudentDrawingRef.current) return
+
+    const serverOwn = layerOf(state.drawing, session.me.id)
+    const local = localDrawingRef.current
+    if (drawingsEqual(serverOwn, local)) {
+      confirmedDrawingRef.current = local
+      return
+    }
+
+    if (local === confirmedDrawingRef.current) {
+      // Someone else cleared the shared board (the coach's eraser): follow it.
+      localDrawingRef.current = serverOwn
+      confirmedDrawingRef.current = serverOwn
+      setLocalDrawing(serverOwn)
+      return
+    }
+
+    publishStudentDrawing(local)
+  }, [
+    isCoachLevel,
+    publishStudentDrawing,
+    session.me.id,
+    state.drawing,
+    state.drawingEpoch,
+    state.fen,
+    state.studentDrawing,
+  ])
+
+  const ownDrawing = useMemo<ClassroomDrawing>(
+    () => (isCoachLevel ? layerOf(state.drawing, null) : localDrawing),
+    [isCoachLevel, localDrawing, state.drawing],
+  )
+
+  const otherDrawing = useMemo<ClassroomDrawing>(() => {
+    if (isCoachLevel) return withoutLayer(state.drawing, null)
+    return {
+      arrows: state.drawing.arrows.filter(
+        (arrow) => !arrow.ownerId || arrow.ownerId !== session.me.id,
+      ),
+      highlights: state.drawing.highlights.filter(
+        (highlight) => !highlight.ownerId || highlight.ownerId !== session.me.id,
+      ),
+    }
+  }, [isCoachLevel, session.me.id, state.drawing])
 
   const sharedAnalysis = useMemo(
     () =>
@@ -905,6 +1105,7 @@ export function ClassroomRoomView({
     if (!wantsEngine) {
       setEvaluation(null)
       setBestMove(null)
+      setEngineUnsupported(false)
       return
     }
     const fen = state.fen
@@ -916,9 +1117,11 @@ export function ClassroomRoomView({
     setBestMove(null)
     let cancelled = false
     const timer = window.setTimeout(() => {
-      fetchBestMove({ fen, depth: engineDepth })
+      fetchBestMoveBrowserOnly({ fen, depth: engineDepth })
         .then((opinion) => {
-          if (cancelled || !opinion) return
+          if (cancelled) return
+          setEngineUnsupported(false)
+          if (!opinion) return
           const cp = evaluationAfterBestMove(opinion)
           const best = bestMoveFromUci(opinion.best.uci)
           setEvaluation(cp)
@@ -933,10 +1136,12 @@ export function ClassroomRoomView({
             })
           }
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (!cancelled) {
+            console.warn('[classroom] browser analysis unavailable', error)
             setEvaluation(null)
             setBestMove(null)
+            setEngineUnsupported(true)
           }
         })
     }, 350)
@@ -964,10 +1169,31 @@ export function ClassroomRoomView({
 
   const handleDrawingChange = useCallback(
     (drawing: ClassroomDrawing) => {
-      void controller.act({ type: 'drawing', drawing })
+      if (isCoachLevel) {
+        void controller.act({ type: 'drawing', drawing, fen: stateFenRef.current })
+        return
+      }
+      localDrawingRef.current = drawing
+      setLocalDrawing(drawing)
+      if (studentAccessRef.current) publishStudentDrawing(drawing)
     },
-    [controller],
+    [controller, isCoachLevel, publishStudentDrawing],
   )
+
+  const clearOwnDrawing = useCallback(() => {
+    if (isCoachLevel) {
+      void controller.act({ type: 'clearDrawing' })
+      return
+    }
+    localDrawingRef.current = EMPTY_DRAWING
+    setLocalDrawing(EMPTY_DRAWING)
+    confirmedDrawingRef.current = EMPTY_DRAWING
+    if (studentAccessRef.current) {
+      publishStudentDrawing(EMPTY_DRAWING)
+    } else {
+      pendingStudentDrawingRef.current = null
+    }
+  }, [controller, isCoachLevel, publishStudentDrawing])
 
   const navigate = useCallback(
     (ply: number) => {
@@ -1128,6 +1354,12 @@ export function ClassroomRoomView({
   const bottomPlayerOnline = bottomMatchPlayer
     ? session.participants.find((participant) => participant.id === bottomMatchPlayer.id)?.online ?? false
     : session.me.online
+  const topSeatIsOwn = topMatchPlayer ? topMatchPlayer.id === session.me.id : isHost
+  const bottomSeatIsOwn = bottomMatchPlayer ? bottomMatchPlayer.id === session.me.id : true
+  const ownConnection: ConnectionState = {
+    lagMs: controller.connection === 'live' ? 0 : null,
+    down: false,
+  }
 
   const openMemberMenu = (
     participant: ClassroomParticipant,
@@ -1209,8 +1441,21 @@ export function ClassroomRoomView({
           </p>
         ) : null}
 
-        <section className="grid flex-1 gap-x-4 gap-y-3 px-3 pb-4 lg:grid-cols-[minmax(0,1fr)_300px] lg:px-0 lg:pb-2">
+        <section className="grid grid-cols-[minmax(0,1fr)] flex-1 gap-x-4 gap-y-3 px-3 pb-4 lg:grid-cols-[minmax(0,1fr)_300px] lg:px-0 lg:pb-2">
           <div className="flex min-w-0 flex-col items-center gap-2 bg-[#1e1e1e] pt-0.5 lg:order-first lg:self-start">
+            {isHost &&
+            engineUnsupported &&
+            !coachPlayingMatch &&
+            (state.onlyCoach || state.shareAnalysis) ? (
+              <p
+                role="alert"
+                className="mx-auto w-full rounded-[4px] border border-[#7a623b] bg-[#3a3020] px-3 py-2 text-center text-[11px] leading-5 text-[#f0dca8]"
+                style={{ maxWidth: 'min(100%, calc(100dvh - 140px))' }}
+              >
+                متاسفانه این مورد روی دستگاه شما پشتیبانی نمیشه . در صورت امکان از یک دستگاه دیگه
+                استفاده کنید .
+              </p>
+            ) : null}
             <div
               className="relative mx-auto w-full"
               style={{ maxWidth: 'min(100%, calc(100dvh - 140px))' }}
@@ -1229,20 +1474,22 @@ export function ClassroomRoomView({
                 playerId={topMatchPlayer?.id ?? host?.id ?? null}
                 online={topPlayerOnline}
                 slot="host"
-                isOwn={topMatchPlayer ? topMatchPlayer.id === session.me.id : isHost}
+                isOwn={topSeatIsOwn}
+                connection={topSeatIsOwn ? ownConnection : null}
                 captured={capturedFor(topColor)}
                 clock={topClock}
+                result={seatMatchResult(match, topColor)}
               />
               <div className="flex items-stretch">
                 <div className="relative min-w-0 flex-1">
                   <ClassroomBoard
                     state={state}
                     orientation={viewOrientation}
-                    role={session.me.role}
-                    control={session.me.control}
                     canMoveThisTurn={canMoveThisTurn}
                     drawMode={drawMode}
                     engineArrow={displayBestMove}
+                    ownDrawing={ownDrawing}
+                    otherDrawing={otherDrawing}
                     onMove={handleMove}
                     onDrawingChange={handleDrawingChange}
                   />
@@ -1254,10 +1501,47 @@ export function ClassroomRoomView({
                 playerId={bottomMatchPlayer?.id ?? session.me.id}
                 online={bottomPlayerOnline}
                 slot="self"
-                isOwn={bottomMatchPlayer ? bottomMatchPlayer.id === session.me.id : true}
+                isOwn={bottomSeatIsOwn}
+                connection={bottomSeatIsOwn ? ownConnection : null}
                 captured={capturedFor(bottomColor)}
                 clock={bottomClock}
+                result={seatMatchResult(match, bottomColor)}
+                drawingTools={
+                  !isCoachLevel && state.studentDrawing
+                    ? {
+                        drawMode,
+                        canClear: hasDrawing(localDrawing),
+                        onToggleDraw: () => setDrawMode((value) => !value),
+                        onClear: clearOwnDrawing,
+                      }
+                    : null
+                }
               />
+              {!isCoachLevel && !state.studentDrawing ? (
+                <div
+                  dir="rtl"
+                  className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-[4px] bg-[#262626] p-1.5"
+                >
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <ToolButton
+                      onClick={() => setDrawMode((value) => !value)}
+                      active={drawMode}
+                      icon={<Pencil className="h-3.5 w-3.5" />}
+                      label="قلم"
+                    />
+                    <ToolButton
+                      onClick={clearOwnDrawing}
+                      disabled={!hasDrawing(localDrawing)}
+                      icon={<Eraser className="h-3.5 w-3.5" />}
+                      label="پاک‌کردن رسم"
+                    />
+                  </div>
+                  <p role="status" className="min-w-0 flex-1 px-1 text-[10px] leading-4 text-[#9f9a92]">
+                    دسترسی رسم برای دانش‌آموزان بسته است؛ رسم شما فقط روی صفحهٔ خودتان دیده
+                    می‌شود. رنگ: پیش‌فرض / Shift سبز / Option یا Alt آبی.
+                  </p>
+                </div>
+              ) : null}
             </div>
 
           </div>
@@ -1709,7 +1993,7 @@ export function ClassroomRoomView({
                           <AudioTile
                             key={participantId}
                             label={participant?.name ?? 'شرکت‌کننده'}
-                            micOn={participant?.micMuted ? false : undefined}
+                            micOn={participant?.micMuted ? false : media.remoteAudio[participantId]}
                           />
                         )
                       })}
@@ -1845,6 +2129,23 @@ export function ClassroomRoomView({
 
                 <div>
                   <p className="mb-1.5 text-[11px] font-semibold text-[#b9b5ae]">تخته</p>
+                  <div className="mb-1.5">
+                    <ToolToggle
+                      label="دسترسی دانش‌آموزان"
+                      description={
+                        state.studentDrawing
+                          ? 'دانش‌آموزان می‌توانند روی تخته رسم کنند و همه آن را می‌بینند.'
+                          : 'رسم دانش‌آموزان فقط روی صفحهٔ خودشان است و برای کلاس نمایش داده نمی‌شود.'
+                      }
+                      active={state.studentDrawing}
+                      onClick={() =>
+                        void controller.act({
+                          type: 'set',
+                          studentDrawing: !state.studentDrawing,
+                        })
+                      }
+                    />
+                  </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     <ToolButton
                       onClick={() =>
@@ -1863,7 +2164,8 @@ export function ClassroomRoomView({
                       label="قلم"
                     />
                     <ToolButton
-                      onClick={() => void controller.act({ type: 'clearDrawing' })}
+                      onClick={clearOwnDrawing}
+                      disabled={!hasDrawing(ownDrawing) && !hasDrawing(otherDrawing)}
                       icon={<Eraser className="h-3.5 w-3.5" />}
                       label="پاک‌کردن رسم"
                     />

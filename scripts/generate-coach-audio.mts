@@ -3,16 +3,18 @@
  *
  * The site has no LLM and no TTS: the coach's sentences are assembled from the
  * review's facts by `coachLine`, and the only thing missing is their sound. This
- * script runs a local Persian Piper voice over a sample of those sentences and
- * writes one compressed clip per sentence plus a manifest, so the audio can be
- * reviewed (or later uploaded to the site) without any model ever running on a
- * server or in a visitor's browser.
+ * script runs a local Persian Piper voice, or the Mac's own `say` voice, over a
+ * sample of those sentences and writes one compressed clip per sentence plus a
+ * manifest, so the coach panel can play the matching clips without any model ever
+ * running on a server or in a visitor's browser.
  *
  *   npx tsx scripts/generate-coach-audio.mts --seeds 8
+ *   npx tsx scripts/generate-coach-audio.mts --engine mac --seeds 8
  *
- * It needs `python3` (a venv is made in the cache) and `ffmpeg`. Piper and the
- * voice are installed into `$XDG_CACHE_HOME/chillichess-coach-tts`, never into the
- * repository: the voice alone is 60MB of third-party weights. The clips land in
+ * Piper needs `python3` (a venv is made in the cache) and `ffmpeg`; the Mac engine
+ * needs only `say` and `ffmpeg`, and uses a voice already installed on the machine.
+ * Piper and its voice are installed into `$XDG_CACHE_HOME/chillichess-coach-tts`,
+ * never into the repository: the voice alone is 60MB of third-party weights. The clips land in
  * `public/coach-audio/`, which is git-ignored, together with
  * `manifest-<voice>.json` mapping each clip back to the sentence it says and
  * `index.html`, a preview page: a box that speaks typed text with the browser's
@@ -40,12 +42,14 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { coachLine } from '../src/lib/coach/commentary'
+import { coachIntro, coachLine } from '../src/lib/coach/commentary'
 import { COACHES } from '../src/lib/coach/personas'
 import type { AnalysisMove } from '../src/lib/chess/analysis/types'
 
 interface Options {
   seeds: number
+  /** `mac` uses the voice installed in macOS through `say`; `piper` downloads its own. */
+  engine: 'piper' | 'mac'
   voice: string
   out: string
   /** m4a (AAC) by default: Opus is smaller, but Safari cannot play it from a file. */
@@ -65,6 +69,7 @@ interface Options {
 function parseOptions(argv: string[]): Options {
   const options: Options = {
     seeds: 8,
+    engine: 'piper',
     voice: 'fa_IR-amir-medium',
     out: 'public/coach-audio',
     format: 'm4a',
@@ -75,14 +80,19 @@ function parseOptions(argv: string[]): Options {
     diacritize: false,
     label: null,
   }
+  let voiceSet = false
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     const value = argv[index + 1]
-    if (arg === '--seeds' && value) {
+    if (arg === '--engine' && (value === 'mac' || value === 'say' || value === 'piper')) {
+      options.engine = value === 'piper' ? 'piper' : 'mac'
+      index += 1
+    } else if (arg === '--seeds' && value) {
       options.seeds = Math.max(1, Number.parseInt(value, 10) || 1)
       index += 1
     } else if (arg === '--voice' && value) {
       options.voice = value
+      voiceSet = true
       index += 1
     } else if (arg === '--out' && value) {
       options.out = value
@@ -108,6 +118,9 @@ function parseOptions(argv: string[]): Options {
       index += 1
     }
   }
+  // `say` defaults to a Persian voice only when one is installed; Dariush is the
+  // system's Persian voice on this machine. An explicit --voice always wins.
+  if (options.engine === 'mac' && !voiceSet) options.voice = 'Dariush (Enhanced)'
   return options
 }
 
@@ -314,6 +327,7 @@ const SCENARIOS: Record<string, Scenario[]> = {
 }
 
 const GROUP_LABELS: Record<string, string> = {
+  intro: 'معرفی مربی',
   book: 'کتاب افتتاحیه',
   sharp: 'بهترین حرکت',
   solid: 'خوب',
@@ -365,6 +379,8 @@ interface Sentence {
 function collectSentences(seeds: number): Map<string, Sentence> {
   const sentences = new Map<string, Sentence>()
   for (const coach of COACHES) {
+    const intro = coachIntro(coach.id)
+    if (!sentences.has(intro)) sentences.set(intro, { text: intro, group: 'intro' })
     for (const [group, scenarios] of Object.entries(SCENARIOS)) {
       for (const scenario of scenarios) {
         for (let seed = 0; seed < seeds; seed += 1) {
@@ -391,7 +407,12 @@ function collectSentences(seeds: number): Map<string, Sentence> {
    itself. An untouched default keeps the plain voice name, so earlier clips stay
    valid. */
 function variantKey(): string {
-  const parts = [options.voice]
+  // The voice name is part of the clip identity. `say` voice names contain spaces
+  // and parentheses, so they are flattened for a filename and a manifest name.
+  const voiceKey = options.voice
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  const parts = [voiceKey]
   if (options.noiseScale !== null) parts.push(`n${options.noiseScale}`)
   if (options.noiseW !== null) parts.push(`w${options.noiseW}`)
   if (options.lengthScale !== null) parts.push(`len${options.lengthScale}`)
@@ -538,7 +559,7 @@ function writePreviewPage(): void {
 </head>
 <body>
 <h1>تست صدای کوچ</h1>
-<p class="lead">صفحهٔ محلی است؛ فایل‌ها کنار همین صفحه‌اند و چیزی به سایت اضافه نمی‌شود.</p>
+<p class="lead">صفحهٔ محلی است؛ فایل‌ها در <code>public/coach-audio</code> ذخیره می‌شوند و پنل مربی برای جمله‌های همسان از همین‌ها پخش می‌کند.</p>
 
 <section class="card">
 <h2>۱. آزمودن صدا با متن دلخواه</h2>
@@ -549,7 +570,7 @@ function writePreviewPage(): void {
   <select id="voice-select" aria-label="انتخاب صدا"></select>
   <label>سرعت <input id="rate" type="range" min="0.6" max="1.4" step="0.05" value="0.95"></label>
 </div>
-<p class="note" id="voice-note">این بخش با صدای نصب‌شدهٔ مرورگر خوانده می‌شود (Web Speech)، نه با Piper؛ برای مقایسه است. نمونه‌های Piper پایین‌تر آمده‌اند.</p>
+<p class="note" id="voice-note">این بخش با صدای نصب‌شدهٔ مرورگر خوانده می‌شود (Web Speech)، نه با فایل‌های ساخته‌شده؛ برای مقایسه است. نمونه‌های ساخته‌شده پایین‌تر آمده‌اند.</p>
 </section>
 
 <section class="card">
@@ -591,7 +612,7 @@ ${samplesMarkup(manifests)}
   var text = document.getElementById('test-text');
   var rate = document.getElementById('rate');
   if (!synth) {
-    note.textContent = 'این مرورگر صدا ندارد؛ فقط نمونه‌های Piper را می‌توانی بشنوی.';
+    note.textContent = 'این مرورگر صدا ندارد؛ فقط نمونه‌های ساخته‌شده را می‌توانی بشنوی.';
     document.getElementById('speak').disabled = true;
     return;
   }
@@ -608,7 +629,7 @@ ${samplesMarkup(manifests)}
       select.appendChild(option);
     });
     note.textContent = fa.length
-      ? 'این بخش با صدای نصب‌شدهٔ مرورگر خوانده می‌شود (Web Speech)، نه با Piper؛ ' + fa.length + ' صدای فارسی پیدا شد.'
+      ? 'این بخش با صدای نصب‌شدهٔ مرورگر خوانده می‌شود (Web Speech)، نه با فایل‌های ساخته‌شده؛ ' + fa.length + ' صدای فارسی پیدا شد.'
       : 'هیچ صدای فارسی روی این دستگاه نصب نیست؛ نزدیک‌ترین صدا استفاده می‌شود. راهنمای نصب در پنل مربی سایت هست.';
   }
   loadVoices();
@@ -775,14 +796,14 @@ ${samplesMarkup(manifests)}
 }
 
 function main(): void {
-  ensurePiper()
+  if (options.engine === 'piper') ensurePiper()
   mkdirSync(outDir, { recursive: true })
 
   const sentences = collectSentences(options.seeds)
   console.log(`${sentences.size} جملهٔ یکتا؛ شروع ساخت صدا…`)
 
   const manifest: ManifestEntry[] = []
-  const wav = join(tmpdir(), 'coach-tts.wav')
+  const wav = join(tmpdir(), options.engine === 'mac' ? 'coach-tts.aiff' : 'coach-tts.wav')
   let index = 0
   for (const { text, group } of sentences.values()) {
     index += 1
@@ -799,25 +820,29 @@ function main(): void {
       })
       continue
     }
-    run(
-      venvPython,
-      [
-        '-m',
-        'piper',
-        '-m',
-        voicePath,
-        ...(options.noiseScale !== null
-          ? ['--noise-scale', String(options.noiseScale)]
-          : []),
-        ...(options.noiseW !== null ? ['--noise-w', String(options.noiseW)] : []),
-        ...(options.lengthScale !== null
-          ? ['--length-scale', String(options.lengthScale)]
-          : []),
-        '-f',
-        wav,
-      ],
-      `${diacritizeText(text)}\n`,
-    )
+    if (options.engine === 'mac') {
+      run('say', ['-v', options.voice, '-o', wav, diacritizeText(text)])
+    } else {
+      run(
+        venvPython,
+        [
+          '-m',
+          'piper',
+          '-m',
+          voicePath,
+          ...(options.noiseScale !== null
+            ? ['--noise-scale', String(options.noiseScale)]
+            : []),
+          ...(options.noiseW !== null ? ['--noise-w', String(options.noiseW)] : []),
+          ...(options.lengthScale !== null
+            ? ['--length-scale', String(options.lengthScale)]
+            : []),
+          '-f',
+          wav,
+        ],
+        `${diacritizeText(text)}\n`,
+      )
+    }
     run('ffmpeg', [
       '-y',
       '-loglevel',

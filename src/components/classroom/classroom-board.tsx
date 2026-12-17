@@ -10,12 +10,7 @@ import {
 import { Chess, type Square } from 'chess.js'
 
 import { ChessBoard, type BoardPromotionPiece } from '@/components/chess/chess-board'
-import type {
-  ClassroomControl,
-  ClassroomDrawing,
-  ClassroomRole,
-  ClassroomState,
-} from '@/lib/classroom/types'
+import type { ClassroomDrawing, ClassroomState } from '@/lib/classroom/types'
 
 const FILES = 'abcdefgh'
 const MAX_ITEMS = 32
@@ -67,11 +62,13 @@ function toggleHighlight(
 interface ClassroomBoardProps {
   state: ClassroomState
   orientation: 'white' | 'black'
-  role: ClassroomRole
-  control: ClassroomControl
   canMoveThisTurn: boolean
   drawMode: boolean
   engineArrow?: { from: Square; to: Square } | null
+  /** The marks this viewer owns and can toggle; the coach's layer or a student's own. */
+  ownDrawing: ClassroomDrawing
+  /** Marks owned by everyone else that are visible to this viewer. */
+  otherDrawing: ClassroomDrawing
   onMove: (from: string, to: string, promotion?: BoardPromotionPiece) => void
   onDrawingChange: (drawing: ClassroomDrawing) => void
 }
@@ -79,11 +76,11 @@ interface ClassroomBoardProps {
 export function ClassroomBoard({
   state,
   orientation,
-  role,
-  control,
   canMoveThisTurn,
   drawMode,
   engineArrow = null,
+  ownDrawing,
+  otherDrawing,
   onMove,
   onDrawingChange,
 }: ClassroomBoardProps) {
@@ -112,7 +109,6 @@ export function ClassroomBoard({
     setPendingPromotion(null)
   }, [state.fen])
 
-  const canDraw = role === 'host' || control === 'full'
   const turn = chess.turn()
 
   const legalTargets = useMemo<Square[]>(() => {
@@ -170,7 +166,7 @@ export function ClassroomBoard({
   const startPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drawingGesture =
       event.button === 2 || (event.button === 0 && (drawMode || event.ctrlKey))
-    if (!canDraw || !drawingGesture) return
+    if (!drawingGesture) return
     const square = squareFromPoint(event.clientX, event.clientY)
     if (!square) return
     event.preventDefault()
@@ -206,10 +202,10 @@ export function ClassroomBoard({
     setDraftArrow(null)
     if (!square) return
     if (pointer.moved && square !== pointer.from) {
-      onDrawingChange(toggleArrow(state.drawing, pointer.from, square, pointer.color))
+      onDrawingChange(toggleArrow(ownDrawing, pointer.from, square, pointer.color))
       return
     }
-    onDrawingChange(toggleHighlight(state.drawing, pointer.from, pointer.color))
+    onDrawingChange(toggleHighlight(ownDrawing, pointer.from, pointer.color))
   }
 
   const cancelPointer = () => {
@@ -217,9 +213,12 @@ export function ClassroomBoard({
     setDraftArrow(null)
   }
 
-  const arrows = draftArrow
-    ? [...state.drawing.arrows, draftArrow].slice(-MAX_ITEMS)
-    : state.drawing.arrows
+  const arrows = [
+    ...otherDrawing.arrows,
+    ...ownDrawing.arrows,
+    ...(draftArrow ? [draftArrow] : []),
+  ]
+  const highlights = [...otherDrawing.highlights, ...ownDrawing.highlights]
 
   return (
     <div
@@ -241,7 +240,7 @@ export function ClassroomBoard({
         disabled={!canMoveThisTurn}
         greenArrow={engineArrow}
         coachArrows={arrows}
-        coachHighlights={state.drawing.highlights}
+        coachHighlights={highlights}
         promotionPrompt={
           pendingPromotion
             ? {

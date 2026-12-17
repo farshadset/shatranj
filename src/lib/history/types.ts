@@ -44,7 +44,7 @@ export interface HistoryEntry {
    * import time and is not a column, so their rows carry null and the row shows
    * what it honestly can.
    */
-  termination: 'checkmate' | 'resignation' | 'timeout' | 'draw' | 'stalemate'
+  termination: 'checkmate' | 'resignation' | 'timeout' | 'draw' | 'aborted' | 'stalemate'
     | 'insufficient-material' | 'threefold-repetition' | 'fifty-move-rule' | 'agreed-draw' | null
   /**
    * The board's final position, FEN, when the source carries the moves.

@@ -1,5 +1,6 @@
 import { Chess, Move, Square } from 'chess.js'
 import { resolveOutcome } from './outcome'
+import { chessFromStoredGame } from './stored-position'
 import type { MoveHistoryEntry, PieceCode, RoomSnapshot } from './types'
 
 export interface OptimisticMove {
@@ -92,7 +93,7 @@ export function applyOptimisticMove(
   move: OptimisticMove,
   now: number = Date.now()
 ): RoomSnapshot | null {
-  const chess = new Chess(snapshot.fen)
+  const chess = chessFromStoredGame(snapshot, snapshot.moves)
   const applied = play(chess, move)
   if (!applied) return null
 

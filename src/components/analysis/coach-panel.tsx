@@ -3,7 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { HelpCircle } from 'lucide-react'
 
+import { useCoachEnabledPreference } from '@/lib/coach/enabled-preference'
 import { COACHES, coachById, type CoachId } from '@/lib/coach/personas'
+import {
+  coachAudioKey,
+  loadCoachAudioBank,
+} from '@/lib/coach/audio-bank'
 import {
   isSpeechSynthesisSupported,
   speak,
@@ -116,11 +121,15 @@ export function CoachPanel({
   line: string
 }) {
   const coach = coachById(coachId)
+  const { enabled: coachEnabled, setEnabled: setCoachEnabled } =
+    useCoachEnabledPreference()
 
   /** Whether this browser has voices at all; decided after mount, never during SSR. */
   const [canSpeak, setCanSpeak] = useState(false)
   /** False once the voice list is loaded and none of it speaks Persian. */
   const [hasPersianVoice, setHasPersianVoice] = useState(true)
+  /** The generated clips for this voice, once their manifest has loaded. */
+  const [audioBank, setAudioBank] = useState<Map<string, string> | null>(null)
   /**
    * The platform the install guide is open for, or null while it is closed.
    *
@@ -148,6 +157,17 @@ export function CoachPanel({
   const utteranceRef = useRef(0)
   /** True while this panel owns the voice, so unmounting never mutes the move announcer. */
   const ownsVoiceRef = useRef(false)
+  /** The generated clip that is playing, if the current line came from the bank. */
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+
+  const stopSavedAudio = useCallback(() => {
+    const audio = audioRef.current
+    if (!audio) return
+    audioRef.current = null
+    audio.onended = null
+    audio.onerror = null
+    audio.pause()
+  }, [])
 
   useEffect(() => {
     if (!isSpeechSynthesisSupported()) return
@@ -173,36 +193,116 @@ export function CoachPanel({
   }, [])
 
   useEffect(() => {
+    if (!coachEnabled) return
+    let cancelled = false
+    void loadCoachAudioBank().then((bank) => {
+      if (!cancelled) setAudioBank(bank)
+    })
     return () => {
-      if (!ownsVoiceRef.current) return
+      cancelled = true
+    }
+  }, [coachEnabled])
+
+  useEffect(() => {
+    return () => {
       utteranceRef.current += 1
+      stopSavedAudio()
+      if (!ownsVoiceRef.current) return
       ownsVoiceRef.current = false
       stopSpeaking()
     }
-  }, [])
+  }, [stopSavedAudio])
 
-  const speakLine = useCallback((text: string) => {
-    const token = ++utteranceRef.current
-    const started = speak(text, 'fa-IR', 0.95, () => {
-      if (utteranceRef.current !== token) return
+  useEffect(() => {
+    if (coachEnabled) return
+    utteranceRef.current += 1
+    stopSavedAudio()
+    if (ownsVoiceRef.current) {
       ownsVoiceRef.current = false
-    })
-    ownsVoiceRef.current = started
-    if (started) lastSpokenRef.current = text
-  }, [])
+      stopSpeaking()
+    }
+    setAutoSpeak(false)
+    setVoiceGuide(null)
+    lastSpokenRef.current = null
+  }, [coachEnabled, stopSavedAudio])
+
+  const speakLine = useCallback(
+    (text: string) => {
+      const token = ++utteranceRef.current
+      stopSavedAudio()
+      stopSpeaking()
+
+      const speakWithBrowser = () => {
+        const started = speak(text, 'fa-IR', 0.95, () => {
+          if (utteranceRef.current !== token) return
+          ownsVoiceRef.current = false
+        })
+        if (!started) return
+        ownsVoiceRef.current = true
+        lastSpokenRef.current = text
+      }
+
+      const clip = audioBank?.get(coachAudioKey(text))
+      if (!clip) {
+        speakWithBrowser()
+        return
+      }
+
+      const audio = new Audio(clip)
+      audio.preload = 'auto'
+      let failed = false
+      const fallBack = () => {
+        if (failed) return
+        failed = true
+        audio.onended = null
+        audio.onerror = null
+        audio.pause()
+        if (audioRef.current === audio) audioRef.current = null
+        if (utteranceRef.current !== token) return
+        ownsVoiceRef.current = false
+        speakWithBrowser()
+      }
+      audioRef.current = audio
+      audio.onended = () => {
+        if (utteranceRef.current !== token) return
+        ownsVoiceRef.current = false
+        if (audioRef.current === audio) audioRef.current = null
+      }
+      audio.onerror = fallBack
+      void audio.play().then(
+        () => {
+          if (utteranceRef.current !== token) {
+            audio.pause()
+            return
+          }
+          ownsVoiceRef.current = true
+          lastSpokenRef.current = text
+        },
+        fallBack,
+      )
+    },
+    [audioBank, stopSavedAudio],
+  )
+
+  const clipForLine = audioBank?.get(coachAudioKey(line)) ?? null
+  const canReadAloud = canSpeak || (audioBank !== null && audioBank.size > 0)
+  const needsVoiceHint =
+    coachEnabled && canSpeak && !hasPersianVoice && clipForLine === null
 
   // The whole point of the switch: a line that arrives after it is on is read
   // without another click. The line is the key, so a re-render of the same
   // sentence stays quiet while a new one is spoken exactly once.
   useEffect(() => {
-    if (!autoSpeak || !canSpeak) return
+    if (!coachEnabled || !autoSpeak || !canReadAloud) return
     if (!line || lastSpokenRef.current === line) return
     speakLine(line)
-  }, [autoSpeak, canSpeak, line, speakLine])
+  }, [coachEnabled, autoSpeak, canReadAloud, line, speakLine])
 
   const toggleSpeech = () => {
+    if (!coachEnabled) return
     if (autoSpeak) {
       utteranceRef.current += 1
+      stopSavedAudio()
       ownsVoiceRef.current = false
       stopSpeaking()
       setAutoSpeak(false)
@@ -233,13 +333,13 @@ export function CoachPanel({
               {coach.name}
               <span className="font-normal text-[#7e766f]"> · {coach.title}</span>
             </p>
-            {canSpeak ? (
+            {coachEnabled && canReadAloud ? (
               <button
                 type="button"
                 data-testid="coach-speak"
-                aria-label={autoSpeak ? 'توقف خواندن' : 'خواندن خودکار جملهٔ کوچ'}
+                aria-label={autoSpeak ? 'توقف خواندن' : 'خواندن خودکار جمله‌های مربی'}
                 aria-pressed={autoSpeak}
-                title={autoSpeak ? 'توقف خواندن خودکار' : 'خواندن خودکار جمله‌های کوچ'}
+                title={autoSpeak ? 'توقف خواندن خودکار' : 'خواندن خودکار جمله‌های مربی'}
                 onClick={toggleSpeech}
                 className={[
                   // A finger needs more than an icon's width; the icon stays small
@@ -265,17 +365,30 @@ export function CoachPanel({
                 </svg>
               </button>
             ) : null}
+            <label
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1 py-1 text-[11px] font-semibold text-[#b9b5ae] transition-colors hover:text-[#f0f0f0]"
+              title="فعال یا خاموش کردن مربی"
+            >
+              <input
+                type="checkbox"
+                checked={coachEnabled}
+                onChange={(event) => setCoachEnabled(event.target.checked)}
+                data-testid="coach-enabled-checkbox"
+                aria-label={coachEnabled ? 'خاموش کردن مربی' : 'فعال کردن مربی'}
+                className="h-4 w-4 shrink-0 accent-[#81b64c]"
+              />
+              <span>مربی</span>
+            </label>
           </div>
-          <p
-            data-testid="coach-line"
-            className="mt-1 text-sm leading-6 text-[#f0f0f0]"
-          >
-            {line}
-          </p>
+          {coachEnabled ? null : (
+            <p className="mt-1 text-[11px] leading-5 text-[#7e766f]">
+              مربی خاموش است؛ برای دریافت راهنمایی حرکت‌به‌حرکت تیک «مربی» را بزنید.
+            </p>
+          )}
         </div>
       </div>
 
-      {COACHES.length > 1 ? (
+      {coachEnabled && COACHES.length > 1 ? (
         <>
           <div
             role="radiogroup"
@@ -317,14 +430,13 @@ export function CoachPanel({
         </>
       ) : null}
 
-      {canSpeak && !hasPersianVoice ? (
+      {needsVoiceHint ? (
         <div className="flex items-start gap-1.5">
           <p
             data-testid="coach-voice-hint"
             className="min-w-0 flex-1 text-[11px] leading-5 text-[#c98a4b]"
           >
-            صدای فارسی روی این دستگاه نصب نیست؛ متن با نزدیک‌ترین صدای موجود خوانده
-            می‌شود.
+            صدای فارسی روی این دستگاه نصب نیست؛ متن با صدای دیگری خوانده می‌شود.
           </p>
           {/* The hint says what is missing; this says how to fix it. Kept beside the
               sentence rather than in the settings page, because the reader meets the
@@ -352,7 +464,7 @@ export function CoachPanel({
         </div>
       ) : null}
 
-      {canSpeak && !hasPersianVoice && voiceGuide !== null ? (
+      {needsVoiceHint && voiceGuide !== null ? (
         <div
           data-testid="coach-voice-guide"
           className="rounded-[4px] border border-[#3a3734] bg-[#1f1d1b] px-2.5 py-2 text-[11px] leading-5 text-[#b9b5ae]"

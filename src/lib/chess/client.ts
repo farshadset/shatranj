@@ -20,6 +20,7 @@ import { isCorrespondenceTimeControlMs } from './time-control'
 import { LobbyGame, RoomSession, RoomSnapshot } from './types'
 import type { GameAnalysis } from './analysis/types'
 import type { PlayableGame } from '@/lib/history/game-loader'
+import type { MyPuzzleDraft } from '@/lib/chess/my-puzzles'
 import type { HistorySource } from '@/lib/history/types'
 
 export { getClientId } from '@/lib/client-identity'
@@ -501,7 +502,7 @@ export async function fetchHistoryGame(input: {
   owner: { username: string; kind: 'account' | 'guest' }
   /** Aborts the read when the reader leaves the review. */
   signal?: AbortSignal
-}): Promise<{ game: PlayableGame }> {
+}): Promise<{ game: PlayableGame; ownerColor: 'white' | 'black' | null }> {
   const query = new URLSearchParams({
     owner: input.owner.username,
     ownerKind: input.owner.kind,
@@ -515,7 +516,7 @@ export async function fetchHistoryGame(input: {
     cache: 'no-store',
     signal: input.signal,
   })
-  return parseApiResponse<{ game: PlayableGame }>(response)
+  return parseApiResponse<{ game: PlayableGame; ownerColor: 'white' | 'black' | null }>(response)
 }
 
 /**
@@ -659,6 +660,31 @@ async function bestMoveFromBrowser(input: {
     cached,
     played,
   }
+}
+
+/**
+ * The same question, asked only of this browser — never the server.
+ *
+ * The classroom's live analysis uses this: a coach can leave it running for a whole
+ * lesson, and every position's search would be real server CPU. Rejects when the device
+ * cannot run the engine locally, so the caller can tell the coach instead of quietly
+ * spending the server's capacity.
+ */
+export async function fetchBestMoveBrowserOnly(input: {
+  fen: string
+  depth?: number
+}): Promise<(EngineOpinion & { cached: boolean; played: FreeMove | null }) | null> {
+  const key = engineAnswerKey(input)
+  const held = engineAnswerCache.get(key)
+  if (held) return held
+
+  const browser = await bestMoveFromBrowser(input)
+  if (browser === undefined) {
+    throw new Error('the browser engine is unavailable')
+  }
+  if (!browser) return null
+  rememberEngineAnswer(key, browser)
+  return browser
 }
 
 /**
@@ -1135,6 +1161,46 @@ export async function fetchPuzzleState(playerKey: string): Promise<PuzzleStateRe
   return parseApiResponse<PuzzleStateResponse>(response)
 }
 
+export interface MyPuzzleStateResponse {
+  count: number
+  unlocked: boolean
+  persisted: boolean
+  puzzles: MyPuzzleDraft[]
+}
+
+/**
+ * The player's own puzzles, generated from their reviewed games.
+ *
+ * Below the unlock size the server returns the count but no rows: the tab has a
+ * quiet waiting state for that, and the positions are not useful before it.
+ */
+export async function fetchMyPuzzles(playerKey: string): Promise<MyPuzzleStateResponse> {
+  const response = await fetch(
+    apiUrl(`/api/puzzles/mine?playerKey=${encodeURIComponent(playerKey)}`),
+    { method: 'GET', cache: 'no-store' }
+  )
+  return parseApiResponse<MyPuzzleStateResponse>(response)
+}
+
+/** Saves puzzles generated from a browser-built review. */
+export async function saveMyPuzzles(
+  playerKey: string,
+  puzzles: MyPuzzleDraft[]
+): Promise<{
+  ok?: boolean
+  saved: number
+  count: number
+  unlocked: boolean
+  persisted: boolean
+}> {
+  const response = await fetch(apiUrl('/api/puzzles/mine'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ playerKey, puzzles }),
+  })
+  return parseApiResponse(response)
+}
+
 /**
  * Records the outcome of one puzzle and returns the rating that resulted.
  *
@@ -1289,7 +1355,7 @@ export async function sendChatMessage(input: {
 export const REPORT_REASONS = [
   { id: 'moves_too_fast', label: 'حرکات خیلی سریع بود' },
   { id: 'moves_too_accurate', label: 'حرکات غیرعادی دقیق بود' },
-  { id: 'account_shared', label: 'احتمالاً اکانت را به اشتراک گذاشته' },
+  { id: 'account_shared', label: 'احتمالاً حساب را به اشتراک گذاشته' },
   { id: 'other', label: 'موارد دیگر' },
 ] as const
 
@@ -1343,7 +1409,7 @@ export async function acknowledgeMyWarning(input: {
     body: JSON.stringify({ token: input.token }),
   })
   if (!response.ok) {
-    throw new Error('Could not dismiss the warning.')
+    throw new Error('بستن هشدار انجام نشد.')
   }
 }
 

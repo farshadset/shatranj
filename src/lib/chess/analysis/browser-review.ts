@@ -36,7 +36,7 @@ import {
  * the same, and `buildWireAnalysis` is the function the server uses too.
  */
 
-function gameFromSnapshot(snapshot: RoomSnapshot): GameForAnalysis {
+export function gameFromSnapshot(snapshot: RoomSnapshot): GameForAnalysis {
   const moves: StoredMove[] = snapshot.moves.map((move, index) => ({
     ply: index + 1,
     san: move.san,

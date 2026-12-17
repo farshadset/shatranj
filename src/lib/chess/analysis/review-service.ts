@@ -21,6 +21,8 @@ import {
 } from './review-mapping'
 import type { GameAnalysis } from './types'
 import { sharedReviewLimiter } from '@/lib/server/live-activity'
+import { generateAndSavePlayerPuzzles } from '@/lib/chess/player-puzzles-server'
+import type { PlayerPuzzleSource } from '@/lib/chess/my-puzzles'
 
 const reviewLimiter = sharedReviewLimiter()
 
@@ -109,6 +111,12 @@ export async function getGameAnalysis(
     game?: GameForAnalysis & { botRating?: number | null }
     priority?: 'high' | 'low'
     engineBudgetSeconds?: number
+    /** Where the game came from, for the personal puzzles cut out of it. */
+    puzzleSource?: {
+      source: PlayerPuzzleSource
+      sourceGameId: string
+      gameUrl?: string | null
+    }
   }
 ): Promise<GameAnalysis> {
   return (await getGameAnalysisCached(roomId, options)).analysis
@@ -128,6 +136,12 @@ export async function getGameAnalysisCached(
     engineDepth?: number
     force?: boolean
     game?: GameForAnalysis & { botRating?: number | null }
+    /** Where the game came from, for the personal puzzles cut out of it. */
+    puzzleSource?: {
+      source: PlayerPuzzleSource
+      sourceGameId: string
+      gameUrl?: string | null
+    }
     /**
      * Runs only when the review is not already stored, immediately before the engine
      * pass. This is where a daily quota is spent: a cached review costs no engine
@@ -147,7 +161,10 @@ export async function getGameAnalysisCached(
     await dropCachedReview(roomId)
   } else {
     const stored = await readCachedReview(roomId, identity)
-    if (stored) return { analysis: stored, cached: true }
+    if (stored) {
+      await savePersonalPuzzles(roomId, stored, options)
+      return { analysis: stored, cached: true }
+    }
   }
 
   const payload = await reviewLimiter.run(async () => {
@@ -162,6 +179,7 @@ export async function getGameAnalysisCached(
     )
   })
   await writeCachedReview(roomId, payload, identity)
+  await savePersonalPuzzles(roomId, payload, options)
   return { analysis: payload, cached: false }
 }
 
@@ -176,6 +194,43 @@ export async function hasCachedAnalysis(
   engineDepth?: number
 ): Promise<boolean> {
   return hasCachedReview(roomId, engineDepth ? identityAt(engineDepth) : DEFAULT_IDENTITY)
+}
+
+/**
+ * Files the human seats' puzzles after a review is available.
+ *
+ * Best effort: the review is the page's answer, and a failure to record a
+ * personal puzzle must not turn a successful analysis into an error. The game is
+ * read only where the caller did not already supply it, which is every site
+ * review that let the service load its own room.
+ */
+async function savePersonalPuzzles(
+  roomId: string,
+  analysis: GameAnalysis,
+  options: {
+    game?: GameForAnalysis & { botRating?: number | null }
+    puzzleSource?: {
+      source: PlayerPuzzleSource
+      sourceGameId: string
+      gameUrl?: string | null
+    }
+  }
+): Promise<void> {
+  if (!analysis.available) return
+  try {
+    const game = options.game ?? (await readGameForAnalysis(roomId).catch(() => null))
+    if (!game) return
+    const source = options.puzzleSource ?? { source: 'site' as const, sourceGameId: roomId }
+    await generateAndSavePlayerPuzzles({
+      analysis,
+      game,
+      source: source.source,
+      sourceGameId: source.sourceGameId,
+      gameUrl: source.gameUrl,
+    })
+  } catch (error) {
+    console.warn('[puzzles] personal puzzle generation skipped', error)
+  }
 }
 
 async function computeAnalysis(

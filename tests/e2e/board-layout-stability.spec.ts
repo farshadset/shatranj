@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type APIRequestContext, type Browser, type Page } from '@playwright/test'
 import {
   cleanupGoogleAccounts,
   signInAsGoogleLinkedAccount,
@@ -100,6 +100,45 @@ async function startBotGame(page: Page) {
   await expect(page.getByTestId('chess-square-e2')).toBeVisible({ timeout: 60_000 })
 }
 
+/** A guest seat from the matchmaking API, the way the room page stores one. */
+const createGuestSeat = async (
+  request: APIRequestContext,
+  options: { name: string; clientId: string; minutes: number },
+) => {
+  const response = await request.post('/api/chess/rooms', {
+    data: {
+      name: options.name,
+      timeControlMinutes: options.minutes,
+      incrementSeconds: 0,
+      quickMatch: true,
+      clientId: options.clientId,
+    },
+  })
+  expect(response.ok(), 'quick match should create or claim a room').toBeTruthy()
+  return response.json() as Promise<{
+    snapshot: { roomId: string }
+    session: { token: string; playerId: string; color: 'white' | 'black'; name: string }
+  }>
+}
+
+const openSeat = async (
+  browser: Browser,
+  roomId: string,
+  session: { token: string; playerId: string; color: 'white' | 'black'; name: string },
+) => {
+  const context = await browser.newContext({ viewport: { width: 320, height: 568 } })
+  await context.addInitScript(
+    ([key, value]: [string, string]) => window.localStorage.setItem(key, value),
+    [
+      `realtime-chess-session:${roomId}`,
+      JSON.stringify({ roomId, session, savedAt: Date.now() }),
+    ] as [string, string],
+  )
+  const page = await context.newPage()
+  await page.goto(`/online?room=${roomId}`)
+  return { context, page }
+}
+
 const boardMetrics = (page: Page) =>
   page.evaluate(() => {
     const board = document.querySelector('[data-testid="chess-board"]')!
@@ -150,4 +189,71 @@ test('the board keeps its size when the evaluation rail and the result badges ar
   expect(after.boardWidth, 'the board must not shrink for the rail').toBe(before.boardWidth)
   expect(after.squareWidth, 'every square must keep its size').toBe(before.squareWidth)
   expect(after.scrollWidth, 'nothing may overflow the phone width').toBe(after.clientWidth)
+})
+
+test('the online board stays inside a narrow phone when the first-move timer appears', async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(150_000)
+  const minutes = 23
+
+  const first = await createGuestSeat(request, {
+    name: 'Board One',
+    clientId: 'board-layout-one',
+    minutes,
+  })
+  const second = await createGuestSeat(request, {
+    name: 'Board Two',
+    clientId: 'board-layout-two',
+    minutes,
+  })
+
+  const roomId = first.snapshot.roomId
+  CREATED_ROOMS.add(roomId)
+  if (second.snapshot.roomId !== roomId) CREATED_ROOMS.add(second.snapshot.roomId)
+  expect(second.snapshot.roomId, 'the two guests should share one room').toBe(roomId)
+
+  const opened = [await openSeat(browser, roomId, first.session), await openSeat(browser, roomId, second.session)]
+
+  try {
+    for (const { page } of opened) {
+      await expect(page.getByTestId('chess-board')).toBeVisible({ timeout: 60_000 })
+    }
+
+    const firstMoveTimer = (page: Page) => page.getByTestId('first-move-timer')
+    await expect
+      .poll(
+        async () => (await firstMoveTimer(opened[0]!.page).count()) + (await firstMoveTimer(opened[1]!.page).count()),
+        { timeout: 20_000 },
+      )
+      .toBeGreaterThan(0)
+
+    const activePage =
+      (await firstMoveTimer(opened[0]!.page).count()) > 0 ? opened[0]!.page : opened[1]!.page
+    await expect(firstMoveTimer(activePage)).toBeVisible()
+
+    const metrics = await activePage.evaluate(() => {
+      const board = document.querySelector('[data-testid="chess-board"]')!.getBoundingClientRect()
+      const timer = document
+        .querySelector('[data-testid="first-move-timer"]')!
+        .getBoundingClientRect()
+      return {
+        viewport: window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        board: { left: board.left, right: board.right, width: board.width },
+        timer: { left: timer.left, right: timer.right, width: timer.width },
+      }
+    })
+
+    expect(metrics.scrollWidth, 'the timer must not widen the page').toBe(metrics.viewport)
+    expect(metrics.board.left).toBeGreaterThanOrEqual(-0.5)
+    expect(metrics.board.right).toBeLessThanOrEqual(metrics.viewport + 0.5)
+    expect(metrics.board.width, 'the board must not exceed the phone width').toBeLessThanOrEqual(
+      metrics.viewport + 0.5,
+    )
+    expect(metrics.timer.right).toBeLessThanOrEqual(metrics.viewport + 0.5)
+  } finally {
+    await Promise.all(opened.map(({ context }) => context.close()))
+  }
 })

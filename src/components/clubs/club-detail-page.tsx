@@ -6,7 +6,6 @@ import { useCallback, useEffect, useId, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ChevronLeft,
-  Crown,
   Info,
   Loader2,
   LogOut,
@@ -22,7 +21,7 @@ import {
 
 import { IranSearchIcon } from '@/components/clubs/iran-search-icon'
 import { ClubPageShell } from '@/components/clubs/club-shell'
-import { EmblemArtwork, EmblemPicker } from '@/components/clubs/club-emblem'
+import { EmblemArtwork, EmblemPicker, CLUB_FLAG_EMBLEM_TINT } from '@/components/clubs/club-emblem'
 import { ClubLayersEditor } from '@/components/clubs/club-layers-editor'
 import type { ClubThemeId } from '@/components/clubs/club-theme-switcher'
 import {
@@ -268,22 +267,24 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
           </div>
         ) : (
           <div className={glassPanel} data-club-layer-root="club">
-            <div className="club-rule flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 lg:px-6">
-              <div className="flex items-center gap-2">
-                <Link
-                  href="/clubs/war"
-                  className="club-btn-primary inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-black transition disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  جنگ باشگاه‌ها
-                </Link>
-                <Link
-                  href="/clubs"
-                  aria-label="دیدن همهٔ باشگاه‌ها"
-                  title="همهٔ باشگاه‌ها"
-                  className="club-gold-icon inline-flex h-8 w-8 items-center justify-center rounded-full transition hover:scale-105"
-                >
-                  <IranSearchIcon className="h-5 w-5" />
-                </Link>
+            <div className="px-4 lg:px-8">
+              <div className="club-rule flex flex-wrap items-center justify-between gap-2 border-b py-3">
+                <div className="flex items-center gap-2">
+                  <Link
+                    href="/clubs/war"
+                    className="club-btn-primary inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-black transition disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    جنگ باشگاه‌ها
+                  </Link>
+                  <Link
+                    href="/clubs"
+                    aria-label="دیدن همهٔ باشگاه‌ها"
+                    title="همهٔ باشگاه‌ها"
+                    className="club-gold-icon inline-flex h-8 w-8 items-center justify-center rounded-full transition hover:scale-105"
+                  >
+                    <IranSearchIcon className="h-5 w-5" />
+                  </Link>
+                </div>
               </div>
             </div>
 
@@ -343,6 +344,7 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
                       >
                         <EmblemArtwork
                           emblem={club.emblem}
+                          tint={CLUB_FLAG_EMBLEM_TINT}
                           className="pointer-events-none h-full w-full select-none object-contain"
                         />
                       </div>
@@ -484,7 +486,7 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
                       isLeader={isLeader}
                       onOpenManagement={() => setManagementOpen(true)}
                     />
-                    <div className="grid items-start gap-3 lg:grid-cols-[1.55fr_1fr]">
+                    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 lg:grid-cols-[1.55fr_1fr]">
                       <MembersCard
                         theme={theme}
                         club={club}
@@ -858,7 +860,7 @@ function MembersCard({
       </div>
 
       {theme === 'coc' ? (
-        <div className="grid gap-2 p-3 sm:grid-cols-2">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-2 p-3 sm:grid-cols-2">
           {members.map((member) => (
             <button
               key={member.profileId}
@@ -1148,7 +1150,6 @@ function ManagementCard({
     <>
       <div className="flex items-start justify-between gap-3">
         <h2 className="club-gold flex items-center gap-1.5 text-sm font-black">
-          <Crown className="h-4 w-4" />
           مدیریت باشگاه
         </h2>
         {onClose ? (
@@ -1192,16 +1193,20 @@ function ManagementCard({
         </div>
       </div>
 
-      <button
-        type="button"
-        onClick={onToggleEditing}
-        className={`${secondaryButton} mt-3 w-full`}
-      >
-        {editing ? <X className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
-        {editing ? 'بستن ویرایش' : 'ویرایش مشخصات باشگاه'}
-      </button>
+      {!editing ? (
+        <button
+          type="button"
+          onClick={onToggleEditing}
+          className={`${secondaryButton} mt-3 w-full`}
+        >
+          <Pencil className="h-4 w-4" />
+          ویرایش مشخصات باشگاه
+        </button>
+      ) : null}
 
-      {editing ? <EditClubForm club={club} onSaved={onSaved} /> : null}
+      {editing ? (
+        <EditClubForm club={club} onSaved={onSaved} onCancel={onToggleEditing} />
+      ) : null}
 
       <button
         type="button"
@@ -1486,9 +1491,11 @@ function MemberDialog({
 function EditClubForm({
   club,
   onSaved,
+  onCancel,
 }: {
   club: ClubDetail
   onSaved: () => Promise<void>
+  onCancel: () => void
 }) {
   const [name, setName] = useState(club.name)
   const [tag, setTag] = useState(club.tag)
@@ -1608,10 +1615,24 @@ function EditClubForm({
         نشان
         <EmblemPicker value={emblem} onChange={setEmblem} />
       </div>
-      <button type="submit" disabled={busy} className={`${primaryButton} w-full`}>
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-        ذخیره
-      </button>
+      <div className="flex items-center justify-center gap-2">
+        <button
+          type="submit"
+          disabled={busy}
+          className="club-btn-primary inline-flex min-w-[96px] items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-black transition disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+          ثبت
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={busy}
+          className="club-btn-secondary inline-flex min-w-[96px] items-center justify-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-black transition disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          بستن
+        </button>
+      </div>
     </form>
   )
 }

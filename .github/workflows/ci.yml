@@ -74,4 +74,5 @@ jobs:
           npx playwright test \
             tests/e2e/matchmaking-claim-seated-white.spec.ts \
             tests/e2e/mobile-tab-bar.spec.ts \
-            tests/e2e/rtl-direction.spec.ts
+            tests/e2e/rtl-direction.spec.ts \
+            tests/e2e/zoom-lock.spec.ts

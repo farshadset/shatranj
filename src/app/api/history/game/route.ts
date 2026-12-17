@@ -68,7 +68,19 @@ export async function GET(request: Request): Promise<Response> {
       username: link.externalUsername,
       playedAt: params.get('playedAt'),
     })
-    return jsonResponse({ game }, 200)
+    // The history row already knows which seat this account sat in, but the provider
+    // game itself only names its players. The link is what ties the two together, so
+    // the seat is answered here rather than guessed from the reader's site username.
+    const ownerName = link.externalUsername.trim().toLowerCase()
+    const whiteName = (game.header.white ?? '').trim().toLowerCase()
+    const blackName = (game.header.black ?? '').trim().toLowerCase()
+    const ownerColor =
+      ownerName && whiteName === ownerName
+        ? ('white' as const)
+        : ownerName && blackName === ownerName
+          ? ('black' as const)
+          : null
+    return jsonResponse({ game, ownerColor }, 200)
   } catch (error) {
     const apiError = asApiError(error)
     return jsonResponse(

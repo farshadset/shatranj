@@ -1,12 +1,50 @@
 import { Chess, type Move } from 'chess.js'
 
-import { conceptsForMove } from './concepts'
+import { conceptsForMove, dangerInPosition } from './concepts'
 import { groupOf, pieceNameFa } from './names'
 import { buildLines, type TemplateFacts } from './templates'
-import type { CoachExplanation, ExplainOptions } from './types'
+import type { CoachExplanation, Concept, ExplainOptions } from './types'
 
 export type { CoachExplanation, Concept, ConceptKind, ExplainOptions } from './types'
-export { conceptsForMove } from './concepts'
+export { conceptsForMove, dangerInPosition } from './concepts'
+
+const FORCED_MATE_FLOOR_CP = 9_001
+const SEVERE_DROP_CP = 200
+const SEVERE_POINTS_LOST = 0.2
+
+function evalInReaderFrame(
+  cp: number | undefined,
+  readerColor: 'white' | 'black',
+): number | null {
+  if (cp === undefined || !Number.isFinite(cp)) return null
+  return readerColor === 'white' ? cp : -cp
+}
+
+interface DangerFacts {
+  mateInOneSan: string | null
+  battery: { pair: string; target: string } | null
+  forcedMate: boolean
+  severeDrop: boolean
+}
+
+function buildDanger(facts: DangerFacts): string | null {
+  if (facts.mateInOneSan && facts.battery) {
+    return `ولی الان ${facts.battery.pair} حریف باتری ساختن و داری مات می‌شی؛ اول باید جلوی تهدید مات رو بگیری.`
+  }
+  if (facts.mateInOneSan) {
+    return `ولی الان حریف با ${facts.mateInOneSan} ماتت می‌کنه؛ اول باید جلوی تهدید مات رو بگیری.`
+  }
+  if (facts.forcedMate) {
+    return 'ولی الان موتور می‌گه مات اجباری در راهه؛ اول باید جلوی تهدید مات رو بگیری.'
+  }
+  if (facts.battery) {
+    return `ولی الان ${facts.battery.pair} حریف باتری ساختن و ${facts.battery.target} رو هدف گرفتن؛ اول باید جلوی تهدیدشون رو بگیری.`
+  }
+  if (facts.severeDrop) {
+    return 'ولی الان ارزیابی موتور به ضرر تو افتاده؛ اول باید جلوی تهدید حریف رو بگیری.'
+  }
+  return null
+}
 
 /**
  * The coach's reading of one move, from the position alone.
@@ -29,11 +67,29 @@ export function explainPosition(
     return null
   }
 
-  const concepts = conceptsForMove(fenBefore, san) ?? []
+  const detected = conceptsForMove(fenBefore, san) ?? []
+  const sacrificeNote = options.note?.startsWith('فدا')
+    ? options.note.replace(/^فدای?\s+/, '')
+    : null
+  const concepts: Concept[] = sacrificeNote
+    ? [
+        {
+          kind: 'sacrifice',
+          piece: sacrificeNote,
+          from: move.to,
+          square: move.to,
+          targets: [],
+        },
+        ...detected,
+      ]
+    : detected
   const best =
     options.bestMoveSan && options.bestMoveSan !== move.san ? options.bestMoveSan : null
   const group = groupOf(options.moveClass)
-  const seedBase = `${options.gameKey}|${options.coachId ?? 'arash'}|${options.ply ?? 0}|${move.san}`
+  const seedBase = `${options.gameKey}|${options.coachId ?? 'babak'}|${options.ply ?? 0}|${move.san}`
+  const moveColor = move.color === 'w' ? 'white' : 'black'
+  const readerColor = options.readerColor ?? moveColor
+  const reader = readerColor === moveColor
 
   const facts: TemplateFacts = {
     san: move.san,
@@ -44,22 +100,64 @@ export function explainPosition(
     targets: '',
     behind: '',
     best: best ?? '',
-    reply: options.replySan ?? '',
     opening: options.opening ?? '',
     mover: options.mover ?? '',
   }
 
+  const dangerPosition = dangerInPosition(chess.fen(), readerColor)
+  const beforeReader = evalInReaderFrame(options.evalBeforeCp, readerColor)
+  const afterReader = evalInReaderFrame(options.evalAfterCp, readerColor)
+  const forcedMate =
+    beforeReader !== null &&
+    afterReader !== null &&
+    afterReader <= -FORCED_MATE_FLOOR_CP &&
+    beforeReader > -FORCED_MATE_FLOOR_CP
+  const severeDrop =
+    (beforeReader !== null &&
+      afterReader !== null &&
+      beforeReader - afterReader >= SEVERE_DROP_CP) ||
+    (reader && (options.expectedPointsLost ?? 0) >= SEVERE_POINTS_LOST)
+  const danger = chess.isGameOver()
+    ? null
+    : buildDanger({
+        mateInOneSan: dangerPosition?.mateInOneSan ?? null,
+        battery: dangerPosition?.battery ?? null,
+        forcedMate,
+        severeDrop,
+      })
+
+  const hiddenLineKinds = new Set<Concept['kind']>()
+  if (danger && !reader) {
+    if (dangerPosition?.battery) hiddenLineKinds.add('battery')
+    if (dangerPosition?.mateInOneSan) {
+      hiddenLineKinds.add('mate-threat')
+      hiddenLineKinds.add('back-rank')
+    }
+  }
+  const lineConcepts =
+    hiddenLineKinds.size > 0
+      ? concepts.filter((concept) => !hiddenLineKinds.has(concept.kind))
+      : concepts
+
   const built = buildLines({
-    concepts,
+    concepts: lineConcepts,
     facts,
     group,
     seedBase,
     opening: options.opening ?? null,
     best,
-    reply: options.replySan ?? null,
+    reader,
   })
 
-  return { concepts, lines: built.lines, reasons: built.reasons, text: built.lines.join(' ') }
+  const lines = danger ? [...built.lines, danger] : built.lines
+
+  return {
+    concepts,
+    lines,
+    reasons: built.reasons,
+    danger,
+    text: lines.join(' '),
+  }
 }
 
 /**

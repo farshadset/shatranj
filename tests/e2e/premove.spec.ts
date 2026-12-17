@@ -266,6 +266,52 @@ test('a queued move is marked, plays itself, and the next one waits its turn', a
   )
 })
 
+test('a pre-move that hits a temporary server failure is retried instead of dropped', async ({
+  page,
+}) => {
+  const held = new HeldBotMove()
+  await page.route(BOT_MOVE_ROUTE, (route) => held.handle(route))
+
+  let armed = false
+  let failures = 0
+  await page.route('**/api/chess/rooms/*/move', async (route) => {
+    if (!armed || failures > 0) {
+      await route.continue()
+      return
+    }
+    failures += 1
+    await route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: {
+          code: 'PERSISTENCE_UNAVAILABLE',
+          message: 'The game database is unavailable.',
+        },
+      }),
+    })
+  })
+
+  await startBotGame(page)
+  await enablePremoves(page)
+  await clickMove(page, 'e2', 'e4')
+  await expect(page.getByTestId('move-list')).toContainText('e4')
+
+  // Only the pre-move should fail; the opening move above goes through so the
+  // queue is built against a real position.
+  armed = true
+  await clickMove(page, 'g1', 'f3')
+  await clickMove(page, 'b1', 'c3')
+  held.releaseNow()
+
+  // The failed Nf3 stays at the head of the queue: after the retry delay it is
+  // sent again, and only then does Nc3 follow. If the failure dropped the head,
+  // the chain would start from Nc3 and Nf3 would never appear.
+  await expect(page.getByTestId('move-list')).toContainText('Nf3', { timeout: 30_000 })
+  await expect(page.getByTestId('move-list')).toContainText('Nc3', { timeout: 30_000 })
+  expect(failures).toBe(1)
+})
+
 test('a right click takes the queued plan back', async ({ page }) => {
   const held = new HeldBotMove()
   await page.route(BOT_MOVE_ROUTE, (route) => held.handle(route))

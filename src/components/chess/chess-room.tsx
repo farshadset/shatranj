@@ -36,6 +36,8 @@ import {
   playSound,
 } from "@/lib/sound/sound-effects";
 import { reportClientEvent } from "@/lib/telemetry/client";
+import { reportAutoRecovery } from "@/lib/telemetry/recovery";
+import { markRoomHealthy, requestAutoReload } from "@/lib/chess/room-auto-heal";
 import { describeMove, describeOutcome } from "@/lib/chess/move-announcer";
 import { speechTag, useSpeechLanguages } from "@/lib/chess/speech-language";
 import {
@@ -55,13 +57,6 @@ import { GameOverModal } from "./game-over-modal";
 import { effectiveReviewDepth } from "@/lib/chess/review-depth";
 import { EvaluationBar } from "@/components/analysis/evaluation-bar";
 import type { LiveEval } from "@/lib/chess/analysis/live-eval-core";
-import { CoachPanel } from "@/components/analysis/coach-panel";
-import { coachIntro, coachLine } from "@/lib/coach/commentary";
-import { useCoachPreference } from "@/lib/coach/preference";
-import { situationAt } from "@/lib/coach/situation";
-import { openingAt } from "@/lib/coach/openings";
-import { explainAt } from "@/lib/coach/explain";
-import type { AnalysisMove } from "@/lib/chess/analysis/types";
 import {
   browserEngineUnavailable,
   markBrowserEngineUnavailable,
@@ -135,6 +130,7 @@ import {
   rematchOfferExpiresAt,
 } from "@/lib/chess/types";
 import { ChessApiError } from "@/lib/chess/api-error";
+import { adoptSnapshot } from "@/lib/chess/snapshot-clock";
 import { formatClock } from "@/lib/chess/clock-format";
 import {
   isCorrespondenceTimeControlMs,
@@ -207,8 +203,44 @@ function rematchClock(snapshot: RoomSnapshot): {
  * Rolled-back and locally-edited snapshots keep the stamp they were adopted
  * with, because their clock values did not change.
  */
-function adoptSnapshot(next: RoomSnapshot): RoomSnapshot {
-  return { ...next, clocksTakenAt: next.clocksTakenAt ?? Date.now() };
+
+function isFinishedRoomStatus(status: RoomSnapshot["status"]): boolean {
+  return status !== "active" && status !== "waiting";
+}
+
+/**
+ * Whether an authoritative snapshot may replace the one already on screen.
+ *
+ * The game only ever moves forward, so a late answer carrying an older version or
+ * an active position after the finish is not news. Applying one would put the board
+ * back into play and unmount the result card that already arrived; the versions are
+ * what separate a stale round trip from the one that ended the game.
+ */
+type MoveSubmitResult = "accepted" | "rejected" | "unreachable";
+
+/**
+ * Whether a failed move write is worth sending again. A refused move or a game
+ * that moved on is the server's final answer; a dropped connection, a timeout
+ * or a 5xx is not.
+ */
+function isRetryableMoveFailure(cause: unknown): boolean {
+  if (!(cause instanceof ChessApiError)) return true;
+  return cause.status >= 500 || cause.status === 408 || cause.status === 429;
+}
+
+function serverSnapshotSupersedes(
+  current: RoomSnapshot | null,
+  incoming: RoomSnapshot,
+): boolean {
+  if (!current) return true;
+  if (current.roomId !== incoming.roomId) return false;
+  if (isFinishedRoomStatus(current.status) && !isFinishedRoomStatus(incoming.status)) {
+    return false;
+  }
+  if (typeof current.version === "number" && typeof incoming.version === "number") {
+    return incoming.version >= current.version;
+  }
+  return true;
 }
 
 /**
@@ -544,6 +576,13 @@ function MoveNavIcon({
  */
 const PREMOVE_QUEUE_LIMIT = 20;
 
+/**
+ * How long a pre-move waits before retrying after a request failed outright.
+ * Longer than a poll, short enough that a brief network blip does not cost the
+ * player the plan they queued while the opponent was thinking.
+ */
+const PREMOVE_RETRY_DELAY_MS = 2_000;
+
 /** How long the bot appears to think before it moves. */
 const BOT_THINK_TIME_MS = 700;
 /**
@@ -618,18 +657,6 @@ function normalizeRoomId(roomId: string): string {
  * as if it did, because the token is the only proof of it that exists and it cannot
  * be reissued.
  */
-/**
- * The one failure that is not a failure, and needs its own line and its own way out.
- *
- * A 401 here means the seat this browser held is gone — released, expired, or
- * replaced by a newer room. Every call in this page will keep saying so, so a red
- * banner with an English string on it is both wrong (nothing failed that the reader
- * could act on) and unhelpful (it does not say what to do). This says it in the
- * page's language and offers the way back.
- */
-const SESSION_GONE_MESSAGE =
-  "نشست این بازی در این مرورگر معتبر نیست. لازم نیست از حساب خارج شوی — فقط دوباره وارد بازی شو.";
-
 /**
  * The room this page is pointed at no longer exists.
  *
@@ -900,6 +927,8 @@ export function ChessRoom() {
   const retryMatchRef = useRef<() => void>(() => {});
   const recoveringSeatRef = useRef(false);
   const leftQueueRef = useRef<string | null>(null);
+  const startingFreshSearchRef = useRef(false);
+  const startFreshSearchRef = useRef<() => Promise<void>>(async () => {});
   /**
    * The room on screen was proved gone and no seat was found behind it.
    *
@@ -983,15 +1012,6 @@ export function ChessRoom() {
   const [reviewMoveIndex, setReviewMoveIndex] = useState<number | null>(null);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [liveEval, setLiveEval] = useState<LiveEval | null>(null);
-  const { coachId, setCoachId } = useCoachPreference();
-  /**
-   * The reader's own classified moves in this bot game, newest last.
-   *
-   * `liveEval` is overwritten by the bot's reply within a second, so the coach
-   * keeps the answers that were the reader's: it talks about what they did, not
-   * about what the bot answered.
-   */
-  const [coachHistory, setCoachHistory] = useState<LiveEval[]>([]);
   const [browserEngineReady, setBrowserEngineReady] = useState(false);
   const liveEvalRequestRef = useRef<string | null>(null);
   /**
@@ -1156,17 +1176,42 @@ export function ChessRoom() {
     const key = `${snapshot.roomId}:${depth}`;
     if (warmedReviewRef.current === key) return;
     warmedReviewRef.current = key;
+    const savePersonalPuzzles = async (
+      analysis: import("@/lib/chess/analysis/types").GameAnalysis,
+    ) => {
+      const seat = sessionRef.current;
+      if (!seat?.color) return;
+      try {
+        const { savePlayerPuzzlesFromSnapshot } = await import(
+          "@/lib/chess/player-puzzles-browser"
+        );
+        await savePlayerPuzzlesFromSnapshot({
+          snapshot,
+          analysis,
+          playerKey: buildPlayerIdentity(ratingKeyRef.current),
+          playerColor: seat.color,
+        });
+      } catch (cause) {
+        // A review is still a review without the puzzle rows behind it.
+        console.info("[ChessRoom] personal puzzle save skipped", cause);
+      }
+    };
     void (async () => {
       try {
         const { readClientReview, writeClientReview } = await import(
           "@/lib/chess/analysis/client-review-store"
         );
-        if (await readClientReview(snapshot.roomId, depth)) return;
+        const held = await readClientReview(snapshot.roomId, depth);
+        if (held) {
+          await savePersonalPuzzles(held);
+          return;
+        }
         const { buildBrowserReview } = await import(
           "@/lib/chess/analysis/browser-review"
         );
         const analysis = await buildBrowserReview(snapshot, depth);
         await writeClientReview(snapshot.roomId, depth, analysis);
+        await savePersonalPuzzles(analysis);
       } catch (cause) {
         console.info("[ChessRoom] background review skipped", cause);
       }
@@ -1259,6 +1304,8 @@ export function ChessRoom() {
    * The pre-move being sent right now, held until the server's position has it.
    */
   const [premoveInFlight, setPremoveInFlight] = useState<Premove | null>(null);
+  const [premoveRetryTick, setPremoveRetryTick] = useState(0);
+  const premoveRetryTimerRef = useRef<number | null>(null);
 
   /**
    * The queue as it stands, readable from a callback that is older than it.
@@ -1751,6 +1798,29 @@ export function ChessRoom() {
     return () => window.clearTimeout(timer);
   }, [isAutoPlaying, moveReviewCount, reviewMoveIndex]);
 
+  /**
+   * Adopts a snapshot the server sent, guarding the screen against late answers.
+   *
+   * A pre-move makes more than one request live at once — the move itself, the
+   * opponent's reply and the room poll can all be on the wire together — so their
+   * answers can land out of order. A move that ends the game must win over every
+   * older active snapshot, and the queue and promotion question belong to the game
+   * that just ended, not the one behind the result card.
+   */
+  const commitServerSnapshot = useCallback((incoming: RoomSnapshot): boolean => {
+    if (!serverSnapshotSupersedes(snapshotRef.current, incoming)) return false;
+    const adopted = adoptSnapshot(incoming, snapshotRef.current);
+    snapshotRef.current = adopted;
+    setSnapshot(adopted);
+    if (isFinishedRoomStatus(adopted.status)) {
+      setPremoves([]);
+      setPendingPremove(null);
+      setPendingPromotion(null);
+      setGameOverModalOpen(true);
+    }
+    return true;
+  }, []);
+
   const clearSelection = useCallback(() => {
     console.info("[ChessRoom] clearSelection called", {
       stack: new Error().stack?.split("\n").slice(1, 4).join("\n"),
@@ -1766,8 +1836,12 @@ export function ChessRoom() {
   }, []);
 
   const submitMove = useCallback(
-    async (move: { from: Square; to: Square; promotion?: PromotionPiece }) => {
-      if (!snapshot || !session) return;
+    async (move: {
+      from: Square;
+      to: Square;
+      promotion?: PromotionPiece;
+    }): Promise<MoveSubmitResult> => {
+      if (!snapshot || !session) return "rejected";
       // A move also declines this side's standing draw offer — the move write
       // clears it server-side. Marked before the round trip so the snapshot
       // that reports the offer gone reads as something this side did, not as
@@ -1817,43 +1891,53 @@ export function ChessRoom() {
           nextTurn: response.snapshot.turn,
           nextStatus: response.snapshot.status,
         });
-        setSnapshot(adoptSnapshot(response.snapshot));
-        snapshotRef.current = response.snapshot;
-        setError(null);
         // A move that ends the game carries the finished game in its own response,
         // and the result card opens from it rather than from the next poll: the poll
         // beat between the mate landing and the card appearing is a beat the player
         // spends staring at a finished board with nothing on it saying why.
-        if (
-          response.snapshot.status !== "active" &&
-          response.snapshot.status !== "waiting"
-        ) {
-          setGameOverModalOpen(true);
-        }
+        commitServerSnapshot(response.snapshot);
+        setError(null);
+        return "accepted";
         // Selection will be cleared by useEffect on FEN change
       } catch (cause) {
         console.error("[ChessRoom] move failed", cause);
-        reportError(cause, "Move failed.");
+        reportError(cause, "حرکت انجام نشد.");
         // A move can be rejected and still end the game, when the clock had already
         // expired. Adopt the finished board instead of leaving a stale position up.
         if (cause instanceof ChessApiError && cause.snapshot) {
-          setSnapshot(adoptSnapshot(cause.snapshot));
-          snapshotRef.current = cause.snapshot;
           // A refused move can still be the game's last: the clock expiring between
           // the click and the write is the scoreboard's arrival, not an error to
           // keep quiet about.
-          if (
-            cause.snapshot.status !== "active" &&
-            cause.snapshot.status !== "waiting"
-          ) {
-            setGameOverModalOpen(true);
-          }
+          commitServerSnapshot(cause.snapshot);
         } else {
           // Nothing was written, so the guessed position has to go: leaving it up
           // would let the player play on from a board the server never accepted.
-          setSnapshot(previousSnapshot);
-          snapshotRef.current = previousSnapshot;
+          // Only the optimistic position this call put up is ours to withdraw; if a
+          // newer snapshot arrived while the write was in flight, that is the server
+          // telling us what really happened and it stays.
+          if (optimistic && snapshotRef.current === optimistic) {
+            setSnapshot(previousSnapshot);
+            snapshotRef.current = previousSnapshot;
+          }
+          if (
+            cause instanceof ChessApiError &&
+            (cause.code === "GAME_FINISHED" ||
+              cause.code === "GAME_OVER" ||
+              cause.code === "ROOM_NOT_ACTIVE" ||
+              cause.code === "NOT_YOUR_TURN")
+          ) {
+            // The server says this board is no longer the live one. Ask for the
+            // current position rather than playing on from a refused guess.
+            const staleRoomId = snapshot.roomId;
+            const staleToken = session.token;
+            void fetchRoom(staleRoomId, staleToken)
+              .then((latest) => {
+                commitServerSnapshot(latest.snapshot);
+              })
+              .catch(() => undefined);
+          }
         }
+        return isRetryableMoveFailure(cause) ? "unreachable" : "rejected";
       } finally {
         setIsMakingMove(false);
         // Nothing further can be mistaken for a stale poll once the move has
@@ -1863,7 +1947,7 @@ export function ChessRoom() {
         setPendingPromotion(null);
       }
     },
-    [session, snapshot],
+    [commitServerSnapshot, session, snapshot],
   );
 
   /**
@@ -1915,17 +1999,36 @@ export function ChessRoom() {
     isPlayingPremovesRef.current = true;
     setPremoveInFlight(head);
     playedPremoveRef.current = { from: head.from, to: head.to };
+    const scheduleRetry = () => {
+      if (premoveRetryTimerRef.current !== null) return;
+      premoveRetryTimerRef.current = window.setTimeout(() => {
+        premoveRetryTimerRef.current = null;
+        isPlayingPremovesRef.current = false;
+        setPremoveRetryTick((tick) => tick + 1);
+      }, PREMOVE_RETRY_DELAY_MS);
+    };
     void submitMove(head)
+      .then((result) => {
+        if (result === "unreachable") {
+          // A dropped connection or a 5xx is not an answer about this move.
+          // Keep the head in the queue and try the same move again shortly;
+          // the rollback inside submitMove has already put the board back.
+          scheduleRetry();
+          return;
+        }
+        // Taken off the queue only once the server has answered. A refused move
+        // (illegal, game finished, ...) is final and must not block the rest.
+        setPremoves((current) => current.slice(1));
+      })
       .catch((cause) => {
         console.error("[ChessRoom] premove failed", cause);
+        scheduleRetry();
       })
       .finally(() => {
-        // Taken off the queue only once it has actually resolved. Removing it up
-        // front would lose the move if the write was refused, and the player would be
-        // left with a queue that quietly forgot something they asked for.
-        setPremoves((current) => current.slice(1));
-        isPlayingPremovesRef.current = false;
-        setPremoveInFlight(null);
+        if (premoveRetryTimerRef.current === null) {
+          isPlayingPremovesRef.current = false;
+          setPremoveInFlight(null);
+        }
       });
   }, [
     premoveEnabled,
@@ -1934,7 +2037,25 @@ export function ChessRoom() {
     reconstructedChess,
     submitMove,
     reviewMoveIndex,
+    premoveRetryTick,
   ]);
+
+  useEffect(() => {
+    if (premoves.length > 0 || premoveRetryTimerRef.current === null) return;
+    window.clearTimeout(premoveRetryTimerRef.current);
+    premoveRetryTimerRef.current = null;
+    isPlayingPremovesRef.current = false;
+    setPremoveInFlight(null);
+  }, [premoves.length]);
+
+  useEffect(() => {
+    return () => {
+      if (premoveRetryTimerRef.current !== null) {
+        window.clearTimeout(premoveRetryTimerRef.current);
+        premoveRetryTimerRef.current = null;
+      }
+    };
+  }, []);
 
   /**
    * The queue belongs to the setting and to the game it was built for.
@@ -2090,19 +2211,13 @@ export function ChessRoom() {
           return;
         }
 
-        setSnapshot(adoptSnapshot(nextSnapshot));
-        snapshotRef.current = nextSnapshot;
-        if (
-          nextSnapshot.status !== "active" &&
-          nextSnapshot.status !== "waiting"
-        ) {
-          // Every finish gets the result card, not only the ones nobody asked
-          // for: the player bar says who won, but says nothing about how long
-          // the game went or where the rematch controls live, and a loss that
-          // arrives without ever being named on screen reads like the page
-          // stopped caring.
-          setGameOverModalOpen(true);
-        }
+        // Every finish gets the result card, not only the ones nobody asked
+        // for: the player bar says who won, but says nothing about how long
+        // the game went or where the rematch controls live, and a loss that
+        // arrives without ever being named on screen reads like the page
+        // stopped caring. `commitServerSnapshot` opens it while refusing to let
+        // an older active poll take a finished game back off the screen.
+        if (!commitServerSnapshot(nextSnapshot)) return;
 
         const currentSession = sessionRef.current;
         if (!currentSession) return;
@@ -2227,7 +2342,7 @@ export function ChessRoom() {
         },
       });
     },
-    [disconnectEvents],
+    [commitServerSnapshot, disconnectEvents],
   );
 
   // Keep the refs in sync with state so callbacks never close over stale values.
@@ -2243,7 +2358,9 @@ export function ChessRoom() {
     (nextSnapshot: RoomSnapshot, nextSession: RoomSession) => {
       const syncedSession = resolveSessionColor(nextSnapshot, nextSession);
       sessionRef.current = syncedSession; // update ref immediately
-      setSnapshot(adoptSnapshot(nextSnapshot));
+      const adoptedSnapshot = adoptSnapshot(nextSnapshot, snapshotRef.current);
+      snapshotRef.current = adoptedSnapshot;
+      setSnapshot(adoptedSnapshot);
       setSession(syncedSession);
       setError(null);
       setGameOverModalOpen(false);
@@ -2253,7 +2370,6 @@ export function ChessRoom() {
       setReviewMoveIndex(null);
       setIsAutoPlaying(false);
       setLiveEval(null);
-      setCoachHistory([]);
       liveEvalRequestRef.current = null;
       setEvalByPly({});
       reviewEvalRequestRef.current = null;
@@ -2264,6 +2380,13 @@ export function ChessRoom() {
       botWinRoomRef.current = null;
       botStarsAwardedRef.current = null;
       roomGoneRef.current = false;
+      setAutoRetryFailed(false);
+      markRoomHealthy(nextSnapshot.roomId);
+      try {
+        sessionStorage.removeItem(`realtime-chess-seat-reload:${nextSnapshot.roomId}`);
+      } catch {
+        // Storage can be unavailable; there is nothing to clean up then.
+      }
       clearSelection();
       persistSession(nextSnapshot.roomId, syncedSession);
       connectEvents(nextSnapshot.roomId);
@@ -2436,15 +2559,19 @@ export function ChessRoom() {
             // connection or a 5xx must not throw the token away: doing so used to
             // strand the player on a full room that can no longer be joined, which
             // is exactly how a refresh lost the game. A transient failure instead
-            // keeps the session and offers a retry that reads the room again.
+            // keeps the session and rebuilds the page from it, without a button:
+            // the stored token is the only proof of this seat and the next boot is
+            // the retry that reads the room again.
             if (!isSeatGone(cause)) {
               if (!cancelled) {
                 setError(
-                  describeError(cause, "Could not reconnect to the game."),
+                  describeError(cause, "اتصال به بازی برقرار نشد."),
+                );
+                requestAutoReload(
+                  roomIdFromQuery || "online",
+                  "boot-reconnect",
                 );
               }
-              // The key will resolve meanwhile and re-run this: the same token is
-              // offered the room again then, which is the retry this path wanted.
               bootstrapSettledRef.current = true;
               return;
             }
@@ -2532,7 +2659,7 @@ export function ChessRoom() {
             setError(ROOM_FULL_MESSAGE);
             return;
           }
-          reportError(cause, "Could not start online game.");
+          reportError(cause, "شروع بازی آنلاین ممکن نشد.");
         }
       } finally {
         if (!cancelled) {
@@ -2558,6 +2685,33 @@ export function ChessRoom() {
   useEffect(() => {
     return () => disconnectEvents();
   }, [disconnectEvents]);
+
+  /**
+   * The boot screen has no room to poll, so it gets its own quiet watchdog.
+   *
+   * A transient first read keeps the seat token and shows one calm line; this
+   * re-asks for a page rebuild every few seconds. The rebuild guard inside
+   * `requestAutoReload` means a network that stays down costs one reload per guard
+   * window rather than a loop, and a network that comes back heals on its own.
+   * A full room is excluded: retrying it would only race the other two seats again.
+   */
+  useEffect(() => {
+    if (hydratedSnapshot || !error || error === ROOM_FULL_MESSAGE) return;
+    let cancelled = false;
+    const check = () => {
+      if (cancelled) return;
+      const roomId =
+        new URLSearchParams(window.location.search).get("room") || "online";
+      requestAutoReload(roomId, "boot-watchdog");
+    };
+    const first = window.setTimeout(check, 3_000);
+    const interval = window.setInterval(check, 5_000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(first);
+      window.clearInterval(interval);
+    };
+  }, [error, hydratedSnapshot]);
 
   useEffect(() => {
     console.debug("[ChessRoom] useEffect triggered", {
@@ -3175,13 +3329,13 @@ export function ChessRoom() {
         roomId: snapshot.roomId,
         token: session.token,
       });
-      setSnapshot(adoptSnapshot(response.snapshot));
+      commitServerSnapshot(response.snapshot);
       // The player made this ending on purpose; returning them to it later
       // would only show them what they just did.
       markRoomResultSeen(snapshot.roomId);
       return true;
     } catch (cause) {
-      reportError(cause, "Could not resign.");
+      reportError(cause, "تسلیم ثبت نشد.");
       return false;
     } finally {
       setIsSubmitting(false);
@@ -3245,7 +3399,13 @@ export function ChessRoom() {
         // A seat that is merely invalid is cleared; a room that is gone keeps
         // the token, because a match can still land the seat there a moment
         // later and this token would be the only way back to it.
-        if (reason === "session") clearStoredSession(roomId);
+        if (reason === "session") {
+          reportAutoRecovery("lost-seat", {
+            roomId,
+            detail: { status: currentSnapshot?.status },
+          });
+          clearStoredSession(roomId);
+        }
         const response = await joinRoom({
           roomId,
           name: resolveAutoPlayerName(),
@@ -3255,15 +3415,38 @@ export function ChessRoom() {
         enterGame(response.snapshot, response.session);
         setError(null);
       } catch {
-        // Could not take it either: the room is full, closed, or gone. Now the
-        // reader is told, in their language, with a way back.
-        setError(reason === "room-gone" ? ROOM_GONE_MESSAGE : SESSION_GONE_MESSAGE);
-        // The wait is over. A panel about waiting would cover the line that says
-        // so, and the search button that is the way out of it.
+        // Could not take it either: the room is full, closed, or gone.
+        if (reason === "room-gone" && currentSnapshot?.status === "waiting") {
+          // A dead waiting room is not a dead end: the search can be rebuilt on
+          // the same clock without showing a banner or asking for a press.
+          reportAutoRecovery("stale-waiting-search", {
+            roomId,
+            detail: { source: "room-gone" },
+          });
+          setError(null);
+          void startFreshSearchRef.current();
+          return;
+        }
         if (reason === "room-gone") {
+          // An active game cannot be recreated: show the calm line while the
+          // background check re-reads the room and rebuilds the page.
+          setError(ROOM_GONE_MESSAGE);
           roomGoneRef.current = true;
           setIsWaitingPanelDismissed(true);
+          return;
         }
+        // The seat cannot be taken back, and a banner about it only asks the reader
+        // to leave the page. A waiting search can start again right here on the same
+        // clock instead.
+        setError(null);
+        if (currentSnapshot?.status === "waiting") {
+          void startFreshSearchRef.current();
+          return;
+        }
+        // A live game has no fresh search to fall back to without abandoning the
+        // room it was in. Rebuild the page from its stored seat instead; the
+        // background check keeps trying if the guard is still cooling down.
+        requestAutoReload(roomId, "lost-seat");
       } finally {
         recoveringSeatRef.current = false;
       }
@@ -3276,6 +3459,55 @@ export function ChessRoom() {
       resolveAutoPlayerName,
     ],
   );
+
+  /**
+   * A quiet second opinion on a room the page has already stopped trusting.
+   *
+   * The live subscription is the first reader. This runs only after the page has
+   * flagged a state it cannot draw honestly — a search renewal that failed, or a
+   * room proved gone. It re-reads the room itself, returns to the game if the room
+   * came back, and otherwise asks for one guarded page rebuild. No button is ever
+   * offered: the interval keeps running while the guard cools down, so a network
+   * that returns a few seconds later still heals without a press.
+   */
+  useEffect(() => {
+    const roomId = hydratedSnapshot?.roomId;
+    const token = session?.token;
+    if (!roomId || !token) return;
+    if (error !== ROOM_GONE_MESSAGE && !autoRetryFailed) return;
+
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const response = await fetchRoom(roomId, token);
+        if (cancelled) return;
+        if (
+          response.snapshot.status !== "waiting" ||
+          error === ROOM_GONE_MESSAGE
+        ) {
+          enterGame(response.snapshot, session);
+          return;
+        }
+        requestAutoReload(roomId, "search-renewal-failed");
+      } catch {
+        if (cancelled) return;
+        requestAutoReload(
+          roomId,
+          error === ROOM_GONE_MESSAGE
+            ? "room-gone"
+            : "search-renewal-failed",
+        );
+      }
+    };
+
+    const first = window.setTimeout(check, 1_200);
+    const interval = window.setInterval(check, 5_000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(first);
+      window.clearInterval(interval);
+    };
+  }, [autoRetryFailed, enterGame, error, hydratedSnapshot?.roomId, session]);
 
   /**
    * The single door every failure comes through.
@@ -3306,6 +3538,61 @@ export function ChessRoom() {
     },
     [recoverSeat],
   );
+
+  /**
+   * Opens a fresh room on the clock and placement of the one on screen.
+   *
+   * Used when the current room or seat cannot be recovered: the old id is dead or
+   * refused, so offering it back is refused too. The page stays where it is and
+   * the new search takes over the same tab.
+   */
+  const startFreshSearch = useCallback(async () => {
+    if (startingFreshSearchRef.current) return;
+    startingFreshSearchRef.current = true;
+    const currentSnapshot = snapshotRef.current ?? snapshot;
+    const currentSession = sessionRef.current ?? session;
+    const deadRoomId = currentSnapshot?.roomId;
+    const clock = currentSnapshot
+      ? rematchClock(currentSnapshot)
+      : { timeControlMinutes: 10, incrementSeconds: 2 };
+    const placement = currentSnapshot
+      ? rematchPlacement(currentSnapshot)
+      : { quickMatch: true };
+    setError(null);
+    setAutoRetryFailed(false);
+    setIsWaitingPanelDismissed(false);
+    try {
+      if (deadRoomId) clearPersistedSession(deadRoomId);
+      disconnectEvents();
+      const response = await createRoom({
+        name: currentSession?.name ?? resolveAutoPlayerName(),
+        ...clock,
+        ...placement,
+        ratingKey: ratingKeyRef.current,
+        excludeRoomId: deadRoomId,
+      });
+      window.history.replaceState(
+        {},
+        "",
+        `/online?room=${response.snapshot.roomId}`,
+      );
+      enterGame(response.snapshot, response.session);
+    } catch (cause) {
+      reportError(cause, "جستجوی تازه شروع نشد.");
+    } finally {
+      startingFreshSearchRef.current = false;
+    }
+  }, [
+    clearPersistedSession,
+    disconnectEvents,
+    enterGame,
+    reportError,
+    resolveAutoPlayerName,
+    snapshot,
+    session,
+  ]);
+
+  startFreshSearchRef.current = startFreshSearch;
 
   /**
    * Withdraws this browser's waiting room, whatever kind it is.
@@ -3344,7 +3631,7 @@ export function ChessRoom() {
       // The room may have been matched in the moment between the click and the
       // request. That is a game the reader is in, not an error to shout about.
       if (!isStaleWaitingRoom(cause)) {
-        reportError(cause, "Could not leave the queue.");
+        reportError(cause, "خروج از صف انجام نشد.");
       }
     }
   }, [disconnectEvents, reportError]);
@@ -3364,7 +3651,7 @@ export function ChessRoom() {
       writeStoredSession({ roomId: result.roomId, session: result.session });
       window.location.assign(`/online?room=${result.roomId}`);
     } catch (cause) {
-      reportError(cause, "Could not watch the game.");
+      reportError(cause, "تماشای بازی ممکن نشد.");
       setInviteBusy(false);
     }
   };
@@ -3376,8 +3663,7 @@ export function ChessRoom() {
       session.color !== "white" ||
       snapshot.status !== "waiting" ||
       // Once the room is known to be gone, retrying it is refused by the
-      // server every time; the room-gone banner's own search button is the
-      // only path that leads anywhere.
+      // server every time; the background check rebuilds the page instead.
       roomGoneRef.current ||
       // The automatic renewal and a manual press can both arrive; the second one
       // would abandon the first caller's brand-new room, so one request at a time.
@@ -3422,16 +3708,33 @@ export function ChessRoom() {
       if (isStaleWaitingRoom(cause)) {
         // The room is no longer waiting, which is either "an opponent took the
         // seat and this page is out of date" or "the room is gone and the seat
-        // moved". The token answers which; only when it holds no seat is there
-        // nothing left but re-reading the room.
+        // moved". The token answers which; when it holds no seat the old room
+        // cannot be handed back or read again, so start a fresh search here.
         if (await followSeat()) return;
-        unsubscribeRef.current?.refresh();
+        reportAutoRecovery("stale-waiting-search", {
+          roomId: snapshot.roomId,
+          detail: { source: "retry-match" },
+        });
+        await startFreshSearch();
         return;
       }
-      // The renewal could not run, and the panel must say so instead of sitting on
-      // a "searching" card over a queue this page has silently dropped out of.
+      // The renewal could not run. There is no button to offer: the background
+      // check re-reads the room, and if the server still has nothing better to say
+      // it rebuilds the page from the same stored seat. The panel stays on its
+      // calm "repairing" line in the meantime.
       setAutoRetryFailed(true);
-      reportError(cause, "Could not retry matchmaking.");
+      const api = cause as { code?: unknown; status?: unknown };
+      reportClientEvent({
+        kind: "frustration",
+        name: "room-action-failed",
+        message: "Could not retry matchmaking.",
+        roomId: snapshot.roomId,
+        detail: {
+          action: "retry-match",
+          code: typeof api?.code === "string" ? api.code : undefined,
+          status: typeof api?.status === "number" ? api.status : undefined,
+        },
+      });
     } finally {
       setIsRetryingMatch(false);
     }
@@ -3457,53 +3760,6 @@ export function ChessRoom() {
     setBotLevelId(readPreferredMaiaLevel());
   }, []);
 
-  /**
-   * Starts a fresh search after the room this page was in turned out to be gone.
-   *
-   * A dead room cannot be retried: there is nothing left to hand back, so every
-   * retry of it would be refused. Opening a new ticket with the same clock is the
-   * one action that still leads somewhere. Offered on the room-gone banner and
-   * deliberately a press rather than automatic: the reader may have walked away
-   * from the screen, and seating them in a new game on their behalf is not a
-   * decision a page should make alone.
-   */
-  const handleRestartSearch = async () => {
-    if (isRetryingMatch) return;
-    setIsRetryingMatch(true);
-    setError(null);
-    setAutoRetryFailed(false);
-    setIsWaitingPanelDismissed(false);
-    const deadRoomId = snapshot?.roomId;
-    const clock = snapshot
-      ? rematchClock(snapshot)
-      : { timeControlMinutes: 10, incrementSeconds: 2 };
-    const placement = snapshot ? rematchPlacement(snapshot) : { quickMatch: true };
-    try {
-      if (deadRoomId) clearPersistedSession(deadRoomId);
-      disconnectEvents();
-      const response = await createRoom({
-        name: session?.name ?? resolveAutoPlayerName(),
-        ...clock,
-        ...placement,
-        ratingKey,
-        // Not a room to hand back: it is gone, and offering its id would only
-        // be refused. Any ghost of this client that outlived it is removed by
-        // the queue sweep inside the search itself.
-        excludeRoomId: deadRoomId,
-      });
-      window.history.replaceState(
-        {},
-        "",
-        `/online?room=${response.snapshot.roomId}`,
-      );
-      enterGame(response.snapshot, response.session);
-    } catch (cause) {
-      reportError(cause, "Could not start a new search.");
-    } finally {
-      setIsRetryingMatch(false);
-    }
-  };
-
   const handleSendChat = async (kind: "text" | "sticker", value: string) => {
     if (!snapshot || !session || !session.color || !value.trim()) {
       return;
@@ -3516,9 +3772,9 @@ export function ChessRoom() {
         kind,
         value: value.trim(),
       });
-      setSnapshot(adoptSnapshot(response.snapshot));
+      commitServerSnapshot(response.snapshot);
     } catch (cause) {
-      reportError(cause, "Could not send chat message.");
+      reportError(cause, "پیام ارسال نشد.");
     } finally {
       setIsSendingChat(false);
     }
@@ -3531,7 +3787,7 @@ export function ChessRoom() {
         roomId: snapshot.roomId,
         token: session.token,
       });
-      setSnapshot(adoptSnapshot(response.snapshot));
+      commitServerSnapshot(response.snapshot);
       // The offer lives in the room now, its prompt on the opponent's screen.
       // What happens next reaches this side through the room's own turns.
       showAppToast("درخواست برای حریف فرستاده شد.");
@@ -3542,7 +3798,7 @@ export function ChessRoom() {
         showAppToast("نمیتوان بیشتر از سه درخواست فرستاد.");
         return;
       }
-      reportError(cause, "Could not offer draw.");
+      reportError(cause, "درخواست مساوی ارسال نشد.");
     }
   };
 
@@ -3564,24 +3820,46 @@ export function ChessRoom() {
         token: session.token,
         accept: true,
       });
-      setSnapshot(adoptSnapshot(response.snapshot));
+      commitServerSnapshot(response.snapshot);
     } catch (cause) {
-      reportError(cause, "Could not accept draw.");
+      reportError(cause, "پذیرش مساوی ثبت نشد.");
     }
   };
 
-  const handleDeclineDraw = () => {
-    const room = snapshot;
+  const handleDeclineDraw = async () => {
+    const room = snapshotRef.current ?? snapshot;
     const token = session?.token;
-    setSnapshot((current) =>
-      current ? { ...current, drawOffer: undefined } : current,
-    );
-    if (!room || !token) return;
-    // The خیر is sent to the server so the offer dies everywhere — the sender's
-    // poll hears it as the offer going out, and any reload between agrees.
-    void declineDraw({ roomId: room.roomId, token }).catch(() => {
-      console.warn("[draw] decline did not reach the server");
-    });
+    if (!room?.drawOffer || !token) return;
+    // Taken off the screen before the round trip, so a خیر feels like an answer
+    // rather than a wait. The copy is kept: if the write does not reach the
+    // server, the offer is still standing there and this side has to say so
+    // instead of leaving the opponent holding a prompt nobody answered.
+    const optimisticallyDeclined: RoomSnapshot = {
+      ...room,
+      drawOffer: undefined,
+    };
+    snapshotRef.current = optimisticallyDeclined;
+    setSnapshot(optimisticallyDeclined);
+    try {
+      // The خیر is sent to the server so the offer dies everywhere — the sender's
+      // poll hears it as the offer going out, and any reload between agrees.
+      const response = await declineDraw({ roomId: room.roomId, token });
+      commitServerSnapshot(response.snapshot);
+    } catch (cause) {
+      // A newer snapshot arriving while the request was in flight is the server
+      // talking, not a stale local guess: only the copy this call put up is ours
+      // to put back.
+      if (snapshotRef.current === optimisticallyDeclined) {
+        snapshotRef.current = room;
+        setSnapshot(room);
+      }
+      if (isSeatGone(cause)) {
+        reportError(cause, "رد درخواست مساوی ثبت نشد.");
+        return;
+      }
+      console.warn("[draw] decline did not reach the server", cause);
+      showAppToast("رد درخواست مساوی به سرور نرسید. دوباره تلاش کنید.", "error");
+    }
   };
 
   const handleNewGame = async () => {
@@ -3605,7 +3883,7 @@ export function ChessRoom() {
       );
       enterGame(response.snapshot, response.session);
     } catch (cause) {
-      reportError(cause, "Could not start new game.");
+      reportError(cause, "بازی تازه شروع نشد.");
     }
   };
 
@@ -3644,7 +3922,7 @@ export function ChessRoom() {
         );
         enterGame(response.snapshot, response.session);
       } catch (cause) {
-        reportError(cause, "Could not start a new bot game.");
+        reportError(cause, "بازی تازه با ربات شروع نشد.");
       }
       return;
     }
@@ -3654,7 +3932,7 @@ export function ChessRoom() {
         roomId: snapshot.roomId,
         token: session.token,
       });
-      setSnapshot(adoptSnapshot(response.snapshot));
+      commitServerSnapshot(response.snapshot);
       setRematchOfferOpen(true);
     } catch (cause) {
       if (cause instanceof ChessApiError && cause.code === "OPPONENT_LEFT") {
@@ -3665,7 +3943,7 @@ export function ChessRoom() {
         showAppToast("حریف شما از اتاق بازی خارج شده است.", "error");
         return;
       }
-      const msg = describeError(cause, "Could not offer rematch.");
+      const msg = describeError(cause, "درخواست بازی مجدد ارسال نشد.");
       setRematchError(msg);
       // The room state refuses in words the button's look cannot, so the
       // player knows exactly which part of the offer is not theirs.
@@ -3688,21 +3966,35 @@ export function ChessRoom() {
       enterGame(response.snapshot, response.session);
       setRematchReceived(null);
     } catch (cause) {
-      reportError(cause, "Could not accept rematch.");
+      reportError(cause, "پذیرش بازی مجدد ثبت نشد.");
     }
   };
 
-  const handleDeclineRematch = () => {
-    const room = snapshot;
+  const handleDeclineRematch = async () => {
+    const room = snapshotRef.current ?? snapshot;
     const token = session?.token;
-
-    setRematchReceived(null);
     if (!room || !token) return;
-    // The decline is sent to the server so the offer dies everywhere — the
-    // offered side, the offerer's poll, and any reload between.
-    void declineRematch({ roomId: room.roomId, token }).catch(() => {
-      console.warn("[rematch] decline did not reach the server");
-    });
+    const previousReceived = rematchReceived;
+    setRematchReceived(null);
+    try {
+      // The decline is sent to the server so the offer dies everywhere — the
+      // offered side, the offerer's poll, and any reload between.
+      const response = await declineRematch({ roomId: room.roomId, token });
+      commitServerSnapshot(response.snapshot);
+    } catch (cause) {
+      // The same rule as a declined draw: restore only while the screen still
+      // holds the copy this call removed. A newer snapshot has already said what
+      // the room thinks.
+      if (snapshotRef.current === room) {
+        setRematchReceived(previousReceived);
+      }
+      if (isSeatGone(cause)) {
+        reportError(cause, "رد درخواست بازی مجدد ثبت نشد.");
+        return;
+      }
+      console.warn("[rematch] decline did not reach the server", cause);
+      showAppToast("رد درخواست بازی مجدد به سرور نرسید. دوباره تلاش کنید.", "error");
+    }
   };
 
   /**
@@ -3987,6 +4279,17 @@ export function ChessRoom() {
    * a reload or a shared link into a bot game.
    */
   const isBotGame = botColor !== null;
+  // A short agreed draw still says «بدون امتیاز», but the card keeps the reason
+  // to itself: the player cannot act on it.
+  const shortAgreedDrawUnrated =
+    Boolean(session?.color) &&
+    !isBotGame &&
+    hydratedSnapshot !== null &&
+    unratedReason({
+      plies: hydratedSnapshot.moves.length,
+      drawReason: hydratedSnapshot.drawReason,
+      fen: hydratedSnapshot.fen,
+    }) !== null;
   // The bot bar stays at the depth that keeps a phone responsive; a deeper review
   // searches whatever the bar did not cache. A human game has no visible bar, so its
   // hidden cache uses the plan depth the review will actually ask for.
@@ -4187,10 +4490,10 @@ export function ChessRoom() {
         roomId: snapshot.roomId,
         token: session.token,
       });
-      setSnapshot(adoptSnapshot(response.snapshot));
+      commitServerSnapshot(response.snapshot);
       markRoomResultSeen(snapshot.roomId);
     } catch (cause) {
-      reportError(cause, "Could not abandon the opening.");
+      reportError(cause, "لغو بازی انجام نشد.");
     } finally {
       setIsSubmitting(false);
     }
@@ -4468,6 +4771,11 @@ export function ChessRoom() {
       // which piece the player would like to move next.
       setPendingPremove(null);
       setPendingPromotion(null);
+      // A finished snapshot opens its result card from wherever it came — a poll,
+      // a move response, a resigned room — and not only after the premove queue has
+      // had its say. The modal's own close button still dismisses it for this game:
+      // the status does not change again, so this does not reopen it.
+      if (roomStatus !== "waiting") setGameOverModalOpen(true);
     }
   }, [roomStatus]);
   /**
@@ -4934,13 +5242,6 @@ export function ChessRoom() {
             ? previous
             : body,
         );
-        if (body.played.color === session?.color) {
-          setCoachHistory((previous) =>
-            previous.some((entry) => entry.ply === body.ply)
-              ? previous
-              : [...previous, body],
-          );
-        }
       } catch (error) {
         console.warn("[ChessRoom] live review failed", error);
         if (liveEvalRequestRef.current === key) {
@@ -4959,106 +5260,6 @@ export function ChessRoom() {
     session?.token,
     showLiveEval,
   ]);
-
-  /**
-   * The live answers turned into the shape the coach reads, oldest first.
-   *
-   * Only the fields a sentence can use are filled: the move list supplies the
-   * squares the asides name, and the rest comes from the engine's answer. The
-   * time spent is left at zero because the room does not record it per ply.
-   */
-  const coachMoves = useMemo<AnalysisMove[]>(
-    () =>
-      coachHistory.map((entry) => {
-        const played = hydratedSnapshot?.moves[entry.ply - 1];
-        return {
-          ply: entry.ply,
-          san: entry.played.san,
-          from: played?.from ?? "",
-          to: played?.to ?? "",
-          piece: entry.played.san[0]?.toLowerCase() ?? "",
-          color: entry.played.color,
-          class: entry.played.class,
-          expectedPointsLost: entry.played.expectedPointsLost,
-          cpLoss: entry.played.cpLoss,
-          isBestMove: entry.played.isBestMove,
-          bestMoveSan: entry.played.isBestMove ? null : entry.bestMoveSan,
-          bestMoveFrom: null,
-          bestMoveTo: null,
-          note: null,
-          evalBeforeCp: entry.evalBeforeCp,
-          evalAfterCp: entry.evaluationCp,
-          thinkMs: 0,
-        };
-      }),
-    [coachHistory, hydratedSnapshot],
-  );
-
-  /**
-   * What the coach says about the reader's latest move.
-   *
-   * The situation and the opening come from the stored move list rather than
-   * from the live answer, so a mate or a repetition is read off the position
-   * exactly as the post-game review reads it.
-   */
-  const coachMove = coachMoves[coachMoves.length - 1] ?? null;
-  const coachText = useMemo(() => {
-    if (!coachMove) return coachIntro(coachId);
-    const seat =
-      coachMove.color === "white"
-        ? hydratedSnapshot?.players.white
-        : hydratedSnapshot?.players.black;
-    const opening = openingAt(
-      (hydratedSnapshot?.moves ?? [])
-        .slice(0, coachMove.ply)
-        .map((move) => move.san),
-    );
-    const line = coachLine(coachId, {
-      move: coachMove,
-      mover: seat?.name ?? "",
-      gameKey: hydratedSnapshot?.roomId ?? "bot",
-      history: coachMoves.slice(0, -1),
-      situation: situationAt(hydratedSnapshot?.moves ?? [], coachMove.ply - 1),
-      opening,
-    });
-    const stored = hydratedSnapshot?.moves[coachMove.ply - 1];
-    const explanation =
-      stored?.san === coachMove.san
-        ? explainAt(hydratedSnapshot?.moves ?? [], coachMove.ply - 1, {
-            gameKey: hydratedSnapshot?.roomId ?? "bot",
-            coachId,
-            moveClass: coachMove.class,
-            bestMoveSan: coachMove.bestMoveSan,
-            opening: opening?.name ?? null,
-          })
-        : null;
-    const reason = explanation?.reasons.slice(0, 2).join(" ");
-    return reason ? `${line} ${reason}` : line;
-  }, [coachId, coachMove, coachMoves, hydratedSnapshot]);
-
-  /**
-   * The arrow for the move the coach would have played instead.
-   *
-   * Drawn whenever the engine preferred another move, whether or not the sentence
-   * happened to name it: the arrow is the one part of the advice that is the same
-   * every time, and hiding it depending on which variant the sentence picked made
-   * it look like the coach agreed with a move it did not. Amber, the coach's colour,
-   * rather than the board's own green: this is advice about a move already played,
-   * not the live evaluation of the position.
-   */
-  const coachArrow = useMemo(() => {
-    const answer = coachHistory[coachHistory.length - 1];
-    if (!coachMove || !answer || coachMove.isBestMove) {
-      return [];
-    }
-    return [
-      {
-        from: answer.bestMoveUci.slice(0, 2) as Square,
-        to: answer.bestMoveUci.slice(2, 4) as Square,
-        color: "amber" as const,
-      },
-    ];
-  }, [coachHistory, coachMove]);
 
   const reviewRoomId = hydratedSnapshot?.roomId ?? null;
   const reviewMoveCount = hydratedSnapshot?.moves.length ?? 0;
@@ -5297,6 +5498,14 @@ export function ChessRoom() {
     }
   }, [roomId]);
 
+  // A new room starts the baseline over: the numbers recorded for the last game
+  // are that game's, and subtracting them from this game's ratings invents a
+  // change this game never made.
+  useEffect(() => {
+    ratingsAtStart.current = { white: null, black: null };
+    setRatings({ white: null, black: null });
+  }, [roomId]);
+
   // While the game runs, the numbers read here are the baseline.
   //
   // This has to keep polling rather than read once. A player who opens the room
@@ -5363,8 +5572,8 @@ export function ChessRoom() {
     if (hydratedSnapshot.status !== "active") {
       if (hydratedSnapshot.status === "waiting") {
         return session.color === "white"
-          ? "در انتظار حریف. وقتی حریف وارد شد، می‌توانید بازی را ادامه دهید."
-          : "در انتظار حریف. بازی هنوز شروع نشده است.";
+          ? "در انتظار حریف؛ با ورود او بازی ادامه پیدا می‌کند."
+          : "در انتظار حریف؛ بازی هنوز شروع نشده است.";
       }
       return null;
     }
@@ -5707,13 +5916,15 @@ export function ChessRoom() {
           data-testid="room-boot-error"
         >
           <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
+          <span className="text-xs text-[#b9b5ae]">
+            در حال تازه‌سازی خودکار…
+          </span>
+          <a
+            href="/online"
             className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78]"
           >
-            تلاش مجدد
-          </button>
+            برگشت به بازی‌ها
+          </a>
         </div>
       </main>
     );
@@ -5755,6 +5966,17 @@ export function ChessRoom() {
   const seatResult = (seatColor: PlayerColor): PlayerStripResult | null => {
     const room = hydratedSnapshot;
     if (room.status === "active" || room.status === "waiting") return null;
+    // A cancelled game is not a draw: the opening window ran out, a side never
+    // moved, or fewer than two plies were played - both seats must have made a
+    // half-move before the ladder counts anything. No rating moved, so no delta
+    // is shown either; the polled-ratings fallback must not invent one.
+    const cancelled =
+      room.drawReason?.startsWith("aborted:") ||
+      isNoContestTimeout(room) ||
+      (room.moves.length < 2 && room.status !== "checkmate");
+    if (cancelled) {
+      return { label: "0", tone: "draw", delta: null };
+    }
     if (room.status === "draw") {
       // A draw is not always worth nothing: between unequal ratings it moves a point
       // one way, and the strip said only «مساوی», which read as if nothing had changed.
@@ -5820,7 +6042,7 @@ export function ChessRoom() {
             </p>
             {inviteNotice.dismissed ? (
               <p className="mt-4 text-[11px] leading-5 text-[#b9b5ae]">
-                منتظر لینک جدید بمانید.
+                منتظر لینک جدید بمان.
               </p>
             ) : (
               <div className="mt-4 flex items-center justify-center gap-3">
@@ -5871,45 +6093,26 @@ export function ChessRoom() {
       />
       <div className="mx-auto flex w-full max-w-none flex-1 flex-col gap-3 lg:min-w-0 lg:flex-1 lg:overflow-y-auto">
         {error ? (
-          error === SESSION_GONE_MESSAGE ? (
-            /* Not a red banner: the page is fine, the seat is not. */
-            <div
-              className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] bg-[#2F2C29] px-4 py-3 text-sm text-[#e6e3de] ring-1 ring-inset ring-[#3f3b38]"
-              data-testid="room-session-gone"
-            >
-              <span>{SESSION_GONE_MESSAGE}</span>
-              <a
-                href="/online"
-                className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78]"
-              >
-                برگشت به بازی‌ها
-              </a>
-            </div>
-          ) : error === ROOM_GONE_MESSAGE ? (
-            /* Same calm shape: the room is gone, not the page. No poll runs any more.
-               The search is the action that still works: the room cannot be retried,
-               but the queue can hand out another one on the same clock. */
+          error === ROOM_GONE_MESSAGE ? (
+            /* Same calm shape: the room is gone, not the page. No poll runs any
+               more. The background check re-reads the room once more and then
+               rebuilds the page, which is how the stored seat or the home page is
+               reached without asking the player to press anything. */
             <div
               className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] bg-[#2F2C29] px-4 py-3 text-sm text-[#e6e3de] ring-1 ring-inset ring-[#3f3b38]"
               data-testid="room-not-found"
             >
               <span>{ROOM_GONE_MESSAGE}</span>
               <span className="flex items-center gap-2">
+                <span className="text-xs text-[#b9b5ae]">
+                  در حال تازه‌سازی خودکار…
+                </span>
                 <a
                   href="/online"
                   className="rounded-[4px] px-3 py-1.5 text-sm font-semibold text-[#b9b5ae] underline-offset-4 transition hover:text-[#E8E2D4] hover:underline"
                 >
                   برگشت به بازی‌ها
                 </a>
-                <button
-                  type="button"
-                  onClick={() => void handleRestartSearch()}
-                  disabled={isRetryingMatch}
-                  data-testid="room-restart-search"
-                  className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  جستجوی دوباره
-                </button>
               </span>
             </div>
           ) : error === ROOM_FULL_MESSAGE ? (
@@ -5936,7 +6139,6 @@ export function ChessRoom() {
             </p>
           )
         ) : null}
-
         {/* The board keeps first place in the DOM for tab order and screen readers.
             This layout is RTL, so a grid's first column sits on the right, and the two
             `order`s below decide who gets it: the board goes in that first column and
@@ -5962,7 +6164,7 @@ export function ChessRoom() {
             below it. The leftover height goes to the panel's row rather than the board's,
             because the board has a size of its own and only the panel has something to do
             with the rest of the screen. */}
-        <section className="grid flex-1 grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto] lg:gap-y-4">
+        <section className="grid flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto] lg:gap-y-4">
           {/* The air above the board belongs to the board, not to the page.
 
               A board hard against the top edge of the window reads as clipped, so it
@@ -6016,8 +6218,14 @@ export function ChessRoom() {
               {/* Opponent info bar above board */}
               <PlayerStrip
                 color={opponentColor}
-                name={seatName(opponentColor, "در انتظار حریف")}
-                identityAlign={isWaitingForOpponent ? "start" : "end"}
+                name={seatName(
+                  opponentColor,
+                  isWaitingForOpponent ? "در انتظار حریف" : "",
+                )}
+                searching={
+                  isWaitingForOpponent &&
+                  !hydratedSnapshot.players[opponentColor]
+                }
                 searchProgress={
                   isWaitingForOpponent &&
                   isWaitingPanelDismissed &&
@@ -6058,7 +6266,10 @@ export function ChessRoom() {
                 testIdPrefix="opponent"
                 profileHref={seatProfileHref(opponentColor)}
                 showClock={!isBotGame}
-                connection={opponentConnection}
+                // A finished game has no wire worth reporting: the opponent's mark
+                // would tick down to zero seconds beside the result and read as a
+                // warning about a game that is already over.
+                connection={isGameOver ? null : opponentConnection}
               />
               {cheatingWarning && (
                 <CheatingWarningBanner
@@ -6090,7 +6301,6 @@ export function ChessRoom() {
                     winningKing={winningKing}
                     timeoutKings={timeoutKings}
                     drawKings={drawnKings}
-                    coachArrows={coachArrow}
                     promotionPrompt={
                       activePromotion
                         ? {
@@ -6162,7 +6372,6 @@ export function ChessRoom() {
                 statusNote={
                   botRetrying ? "اتصال به سرور برقرار نشد؛ تلاش دوباره…" : null
                 }
-                coachLine={isBotGame && coachMove ? coachText : null}
               />
               {isPremoveQueueActive ? (
                 <div
@@ -6218,8 +6427,6 @@ export function ChessRoom() {
                   searchWindowSeconds={Math.ceil(
                     searchStateRef.current.windowMs / 1000,
                   )}
-                  isRetryingMatch={isRetryingMatch}
-                  onRetry={() => void handleRetryMatch()}
                 />
               ) : null}
             </div>
@@ -6234,7 +6441,7 @@ export function ChessRoom() {
               const message = session.color
                 ? isPlayerTurn
                   ? isMakingMove
-                    ? "در حال ارسال حرکت..."
+                    ? "در حال ارسال حرکت…"
                     : null
                   : null
                 : "حالت تماشاچی";
@@ -6477,7 +6684,7 @@ export function ChessRoom() {
                             // right-hand group with the settings and history.
                             isBotGame ? "mr-auto" : "",
                           ].join(" ")}
-                          title="انصراف"
+                          title="تسلیم"
                         >
                           <img
                             src="/icons/enseraf.webp"
@@ -6487,20 +6694,7 @@ export function ChessRoom() {
                             className="h-5 w-5"
                           />
                         </button>
-                      ) : (
-                        /* No game has started yet, so there is nothing to resign
-                           from: the same slot offers the search again instead. */
-                        <button
-                          type="button"
-                          disabled={isSubmitting}
-                          onClick={() => void handleRetryMatch()}
-                          data-testid="chat-retry-btn"
-                          className="rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
-                          title="تلاش مجدد"
-                        >
-                          <RematchIcon />
-                        </button>
-                      )}
+                      ) : null}
                      </>
                    ) : (
 <>
@@ -6574,9 +6768,6 @@ export function ChessRoom() {
                    )}
                 </div>
               </div>
-              {isBotGame ? (
-                <CoachPanel coachId={coachId} onChange={setCoachId} line={coachText} />
-              ) : null}
             {hasChat && sidebarTab === "chat" ? (
                 <div className="space-y-3 p-3" data-testid="chat-panel">
                   <div
@@ -6732,7 +6923,7 @@ export function ChessRoom() {
                   )}
 
                   {isSendingChat ? (
-                    <p className="text-xs text-[#bfe0dc]/90">در حال ارسال...</p>
+                    <p className="text-xs text-[#bfe0dc]/90">در حال ارسال…</p>
                   ) : null}
                 </div>
               ) : null}
@@ -6740,11 +6931,12 @@ export function ChessRoom() {
             {showFirstMoveTimer ? (
               <div
                 className="text-center text-xs text-[#b9b5ae]"
-                dir="ltr"
+                dir="rtl"
                 data-testid="first-move-timer"
               >
-                Your move. Will auto-abandon in{" "}
+                حرکت اول انجام نشده. تا لغو خودکار:{" "}
                 <span
+                  dir="ltr"
                   className="font-bold tabular-nums"
                   data-testid="first-move-countdown"
                 >
@@ -6760,7 +6952,7 @@ export function ChessRoom() {
                   className="rounded-md border border-[#8a3b3b] px-2 py-1 text-xs font-semibold text-[#e8b4b4] hover:bg-[#8a3b3b] hover:text-white"
                   data-testid="abort-first-move-btn"
                 >
-                  انصراف از بازی
+                  لغو بازی
                 </button>
               </div>
             ) : null}
@@ -6861,7 +7053,7 @@ export function ChessRoom() {
                     className="mb-3 text-center text-[11px] leading-5 text-[#b9b5ae]"
                     data-testid="leave-guard-note"
                   >
-                    خروج از بازی به معنی انصراف از ادامه بازی است.
+                    خروج از بازی به معنی تسلیم است.
                   </p>
                   <div className="flex items-center justify-center gap-3">
                     {/* Leaving settles the game first: the resign is sent and the
@@ -6896,7 +7088,7 @@ export function ChessRoom() {
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
                 <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
                   <p className="mb-4 text-center text-sm font-semibold text-[#f3efe8]">
-                    مطمئنید میخواهید انصراف دهید؟
+                    مطمئنی می‌خواهی تسلیم شوی؟
                   </p>
                   <div className="flex items-center justify-center gap-3">
                     <button
@@ -6908,7 +7100,7 @@ export function ChessRoom() {
                       data-testid="resign-confirm"
                       className="rounded-[4px] bg-[#df3c2c] px-5 py-2 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#c53a2b]"
                     >
-                      انصراف
+                      تسلیم
                     </button>
                     <button
                       type="button"
@@ -6954,21 +7146,11 @@ export function ChessRoom() {
               ? seatRatingDelta(session.color)
               : null
           }
-          // A game the ladder never counted says so, rather than leaving the card
-          // without a number and looking unfinished. Both reasons are read off the
-          // game itself, so neither has to wait for the rating write.
+          // A bot game says why it has no rating; a short agreed draw says only
+          // that it has none, without explaining a decision the player cannot act on.
+          ratingUnrated={Boolean(session?.color) && (isBotGame || shortAgreedDrawUnrated)}
           ratingUnratedReason={
-            !session?.color
-              ? null
-              : isBotGame
-                ? "بازی با ربات ریتینگ ندارد."
-                : unratedReason({
-                      plies: hydratedSnapshot.moves.length,
-                      drawReason: hydratedSnapshot.drawReason,
-                      fen: hydratedSnapshot.fen,
-                    })
-                  ? "مساوی توافقی زیر ۵ حرکت با مهره‌های برابر ریتینگ نمی‌شود."
-                  : null
+            session?.color && isBotGame ? "بازی با ربات ریتینگ ندارد." : null
           }
           rematchPending={Boolean(ownRematchOffer)}
           rematchLocked={opponentLeftRoom}
@@ -7020,9 +7202,9 @@ export function ChessRoom() {
         </div>
       ) : null}
 
-      {/* Rematch request received modal */}
+      {/* Rematch request received modal — above the finished-game card. */}
       {rematchReceived ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
+        <div className="fixed inset-0 z-[65] flex items-center justify-center bg-black/60 px-4">
           <div className="w-full max-w-sm rounded-[4px] bg-[#262421] p-6 shadow-2xl">
             <p className="mb-1 text-center text-sm font-semibold text-[#f3efe8]">
               حریف درخواست بازی مجدد را دارد. می‌پذیرید؟

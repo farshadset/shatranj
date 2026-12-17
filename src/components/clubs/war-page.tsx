@@ -307,27 +307,29 @@ export function WarPage() {
         />
         <div className="relative z-10 mx-auto max-w-5xl">
           <header className="club-panel rounded-[28px] text-center">
-            <div className="club-rule flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 lg:px-6">
-              <div className="flex items-center gap-2">
-                {state.myClub ? (
-                  <Link
-                    href={`/clubs/${state.myClub.id}`}
-                    className="club-btn-secondary inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition"
+            <div className="px-4 lg:px-8">
+              <div className="club-rule flex flex-wrap items-center justify-between gap-2 border-b py-3">
+                <div className="flex items-center gap-2">
+                  {state.myClub ? (
+                    <Link
+                      href={`/clubs/${state.myClub.id}`}
+                      className="club-btn-secondary inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition"
+                    >
+                      باشگاه من
+                    </Link>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowGuide(true)}
+                    className="club-gold-icon inline-flex h-8 w-8 items-center justify-center rounded-full transition hover:scale-105"
+                    aria-label="راهنمای جنگ باشگاه‌ها"
+                    title="راهنمای جنگ باشگاه‌ها"
                   >
-                    باشگاه من
-                  </Link>
-                ) : null}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowGuide(true)}
-                  className="club-gold-icon inline-flex h-8 w-8 items-center justify-center rounded-full transition hover:scale-105"
-                  aria-label="راهنمای جنگ باشگاه‌ها"
-                  title="راهنمای جنگ باشگاه‌ها"
-                >
-                  <HelpCircle className="h-4 w-4" />
-                </button>
+                    <HelpCircle className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -430,7 +432,7 @@ export function WarPage() {
 
           <section className="mt-6">
             <SectionTitle>نبردت را انتخاب کن</SectionTitle>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {state.challenges.map((challenge) => (
                 <ChallengeCard
                   key={challenge.id}
@@ -744,7 +746,7 @@ function WarDuel({
         />
       </div>
 
-      <div className="mt-3 grid gap-2 md:grid-cols-2">
+      <div className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-2 md:grid-cols-2">
         <ContributorPanel
           side="blue"
           clubName={myName}

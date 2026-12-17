@@ -236,6 +236,66 @@ test('game over empties the queue and the result card names the finish', async (
   await expect(page.getByTestId('move-list')).not.toContainText('Nf3')
 })
 
+test('a late move answer from the premove in flight cannot hide the result card', async ({ page }) => {
+  const heldBot = new HeldBotMove()
+  await page.route('**/api/chess/rooms/*/bot-move', (route) => heldBot.handle(route))
+
+  // The move request is sent and answered by the server, but its body is held back
+  // until after the game finishes, the way a slow response lands behind a poll.
+  let holdMove = false
+  let fetchedMove!: () => void
+  const moveFetched = new Promise<void>((resolve) => {
+    fetchedMove = resolve
+  })
+  let releaseMove!: () => void
+  const moveReleased = new Promise<void>((resolve) => {
+    releaseMove = resolve
+  })
+  await page.route('**/api/chess/rooms/*/move', async (route) => {
+    if (!holdMove) {
+      await route.continue()
+      return
+    }
+    holdMove = false
+    const response = await route.fetch()
+    fetchedMove()
+    await moveReleased
+    await route.fulfill({ response })
+  })
+
+  await startBotGame(page)
+  const roomId = new URL(page.url()).searchParams.get('room') ?? ''
+  await enablePremoves(page)
+  await clickMove(page, 'e2', 'e4')
+  await clickMove(page, 'g1', 'f3')
+  await clickMove(page, 'f3', 'g5')
+  await expect(page.getByTestId('premove-queue-bar')).toContainText('۲ حرکت')
+
+  holdMove = true
+  heldBot.releaseNow()
+  await moveFetched
+
+  const token = await page.evaluate((room) => {
+    const raw = localStorage.getItem(`realtime-chess-session:${room}`)
+    return raw ? ((JSON.parse(raw) as { session?: { token?: string } }).session?.token ?? '') : ''
+  }, roomId)
+  expect(token, 'the planted seat should hold a session').toBeTruthy()
+  const resigned = await page.request.post(`/api/chess/rooms/${roomId}/resign`, {
+    data: { token },
+  })
+  expect(resigned.status(), 'the resignation should be accepted').toBe(200)
+
+  await expect(page.getByTestId('game-over-modal')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('premove-queue-bar')).toHaveCount(0)
+
+  // The held answer carries the active snapshot from before the resignation. It must
+  // not pull the finished game back onto the board or unmount the card.
+  releaseMove()
+  await page.waitForTimeout(1_000)
+  await expect(page.getByTestId('game-over-modal')).toBeVisible()
+  await expect(page.getByTestId('premove-queue-bar')).toHaveCount(0)
+})
+
 test('the move that ends the game carries its own result card', async ({ page }) => {
   // The player's own finishing move has no opponent reply to wait for, so the card
   // has to come from the move response itself; a poll's beat of silence after mate

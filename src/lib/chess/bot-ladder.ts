@@ -21,17 +21,20 @@
  *
  * The split follows what each engine was trained or configured for:
  *
- *  - `scripted` (300–1000) is the material-and-centre heuristic. It is not a
+ *  - `scripted` (300–500) is the material-and-centre heuristic. It is not a
  *    real strength ladder — it plays the same way at every rating and only the
- *    amount of noise changes — so it is offered honestly, at the bottom, where
- *    "plays like a beginner" is what is wanted rather than a precise number.
- *  - `maia` (1100–1900) is the neural model. It takes a rating as an input and
- *    was trained on roughly that band; outside it the model has no idea what such
- *    a player looks like and reverts to something club-strength.
- *  - `stockfish` (2000–3800) is the real engine, and is **not wired up yet**.
- *    Those tiers are marked unavailable and the picker shows them disabled
- *    rather than offering a strength the site cannot deliver. See
- *    `available` below.
+ *    amount of noise changes — so it is offered only below Maia's 600 floor,
+ *    where no trained human model exists and "plays like a beginner" is what is
+ *    wanted rather than a precise number.
+ *  - `maia` (600–1900) is the neural model. It takes a rating as an input and
+ *    Maia-3 was trained on Lichess players from 600 to 2600, so every rung in
+ *    this band is inside the range it knows. It used to start at 1100, which
+ *    sent 600–1000 to the scripted heuristic even though the model covers them;
+ *    a 1000 rung that played like a 500 was the result.
+ *  - `stockfish` (2000–3800) is the real engine. Inside the engine's own Elo
+ *    range (1320–3190) it plays with UCI_LimitStrength set to the rung, and
+ *    above that at full strength. It runs in a Web Worker on the player's
+ *    device, with the server engine as its fallback.
  *
  * ## Where the names come from
  *
@@ -77,8 +80,7 @@ export interface BotTier {
    * Whether an engine is wired to play this tier.
    *
    * Every tier is playable. The three engines cover the range between them: the
-   * heuristic below 1100, Maia from there to 1900, and Stockfish above it, run
-   * server-side with its own strength limit set to the rung.
+   * heuristic below 600, Maia from 600 to 1900, and Stockfish above it.
    */
   available: boolean
 }
@@ -113,13 +115,16 @@ export function botFaceForRating(rating: number | null): string | null {
 /**
  * The engine for a rating. See the file header for why the bands are here.
  *
- * The cut-offs are the ones the engines were trained and configured for, not the
- * site's: below 1100 the model has nothing to say, and above 1900 what it says is
- * not what the rung claims.
+ * The cut-offs are the ones the engines were trained and configured for: Maia-3
+ * is trained from 600 upwards, so below 600 there is no human model to ask, and
+ * from 2000 up the rungs are Stockfish's.
  */
+const MAIA_MIN_RATING = 600
+const MAIA_MAX_RATING = 1900
+
 function engineFor(rating: number): BotEngine {
-  if (rating < 1100) return 'scripted'
-  if (rating <= 1900) return 'maia'
+  if (rating < MAIA_MIN_RATING) return 'scripted'
+  if (rating <= MAIA_MAX_RATING) return 'maia'
   return 'stockfish'
 }
 
@@ -141,17 +146,17 @@ interface TierSeed {
  * steps threw away half of them.
  */
 const TIER_SEEDS: TierSeed[] = [
-  // Scripted.
+  // Scripted: below Maia's 600 floor.
   { rating: 300, label: 'امیرمحمد', face: '/bot-faces/300.jpg' },
   { rating: 400, label: 'حمید', face: '/bot-faces/400.jpg' },
   { rating: 500, label: 'علی', face: '/bot-faces/500.jpg' },
+
+  // Maia. Every rung keeps its rating as its id, so a remembered level survives.
   { rating: 600, label: 'رضا', face: '/bot-faces/600.jpg' },
   { rating: 700, label: 'حسین', face: '/bot-faces/700.jpg' },
   { rating: 800, label: 'مهدی', face: '/bot-faces/800.jpg' },
   { rating: 900, label: 'سعید', face: '/bot-faces/900.jpg' },
   { rating: 1000, label: 'نیما', face: '/bot-faces/1000.jpg' },
-
-  // Maia. These keep their old ids so a remembered level survives.
   { rating: 1100, label: 'آرش', face: '/bot-faces/1100.jpg' },
   { rating: 1200, label: 'کامران', face: '/bot-faces/1200.jpg' },
   { rating: 1300, label: 'پویا', face: '/bot-faces/1300.jpg' },
@@ -162,7 +167,7 @@ const TIER_SEEDS: TierSeed[] = [
   { rating: 1800, label: 'سینا', face: '/bot-faces/1800.jpg' },
   { rating: 1900, label: 'فرزاد', face: '/bot-faces/1900.jpg' },
 
-  // Stockfish. None of these can be played yet; see `available` on BotTier.
+  // Stockfish. These rungs use the engine's Elo limiter.
   { rating: 2000, label: 'آرمین', face: '/bot-faces/2000.jpg' },
   { rating: 2100, label: 'لیث', face: '/bot-faces/2100.jpg' },
   { rating: 2200, label: 'یاسر', face: '/bot-faces/2200.jpg' },

@@ -59,6 +59,7 @@ import {
   type LiveRoom,
 } from "./live-room-overlay";
 import { unratedReason } from "@/lib/chess/rated-result";
+import { chessFromStoredGame } from "./stored-position";
 import { getSupabaseAdmin } from "@/lib/profile/supabase-persistence";
 import type {
   ChatMessage,
@@ -83,6 +84,13 @@ import { REMATCH_OFFER_TTL_MS, DRAW_OFFER_DECLINE_LIMIT } from "./types";
  * has nobody behind it to press بله or خیر.
  */
 const OPPONENT_ABSENT_MS = 45_000;
+
+/**
+ * A waiting room can stop waiting because a game started or because it was
+ * abandoned. The client follows the room itself, so the message only states the
+ * fact; it must not tell the reader to refresh a page that can already recover.
+ */
+const SEARCH_NOT_WAITING_MESSAGE = "این جست‌وجو دیگر در حال انتظار نیست.";
 
 /**
  * How old a waiting host's presence may be before their row stops being
@@ -379,7 +387,7 @@ export class SupabaseRoomService {
         throw new ChessApiError(
           409,
           "ROOM_NO_LONGER_WAITING",
-          "That search has already ended. Refresh to see the game it became.",
+          SEARCH_NOT_WAITING_MESSAGE,
         );
       }
     }
@@ -832,7 +840,7 @@ export class SupabaseRoomService {
         throw new ChessApiError(
           409,
           "ROOM_NO_LONGER_WAITING",
-          "That search has already ended. Refresh to see the game it became.",
+          SEARCH_NOT_WAITING_MESSAGE,
         );
       }
       releasedRoomIds.add(input.abandonRoomId);
@@ -1017,7 +1025,7 @@ export class SupabaseRoomService {
     if (live.pending.length === 0) {
       live.persistedVersion = dbRow.version;
       try {
-        live.chess.load(dbRow.fen);
+        live.chess = chessFromStoredGame(dbRow, live.moveEntries);
       } catch {
         // An unloadable position means the memory copy can no longer be
         // trusted to play from: the room falls back to the database path.
@@ -1394,6 +1402,19 @@ export class SupabaseRoomService {
         console.info("[ratings] aborted game, no rating change:", roomId);
         return null;
       }
+      // Both seats must have made a half-move before the ladder counts the game:
+      // under two plies there was no contest to rate, whatever ended it.
+      if (
+        !row.opponent_is_bot &&
+        Number(row.move_count ?? 0) < 2
+      ) {
+        console.info(
+          "[ratings] fewer than two plies, no rating change:",
+          roomId,
+          row.move_count ?? 0,
+        );
+        return null;
+      }
       // A bot game is not a contest between two people and never moves a rating; it
       // still goes through the RPC so the row is marked settled, which is the
       // difference between "finished and accounted for" and "finished, still waiting".
@@ -1613,7 +1634,9 @@ export class SupabaseRoomService {
         assertPlayerMayAct(live.row, session.player_id, color);
       }
       if ((live.row.turn as PlayerColor) !== color) {
-        throw new ChessApiError(403, "NOT_YOUR_TURN", "It is not your turn.");
+        throw new ChessApiError(403, "NOT_YOUR_TURN", "It is not your turn.", {
+          snapshot: await this.hydrateFromLive(live),
+        });
       }
 
       // The opening window is settled against the same row, so a move that
@@ -1727,13 +1750,31 @@ export class SupabaseRoomService {
     // legitimately belongs to the other side. Every rule below still applies.
     const color = input.actingColor ?? requiredColor(session.color);
     if (input.actingColor === undefined) {
-      assertPlayerMayAct(row, session.player_id, color);
+      assertPlayerIsSeated(row, session.player_id, color);
+    }
+    if (row.status === "waiting") {
+      throw new ChessApiError(
+        409,
+        "ROOM_NOT_ACTIVE",
+        "The game has not started yet.",
+        { snapshot: await this.hydrate(row) },
+      );
+    }
+    if (row.status !== "active") {
+      // Hand back the finished room. The caller may be a queued pre-move that was
+      // already on the wire when the game ended; without the snapshot its rollback
+      // would put the active board back up and hide the result card.
+      throw new ChessApiError(409, "GAME_FINISHED", "This game is already over.", {
+        snapshot: await this.hydrate(row),
+      });
     }
 
     // The side to move must be the caller. Both checks were present in the
     // in-memory store and are part of the contract.
     if ((row.turn as PlayerColor) !== color) {
-      throw new ChessApiError(403, "NOT_YOUR_TURN", "It is not your turn.");
+      throw new ChessApiError(403, "NOT_YOUR_TURN", "It is not your turn.", {
+        snapshot: await this.hydrate(row),
+      });
     }
 
     // There is no clock check here on purpose. The database judges the mover's
@@ -1758,9 +1799,12 @@ export class SupabaseRoomService {
       );
     }
 
-    const chess = new Chess();
+    let chess: Chess;
     try {
-      chess.load(row.fen);
+      const storedMoves = row.pgn?.trim()
+        ? undefined
+        : await readGameMoves(row.room_id);
+      chess = chessFromStoredGame(row, storedMoves);
     } catch {
       throw new ChessApiError(
         500,
@@ -1957,6 +2001,7 @@ export class SupabaseRoomService {
         offer,
         expectedVersion: row.version,
       });
+      this.syncLiveRow(input.roomId, updated);
       return this.hydrate(updated);
     }
 

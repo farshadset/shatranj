@@ -191,7 +191,7 @@ test.describe('reading the opponent moves', () => {
     // move announcements can do would ever say it. This is the case they cannot cover.
     await expect
       .poll(async () => (await spoken(page)).at(-1) ?? '', { timeout: 30_000 })
-      .toContain('انصراف')
+      .toContain('تسلیم')
   })
 
   test('nothing is read until the setting is on', async ({ page }) => {

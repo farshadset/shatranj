@@ -3,9 +3,6 @@ export interface BotLevel {
   label: string
   rating: number
   thinkTimeMs: number
-  randomDelayMs: number
-  blunderChance: number
-  randomNoise: number
 }
 
 /**
@@ -22,52 +19,18 @@ export const OFFLINE_BOT_LEVEL_STORAGE_KEY = 'offline-chess-bot-level'
  */
 export const OFFLINE_NEW_GAME_STORAGE_KEY = 'offline-chess-new-game'
 
+/**
+ * The offline room's levels. A level's rating is the same number the online
+ * ladder uses for that strength, so the offline room resolves the engine from
+ * the ladder: 400 is the scripted beginner, 800–1600 are Maia, 2000 is Stockfish.
+ * `thinkTimeMs` is only the pause before the bot moves; the engine does the rest.
+ */
 export const BOT_LEVELS: BotLevel[] = [
-  {
-    id: 'beginner',
-    label: 'مبتدی',
-    rating: 400,
-    thinkTimeMs: 280,
-    randomDelayMs: 180,
-    blunderChance: 0.38,
-    randomNoise: 260,
-  },
-  {
-    id: 'easy',
-    label: 'آسان',
-    rating: 800,
-    thinkTimeMs: 340,
-    randomDelayMs: 200,
-    blunderChance: 0.24,
-    randomNoise: 160,
-  },
-  {
-    id: 'medium',
-    label: 'متوسط',
-    rating: 1200,
-    thinkTimeMs: 460,
-    randomDelayMs: 220,
-    blunderChance: 0.12,
-    randomNoise: 90,
-  },
-  {
-    id: 'hard',
-    label: 'سخت',
-    rating: 1600,
-    thinkTimeMs: 580,
-    randomDelayMs: 240,
-    blunderChance: 0.05,
-    randomNoise: 40,
-  },
-  {
-    id: 'expert',
-    label: 'استاد',
-    rating: 2000,
-    thinkTimeMs: 740,
-    randomDelayMs: 280,
-    blunderChance: 0.02,
-    randomNoise: 18,
-  },
+  { id: 'beginner', label: 'مبتدی', rating: 400, thinkTimeMs: 280 },
+  { id: 'easy', label: 'آسان', rating: 800, thinkTimeMs: 340 },
+  { id: 'medium', label: 'متوسط', rating: 1200, thinkTimeMs: 460 },
+  { id: 'hard', label: 'سخت', rating: 1600, thinkTimeMs: 580 },
+  { id: 'expert', label: 'استاد', rating: 2000, thinkTimeMs: 740 },
 ]
 
 export const DEFAULT_BOT_LEVEL_ID = 'medium'

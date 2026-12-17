@@ -52,6 +52,13 @@ export const DEFAULT_EMBLEM_TINT: EmblemTint = {
   contrast: 11,
 }
 
+export const CLUB_FLAG_EMBLEM_TINT: EmblemTint = {
+  light: '#a8ccff',
+  shadow: '#041026',
+  brightness: 48,
+  contrast: 20,
+}
+
 function clampTintValue(value: unknown, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
   return Math.min(100, Math.max(-100, value))
@@ -143,11 +150,8 @@ export function ClubEmblem({
 }
 
 /**
- * The club's flag, shrunk to a row: the same banner the club page draws (pole
- * included) with the manager-chosen emblem sitting on the cloth, at the spot
- * the full-size page places it (53.33% of the cloth, which is 90% of the
- * artwork). The emblem is a larger share here than on the club page because at
- * this size the true proportion would be a few unreadable pixels.
+ * The blue shield cropped out of the club emblem sheet (the red half is not
+ * part of the row), with the manager-chosen emblem sitting on its face.
  */
 export function ClubFlag({
   emblem,
@@ -159,20 +163,21 @@ export function ClubFlag({
   return (
     <span
       aria-hidden="true"
-      className={`relative inline-block h-14 shrink-0 ${className}`}
-      style={{ aspectRatio: '806 / 1080' }}
+      className={`relative inline-block h-10 shrink-0 ${className}`}
+      style={{ aspectRatio: '316 / 368' }}
     >
       <Image
-        src="/club-banner.png?v=4"
+        src="/club-shield.png"
         alt=""
-        width={806}
-        height={1080}
+        width={316}
+        height={368}
         draggable={false}
         className="pointer-events-none h-full w-full select-none object-contain"
       />
       <EmblemArtwork
         emblem={emblem}
-        className="pointer-events-none absolute left-1/2 top-[48%] h-[38%] w-[38%] -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.55)]"
+        tint={CLUB_FLAG_EMBLEM_TINT}
+        className="pointer-events-none absolute left-1/2 top-[50%] h-[60%] w-[60%] -translate-x-1/2 -translate-y-1/2 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
       />
     </span>
   )

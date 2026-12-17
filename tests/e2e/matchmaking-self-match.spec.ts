@@ -242,11 +242,9 @@ test.describe('the search keeps itself alive', () => {
     expect(ownRoomId, 'quick match never produced a room this player created').toBeTruthy()
     CREATED_ROOMS.add(ownRoomId)
 
-    // While the search runs the panel offers its ways out; "try again" stays on
-    // the panel but resting — visible, faded, unclickable — because the page is
-    // requeueing on its own, and it never claims failure.
-    await expect(page.getByTestId('waiting-retry-btn')).toBeVisible()
-    await expect(page.getByTestId('waiting-retry-btn')).toBeDisabled()
+    // While the search runs the panel offers its ways out; there is no retry
+    // button, because the page is requeueing on its own and never claims failure.
+    await expect(page.getByTestId('waiting-retry-btn')).toHaveCount(0)
     await expect(page.getByTestId('waiting-share-btn')).toHaveCount(0)
     await expect(page.getByTestId('waiting-bot-btn')).toBeVisible()
     await expect(page.getByTestId('waiting-title-not-found')).toHaveCount(0)
@@ -265,18 +263,18 @@ test.describe('the search keeps itself alive', () => {
     CREATED_ROOMS.add(renewedRoomId)
 
     await expect(page.getByTestId('waiting-actions-panel')).toBeVisible()
-    await expect(page.getByTestId('waiting-retry-btn')).toBeVisible()
-    await expect(page.getByTestId('waiting-retry-btn')).toBeDisabled()
+    await expect(page.getByTestId('waiting-retry-btn')).toHaveCount(0)
     await expect(page.getByTestId('waiting-title-not-found')).toHaveCount(0)
   })
 
   /**
    * The other half of the search: when nobody was found and the page cannot
-   * renew the ticket itself, the reader must be told, and given the retry
-   * button back. A search that silently spins forever is the failure this
-   * guards - the panel is the only place the outcome can be read.
+   * renew the ticket itself, the page keeps repairing itself in the background
+   * and recovers when the network returns. A search that silently spins forever
+   * is the failure this guards; the panel still reports the outcome, but no
+   * button is needed to leave it.
    */
-  test('a renewal that cannot run shows the not-found panel with a working retry', async ({
+  test('a renewal that cannot run heals itself when the network returns', async ({
     page,
   }) => {
     test.setTimeout(180_000)
@@ -303,16 +301,15 @@ test.describe('the search keeps itself alive', () => {
       route.request().method() === 'POST' ? route.abort() : route.continue(),
     )
 
-    // The ticket lapses and the automatic renewal fails: the panel stops
-    // pretending to search and says nobody was found.
+    // The ticket lapses and the automatic renewal fails. There is no button to
+    // press: the page flags the state and starts repairing itself in the background.
     await expect(page.getByTestId('waiting-title-not-found')).toBeVisible({
       timeout: 110_000,
     })
-    await expect(page.getByTestId('waiting-retry-btn')).toBeEnabled()
+    await expect(page.getByTestId('waiting-retry-btn')).toHaveCount(0)
 
-    // The retry is a real way out once the network is back.
+    // The network returns; the background check rebuilds the search on its own.
     await page.unroute('**/api/chess/rooms')
-    await page.getByTestId('waiting-retry-btn').click()
     await expect
       .poll(() => new URL(page.url()).searchParams.get('room'), {
         timeout: 60_000,
@@ -704,15 +701,13 @@ test.describe('a matched seat is reachable from the room it replaced', () => {
     await expect(page.getByTestId('waiting-actions-panel')).toBeVisible({ timeout: 60_000 })
 
     // The room is withdrawn underneath the page: the sweep, another tab, a
-    // queue row that vanished. Recovery is tried first and has nothing to find.
+    // queue row that vanished. Recovery is tried first and has nothing to find,
+    // so the page starts a fresh search on the same clock without a banner or a
+    // button to press.
     const cancel = await request.post(`/api/chess/rooms/${own.roomId}/cancel`, {
       headers: { 'x-chess-client-id': clientId },
     })
     expect(cancel.ok()).toBe(true)
-
-    const banner = page.getByTestId('room-not-found')
-    await expect(banner).toBeVisible({ timeout: 60_000 })
-    await banner.getByTestId('room-restart-search').click()
 
     // A new room, on the clock the dead one was played at.
     await expect

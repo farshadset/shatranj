@@ -28,6 +28,8 @@ function state(match: ClassroomMatch | null): ClassroomState {
     shareAnalysis: false,
     analysis: null,
     drawing: EMPTY_DRAWING,
+    studentDrawing: false,
+    drawingEpoch: 0,
     match,
     updatedAt: 0,
   }

@@ -1,7 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ChessBoard } from '@/components/chess/chess-board'
 import { MoveList } from '@/components/chess/move-list'
@@ -251,10 +251,17 @@ interface GameViewerProps {
   playedAt: string | null
 }
 
+const MAX_AUTO_RETRIES = 2
+const AUTO_RETRY_DELAY_MS = 1_500
+
 export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
   const [owner, setOwner] = useState<HistoryOwner | null>(null)
   const [game, setGame] = useState<PlayableGame | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [retryNonce, setRetryNonce] = useState(0)
+  const [isAutoRetrying, setIsAutoRetrying] = useState(false)
+  const autoRetryCountRef = useRef(0)
+  const autoRetryTimerRef = useRef<number | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   /** Which ply is on the board. `null` means the last one, which is where it opens. */
   const [ply, setPly] = useState<number | null>(null)
@@ -283,6 +290,15 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
   }, [])
 
   useEffect(() => {
+    autoRetryCountRef.current = 0
+    setIsAutoRetrying(false)
+    if (autoRetryTimerRef.current !== null) {
+      window.clearTimeout(autoRetryTimerRef.current)
+      autoRetryTimerRef.current = null
+    }
+  }, [owner, source, gameId, playedAt])
+
+  useEffect(() => {
     if (!owner) return
     let cancelled = false
 
@@ -303,19 +319,45 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
       .then(async (response) => {
         const payload = (await response.json().catch(() => ({}))) as {
           game?: PlayableGame
+          ownerColor?: 'white' | 'black' | null
           error?: { message?: string }
         }
         if (cancelled) return
         if (!response.ok || !payload.game) {
-          throw new Error(payload.error?.message ?? 'بازی بارگذاری نشد.')
+          const failure = new Error(payload.error?.message ?? 'بازی بارگذاری نشد.')
+          failure.name = 'HistoryGameRequestError'
+          ;(failure as Error & { status?: number }).status = response.status
+          throw failure
         }
         setGame(payload.game)
-        // The reader opens from the seat they sat at, the way the room opened.
-        setPerspective(ownColorOf(payload.game, owner))
+        setIsAutoRetrying(false)
+        autoRetryCountRef.current = 0
+        // The reader opens from the seat they sat at, the way the room opened. The
+        // route answers the seat from the provider link, so a site username that
+        // differs from the provider one cannot put the reader on the wrong side.
+        setPerspective(payload.ownerColor ?? ownColorOf(payload.game, owner))
       })
       .catch((cause: unknown) => {
         if (cancelled) return
+        const status =
+          cause && typeof cause === 'object' && 'status' in cause
+            ? (cause as { status?: unknown }).status
+            : null
         setError(cause instanceof Error ? cause.message : 'بازی بارگذاری نشد.')
+        const transient =
+          typeof status !== 'number' ||
+          status === 408 ||
+          status === 429 ||
+          status >= 500
+        if (transient && autoRetryCountRef.current < MAX_AUTO_RETRIES) {
+          autoRetryCountRef.current += 1
+          setIsAutoRetrying(true)
+          autoRetryTimerRef.current = window.setTimeout(() => {
+            autoRetryTimerRef.current = null
+            setIsAutoRetrying(false)
+            setRetryNonce((value) => value + 1)
+          }, AUTO_RETRY_DELAY_MS)
+        }
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false)
@@ -323,8 +365,12 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
 
     return () => {
       cancelled = true
+      if (autoRetryTimerRef.current !== null) {
+        window.clearTimeout(autoRetryTimerRef.current)
+        autoRetryTimerRef.current = null
+      }
     }
-  }, [owner, source, gameId, playedAt])
+  }, [owner, source, gameId, playedAt, retryNonce])
 
   const timeline = useMemo(
     () => (game ? buildTimeline(game.startFen, game.moves) : null),
@@ -464,12 +510,22 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
         data-testid="game-viewer-error"
       >
         <p className="text-red-300">{error ?? 'بازی قابل نمایش نیست.'}</p>
-        <Link
-          href="/"
-          className="rounded-[4px] bg-[#2F6A66] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#3A7D78]"
-        >
-          برگشت به بازی‌ها
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {isAutoRetrying ? (
+            <span
+              className="text-xs text-[#b9b5ae]"
+              data-testid="game-viewer-auto-retry"
+            >
+              در حال تلاش دوباره…
+            </span>
+          ) : null}
+          <Link
+            href="/"
+            className="rounded-[4px] bg-[#3a3633] px-3 py-1.5 text-sm font-semibold text-[#E8E2D4] transition hover:bg-[#4a4541]"
+          >
+            برگشت به بازی‌ها
+          </Link>
+        </div>
       </div>
     )
   }
@@ -495,7 +551,7 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
           panel past the board, it scrolls inside it. 16px of air plus the two
           58px strips sit around a board capped at (100dvh - 140px), which is a
           column of (100dvh - 8px) in all. */}
-      <div className="grid flex-1 grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:h-[calc(100dvh-8px)] lg:flex-none lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto] lg:gap-y-4">
+      <div className="grid flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr] gap-x-4 gap-y-0 lg:h-[calc(100dvh-8px)] lg:flex-none lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[auto] lg:gap-y-4">
         <div className="flex flex-col items-center bg-[#1e1e1e] pt-0.5 lg:order-first lg:self-start">
           {/* One width for the whole stack: the two strips and the board share the
               same edges, and height is what bounds it, exactly as in the room. */}
@@ -673,17 +729,15 @@ export function GameViewer({ source, gameId, playedAt }: GameViewerProps) {
                 </button>
                 {/* The room's analyse key, written the way the room writes it: the
                     same picture, the same words beside it, and the same end of the
-                    row. A game of ours reviews by its room id; a watched game reviews
-                    by its record, which the review page replays the watch page's own
-                    reading of. */}
+                    row. A game on this page is a record, not a seat — even a game of
+                    ours reviews by the record the watch page reads, because the room's
+                    token lives only in the browser that sat in the room, and a visit
+                    from anywhere else would otherwise be told the game is not this
+                    browser's to review. */}
                 <a
-                  href={
-                    source === 'site'
-                      ? `/analysis?room=${gameId}`
-                      : `/analysis?game=${source}/${gameId}${
-                          playedAt ? `&playedAt=${encodeURIComponent(playedAt)}` : ''
-                        }`
-                  }
+                  href={`/analysis?game=${source}/${gameId}${
+                    playedAt ? `&playedAt=${encodeURIComponent(playedAt)}` : ''
+                  }`}
                   onClick={() => recordFeatureUsage('analysis.open')}
                   data-testid="analyze-game-btn"
                   className="mr-auto rounded-[4px] p-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0]"

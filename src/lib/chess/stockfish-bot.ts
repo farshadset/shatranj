@@ -1,7 +1,7 @@
 /**
  * The engine half of the bot ladder: turning a rung into search settings.
  *
- * The ladder hands a rating to `scripted` below 1100 and to Maia up to 1900, and
+ * The ladder hands a rating to `scripted` below 600 and to Maia up to 1900, and
  * this module covers everything above that, where a real engine plays.
  *
  * The numbers themselves — the bands and the engine's own Elo range — live in

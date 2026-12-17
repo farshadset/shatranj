@@ -53,7 +53,7 @@ export function gameResultText(snapshot: RoomSnapshot): string {
       return "بازی لغو شد — هیچ‌کس حرکت اول را انجام نداد. ریتینگ تغییری نکرد.";
     }
     if (snapshot.drawReason === FIRST_MOVE_CONCEDED_REASON) {
-      return "بازی لغو شد — یکی از بازیکنان انصراف داد. ریتینگ تغییری نکرد.";
+      return "بازی لغو شد — یکی از بازیکنان آن را لغو کرد. ریتینگ تغییری نکرد.";
     }
     if (snapshot.drawReason === BOT_REPLACED_REASON) {
       return "بازی لغو شد — بازی با ربات دیگری شروع شد.";
@@ -84,9 +84,11 @@ export function gameResultText(snapshot: RoomSnapshot): string {
     }
     // A legacy row: the status still says timeout, but one side never moved.
     if (isNoContestTimeout(snapshot)) return "بدون نتیجه";
-    return `${snapshot.winner === "white" ? "سفید" : "مشکی"} برنده شد (زمان ${
+    // Two lines on the card: the verdict on its own, then the clock that fell
+    // under it in the smaller line (game-over-modal splits on the newline).
+    return `${snapshot.winner === "white" ? "سفید" : "مشکی"} برنده شد\nزمان ${
       snapshot.winner === "white" ? "مشکی" : "سفید"
-    } تمام شد)`;
+    } تمام شد`;
   }
   if (snapshot.status === "checkmate") {
     if (snapshot.drawReason?.includes("resigned")) {
@@ -95,7 +97,7 @@ export function gameResultText(snapshot: RoomSnapshot): string {
       const name = snapshot.drawReason
         .replace(/\s*resigned\s*$/i, "")
         .trim();
-      return `${name} انصراف داد.`;
+      return `${name} تسلیم شد.`;
     }
     return `${snapshot.winner === "white" ? "سفید" : "مشکی"} با مات برنده شد`;
   }

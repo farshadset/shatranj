@@ -149,7 +149,7 @@ function describe(
 
   switch (move.class) {
     case 'brilliant':
-      return `${moverName} یک قربانی مطمئن پیدا کرد. این حرکت در بهترین انتخاب‌های موتور است.`
+      return `${moverName} مهره‌ای را مطمئن فدا کرد. این حرکت در بهترین انتخاب‌های موتور است.`
     case 'great':
       return `${moverName} موقعیت را کاملاً برگرداند یا برد. این حرکت در بهترین انتخاب موتور است.`
     case 'best':

@@ -636,7 +636,7 @@ export function NewsDesk() {
   if (state === "loading" && !data) {
     return (
       <div
-        className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+        className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 lg:grid-cols-3"
         data-testid="news-desk-loading"
       >
         {Array.from({ length: 6 }).map((_, index) => (
@@ -998,7 +998,7 @@ export function NewsDesk() {
             : "هنوز خبری جمع نشده است. دکمهٔ اسکرپ را بزنید یا صفحه را تازه کنید."}
         </p>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {articles.map((article) => {
             const isPublished = article.approvedAt !== null;
             const untranslated = !article.isTranslated;

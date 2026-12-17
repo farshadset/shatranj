@@ -34,9 +34,10 @@ test.describe('no-contest timeouts', () => {
     expect(gameResultText(room({ status: 'timeout', winner: 'white', moves: plies(1) }))).toBe(
       'بدون نتیجه',
     )
-    // A timeout after both sides played is still a real result.
-    expect(gameResultText(room({ status: 'timeout', winner: 'white', moves: plies(2) }))).toContain(
-      'سفید برنده شد',
+    // A timeout after both sides played is still a real result: the verdict
+    // and the fallen clock are separate lines, the clock's the smaller one.
+    expect(gameResultText(room({ status: 'timeout', winner: 'white', moves: plies(2) }))).toBe(
+      'سفید برنده شد\nزمان مشکی تمام شد',
     )
   })
 })

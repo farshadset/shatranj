@@ -8,6 +8,7 @@ import {
   readSeenPuzzleIds,
   recordPuzzleResult,
 } from '@/lib/chess/supabase-puzzle-store'
+import { readPlayerPuzzleForAttempt } from '@/lib/chess/player-puzzle-store'
 
 // A rating moves the moment a puzzle is finished, so this must never be cached.
 export const dynamic = 'force-dynamic'
@@ -100,15 +101,26 @@ export async function POST(request: Request): Promise<Response> {
     if (puzzleId.length < 2 || puzzleId.length > 32) {
       return jsonResponse({ error: { code: 'INVALID_PUZZLE', message: 'puzzleId is required.' } }, 400)
     }
-    const puzzle = CATALOGUE_BY_ID.get(puzzleId)
-    if (!puzzle) {
-      return jsonResponse({ error: { code: 'INVALID_PUZZLE', message: 'unknown puzzle id.' } }, 400)
-    }
-    const puzzleRating = puzzle.rating
-    const puzzleDeviation = puzzle.ratingDeviation ?? FALLBACK_PUZZLE_DEVIATION
-
     if (!getSupabaseAdmin()) {
       return jsonResponse({ ok: false, reason: 'PERSISTENCE_UNAVAILABLE' }, 200)
+    }
+
+    // Catalog ids keep their existing source of truth. A personal id is read
+    // through the owner's key, so one player's generated puzzle cannot be rated
+    // by another or have its difficulty supplied by the caller.
+    let puzzleRating: number
+    let puzzleDeviation: number
+    const cataloguePuzzle = CATALOGUE_BY_ID.get(puzzleId)
+    if (cataloguePuzzle) {
+      puzzleRating = cataloguePuzzle.rating
+      puzzleDeviation = cataloguePuzzle.ratingDeviation ?? FALLBACK_PUZZLE_DEVIATION
+    } else {
+      const personal = await readPlayerPuzzleForAttempt(playerKey, puzzleId)
+      if (!personal) {
+        return jsonResponse({ error: { code: 'INVALID_PUZZLE', message: 'unknown puzzle id.' } }, 400)
+      }
+      puzzleRating = personal.rating
+      puzzleDeviation = personal.ratingDeviation
     }
 
     const result = await recordPuzzleResult({

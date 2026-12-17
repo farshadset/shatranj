@@ -574,7 +574,7 @@ export function NewsFeed() {
 
           {isLoading ? (
             <div
-              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+              className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 lg:grid-cols-3"
               data-testid="news-loading"
             >
               {Array.from({ length: 6 }).map((_, index) => (
@@ -637,7 +637,7 @@ export function NewsFeed() {
 
           {!isLoading && !error && restArticles.length > 0 ? (
             <div
-              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+              className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 lg:grid-cols-3"
               data-testid="news-list"
             >
               {restArticles.map((article) => (

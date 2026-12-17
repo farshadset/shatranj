@@ -57,8 +57,8 @@ test.describe('move announcements', () => {
 
   test('says a resignation for what it is', () => {
     // "Resigned" and "lost" are different facts, and only one of them is about skill.
-    expect(describeOutcome('checkmate', 'white', 'black resigned', 'white', 'fa')).toBe('حریف انصراف داد.')
-    expect(describeOutcome('checkmate', 'black', 'black resigned', 'white', 'fa')).toBe('شما انصراف دادید.')
+    expect(describeOutcome('checkmate', 'white', 'black resigned', 'white', 'fa')).toBe('حریف تسلیم شد.')
+    expect(describeOutcome('checkmate', 'black', 'black resigned', 'white', 'fa')).toBe('شما تسلیم شدید.')
     expect(describeOutcome('draw', null, 'opening conceded', 'white', 'fa')).toBe('بازی لغو شد.')
   })
 

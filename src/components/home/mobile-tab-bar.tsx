@@ -59,6 +59,37 @@ const MORE_ITEMS: MoreItem[] = [
 ];
 
 /**
+ * The clubs page's own bar.
+ *
+ * Three drawings instead of the four tabs, because the page is the war and its
+ * navigation is not the site's navigation. The destinations are not chosen yet,
+ * so the buttons deliberately do nothing; the labels are placeholders for the
+ * same reason and only give screen readers something to say.
+ */
+export type MobileBarVariant = "default" | "clubs";
+
+const CLUB_BAR_ITEMS = [
+  {
+    id: "clubs",
+    label: "باشگاه‌ها",
+    src: "/icons/nav/clubs-1.png",
+    transform: "translate(-26.82px, -20px) scale(1.284)",
+  },
+  {
+    id: "ranks",
+    label: "رتبه‌بندی باشگاه‌ها",
+    src: "/icons/nav/clubs-3.png",
+    transform: "translate(-15.75px, -41px) scale(1.844)",
+  },
+  {
+    id: "war",
+    label: "جنگ باشگاه‌ها",
+    src: "/icons/nav/clubs-2.png",
+    transform: "translate(16px, -20px) scale(1.284)",
+  },
+];
+
+/**
  * The phone's bottom bar.
  *
  * A component of its own rather than part of the home page, because the home page was the
@@ -82,6 +113,7 @@ export function MobileTabBar({
   activeTab,
   onSelect,
   onNavigateAttempt,
+  variant = "default",
 }: {
   /** Which tab is lit. A string rather than the union so a page can pass what it was
    *  handed, and optional so a page with no tab of its own can pass nothing. */
@@ -107,6 +139,13 @@ export function MobileTabBar({
   /** Imports the same ask-the-page-first hook the rail carries, so a phone tap is
    *  held to the same "the game asks before it lets you go" rule the desktop rail is. */
   onNavigateAttempt?: NavigationAttempt;
+  /**
+   * `clubs` swaps the whole tab row — and the «بیشتر» sheet — for the clubs page's
+   * three drawings. A variant rather than a page-local bar so the chrome (the dark
+   * rounded bar, its safe-area padding, its `lg:hidden`) stays one component and the
+   * two cannot drift apart.
+   */
+  variant?: MobileBarVariant;
 }) {
   const router = useRouter();
   const items = useAdminFooterItems();
@@ -127,6 +166,34 @@ export function MobileTabBar({
 
   return (
     <footer className="sticky bottom-0 z-20 order-last mt-auto w-full pb-[env(safe-area-inset-bottom)] pt-0 lg:hidden">
+      {variant === "clubs" ? (
+        <div className="rounded-t-[26px] border-x border-t border-white/[0.07] bg-[#141414] px-3 pb-2.5 pt-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl">
+          <nav
+            aria-label="ناوبری باشگاه‌ها"
+            className="mx-auto flex w-full max-w-md items-center justify-around gap-6"
+          >
+            {CLUB_BAR_ITEMS.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                aria-label={entry.label}
+                data-testid={`club-bar-${entry.id}`}
+                className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition-transform duration-200 active:scale-95"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={entry.src}
+                  alt=""
+                  draggable={false}
+                  style={{ transform: entry.transform, transformOrigin: "top left" }}
+                  className="h-12 w-auto max-w-full object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]"
+                />
+              </button>
+            ))}
+          </nav>
+        </div>
+      ) : (
+        <>
       {/* Dims and blurs the page behind the sheet. Drawn before the bar, so the
           bar itself stays crisp and uncovered. */}
       <button
@@ -435,7 +502,8 @@ export function MobileTabBar({
           })}
         </nav>
       </div>
-
+        </>
+      )}
     </footer>
   );
 }

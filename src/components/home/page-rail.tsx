@@ -8,7 +8,10 @@ import {
   SIDEBAR_DESTINATIONS,
   type SidebarDestination,
 } from "@/components/home/home-sidebar";
-import { MobileTabBar } from "@/components/home/mobile-tab-bar";
+import {
+  MobileTabBar,
+  type MobileBarVariant,
+} from "@/components/home/mobile-tab-bar";
 import { PROFILE_USERNAME_STORAGE_KEY } from "@/lib/profile/constants";
 import { clearClientEntitlements } from "@/lib/plans/client-entitlements";
 import {
@@ -55,6 +58,8 @@ export function PageRail({
   onNavigateAttempt,
   /** Set false on a page that carries its own top navigation instead. */
   showDesktopSidebar = true,
+  /** Phone bar variant, for the one page whose bottom bar is its own. */
+  mobileBarVariant = "default",
 }: {
   activeDestinationId: string;
   sidebarVariant?: 'default' | 'glass';
@@ -63,6 +68,7 @@ export function PageRail({
     target: NavigationGuardTarget,
   ) => Promise<boolean> | boolean;
   showDesktopSidebar?: boolean;
+  mobileBarVariant?: MobileBarVariant;
 }) {
   const router = useRouter();
   const [username, setUsername] = useState<string | null>(null);
@@ -170,6 +176,7 @@ export function PageRail({
       <MobileTabBar
         activeTab={activeTabForDestination}
         onNavigateAttempt={onNavigateAttempt}
+        variant={mobileBarVariant}
       />
     </>
   );

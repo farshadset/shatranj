@@ -15,7 +15,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { isCoachId, type CoachId } from './personas'
 
 const COACH_STORAGE_KEY = 'chillichess-coach'
-const DEFAULT_COACH: CoachId = 'arash'
+const DEFAULT_COACH: CoachId = 'babak'
 
 function readCoachPreference(): CoachId {
   try {

@@ -1,7 +1,7 @@
 /**
  * The coaches a review can be read with.
  *
- * One for now, آرش, and the voice is what he is: the engine has already decided the
+ * One for now, بابک, and the voice is what he is: the engine has already decided the
  * facts of a move before any of this runs — its class, its cost and the move it
  * preferred — so a coach only puts them into words a player can use. He is kept as a
  * list rather than a single object because the picker and the preference iterate over
@@ -13,7 +13,7 @@
  * stock face would be a claim that somebody said this.
  */
 
-export type CoachId = 'arash'
+export type CoachId = 'babak'
 
 export interface CoachPersona {
   id: CoachId
@@ -33,13 +33,13 @@ export interface CoachPersona {
 
 export const COACHES: CoachPersona[] = [
   {
-    id: 'arash',
-    name: 'آرش',
+    id: 'babak',
+    name: 'بابک',
     title: 'مربی بازی',
     tagline: 'دقیق و سازنده؛ اشتباه را نشان می‌دهد و راه جبرانش را می‌گوید.',
     traits: ['تحلیل روشن', 'پیشنهاد جایگزین', 'تمرکز روی یادگیری'],
     color: '#c96f4a',
-    initial: 'آ',
+    initial: 'ب',
   },
 ]
 

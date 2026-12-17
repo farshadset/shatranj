@@ -107,9 +107,10 @@ const SOURCE_LABELS: Record<HistorySource, string> = {
 /** How the game ended, in the footer's words rather than the data's tags. */
 const TERMINATION_LABELS: Record<string, string> = {
   checkmate: 'کیش و مات',
-  resignation: 'انصراف',
-  timeout: 'وقت تمام شد',
+  resignation: 'تسلیم',
+  timeout: 'زمان تمام شد',
   draw: 'تساوی',
+  aborted: 'لغو شده',
   stalemate: 'پات',
   'insufficient-material': 'مهره ناکافی',
   'threefold-repetition': 'تکرار سه‌گانه',
@@ -125,9 +126,17 @@ function halfOfEntry(entry: HistoryEntry): string {
 /**
  * The result badge, chess.com's square-fill icon: the sign drawn as white bars
  * carved out of a coloured rounded square — green +, red −, and a grey square,
- * ringed in white, holding the = for the game neither side took.
+ * ringed in white, holding the = for the game neither side took. A room that
+ * closed without a contest keeps the grey but shows a bare dash instead.
  */
-function ResultGlyph({ result }: { result: HistoryEntry['result'] }) {
+function ResultGlyph({
+  result,
+  aborted = false,
+}: {
+  result: HistoryEntry['result']
+  /** A room closed without a contest: grey like a draw, but no ½ promise. */
+  aborted?: boolean
+}) {
   const fill = result === 'win' ? '#80B74B' : result === 'loss' ? '#FA412D' : '#475569'
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4 shrink-0">
@@ -138,10 +147,12 @@ function ResultGlyph({ result }: { result: HistoryEntry['result'] }) {
         height="20"
         rx="4.97"
         fill={fill}
-        stroke={result === 'draw' ? '#f8fafc' : undefined}
-        strokeWidth={result === 'draw' ? 1.5 : undefined}
+        stroke={result === 'draw' && !aborted ? '#f8fafc' : undefined}
+        strokeWidth={result === 'draw' && !aborted ? 1.5 : undefined}
       />
-      {result === 'win' ? (
+      {aborted ? (
+        <rect x="5" y="10.3" width="14" height="3.4" rx="1.7" fill="#ffffff" />
+      ) : result === 'win' ? (
         <>
           <rect x="5" y="10.3" width="14" height="3.4" rx="1.7" fill="#ffffff" />
           <rect x="10.3" y="5" width="3.4" height="14" rx="1.7" fill="#ffffff" />
@@ -486,7 +497,8 @@ function HistoryInfoFooter({
 
 /**
  * What the game did to that player's rating, chess.com's green/red step at the
- * row's edge. Latin digits on purpose, like the score beside it.
+ * row's edge. Latin digits on purpose, like the score beside it. Nothing to
+ * show when the game left the rating alone.
  */
 function RatingDiff({ delta }: { delta: number | null }) {
   if (delta === null) return null
@@ -499,31 +511,6 @@ function RatingDiff({ delta }: { delta: number | null }) {
       }`}
     >
       {delta > 0 ? `+${String(delta)}` : String(delta)}
-    </span>
-  )
-}
-
-/**
- * The pair's life score on this clock, chess.com's match points in the fraction
- * shape the score column already speaks: ½ point for a draw writes 1.5 as 3/2
- * and 2.5 as 5/2, and a whole number stays whole. Greener when ahead, redder
- * when behind — the same tint the badge beside it promises.
- */
-function HeadToHeadChip({ points, rivalPoints }: { points: number; rivalPoints: number }) {
-  const tone =
-    points > rivalPoints
-      ? 'text-emerald-400'
-      : points < rivalPoints
-        ? 'text-rose-400'
-        : 'text-slate-400'
-  return (
-    <span
-      data-testid="history-h2h"
-      dir="ltr"
-      title="امتیاز جمع مقابل این حریف در همین زمان‌کنترل"
-      className={`shrink-0 text-[10px] font-bold ${tone}`}
-    >
-      {Number.isInteger(points) ? String(points) : `${String(points * 2)}/2`}
     </span>
   )
 }
@@ -719,12 +706,6 @@ export function GameHistoryPanel({
   /** What the list shows: the page in the games tab, the liked games in the other. */
   const visibleEntries =
     tab === 'favorites' ? entries.filter((entry) => likedSet.has(`${entry.source}:${entry.id}`)) : entries
-  /** Life scores per (opponent, clock), keyed the way a row asks for them. */
-  const headToHead = useMemo(
-    () =>
-      new Map((data?.headToHead ?? []).map((pair) => [`${pair.opponent}|${pair.timeClass}`, pair])),
-    [data]
-  )
 
   return (
     <div className="space-y-3" data-testid="game-history-panel">
@@ -957,14 +938,17 @@ export function GameHistoryPanel({
           >
             {visibleEntries.map((entry) => {
               const entryKey = `${entry.source}:${entry.id}`
-              const selfScore = halfOfEntry(entry)
-              const oppScore = entry.result === 'win' ? '0' : entry.result === 'loss' ? '1' : '½'
-              // The pair's life score on this game's clock, hidden when they met once.
-              const record =
-                entry.opponentUsername && entry.timeClass
-                  ? headToHead.get(`${entry.opponentUsername}|${entry.timeClass}`)
-                  : null
-              const pair = record && record.games > 1 ? record : null
+              // An aborted room scored nobody anything, so the column shows a dash
+              // rather than the ½–½ a draw writes.
+              const aborted = entry.termination === 'aborted'
+              const selfScore = aborted ? '–' : halfOfEntry(entry)
+              const oppScore = aborted
+                ? '–'
+                : entry.result === 'win'
+                  ? '0'
+                  : entry.result === 'loss'
+                    ? '1'
+                    : '½'
               const viewerHref = `/game/${entry.source}/${encodeURIComponent(entry.id)}${
                 entry.playedAt ? `?playedAt=${encodeURIComponent(entry.playedAt)}` : ''
               }`
@@ -1025,9 +1009,6 @@ export function GameHistoryPanel({
                         </span>
                       ) : null}
                       <RatingDiff delta={entry.opponentRatingDelta} />
-                      {pair ? (
-                        <HeadToHeadChip points={pair.opponentPoints} rivalPoints={pair.playerPoints} />
-                      ) : null}
                     </p>
                     <p className="flex items-center gap-2 text-xs text-slate-400">
                       {owner?.username ? <MiniAvatar name={owner.username} /> : null}
@@ -1041,7 +1022,6 @@ export function GameHistoryPanel({
                         </span>
                       ) : null}
                       <RatingDiff delta={entry.playerRatingDelta} />
-                      {pair ? <HeadToHeadChip points={pair.playerPoints} rivalPoints={pair.opponentPoints} /> : null}
                     </p>
                     <HistoryInfoFooter
                       entry={entry}
@@ -1062,7 +1042,7 @@ export function GameHistoryPanel({
                         <span>{oppScore}</span>
                         <span>{selfScore}</span>
                       </div>
-                      <ResultGlyph result={entry.result} />
+                      <ResultGlyph result={entry.result} aborted={aborted} />
                     </div>
                   </div>
 

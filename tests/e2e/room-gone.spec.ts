@@ -105,21 +105,24 @@ test('closing the search panel leaves no red error behind', async ({ page }) => 
   await page.getByTestId('waiting-close-btn').click()
   await expect(page.getByTestId('waiting-actions-panel')).toBeHidden()
 
-  // The row is deleted server-side the moment the panel is closed; the channel
-  // used to keep polling it and paint the red box a few seconds later.
+  // Closing the panel minimizes a search that is still running: the room stays
+  // waiting, and the channel must keep it alive without painting the red box a
+  // few seconds later. (Only leaving the room ends the search.)
   await page.waitForTimeout(8_000)
   await expect(page.getByTestId('room-error')).toHaveCount(0)
   await expect(page.getByTestId('room-not-found')).toHaveCount(0)
 
   const url = supabaseEnv('SUPABASE_URL')
-  const response = await fetch(`${url}/rest/v1/games?room_id=eq.${roomId}&select=room_id`, {
-    headers: supabaseHeaders(),
-  })
-  const rows = (await response.json()) as unknown[]
-  expect(rows.length, 'the left search must be gone from the queue').toBe(0)
+  const response = await fetch(
+    `${url}/rest/v1/games?room_id=eq.${roomId}&select=room_id,status`,
+    { headers: supabaseHeaders() }
+  )
+  const rows = (await response.json()) as Array<{ status: string }>
+  expect(rows, 'closing the panel must keep the minimized search waiting').toHaveLength(1)
+  expect(rows[0]?.status).toBe('waiting')
 })
 
-test('a room deleted out of band stops polling and says so in Persian', async ({ page }) => {
+test('a room deleted out of band heals itself into a fresh search', async ({ page }) => {
   const roomId = await enterQueue(page, '2-1')
   await expect(page.getByTestId('waiting-actions-panel')).toBeVisible({ timeout: 30_000 })
 
@@ -132,20 +135,26 @@ test('a room deleted out of band stops polling and says so in Persian', async ({
 
   await deleteRoomRows(roomId)
 
-  // The channel learns of it on its next poll, and what it used to paint was the
-  // raw English 404 in a red banner, again every three seconds, forever.
-  await expect(page.getByTestId('room-not-found')).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByTestId('room-not-found')).toContainText('برگشت به بازی‌ها')
+  // The channel learns of it on its next poll, recovers the seat, and rebuilds
+  // the search on the same clock. No banner and no button: the page decides.
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get('room'), { timeout: 60_000 })
+    .not.toBe(roomId)
+  const nextRoomId = new URL(page.url()).searchParams.get('room') ?? ''
+  expect(nextRoomId).toBeTruthy()
+  CREATED_ROOMS.add(nextRoomId)
+  await expect(page.getByTestId('waiting-actions-panel')).toBeVisible()
+  await expect(page.getByTestId('room-not-found')).toHaveCount(0)
+  await expect(page.getByTestId('room-restart-search')).toHaveCount(0)
 
-  // Once the banner is up the channel is finished: no further poll may run. The
-  // old behaviour produced one every three seconds, so eight silent seconds is a
-  // verdict, not patience.
-  const bannerAt = Date.now()
+  // Once the room has moved, the old channel is finished: no further poll of the
+  // deleted id may run.
+  const movedAt = Date.now()
   await page.waitForTimeout(8_000)
-  const pollsAfterBanner = pollTimes.filter((time) => time > bannerAt)
+  const pollsAfterMove = pollTimes.filter((time) => time > movedAt)
   expect(
-    pollsAfterBanner,
-    `the channel polled a deleted room ${pollsAfterBanner.length} more times`
+    pollsAfterMove,
+    `the channel polled a deleted room ${pollsAfterMove.length} more times`
   ).toHaveLength(0)
   await expect(page.getByTestId('room-error')).toHaveCount(0)
 })

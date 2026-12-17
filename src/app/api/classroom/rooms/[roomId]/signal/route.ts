@@ -24,7 +24,7 @@ function isSignal(value: unknown): value is ClassroomSignal {
     )
   }
   if (signal.type === 'media') {
-    return typeof signal.audio === 'boolean' && typeof signal.video === 'boolean'
+    return typeof signal.audio === 'boolean'
   }
   if (signal.type === 'hangup') {
     return true

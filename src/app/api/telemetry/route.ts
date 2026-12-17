@@ -54,6 +54,7 @@ const NAMES = new Set([
   'room-action-failed',
   'api-failed',
   'network-error',
+  'auto-recovery',
 ])
 
 interface RateEntry {

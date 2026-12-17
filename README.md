@@ -159,8 +159,11 @@ path, 118–243ms on the CPU path.
 
 ### Strength levels
 
-Maia takes a rating as an input, so one model covers every level. The levels are
-1100 / 1300 / 1500 / 1700 / 1900, the band the model was trained on.
+Maia takes a rating as an input, so one model covers every Maia level. Maia-3 is
+trained on Lichess ratings from 600 to 2600; the ladder's Maia band is 600–1900.
+Below 600 the bottom rungs are played by the scripted heuristic instead, and from
+2000 up Stockfish takes over — in a browser worker, with the server engine as its
+fallback. The full list lives in `BOT_TIERS` in `src/lib/chess/bot-ladder.ts`.
 
 The strength is stored on the game row (`games.bot_rating`) and read back by the
 client, rather than resolved in the browser. That is what keeps the rating shown on

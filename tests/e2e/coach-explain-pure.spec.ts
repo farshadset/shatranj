@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test'
 
 import { conceptsForMove, explainAt, explainPosition } from '@/lib/coach/explain'
+import { coachAudioKey, parseCoachAudioManifest } from '@/lib/coach/audio-bank'
+import { coachLine } from '@/lib/coach/commentary'
+import type { AnalysisMove } from '@/lib/chess/analysis/types'
 
 /**
  * The coach's explainer is rules over the board, so it is tested without a browser,
@@ -86,7 +89,6 @@ test.describe('coach explainer lines', () => {
     gameKey: 'demo',
     moveClass: 'blunder',
     bestMoveSan: 'Qxf7#',
-    replySan: 'Nf6',
   }
 
   test('is deterministic: the same move reads the same every time', () => {
@@ -101,6 +103,22 @@ test.describe('coach explainer lines', () => {
       ['4k3/8/8/3b4/8/8/8/4K1N1 w - - 0 1', 'Nf3'],
       ['4k3/8/2n5/8/8/8/4B3/4K3 w - - 0 1', 'Bb5'],
       ['6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1', 'Kf1'],
+      ['7k/8/b7/8/n7/8/8/1R5K w - - 0 1', 'Ra1'],
+      ['7k/6n1/8/8/8/B1Q5/8/4K3 w - - 0 1', 'Bb2'],
+      ['7k/8/8/8/8/8/8/RNn4K w - - 0 1', 'Nd2'],
+      ['q6k/8/1n6/2B5/8/8/7K/R7 w - - 0 1', 'Bxb6'],
+      ['6rk/6pp/7N/8/8/8/8/K7 w - - 0 1', 'Nf7#'],
+      ['7k/8/3p4/2p1P3/3P4/8/8/K7 w - - 0 1', 'exd6'],
+      ['7k/8/8/3n4/3PP3/8/8/K7 w - - 0 1', 'exd5'],
+      ['7k/8/2p5/8/2PP4/8/8/K7 w - - 0 1', 'c5'],
+      ['7k/8/8/8/2P5/8/3P4/K7 w - - 0 1', 'd4'],
+      ['7k/8/8/8/2NP1P2/8/8/K7 w - - 0 1', 'Ne5'],
+      ['4k3/8/8/8/8/8/8/4KB2 w - - 0 1', 'Bg2'],
+      ['7k/8/8/8/3PP3/2P5/8/K7 w - - 0 1', 'e5'],
+      ['7k/8/8/8/3P4/2P1P3/5P2/K7 w - - 0 1', 'f4'],
+      ['7k/pp6/8/2p5/3P4/8/PP6/K7 w - - 0 1', 'dxc5'],
+      ['7k/8/8/8/8/8/8/R6K w - - 0 1', 'Rd1'],
+      ['7k/3p4/8/8/8/8/8/R6K w - - 0 1', 'Rd1'],
     ] as const) {
       const explanation = explainPosition(fen, san, options)
       expect(explanation?.text).not.toMatch(/\{[a-z]+\}/)
@@ -115,5 +133,214 @@ test.describe('coach explainer lines', () => {
       { gameKey: 'opening', moveClass: 'book', opening: 'King’s Pawn' },
     )
     expect(book?.text).toContain('King’s Pawn')
+  })
+
+  test('names the opponent’s best move after their bad move, never the reader’s', () => {
+    const move: AnalysisMove = {
+      ply: 1,
+      san: 'e4',
+      from: 'e2',
+      to: 'e4',
+      piece: 'p',
+      color: 'white',
+      class: 'mistake',
+      expectedPointsLost: 0.15,
+      cpLoss: 400,
+      isBestMove: false,
+      bestMoveSan: 'd4',
+      bestMoveFrom: 'd2',
+      bestMoveTo: 'd4',
+      note: null,
+      evalBeforeCp: 20,
+      evalAfterCp: -180,
+      thinkMs: 1500,
+    }
+    for (const moveClass of ['inaccuracy', 'mistake', 'blunder'] as const) {
+      for (let seed = 0; seed < 8; seed += 1) {
+        const gameKey = `opponent-${moveClass}-${seed}`
+        const ply = 2 * seed + 1
+        const line = coachLine('babak', {
+          move: { ...move, ply, class: moveClass },
+          mover: 'حریف',
+          gameKey,
+          readerColor: 'black',
+        })
+        const explanation = explainPosition(
+          'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+          'e4',
+          {
+            gameKey,
+            ply,
+            moveClass,
+            bestMoveSan: 'd4',
+            readerColor: 'black',
+          },
+        )
+        const text = `${line} ${explanation?.reasons.join(' ')}`
+        expect(text).toContain('d4')
+        expect(text).not.toContain('جوابت')
+        expect(text).not.toContain('اشتباه کردی')
+      }
+    }
+  })
+
+  test('attributes the best alternative to the mover, not the next player', () => {
+    for (const moveClass of ['inaccuracy', 'mistake', 'blunder'] as const) {
+      const explanation = explainPosition(
+        'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        'e4',
+        {
+          gameKey: `opponent-${moveClass}`,
+          moveClass,
+          bestMoveSan: 'd4',
+          readerColor: 'black',
+        },
+      )
+      expect(explanation?.reasons.join(' ')).toContain('d4')
+      expect(explanation?.text).not.toContain('بهترین جوابت')
+      expect(explanation?.text).not.toContain('اشتباه کردی')
+    }
+  })
+})
+
+test.describe('coach explainer expanded concepts', () => {
+  test('uses آچمز in the pin sentence', () => {
+    const explanation = explainPosition(
+      '4k3/8/2n5/8/8/8/4B3/4K3 w - - 0 1',
+      'Bb5',
+      { gameKey: 'pin', moveClass: 'best' },
+    )
+    expect(explanation?.text).toContain('آچمز')
+    expect(explanation?.text).not.toContain('پین')
+  })
+
+  test('finds an x-ray through equal pieces', () => {
+    expect(kinds('7k/8/b7/8/n7/8/8/1R5K w - - 0 1', 'Ra1')).toContain('x-ray')
+  })
+
+  test('finds a queen and bishop battery', () => {
+    const fen = '7k/6n1/8/8/8/B1Q5/8/4K3 w - - 0 1'
+    expect(kinds(fen, 'Bb2')).toContain('battery')
+  })
+
+  test('warns when the battery is the opponent’s', () => {
+    const explanation = explainPosition(
+      '7k/6n1/8/8/8/B1Q5/8/4K3 w - - 0 1',
+      'Bb2',
+      { gameKey: 'battery', moveClass: 'excellent', readerColor: 'black' },
+    )
+    expect(explanation?.danger).toContain('ولی الان وزیر و فیل حریف باتری ساختن')
+    expect(explanation?.lines.at(-1)).toBe(explanation?.danger)
+  })
+
+  test('warns about a mate in one left to the opponent', () => {
+    const explanation = explainPosition(
+      '6k1/p4ppp/8/8/8/8/8/4R1K1 b - - 0 1',
+      'a6',
+      { gameKey: 'mate-one', moveClass: 'mistake', readerColor: 'black' },
+    )
+    expect(explanation?.danger).toContain('ولی الان حریف با Re8# ماتت می‌کنه')
+  })
+
+  test('warns on a severe engine drop only for the reader', () => {
+    const options = {
+      gameKey: 'drop',
+      moveClass: 'blunder',
+      evalBeforeCp: 20,
+      evalAfterCp: -300,
+    }
+    const reader = explainPosition(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      'e4',
+      { ...options, readerColor: 'white' },
+    )
+    expect(reader?.danger).toContain('ولی الان ارزیابی موتور به ضرر تو افتاده')
+    const safe = explainPosition(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      'e4',
+      { ...options, readerColor: 'black' },
+    )
+    expect(safe?.danger).toBeNull()
+  })
+
+  test('warns on a forced mate after the move', () => {
+    const explanation = explainPosition(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      'e4',
+      {
+        gameKey: 'forced',
+        moveClass: 'blunder',
+        evalBeforeCp: 0,
+        evalAfterCp: -10_000,
+        readerColor: 'white',
+      },
+    )
+    expect(explanation?.danger).toContain('مات اجباری')
+  })
+
+  test('finds discovered attacks and removing a defender', () => {
+    expect(kinds('7k/8/8/8/8/8/8/RNn4K w - - 0 1', 'Nd2')).toContain('discovered-attack')
+    expect(kinds('q6k/8/1n6/2B5/8/8/7K/R7 w - - 0 1', 'Bxb6')).toContain('remove-defender')
+  })
+
+  test('names a smothered mate as its own concept', () => {
+    expect(kinds('6rk/6pp/7N/8/8/8/8/K7 w - - 0 1', 'Nf7#')).toEqual(['smothered-mate'])
+  })
+
+  test('finds passed, isolated, doubled and IQP pawns', () => {
+    expect(kinds('7k/8/3p4/2p1P3/3P4/8/8/K7 w - - 0 1', 'exd6')).toContain('passed-pawn')
+    expect(kinds('7k/8/8/3n4/3PP3/8/8/K7 w - - 0 1', 'exd5')).toEqual(
+      expect.arrayContaining(['iqp', 'doubled-pawns']),
+    )
+  })
+
+  test('finds backward and hanging pawns', () => {
+    expect(kinds('7k/8/2p5/8/2PP4/8/8/K7 w - - 0 1', 'c5')).toContain('backward-pawn')
+    expect(kinds('7k/8/8/8/2P5/8/3P4/K7 w - - 0 1', 'd4')).toContain('hanging-pawns')
+  })
+
+  test('finds outposts and fianchetto', () => {
+    expect(kinds('7k/8/8/8/2NP1P2/8/8/K7 w - - 0 1', 'Ne5')).toContain('outpost')
+    expect(kinds('4k3/8/8/8/8/8/8/4KB2 w - - 0 1', 'Bg2')).toContain('fianchetto')
+  })
+
+  test('finds pawn chains, stonewalls and a pawn majority', () => {
+    expect(kinds('7k/8/8/8/3PP3/2P5/8/K7 w - - 0 1', 'e5')).toContain('pawn-chain')
+    expect(kinds('7k/8/8/8/3P4/2P1P3/5P2/K7 w - - 0 1', 'f4')).toContain('stonewall')
+    expect(kinds('7k/pp6/8/2p5/3P4/8/PP6/K7 w - - 0 1', 'dxc5')).toContain('pawn-majority')
+  })
+
+  test('finds open and semi-open rook files', () => {
+    expect(kinds('7k/8/8/8/8/8/8/R6K w - - 0 1', 'Rd1')).toContain('open-file')
+    expect(kinds('7k/3p4/8/8/8/8/8/R6K w - - 0 1', 'Rd1')).toContain('semi-open-file')
+  })
+
+  test('turns a brilliant sacrifice note into a فدا line', () => {
+    const explanation = explainPosition(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      'e4',
+      { gameKey: 'sac', moveClass: 'brilliant', note: 'فدای وزیر' },
+    )
+    expect(explanation?.concepts.map((concept) => concept.kind)).toContain('sacrifice')
+    expect(explanation?.text).toContain('فدا')
+  })
+})
+
+test.describe('coach saved audio bank', () => {
+  test('keys clips by normalized text and rejects paths', () => {
+    const bank = parseCoachAudioManifest([
+      { file: 'abc.m4a', text: '  سلام   مربی  ' },
+      { file: '../secret.m4a', text: 'x' },
+      { file: 'def.m4a', text: 'سلام مربی' },
+      { file: 'ghi.opus', text: 'جملهٔ دوم' },
+    ])
+    expect(bank.get(coachAudioKey('سلام مربی'))).toBe('/coach-audio/abc.m4a')
+    expect(bank.get(coachAudioKey('جملهٔ دوم'))).toBe('/coach-audio/ghi.opus')
+    expect(bank.size).toBe(2)
+  })
+
+  test('turns a malformed manifest into an empty bank', () => {
+    expect(parseCoachAudioManifest(null).size).toBe(0)
+    expect(parseCoachAudioManifest({}).size).toBe(0)
   })
 })

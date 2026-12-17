@@ -220,6 +220,47 @@ export async function GET(request: Request): Promise<Response> {
       depthHint === null ? autoDepth : clampReviewDepth(depthHint, autoDepth)
     const reviewKey = reviewKeyOf(board, gameId)
 
+    const identities = await resolveSiteIdentities(owner, resolveClientId(params.get('clientId')))
+    const ownerKey = identities[0] ?? null
+    const ownerName = link.externalUsername.trim().toLowerCase()
+    const whiteName = (game.header.white ?? '').trim().toLowerCase()
+    const blackName = (game.header.black ?? '').trim().toLowerCase()
+    const ownerColor =
+      ownerName && whiteName === ownerName
+        ? ('white' as const)
+        : ownerName && blackName === ownerName
+          ? ('black' as const)
+          : null
+    const whiteKey = ownerColor === 'white' ? ownerKey : null
+    const blackKey = ownerColor === 'black' ? ownerKey : null
+    const gameUrl = board === 'lichess' ? `https://lichess.org/${gameId}` : null
+    const analysisGame: GameForAnalysis = {
+      roomId: reviewKey,
+      startFen: game.startFen,
+      // The squares are left empty rather than guessed: the analyser replays the SAN
+      // list itself, and a replayed move knows its own squares better than a parse the
+      // loader never made.
+      moves: game.moves.map((move, index) => ({
+        ply: index + 1,
+        san: move.san,
+        fromSquare: '',
+        toSquare: '',
+        // A provider's PGN carries no per-move stamp, so every move borrows the game's
+        // own date; the analyser reads the clocks first and this socket is only a
+        // fallback.
+        createdAt: game.header.date ? new Date(game.header.date) : new Date(),
+        whiteTimeMs: move.whiteTimeMs ?? 0,
+        blackTimeMs: move.blackTimeMs ?? 0,
+      })),
+      whiteKey,
+      blackKey,
+      whiteName: game.header.white,
+      blackName: game.header.black,
+      opponentIsBot: false,
+      timeControlMs: timeControlMsOf(game.header.timeControl),
+      incrementMs: 0,
+    }
+
     // Same refusal as the site branch: a provider game can be as long as its PGN says.
     const providerRefusal = serverReviewRefusal({
       plies: game.moves.length,
@@ -254,32 +295,8 @@ export async function GET(request: Request): Promise<Response> {
       // share of the daily engine seconds.
       priority: viewer.plan === 'free' ? 'low' : 'high',
       engineBudgetSeconds: budgetSeconds,
-      game: {
-        roomId: reviewKey,
-        startFen: game.startFen,
-        // The squares are left empty rather than guessed: the analyser replays the SAN
-        // list itself, and a replayed move knows its own squares better than a parse the
-        // loader never made.
-        moves: game.moves.map((move, index) => ({
-          ply: index + 1,
-          san: move.san,
-          fromSquare: '',
-          toSquare: '',
-          // A provider's PGN carries no per-move stamp, so every move borrows the game's
-          // own date; the analyser reads the clocks first and this socket is only a
-          // fallback.
-          createdAt: game.header.date ? new Date(game.header.date) : new Date(),
-          whiteTimeMs: move.whiteTimeMs ?? 0,
-          blackTimeMs: move.blackTimeMs ?? 0,
-        })),
-        whiteKey: null,
-        blackKey: null,
-        whiteName: game.header.white,
-        blackName: game.header.black,
-        opponentIsBot: false,
-        timeControlMs: timeControlMsOf(game.header.timeControl),
-        incrementMs: 0,
-      },
+      game: analysisGame,
+      puzzleSource: { source: board, sourceGameId: gameId, gameUrl },
     })
 
     return jsonResponse({ analysis, cached, depth: reviewDepth }, 200)

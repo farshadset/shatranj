@@ -11,11 +11,14 @@ export interface ClassroomArrow {
   from: Square
   to: Square
   color: ClassroomDrawColor
+  /** The participant who drew it; null or absent is the coach's own layer. */
+  ownerId?: string | null
 }
 
 export interface ClassroomHighlight {
   square: Square
   color: ClassroomDrawColor
+  ownerId?: string | null
 }
 
 /** What the coach has drawn on the current position. Cleared when the position moves. */
@@ -78,7 +81,18 @@ export interface ClassroomState {
   shareAnalysis: boolean
   /** The last answer the coach chose to share, for the position named by its FEN. */
   analysis: ClassroomAnalysis | null
+  /** Every mark on the board: the coach's layer plus each student's shared layer. */
   drawing: ClassroomDrawing
+  /**
+   * When true, students' marks are shared with the room. When false a student still
+   * draws, but only on their own screen until the coach opens access.
+   */
+  studentDrawing: boolean
+  /**
+   * Bumped whenever the board wipes every mark (move, reset, coach's eraser), so a
+   * student's private layer knows to clear with everyone else's.
+   */
+  drawingEpoch: number
   /** The timed game currently played on the classroom board, if any. */
   match: ClassroomMatch | null
   updatedAt: number
@@ -133,7 +147,6 @@ export interface ClassroomParticipant {
   /** Each channel is closed independently by the coach. */
   chatMuted: boolean
   micMuted: boolean
-  cameraMuted: boolean
   /** True while this participant holds an audio-call seat. */
   inCall: boolean
   joinedAt: number
@@ -199,7 +212,7 @@ export type ClassroomSignal =
   | { type: 'offer'; sdp: string }
   | { type: 'answer'; sdp: string }
   | { type: 'ice'; candidates: RTCIceCandidateInit[] }
-  | { type: 'media'; audio: boolean; video: boolean }
+  | { type: 'media'; audio: boolean }
   | { type: 'hangup' }
 
 export type ClassroomStateAction =
@@ -212,9 +225,10 @@ export type ClassroomStateAction =
       onlyCoach?: boolean
       shareAnalysis?: boolean
       openEnrollment?: boolean
+      studentDrawing?: boolean
     }
   | { type: 'analysis'; analysis: ClassroomAnalysis }
-  | { type: 'drawing'; drawing: ClassroomDrawing }
+  | { type: 'drawing'; drawing: ClassroomDrawing; fen?: string }
   | { type: 'clearDrawing' }
   | { type: 'reset' }
   | { type: 'control'; participantId: string; control: ClassroomControl }
@@ -223,7 +237,6 @@ export type ClassroomStateAction =
       participantId: string
       chatMuted?: boolean
       micMuted?: boolean
-      cameraMuted?: boolean
     }
   | { type: 'kick'; participantId: string; durationMs?: number | null }
   | {
