@@ -86,8 +86,9 @@ begin
   -- Cancelled or unpublished arenas never award monthly points; their
   -- finalized_at still marks them closed.
   if v_arena.is_published and v_arena.cancelled_at is null then
-    -- Competition ranking matches assignArenaPlaces: equal points and wins
-    -- share a place (1, 1, 3), so two tied winners both earn three points.
+    -- Dense ranking matches assignArenaPlaces: round-robin by arena points,
+    -- then games played breaks equal scores. Players with the same points and
+    -- games share a place, and the next distinct pair takes the next place.
     insert into public.arena_awards
       (arena_id, profile_id, username, category, month_key, place, points)
     select p_arena_id, ranked.profile_id, ranked.username, v_arena.category,
@@ -95,13 +96,15 @@ begin
            case ranked.place when 1 then 3 when 2 then 2 when 3 then 1 end
       from (
         select p.profile_id, p.username,
-               rank() over (order by p.points desc, p.wins desc) as place
+               dense_rank() over (
+                 order by p.points desc, p.games_played desc
+               ) as place
           from public.arena_participants p
          where p.arena_id = p_arena_id
            and p.games_played > 0
       ) ranked
      where ranked.place <= 3
-    on conflict (arena_id, profile_id) do nothing;
+     on conflict (arena_id, profile_id) do nothing;
 
     insert into public.arena_monthly_scores
       (profile_id, category, month_key, username, points,

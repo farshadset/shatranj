@@ -1,6 +1,6 @@
 [
   {
-    "id": "m535",
+    "id": "m631",
     "text": "در این بازه هنوز چیزی ثبت نشده است.",
     "file": "src/components/admin/audience-chart.tsx",
     "line": 0,
@@ -9,7 +9,7 @@
     "tone": "error"
   },
   {
-    "id": "m536",
+    "id": "m632",
     "text": "داده‌ای برای این بازه خوانده نشد.",
     "file": "src/components/admin/audience-chart.tsx",
     "line": 0,
@@ -18,7 +18,7 @@
     "tone": "error"
   },
   {
-    "id": "m531",
+    "id": "m627",
     "text": "تحلیل بازی در دسترس نیست.",
     "file": "src/components/analysis/game-analysis-view.tsx",
     "line": 0,
@@ -27,7 +27,7 @@
     "tone": "error"
   },
   {
-    "id": "m532",
+    "id": "m628",
     "text": "سرور در این لحظه شلوغ است؛ لطفاً چند لحظه بعد دوباره تلاش کنید. از صبر شما سپاسگزاریم.",
     "file": "src/app/api/chess/rooms/[roomId]/analysis/route.ts",
     "line": 0,
@@ -36,7 +36,7 @@
     "tone": "error"
   },
   {
-    "id": "m533",
+    "id": "m629",
     "text": "موتور تحلیل در حال حاضر ظرفیت آزاد ندارد. کمی بعد دوباره تلاش کنید.",
     "file": "src/lib/chess/anti-cheat/engine-pool.ts",
     "line": 0,
@@ -45,7 +45,7 @@
     "tone": "error"
   },
   {
-    "id": "m515",
+    "id": "m611",
     "text": "سهمیه تحلیل امروز تمام شد.",
     "file": "src/lib/plans/entitlements.ts",
     "line": 0,
@@ -54,7 +54,7 @@
     "tone": "error"
   },
   {
-    "id": "m516",
+    "id": "m612",
     "text": "سهمیه کلید امروز تمام شد.",
     "file": "src/lib/plans/entitlements.ts",
     "line": 0,
@@ -63,7 +63,7 @@
     "tone": "error"
   },
   {
-    "id": "m534",
+    "id": "m630",
     "text": "با خرید اشتراک لازم نیست منتظر بمانی",
     "file": "src/components/analysis/game-analysis-view.tsx",
     "line": 0,
@@ -72,7 +72,7 @@
     "tone": "error"
   },
   {
-    "id": "m131",
+    "id": "m132",
     "text": "ارتباط با سرور برقرار نشد.",
     "file": "src/components/admin/admin-backup-controls.tsx",
     "line": 37,
@@ -81,7 +81,7 @@
     "tone": "error"
   },
   {
-    "id": "m132",
+    "id": "m133",
     "text": "این مرورگر از اثر انگشت پشتیبانی نمی‌کند.",
     "file": "src/components/admin/admin-join.tsx",
     "line": 69,
@@ -90,7 +90,7 @@
     "tone": "error"
   },
   {
-    "id": "m133",
+    "id": "m134",
     "text": "دستگاهی انتخاب نشد.",
     "file": "src/components/admin/admin-join.tsx",
     "line": 99,
@@ -99,7 +99,7 @@
     "tone": "error"
   },
   {
-    "id": "m134",
+    "id": "m135",
     "text": "ارتباط با سرور برقرار نشد",
     "file": "src/components/admin/admin-login.tsx",
     "line": 159,
@@ -108,7 +108,7 @@
     "tone": "error"
   },
   {
-    "id": "m135",
+    "id": "m136",
     "text": "تکرار رمز جدید مطابقت ندارد.",
     "file": "src/components/admin/admin-settings.tsx",
     "line": 68,
@@ -117,7 +117,7 @@
     "tone": "error"
   },
   {
-    "id": "m136",
+    "id": "m137",
     "text": "اثر انگشتی ساخته نشد.",
     "file": "src/components/admin/admin-settings.tsx",
     "line": 235,
@@ -126,7 +126,7 @@
     "tone": "error"
   },
   {
-    "id": "m137",
+    "id": "m138",
     "text": "گزینه‌های ورود آماده نشد.",
     "file": "src/components/admin/admin-webauthn.tsx",
     "line": 39,
@@ -135,7 +135,7 @@
     "tone": "error"
   },
   {
-    "id": "m138",
+    "id": "m139",
     "text": "اثر انگشتی انتخاب نشد.",
     "file": "src/components/admin/admin-webauthn.tsx",
     "line": 64,
@@ -144,7 +144,25 @@
     "tone": "error"
   },
   {
-    "id": "m139",
+    "id": "m140",
+    "text": "آرنا باید فقط در یک روز برگزار شود.",
+    "file": "src/components/admin/arena-manager.tsx",
+    "line": 319,
+    "group": "کامپوننت‌ها · admin",
+    "surface": "inline",
+    "tone": "info"
+  },
+  {
+    "id": "m141",
+    "text": "زمان پایان باید بعد از زمان شروع باشد.",
+    "file": "src/components/admin/arena-manager.tsx",
+    "line": 322,
+    "group": "کامپوننت‌ها · admin",
+    "surface": "inline",
+    "tone": "info"
+  },
+  {
+    "id": "m142",
     "text": "کپی ممکن نشد؛ از فهرست پایین دستی انتخاب کن.",
     "file": "src/components/admin/audit-desk.tsx",
     "line": 73,
@@ -153,7 +171,7 @@
     "tone": "error"
   },
   {
-    "id": "m140",
+    "id": "m143",
     "text": "گزارش نام بازیکن گزارش‌شده را ندارد.",
     "file": "src/components/admin/chat-reports-desk.tsx",
     "line": 165,
@@ -162,7 +180,7 @@
     "tone": "info"
   },
   {
-    "id": "m141",
+    "id": "m144",
     "text": "مرورگر اجازهٔ کپی نداد؛ کد را دستی انتخاب کنید.",
     "file": "src/components/admin/discounts-manager.tsx",
     "line": 206,
@@ -171,7 +189,7 @@
     "tone": "error"
   },
   {
-    "id": "m142",
+    "id": "m145",
     "text": "مقدار تخفیف را وارد کنید.",
     "file": "src/components/admin/discounts-manager.tsx",
     "line": 226,
@@ -180,7 +198,7 @@
     "tone": "info"
   },
   {
-    "id": "m143",
+    "id": "m146",
     "text": "این نام‌ها پیدا نشدند: …",
     "file": "src/components/admin/discounts-manager.tsx",
     "line": 277,
@@ -189,7 +207,7 @@
     "tone": "error"
   },
   {
-    "id": "m144",
+    "id": "m147",
     "text": "کد موردنظر را انتخاب کنید.",
     "file": "src/components/admin/discounts-manager.tsx",
     "line": 290,
@@ -198,7 +216,7 @@
     "tone": "info"
   },
   {
-    "id": "m145",
+    "id": "m148",
     "text": "برای منع، دلیل را بنویسید.",
     "file": "src/components/admin/play-bans-manager.tsx",
     "line": 130,
@@ -207,7 +225,7 @@
     "tone": "error"
   },
   {
-    "id": "m146",
+    "id": "m149",
     "text": "برای منع، دلیل را در فرم بالا بنویسید.",
     "file": "src/components/admin/play-bans-manager.tsx",
     "line": 438,
@@ -216,7 +234,7 @@
     "tone": "error"
   },
   {
-    "id": "m147",
+    "id": "m150",
     "text": "خطا در ذخیره: …",
     "file": "src/components/admin/storage-management.tsx",
     "line": 70,
@@ -225,7 +243,7 @@
     "tone": "error"
   },
   {
-    "id": "m148",
+    "id": "m151",
     "text": "پشتیبان با موفقیت دانلود شد",
     "file": "src/components/admin/storage-management.tsx",
     "line": 93,
@@ -234,7 +252,7 @@
     "tone": "success"
   },
   {
-    "id": "m149",
+    "id": "m152",
     "text": "خطا در دانلود: …",
     "file": "src/components/admin/storage-management.tsx",
     "line": 100,
@@ -243,7 +261,7 @@
     "tone": "error"
   },
   {
-    "id": "m150",
+    "id": "m153",
     "text": "خطا در بازیابی: …",
     "file": "src/components/admin/storage-management.tsx",
     "line": 129,
@@ -252,7 +270,7 @@
     "tone": "error"
   },
   {
-    "id": "m151",
+    "id": "m154",
     "text": "خطا در پاک کردن: …",
     "file": "src/components/admin/storage-management.tsx",
     "line": 155,
@@ -261,7 +279,7 @@
     "tone": "error"
   },
   {
-    "id": "m152",
+    "id": "m155",
     "text": "تمام تغییرات لغو شد",
     "file": "src/components/admin/storage-management.tsx",
     "line": 172,
@@ -270,7 +288,7 @@
     "tone": "error"
   },
   {
-    "id": "m294",
+    "id": "m312",
     "text": "کد فعال‌سازی «…»",
     "file": "src/components/admin/admins-manager.tsx",
     "line": 647,
@@ -279,7 +297,7 @@
     "tone": "info"
   },
   {
-    "id": "m295",
+    "id": "m313",
     "text": "کد ۶ رقمی که صفحهٔ دستگاه او نشان می‌دهد را وارد کنید. پنج تلاش اشتباه، کد را باطل می‌کند.",
     "file": "src/components/admin/admins-manager.tsx",
     "line": 650,
@@ -288,7 +306,7 @@
     "tone": "error"
   },
   {
-    "id": "m296",
+    "id": "m314",
     "text": "انصراف",
     "file": "src/components/admin/admins-manager.tsx",
     "line": 664,
@@ -297,7 +315,7 @@
     "tone": "info"
   },
   {
-    "id": "m297",
+    "id": "m315",
     "text": "در حال بررسی…",
     "file": "src/components/admin/admins-manager.tsx",
     "line": 671,
@@ -306,7 +324,7 @@
     "tone": "info"
   },
   {
-    "id": "m298",
+    "id": "m316",
     "text": "تأیید و فعال‌سازی",
     "file": "src/components/admin/admins-manager.tsx",
     "line": 671,
@@ -315,7 +333,7 @@
     "tone": "info"
   },
   {
-    "id": "m299",
+    "id": "m317",
     "text": "ویرایش «…»",
     "file": "src/components/admin/admins-manager.tsx",
     "line": 687,
@@ -324,7 +342,7 @@
     "tone": "info"
   },
   {
-    "id": "m300",
+    "id": "m318",
     "text": "نام نمایشی",
     "file": "src/components/admin/admins-manager.tsx",
     "line": 688,
@@ -333,7 +351,7 @@
     "tone": "info"
   },
   {
-    "id": "m301",
+    "id": "m319",
     "text": "نقش",
     "file": "src/components/admin/admins-manager.tsx",
     "line": 696,
@@ -342,7 +360,7 @@
     "tone": "info"
   },
   {
-    "id": "m302",
+    "id": "m320",
     "text": "دسترسی‌های اضافه",
     "file": "src/components/admin/admins-manager.tsx",
     "line": 711,
@@ -351,7 +369,7 @@
     "tone": "error"
   },
   {
-    "id": "m303",
+    "id": "m321",
     "text": "در حال ذخیره…",
     "file": "src/components/admin/admins-manager.tsx",
     "line": 722,
@@ -360,7 +378,7 @@
     "tone": "info"
   },
   {
-    "id": "m304",
+    "id": "m322",
     "text": "ذخیره",
     "file": "src/components/admin/admins-manager.tsx",
     "line": 722,
@@ -369,7 +387,7 @@
     "tone": "info"
   },
   {
-    "id": "m305",
+    "id": "m323",
     "text": "افزودن بخش جدید",
     "file": "src/components/admin/item-management.tsx",
     "line": 790,
@@ -378,7 +396,7 @@
     "tone": "info"
   },
   {
-    "id": "m306",
+    "id": "m324",
     "text": "نام بخش *",
     "file": "src/components/admin/item-management.tsx",
     "line": 794,
@@ -387,7 +405,7 @@
     "tone": "info"
   },
   {
-    "id": "m307",
+    "id": "m325",
     "text": "مثال: قهوه‌های ویژه",
     "file": "src/components/admin/item-management.tsx",
     "line": 800,
@@ -396,7 +414,7 @@
     "tone": "info"
   },
   {
-    "id": "m308",
+    "id": "m326",
     "text": "توضیحات (اختیاری)",
     "file": "src/components/admin/item-management.tsx",
     "line": 806,
@@ -405,7 +423,7 @@
     "tone": "info"
   },
   {
-    "id": "m309",
+    "id": "m327",
     "text": "توضیحات بخش",
     "file": "src/components/admin/item-management.tsx",
     "line": 812,
@@ -414,7 +432,7 @@
     "tone": "info"
   },
   {
-    "id": "m310",
+    "id": "m328",
     "text": "انتخاب آیکون",
     "file": "src/components/admin/item-management.tsx",
     "line": 817,
@@ -423,7 +441,7 @@
     "tone": "info"
   },
   {
-    "id": "m311",
+    "id": "m329",
     "text": "افزودن",
     "file": "src/components/admin/item-management.tsx",
     "line": 844,
@@ -432,7 +450,7 @@
     "tone": "info"
   },
   {
-    "id": "m312",
+    "id": "m330",
     "text": "لغو",
     "file": "src/components/admin/item-management.tsx",
     "line": 852,
@@ -441,7 +459,7 @@
     "tone": "error"
   },
   {
-    "id": "m313",
+    "id": "m331",
     "text": "افزودن آیتم جدید",
     "file": "src/components/admin/item-management.tsx",
     "line": 884,
@@ -450,7 +468,7 @@
     "tone": "info"
   },
   {
-    "id": "m314",
+    "id": "m332",
     "text": "بخش: …",
     "file": "src/components/admin/item-management.tsx",
     "line": 905,
@@ -459,7 +477,7 @@
     "tone": "info"
   },
   {
-    "id": "m315",
+    "id": "m333",
     "text": "بخش:",
     "file": "src/components/admin/item-management.tsx",
     "line": 906,
@@ -468,7 +486,7 @@
     "tone": "info"
   },
   {
-    "id": "m316",
+    "id": "m334",
     "text": "تصویر آیتم (اختیاری)",
     "file": "src/components/admin/item-management.tsx",
     "line": 916,
@@ -477,7 +495,7 @@
     "tone": "info"
   },
   {
-    "id": "m317",
+    "id": "m335",
     "text": "پیش‌نمایش تصویر",
     "file": "src/components/admin/item-management.tsx",
     "line": 928,
@@ -486,7 +504,7 @@
     "tone": "info"
   },
   {
-    "id": "m318",
+    "id": "m336",
     "text": "حداکثر حجم: 2 مگابایت • فرمت‌های مجاز: JPG, PNG, GIF",
     "file": "src/components/admin/item-management.tsx",
     "line": 964,
@@ -495,7 +513,7 @@
     "tone": "error"
   },
   {
-    "id": "m319",
+    "id": "m337",
     "text": "حذف تصویر",
     "file": "src/components/admin/item-management.tsx",
     "line": 971,
@@ -504,7 +522,7 @@
     "tone": "info"
   },
   {
-    "id": "m320",
+    "id": "m338",
     "text": "نام آیتم *",
     "file": "src/components/admin/item-management.tsx",
     "line": 983,
@@ -513,7 +531,7 @@
     "tone": "info"
   },
   {
-    "id": "m321",
+    "id": "m339",
     "text": "مثال: اسپرسو",
     "file": "src/components/admin/item-management.tsx",
     "line": 989,
@@ -522,7 +540,7 @@
     "tone": "info"
   },
   {
-    "id": "m322",
+    "id": "m340",
     "text": "توضیحات",
     "file": "src/components/admin/item-management.tsx",
     "line": 996,
@@ -531,7 +549,7 @@
     "tone": "info"
   },
   {
-    "id": "m323",
+    "id": "m341",
     "text": "توضیحات آیتم (اختیاری)",
     "file": "src/components/admin/item-management.tsx",
     "line": 1002,
@@ -540,7 +558,7 @@
     "tone": "info"
   },
   {
-    "id": "m324",
+    "id": "m342",
     "text": "قیمت (تومان)",
     "file": "src/components/admin/item-management.tsx",
     "line": 1007,
@@ -549,7 +567,7 @@
     "tone": "info"
   },
   {
-    "id": "m325",
+    "id": "m343",
     "text": "تخفیف جداگانه برای این آیتم",
     "file": "src/components/admin/item-management.tsx",
     "line": 1028,
@@ -558,7 +576,7 @@
     "tone": "info"
   },
   {
-    "id": "m326",
+    "id": "m344",
     "text": "قیمت بعد از تخفیف (تومان)",
     "file": "src/components/admin/item-management.tsx",
     "line": 1037,
@@ -567,7 +585,7 @@
     "tone": "info"
   },
   {
-    "id": "m327",
+    "id": "m345",
     "text": "این قیمت در صفحه اصلی نمایش داده می‌شود",
     "file": "src/components/admin/item-management.tsx",
     "line": 1047,
@@ -576,7 +594,7 @@
     "tone": "info"
   },
   {
-    "id": "m328",
+    "id": "m346",
     "text": "ویرایش نوبار",
     "file": "src/components/admin/item-management.tsx",
     "line": 1097,
@@ -585,7 +603,7 @@
     "tone": "info"
   },
   {
-    "id": "m329",
+    "id": "m347",
     "text": "انتخاب نام",
     "file": "src/components/admin/item-management.tsx",
     "line": 1108,
@@ -594,7 +612,7 @@
     "tone": "info"
   },
   {
-    "id": "m330",
+    "id": "m348",
     "text": "نام بخش را وارد کنید...",
     "file": "src/components/admin/item-management.tsx",
     "line": 1114,
@@ -603,7 +621,7 @@
     "tone": "info"
   },
   {
-    "id": "m331",
+    "id": "m349",
     "text": "ویرایش آیتم",
     "file": "src/components/admin/item-management.tsx",
     "line": 1186,
@@ -612,7 +630,7 @@
     "tone": "info"
   },
   {
-    "id": "m332",
+    "id": "m350",
     "text": "تصویر آیتم",
     "file": "src/components/admin/item-management.tsx",
     "line": 1206,
@@ -621,7 +639,7 @@
     "tone": "info"
   },
   {
-    "id": "m333",
+    "id": "m351",
     "text": "تصویر فعلی",
     "file": "src/components/admin/item-management.tsx",
     "line": 1218,
@@ -630,7 +648,7 @@
     "tone": "info"
   },
   {
-    "id": "m334",
+    "id": "m352",
     "text": "توضیحات *",
     "file": "src/components/admin/item-management.tsx",
     "line": 1285,
@@ -639,7 +657,7 @@
     "tone": "info"
   },
   {
-    "id": "m335",
+    "id": "m353",
     "text": "قیمت (تومان) *",
     "file": "src/components/admin/item-management.tsx",
     "line": 1295,
@@ -648,7 +666,7 @@
     "tone": "info"
   },
   {
-    "id": "m336",
+    "id": "m354",
     "text": "قیمت فعلی:",
     "file": "src/components/admin/item-management.tsx",
     "line": 1306,
@@ -657,7 +675,7 @@
     "tone": "info"
   },
   {
-    "id": "m337",
+    "id": "m355",
     "text": "… تومان … تومان",
     "file": "src/components/admin/item-management.tsx",
     "line": 1312,
@@ -666,7 +684,7 @@
     "tone": "info"
   },
   {
-    "id": "m338",
+    "id": "m356",
     "text": "… تومان",
     "file": "src/components/admin/item-management.tsx",
     "line": 1314,
@@ -675,7 +693,88 @@
     "tone": "info"
   },
   {
-    "id": "m339",
+    "id": "m357",
+    "text": "انتخاب تاریخ و ساعت شمسی",
+    "file": "src/components/admin/persian-date-time-picker.tsx",
+    "line": 139,
+    "group": "کامپوننت‌ها · admin",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m358",
+    "text": "انتخاب تاریخ شمسی",
+    "file": "src/components/admin/persian-date-time-picker.tsx",
+    "line": 139,
+    "group": "کامپوننت‌ها · admin",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m359",
+    "text": "ماه قبل",
+    "file": "src/components/admin/persian-date-time-picker.tsx",
+    "line": 146,
+    "group": "کامپوننت‌ها · admin",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m360",
+    "text": "ماه",
+    "file": "src/components/admin/persian-date-time-picker.tsx",
+    "line": 153,
+    "group": "کامپوننت‌ها · admin",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m361",
+    "text": "سال",
+    "file": "src/components/admin/persian-date-time-picker.tsx",
+    "line": 168,
+    "group": "کامپوننت‌ها · admin",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m362",
+    "text": "ماه بعد",
+    "file": "src/components/admin/persian-date-time-picker.tsx",
+    "line": 186,
+    "group": "کامپوننت‌ها · admin",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m363",
+    "text": "ساعت",
+    "file": "src/components/admin/persian-date-time-picker.tsx",
+    "line": 235,
+    "group": "کامپوننت‌ها · admin",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m364",
+    "text": "دقیقه",
+    "file": "src/components/admin/persian-date-time-picker.tsx",
+    "line": 254,
+    "group": "کامپوننت‌ها · admin",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m365",
+    "text": "تعیین شد",
+    "file": "src/components/admin/persian-date-time-picker.tsx",
+    "line": 273,
+    "group": "کامپوننت‌ها · admin",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m366",
     "text": "نام آیتم",
     "file": "src/components/admin/theme-editor.tsx",
     "line": 1549,
@@ -684,7 +783,7 @@
     "tone": "info"
   },
   {
-    "id": "m340",
+    "id": "m367",
     "text": "مثال: کیک شکلاتی",
     "file": "src/components/admin/theme-editor.tsx",
     "line": 1561,
@@ -693,7 +792,7 @@
     "tone": "info"
   },
   {
-    "id": "m341",
+    "id": "m368",
     "text": "توضیحات آیتم",
     "file": "src/components/admin/theme-editor.tsx",
     "line": 1579,
@@ -702,7 +801,7 @@
     "tone": "info"
   },
   {
-    "id": "m342",
+    "id": "m369",
     "text": "قیمت اصلی (تومان)",
     "file": "src/components/admin/theme-editor.tsx",
     "line": 1585,
@@ -711,7 +810,7 @@
     "tone": "info"
   },
   {
-    "id": "m343",
+    "id": "m370",
     "text": "سهمیهٔ شما به اتمام رسید",
     "file": "src/components/analysis/quota-limit-dialog.tsx",
     "line": 62,
@@ -720,7 +819,7 @@
     "tone": "info"
   },
   {
-    "id": "m344",
+    "id": "m371",
     "text": "سهمیه … امروز تمام شد",
     "file": "src/components/analysis/quota-limit-dialog.tsx",
     "line": 62,
@@ -729,7 +828,7 @@
     "tone": "error"
   },
   {
-    "id": "m345",
+    "id": "m372",
     "text": "برای استفاده از این قابلیت، یا حساب خود را ارتقا دهید یا تا پایان محدودیت سهمیه صبر کنید.",
     "file": "src/components/analysis/quota-limit-dialog.tsx",
     "line": 67,
@@ -738,7 +837,7 @@
     "tone": "info"
   },
   {
-    "id": "m346",
+    "id": "m373",
     "text": "طرح فعلی",
     "file": "src/components/analysis/quota-limit-dialog.tsx",
     "line": 76,
@@ -747,7 +846,7 @@
     "tone": "info"
   },
   {
-    "id": "m347",
+    "id": "m374",
     "text": "سقف روزانه",
     "file": "src/components/analysis/quota-limit-dialog.tsx",
     "line": 82,
@@ -756,7 +855,7 @@
     "tone": "info"
   },
   {
-    "id": "m348",
+    "id": "m375",
     "text": "بازنشانی",
     "file": "src/components/analysis/quota-limit-dialog.tsx",
     "line": 90,
@@ -765,7 +864,7 @@
     "tone": "info"
   },
   {
-    "id": "m349",
+    "id": "m376",
     "text": "ارتقای اشتراک",
     "file": "src/components/analysis/quota-limit-dialog.tsx",
     "line": 97,
@@ -774,7 +873,7 @@
     "tone": "info"
   },
   {
-    "id": "m350",
+    "id": "m377",
     "text": "بستن",
     "file": "src/components/analysis/quota-limit-dialog.tsx",
     "line": 103,
@@ -783,7 +882,214 @@
     "tone": "info"
   },
   {
-    "id": "m153",
+    "id": "m378",
+    "text": "قوانین امتیازدهی آرنا",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1484,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m379",
+    "text": "بستن قوانین امتیازدهی",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1495,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m380",
+    "text": "قوانین پایه امتیازدهی",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1504,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m381",
+    "text": "در مسابقات آرنا، امتیازدهی بر اساس نتیجه هر بازی به شرح زیر است:",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1507,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m382",
+    "text": "نتیجه",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1513,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m383",
+    "text": "امتیاز",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1514,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m384",
+    "text": "برد",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1519,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m385",
+    "text": "۲ امتیاز",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1520,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m386",
+    "text": "مساوی",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1525,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m387",
+    "text": "۱ امتیاز",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1526,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m388",
+    "text": "باخت",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1531,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m389",
+    "text": "۰ امتیاز",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1532,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m390",
+    "text": "امتیاز اضافی بردهای متوالی",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1541,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m391",
+    "text": "اگر در آرنا چندین بازی را به طور متوالی ببرید، امتیاز هر برد افزایش می‌یابد:",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1544,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m392",
+    "text": "برد متوالی",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1551,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m393",
+    "text": "دو برد متوالی",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1557,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m394",
+    "text": "۳ امتیاز",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1558,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m395",
+    "text": "سه برد متوالی به بالا",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1563,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m396",
+    "text": "۴ امتیاز",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1564,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m397",
+    "text": "نکته: اگر چند بازیکن امتیاز مشابه داشته باشند، بازیکنی که بازی بیشتری انجام داده باشد رتبهٔ بالاتری می‌گیرد.",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1574,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m398",
+    "text": "نکته:",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1575,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m399",
+    "text": "بازیکنان برتر این ماه",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1682,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m400",
+    "text": "بستن توضیح بازیکنان برتر این ماه",
+    "file": "src/components/arena/arena-page.tsx",
+    "line": 1693,
+    "group": "کامپوننت‌ها · arena",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m156",
     "text": "تأیید امنیتی انجام نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.",
     "file": "src/components/auth/phone-auth-form.tsx",
     "line": 96,
@@ -792,7 +1098,7 @@
     "tone": "error"
   },
   {
-    "id": "m154",
+    "id": "m157",
     "text": "خطا در ارتباط با سرور.",
     "file": "src/components/auth/phone-auth-form.tsx",
     "line": 116,
@@ -801,7 +1107,7 @@
     "tone": "error"
   },
   {
-    "id": "m155",
+    "id": "m158",
     "text": "نام کاربری باید حداقل ۳ کاراکتر باشد.",
     "file": "src/components/auth/phone-auth-form.tsx",
     "line": 160,
@@ -810,53 +1116,44 @@
     "tone": "info"
   },
   {
-    "id": "m156",
+    "id": "m159",
     "text": "شما به سقف پری‌موو رسیدید.",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 1335,
+    "line": 1356,
     "group": "کامپوننت‌ها · chess",
     "surface": "toast",
     "tone": "error"
   },
   {
-    "id": "m157",
+    "id": "m160",
     "text": "برای گفتن حرکت، پری‌موو باید روشن باشد.",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 3032,
+    "line": 3095,
     "group": "کامپوننت‌ها · chess",
     "surface": "inline",
     "tone": "info"
   },
   {
-    "id": "m158",
+    "id": "m161",
     "text": "حرکت گفته‌شده در این وضعیت ممکن نیست.",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 3123,
+    "line": 3186,
     "group": "کامپوننت‌ها · chess",
     "surface": "inline",
     "tone": "error"
   },
   {
-    "id": "m159",
+    "id": "m162",
     "text": "درخواست برای حریف فرستاده شد.",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 3748,
+    "line": 3811,
     "group": "کامپوننت‌ها · chess",
     "surface": "toast",
     "tone": "success"
   },
   {
-    "id": "m160",
+    "id": "m163",
     "text": "نمیتوان بیشتر از سه درخواست فرستاد.",
-    "file": "src/components/chess/chess-room.tsx",
-    "line": 3753,
-    "group": "کامپوننت‌ها · chess",
-    "surface": "toast",
-    "tone": "error"
-  },
-  {
-    "id": "m161",
-    "text": "رد درخواست مساوی به سرور نرسید. دوباره تلاش کنید.",
     "file": "src/components/chess/chess-room.tsx",
     "line": 3816,
     "group": "کامپوننت‌ها · chess",
@@ -864,52 +1161,70 @@
     "tone": "error"
   },
   {
-    "id": "m162",
-    "text": "حریف شما از اتاق بازی خارج شده است.",
-    "file": "src/components/chess/chess-room.tsx",
-    "line": 3898,
-    "group": "کامپوننت‌ها · chess",
-    "surface": "toast",
-    "tone": "error"
-  },
-  {
-    "id": "m163",
-    "text": "رد درخواست بازی مجدد به سرور نرسید. دوباره تلاش کنید.",
-    "file": "src/components/chess/chess-room.tsx",
-    "line": 3951,
-    "group": "کامپوننت‌ها · chess",
-    "surface": "toast",
-    "tone": "error"
-  },
-  {
     "id": "m164",
-    "text": "حریف از اتاق بازی خارج شد.",
+    "text": "رد درخواست مساوی به سرور نرسید. دوباره تلاش کنید.",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 4049,
+    "line": 3879,
     "group": "کامپوننت‌ها · chess",
     "surface": "toast",
     "tone": "error"
   },
   {
     "id": "m165",
-    "text": "درخواست شما رد شد.",
+    "text": "حریف شما از اتاق بازی خارج شده است.",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 4174,
+    "line": 4035,
     "group": "کامپوننت‌ها · chess",
     "surface": "toast",
     "tone": "error"
   },
   {
     "id": "m166",
+    "text": "رد درخواست بازی مجدد به سرور نرسید. دوباره تلاش کنید.",
+    "file": "src/components/chess/chess-room.tsx",
+    "line": 4088,
+    "group": "کامپوننت‌ها · chess",
+    "surface": "toast",
+    "tone": "error"
+  },
+  {
+    "id": "m167",
+    "text": "حریف از اتاق بازی خارج شد.",
+    "file": "src/components/chess/chess-room.tsx",
+    "line": 4186,
+    "group": "کامپوننت‌ها · chess",
+    "surface": "toast",
+    "tone": "error"
+  },
+  {
+    "id": "m168",
+    "text": "درخواست شما رد شد.",
+    "file": "src/components/chess/chess-room.tsx",
+    "line": 4311,
+    "group": "کامپوننت‌ها · chess",
+    "surface": "toast",
+    "tone": "error"
+  },
+  {
+    "id": "m169",
+    "text": "ربات نتوانست حرکت کند. «بازی جدید» را بزن یا سطح دیگری انتخاب کن.",
+    "file": "src/components/chess/offline-chess-room.tsx",
+    "line": 549,
+    "group": "کامپوننت‌ها · chess",
+    "surface": "inline",
+    "tone": "info"
+  },
+  {
+    "id": "m170",
     "text": "حرکت نامعتبر بود.",
     "file": "src/components/chess/offline-chess-room.tsx",
-    "line": 583,
+    "line": 622,
     "group": "کامپوننت‌ها · chess",
     "surface": "inline",
     "tone": "error"
   },
   {
-    "id": "m167",
+    "id": "m171",
     "text": "حرکت انجام نشد.",
     "file": "src/components/chess/personal-chess-room.tsx",
     "line": 451,
@@ -918,7 +1233,7 @@
     "tone": "error"
   },
   {
-    "id": "m168",
+    "id": "m172",
     "text": "بعد از شروع بازی میتوان روی این گزینه را انتخاب کرد.",
     "file": "src/components/chess/report-opponent-control.tsx",
     "line": 69,
@@ -927,7 +1242,7 @@
     "tone": "info"
   },
   {
-    "id": "m351",
+    "id": "m401",
     "text": "برنده شدی!",
     "file": "src/components/chess/bot-win-modal.tsx",
     "line": 73,
@@ -936,7 +1251,7 @@
     "tone": "info"
   },
   {
-    "id": "m352",
+    "id": "m402",
     "text": "در حال بررسی ستاره‌ها…",
     "file": "src/components/chess/bot-win-modal.tsx",
     "line": 105,
@@ -945,7 +1260,7 @@
     "tone": "info"
   },
   {
-    "id": "m353",
+    "id": "m403",
     "text": "ستاره‌ها این بار ثبت نشدند.",
     "file": "src/components/chess/bot-win-modal.tsx",
     "line": 105,
@@ -954,7 +1269,7 @@
     "tone": "error"
   },
   {
-    "id": "m354",
+    "id": "m404",
     "text": "می‌تونی از این صفحه خارج بشی؛ بعد از بررسی، ستاره‌ها اضافه می‌شن.",
     "file": "src/components/chess/bot-win-modal.tsx",
     "line": 117,
@@ -963,7 +1278,7 @@
     "tone": "error"
   },
   {
-    "id": "m355",
+    "id": "m405",
     "text": "دقت حرکات: …٪",
     "file": "src/components/chess/bot-win-modal.tsx",
     "line": 125,
@@ -972,7 +1287,7 @@
     "tone": "info"
   },
   {
-    "id": "m356",
+    "id": "m406",
     "text": "ربات جدید",
     "file": "src/components/chess/bot-win-modal.tsx",
     "line": 131,
@@ -981,7 +1296,7 @@
     "tone": "info"
   },
   {
-    "id": "m357",
+    "id": "m407",
     "text": "تحلیل بازی",
     "file": "src/components/chess/bot-win-modal.tsx",
     "line": 139,
@@ -990,7 +1305,7 @@
     "tone": "info"
   },
   {
-    "id": "m358",
+    "id": "m408",
     "text": "بعداً",
     "file": "src/components/chess/bot-win-modal.tsx",
     "line": 147,
@@ -999,268 +1314,286 @@
     "tone": "info"
   },
   {
-    "id": "m359",
+    "id": "m409",
     "text": "دوستت در حال بازی است",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 6098,
+    "line": 6142,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m360",
+    "id": "m410",
     "text": "لینک قبلی منقضی شده است",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 6101,
+    "line": 6145,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "error"
   },
   {
-    "id": "m361",
+    "id": "m411",
     "text": "منتظر لینک جدید بمان.",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 6105,
+    "line": 6149,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m362",
+    "id": "m412",
     "text": "مشاهده بازی",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 6110,
+    "line": 6154,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m363",
+    "id": "m413",
     "text": "از بازی خارج می‌شوید؟",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 7112,
+    "line": 7152,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "error"
   },
   {
-    "id": "m364",
+    "id": "m414",
     "text": "خروج از بازی به معنی تسلیم است.",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 7118,
+    "line": 7158,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m365",
+    "id": "m415",
     "text": "خروج",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 7129,
+    "line": 7169,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m366",
+    "id": "m416",
     "text": "ماندن",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 7141,
+    "line": 7181,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m367",
+    "id": "m417",
     "text": "مطمئنی می‌خواهی تسلیم شوی؟",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 7156,
+    "line": 7196,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m368",
+    "id": "m418",
     "text": "تسلیم",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 7160,
+    "line": 7200,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m369",
+    "id": "m419",
     "text": "… پیشنهاد مساوی داده است. می‌پذیرید؟",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 7247,
+    "line": 7298,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m370",
+    "id": "m420",
     "text": "بله",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 7252,
+    "line": 7303,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m371",
+    "id": "m421",
     "text": "خیر",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 7259,
+    "line": 7310,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m372",
+    "id": "m422",
     "text": "حریف درخواست بازی مجدد را دارد. می‌پذیرید؟",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 7275,
+    "line": 7326,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m373",
+    "id": "m423",
     "text": "این درخواست پس از … ثانیه منقضی می‌شود.",
     "file": "src/components/chess/chess-room.tsx",
-    "line": 7278,
+    "line": 7329,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "error"
   },
   {
-    "id": "m374",
+    "id": "m424",
+    "text": "برد سفید",
+    "file": "src/components/chess/game-over-modal.tsx",
+    "line": 272,
+    "group": "کامپوننت‌ها · chess",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m425",
+    "text": "برد سیاه",
+    "file": "src/components/chess/game-over-modal.tsx",
+    "line": 272,
+    "group": "کامپوننت‌ها · chess",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m426",
     "text": "باختی",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 238,
+    "line": 272,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m375",
-    "text": "مساوی",
-    "file": "src/components/chess/game-over-modal.tsx",
-    "line": 238,
-    "group": "کامپوننت‌ها · chess",
-    "surface": "dialog",
-    "tone": "info"
-  },
-  {
-    "id": "m376",
+    "id": "m427",
     "text": "بازی لغو شد",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 238,
+    "line": 272,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "error"
   },
   {
-    "id": "m377",
+    "id": "m428",
     "text": "بازی بدون نتیجه ماند",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 238,
+    "line": 272,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m378",
+    "id": "m429",
     "text": "تعداد حرکات",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 264,
+    "line": 298,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m379",
+    "id": "m430",
     "text": "مدت بازی",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 274,
+    "line": 308,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m380",
-    "text": "امتیاز",
-    "file": "src/components/chess/game-over-modal.tsx",
-    "line": 289,
-    "group": "کامپوننت‌ها · chess",
-    "surface": "dialog",
-    "tone": "info"
-  },
-  {
-    "id": "m381",
+    "id": "m431",
     "text": "بدون امتیاز",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 311,
+    "line": 345,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m382",
+    "id": "m432",
+    "text": "آرنا",
+    "file": "src/components/chess/game-over-modal.tsx",
+    "line": 359,
+    "group": "کامپوننت‌ها · chess",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m433",
+    "text": "… بعدی",
+    "file": "src/components/chess/game-over-modal.tsx",
+    "line": 380,
+    "group": "کامپوننت‌ها · chess",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m434",
     "text": "حریف خارج شده است (… ثانیه)",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 341,
+    "line": 424,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "error"
   },
   {
-    "id": "m383",
+    "id": "m435",
     "text": "حریف خارج شده است",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 341,
+    "line": 424,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "error"
   },
   {
-    "id": "m384",
+    "id": "m436",
     "text": "در انتظار پاسخ حریف (… ثانیه)",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 341,
+    "line": 424,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m385",
+    "id": "m437",
     "text": "در انتظار پاسخ حریف",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 341,
+    "line": 424,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m386",
+    "id": "m438",
     "text": "بازی مجدد",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 366,
+    "line": 449,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m387",
+    "id": "m439",
     "text": "بازی جدید",
     "file": "src/components/chess/game-over-modal.tsx",
-    "line": 376,
+    "line": 459,
     "group": "کامپوننت‌ها · chess",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m388",
+    "id": "m440",
     "text": "گزارش تقلب",
     "file": "src/components/chess/report-opponent-control.tsx",
     "line": 89,
@@ -1269,7 +1602,7 @@
     "tone": "info"
   },
   {
-    "id": "m389",
+    "id": "m441",
     "text": "اگر فکر می‌کنید حریف شما از موتور شطرنج استفاده کرده، گزارش دهید. گزارش شما بررسی می‌شود و به حریف شما اطلاع داده نمی‌شود.",
     "file": "src/components/chess/report-opponent-control.tsx",
     "line": 92,
@@ -1278,7 +1611,7 @@
     "tone": "error"
   },
   {
-    "id": "m390",
+    "id": "m442",
     "text": "ارسال نشد. دوباره تلاش کنید.",
     "file": "src/components/chess/report-opponent-control.tsx",
     "line": 116,
@@ -1287,7 +1620,7 @@
     "tone": "error"
   },
   {
-    "id": "m391",
+    "id": "m443",
     "text": "در حال ارسال…",
     "file": "src/components/chess/report-opponent-control.tsx",
     "line": 122,
@@ -1296,7 +1629,7 @@
     "tone": "info"
   },
   {
-    "id": "m392",
+    "id": "m444",
     "text": "ارسال گزارش",
     "file": "src/components/chess/report-opponent-control.tsx",
     "line": 122,
@@ -1305,7 +1638,7 @@
     "tone": "info"
   },
   {
-    "id": "m393",
+    "id": "m445",
     "text": "در حال پیدا کردن حریف",
     "file": "src/components/chess/waiting-panel.tsx",
     "line": 167,
@@ -1314,7 +1647,7 @@
     "tone": "info"
   },
   {
-    "id": "m394",
+    "id": "m446",
     "text": "در انتظار حریف",
     "file": "src/components/chess/waiting-panel.tsx",
     "line": 167,
@@ -1323,7 +1656,7 @@
     "tone": "info"
   },
   {
-    "id": "m395",
+    "id": "m447",
     "text": "حریفی پیدا نشد",
     "file": "src/components/chess/waiting-panel.tsx",
     "line": 167,
@@ -1332,7 +1665,7 @@
     "tone": "error"
   },
   {
-    "id": "m396",
+    "id": "m448",
     "text": "در انتظار حریف…",
     "file": "src/components/chess/waiting-panel.tsx",
     "line": 179,
@@ -1341,7 +1674,7 @@
     "tone": "info"
   },
   {
-    "id": "m397",
+    "id": "m449",
     "text": "این اتاق منتظر حریفه.",
     "file": "src/components/chess/waiting-panel.tsx",
     "line": 179,
@@ -1350,7 +1683,7 @@
     "tone": "info"
   },
   {
-    "id": "m398",
+    "id": "m450",
     "text": "در حال تازه‌سازی خودکار صفحه…",
     "file": "src/components/chess/waiting-panel.tsx",
     "line": 179,
@@ -1359,7 +1692,7 @@
     "tone": "info"
   },
   {
-    "id": "m399",
+    "id": "m451",
     "text": "پیشرفت جست‌وجوی حریف",
     "file": "src/components/chess/waiting-panel.tsx",
     "line": 205,
@@ -1368,7 +1701,7 @@
     "tone": "info"
   },
   {
-    "id": "m400",
+    "id": "m452",
     "text": "بازی با ربات",
     "file": "src/components/chess/waiting-panel.tsx",
     "line": 232,
@@ -1377,7 +1710,7 @@
     "tone": "info"
   },
   {
-    "id": "m169",
+    "id": "m173",
     "text": "مرورگر شما از دوربین پشتیبانی نمی‌کند.",
     "file": "src/components/classroom/classroom-qr-scan-dialog.tsx",
     "line": 103,
@@ -1386,7 +1719,7 @@
     "tone": "error"
   },
   {
-    "id": "m170",
+    "id": "m174",
     "text": "دسترسی به دوربین داده نشد. از تنظیمات مرورگر اجازه بدهید.",
     "file": "src/components/classroom/classroom-qr-scan-dialog.tsx",
     "line": 124,
@@ -1395,34 +1728,34 @@
     "tone": "error"
   },
   {
-    "id": "m171",
+    "id": "m175",
     "text": "یک PGN یا FEN وارد کنید.",
     "file": "src/components/classroom/classroom-room.tsx",
-    "line": 281,
+    "line": 287,
     "group": "کامپوننت‌ها · classroom",
     "surface": "inline",
     "tone": "info"
   },
   {
-    "id": "m172",
+    "id": "m176",
     "text": "FEN وارد شده معتبر نیست.",
     "file": "src/components/classroom/classroom-room.tsx",
-    "line": 288,
+    "line": 294,
     "group": "کامپوننت‌ها · classroom",
     "surface": "inline",
     "tone": "error"
   },
   {
-    "id": "m173",
+    "id": "m177",
     "text": "PGN وارد شده قابل خواندن نیست.",
     "file": "src/components/classroom/classroom-room.tsx",
-    "line": 297,
+    "line": 303,
     "group": "کامپوننت‌ها · classroom",
     "surface": "inline",
     "tone": "error"
   },
   {
-    "id": "m401",
+    "id": "m453",
     "text": "در حال انجام…",
     "file": "src/components/classroom/classroom-confirm-dialog.tsx",
     "line": 64,
@@ -1431,7 +1764,7 @@
     "tone": "info"
   },
   {
-    "id": "m402",
+    "id": "m454",
     "text": "بستن کلاس",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 64,
@@ -1440,7 +1773,7 @@
     "tone": "info"
   },
   {
-    "id": "m403",
+    "id": "m455",
     "text": "خروج از کلاس",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 64,
@@ -1449,7 +1782,7 @@
     "tone": "info"
   },
   {
-    "id": "m404",
+    "id": "m456",
     "text": "آیا از بستن کلاس مطمئنی؟",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 67,
@@ -1458,7 +1791,7 @@
     "tone": "info"
   },
   {
-    "id": "m405",
+    "id": "m457",
     "text": "آیا از خروج از کلاس مطمئنی؟",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 67,
@@ -1467,7 +1800,7 @@
     "tone": "info"
   },
   {
-    "id": "m406",
+    "id": "m458",
     "text": "آیا از ترک کلاس مطمئنی؟",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 67,
@@ -1476,7 +1809,7 @@
     "tone": "info"
   },
   {
-    "id": "m407",
+    "id": "m459",
     "text": "می‌خواهید فقط از کلاس خارج شوید یا کلاس را برای همه ببندید؟",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 67,
@@ -1485,7 +1818,7 @@
     "tone": "error"
   },
   {
-    "id": "m408",
+    "id": "m460",
     "text": "با بستن کلاس، ارتباط همهٔ دانش‌آموزان قطع می‌شود و تخته و گفتگوهای کلاس از بین می‌روند. این کار قابل بازگشت نیست.",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 92,
@@ -1494,7 +1827,7 @@
     "tone": "error"
   },
   {
-    "id": "m409",
+    "id": "m461",
     "text": "اگر خارج شوید، کلاس حدود ۳۰ دقیقه بدون مربی باز می‌ماند و بعد از آن برای همه بسته و حذف می‌شود. تا پیش از بسته‌شدن، با همان لینک می‌توانید برگردید.",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 99,
@@ -1503,7 +1836,7 @@
     "tone": "error"
   },
   {
-    "id": "m410",
+    "id": "m462",
     "text": "با خروج، جایگاه شما در فهرست اعضا آزاد می‌شود و برای بازگشت باید دوباره وارد کلاس شوید.",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 106,
@@ -1512,7 +1845,7 @@
     "tone": "info"
   },
   {
-    "id": "m411",
+    "id": "m463",
     "text": "خروج از کلاس کلاس حدود ۳۰ دقیقه بدون مربی باز می‌ماند و بعد از آن بسته می‌شود.",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 120,
@@ -1521,7 +1854,7 @@
     "tone": "info"
   },
   {
-    "id": "m412",
+    "id": "m464",
     "text": "کلاس حدود ۳۰ دقیقه بدون مربی باز می‌ماند و بعد از آن بسته می‌شود.",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 130,
@@ -1530,7 +1863,7 @@
     "tone": "info"
   },
   {
-    "id": "m413",
+    "id": "m465",
     "text": "بستن کلاس کلاس فوراً برای همه بسته و حذف می‌شود.",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 134,
@@ -1539,7 +1872,7 @@
     "tone": "info"
   },
   {
-    "id": "m414",
+    "id": "m466",
     "text": "کلاس فوراً برای همه بسته و حذف می‌شود.",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 144,
@@ -1548,7 +1881,7 @@
     "tone": "info"
   },
   {
-    "id": "m415",
+    "id": "m467",
     "text": "بازگشت",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 153,
@@ -1557,7 +1890,7 @@
     "tone": "info"
   },
   {
-    "id": "m416",
+    "id": "m468",
     "text": "در حال بستن کلاس…",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 161,
@@ -1566,7 +1899,7 @@
     "tone": "info"
   },
   {
-    "id": "m417",
+    "id": "m469",
     "text": "بله، کلاس بسته شود",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 161,
@@ -1575,7 +1908,7 @@
     "tone": "info"
   },
   {
-    "id": "m418",
+    "id": "m470",
     "text": "در حال خروج…",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 182,
@@ -1584,7 +1917,7 @@
     "tone": "info"
   },
   {
-    "id": "m419",
+    "id": "m471",
     "text": "بله، خارج می‌شوم",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 182,
@@ -1593,7 +1926,7 @@
     "tone": "error"
   },
   {
-    "id": "m420",
+    "id": "m472",
     "text": "خیر، می‌مانم",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 195,
@@ -1602,7 +1935,7 @@
     "tone": "info"
   },
   {
-    "id": "m421",
+    "id": "m473",
     "text": "در حال خروج از کلاس…",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 215,
@@ -1611,7 +1944,7 @@
     "tone": "info"
   },
   {
-    "id": "m422",
+    "id": "m474",
     "text": "انصراف و ماندن در کلاس",
     "file": "src/components/classroom/classroom-leave-dialog.tsx",
     "line": 219,
@@ -1620,7 +1953,7 @@
     "tone": "info"
   },
   {
-    "id": "m423",
+    "id": "m475",
     "text": "شروع مسابقه",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 95,
@@ -1629,7 +1962,7 @@
     "tone": "info"
   },
   {
-    "id": "m424",
+    "id": "m476",
     "text": "بازی زمان‌دار بین … و یک نفر دیگر",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 106,
@@ -1638,7 +1971,7 @@
     "tone": "info"
   },
   {
-    "id": "m425",
+    "id": "m477",
     "text": "بازیکن اول",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 124,
@@ -1647,7 +1980,7 @@
     "tone": "info"
   },
   {
-    "id": "m426",
+    "id": "m478",
     "text": "… مربی",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 125,
@@ -1656,7 +1989,7 @@
     "tone": "info"
   },
   {
-    "id": "m427",
+    "id": "m479",
     "text": "… دانش‌آموز",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 125,
@@ -1665,7 +1998,7 @@
     "tone": "info"
   },
   {
-    "id": "m428",
+    "id": "m480",
     "text": "مربی",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 136,
@@ -1674,7 +2007,7 @@
     "tone": "info"
   },
   {
-    "id": "m429",
+    "id": "m481",
     "text": "دانش‌آموز",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 136,
@@ -1683,7 +2016,7 @@
     "tone": "info"
   },
   {
-    "id": "m430",
+    "id": "m482",
     "text": "بازیکن دوم",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 143,
@@ -1692,7 +2025,7 @@
     "tone": "info"
   },
   {
-    "id": "m431",
+    "id": "m483",
     "text": "هنوز دانش‌آموزی وارد کلاس نشده است.",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 146,
@@ -1701,7 +2034,7 @@
     "tone": "error"
   },
   {
-    "id": "m432",
+    "id": "m484",
     "text": "زمان مسابقه",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 174,
@@ -1710,7 +2043,7 @@
     "tone": "info"
   },
   {
-    "id": "m433",
+    "id": "m485",
     "text": "زمان آغازین (دقیقه)",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 179,
@@ -1719,7 +2052,7 @@
     "tone": "info"
   },
   {
-    "id": "m434",
+    "id": "m486",
     "text": "زمان افزوده هر حرکت (ثانیه)",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 194,
@@ -1728,7 +2061,7 @@
     "tone": "info"
   },
   {
-    "id": "m435",
+    "id": "m487",
     "text": "زمان افزوده، به‌ازای هر حرکت به ساعت همان بازیکن اضافه می‌شود.",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 212,
@@ -1737,7 +2070,7 @@
     "tone": "info"
   },
   {
-    "id": "m436",
+    "id": "m488",
     "text": "رنگ …",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 218,
@@ -1746,7 +2079,7 @@
     "tone": "info"
   },
   {
-    "id": "m437",
+    "id": "m489",
     "text": "سفید",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 222,
@@ -1755,7 +2088,7 @@
     "tone": "info"
   },
   {
-    "id": "m438",
+    "id": "m490",
     "text": "سیاه",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 230,
@@ -1764,7 +2097,7 @@
     "tone": "info"
   },
   {
-    "id": "m439",
+    "id": "m491",
     "text": "… سفید · … سفید",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 240,
@@ -1773,7 +2106,7 @@
     "tone": "info"
   },
   {
-    "id": "m440",
+    "id": "m492",
     "text": "… سفید · … سیاه",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 240,
@@ -1782,7 +2115,7 @@
     "tone": "info"
   },
   {
-    "id": "m441",
+    "id": "m493",
     "text": "… سیاه · … سفید",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 240,
@@ -1791,7 +2124,7 @@
     "tone": "info"
   },
   {
-    "id": "m442",
+    "id": "m494",
     "text": "… سیاه · … سیاه",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 240,
@@ -1800,7 +2133,7 @@
     "tone": "info"
   },
   {
-    "id": "m443",
+    "id": "m495",
     "text": "رنگ نفر دوم خودبه‌خود مخالف انتخاب شما می‌شود.",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 247,
@@ -1809,7 +2142,7 @@
     "tone": "info"
   },
   {
-    "id": "m444",
+    "id": "m496",
     "text": "با شروع مسابقه، تخته از وضعیت شروع بازنشانی می‌شود و حرکات و رسم‌های فعلی پاک می‌شوند.",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 251,
@@ -1818,7 +2151,7 @@
     "tone": "info"
   },
   {
-    "id": "m445",
+    "id": "m497",
     "text": "در حال شروع…",
     "file": "src/components/classroom/classroom-match-dialog.tsx",
     "line": 267,
@@ -1827,7 +2160,7 @@
     "tone": "info"
   },
   {
-    "id": "m446",
+    "id": "m498",
     "text": "ورود به کلاس آفلاین",
     "file": "src/components/classroom/classroom-qr-dialog.tsx",
     "line": 45,
@@ -1836,7 +2169,7 @@
     "tone": "info"
   },
   {
-    "id": "m447",
+    "id": "m499",
     "text": "دانش‌آموزان با دوربین، این QR را اسکن می‌کنند. اگر به همان وای‌فای مربی وصل هستند، می‌توانند در تب «آفلاین» روی «پیوستن به کلاس» بزنند.",
     "file": "src/components/classroom/classroom-qr-dialog.tsx",
     "line": 67,
@@ -1845,7 +2178,7 @@
     "tone": "info"
   },
   {
-    "id": "m448",
+    "id": "m500",
     "text": "فهمیدم",
     "file": "src/components/classroom/classroom-qr-dialog.tsx",
     "line": 72,
@@ -1854,7 +2187,7 @@
     "tone": "info"
   },
   {
-    "id": "m449",
+    "id": "m501",
     "text": "اسکن QR کلاس",
     "file": "src/components/classroom/classroom-qr-scan-dialog.tsx",
     "line": 163,
@@ -1863,7 +2196,7 @@
     "tone": "info"
   },
   {
-    "id": "m450",
+    "id": "m502",
     "text": "QR کلاس را در کادر دوربین قرار دهید.",
     "file": "src/components/classroom/classroom-qr-scan-dialog.tsx",
     "line": 166,
@@ -1872,7 +2205,7 @@
     "tone": "info"
   },
   {
-    "id": "m451",
+    "id": "m503",
     "text": "این مرورگر از اسکن QR در برنامه پشتیبانی نمی‌کند. با دوربین گوشی QR را اسکن کنید تا صفحهٔ کلاس باز شود، یا شناسهٔ کلاس را دستی وارد کنید.",
     "file": "src/components/classroom/classroom-qr-scan-dialog.tsx",
     "line": 189,
@@ -1881,7 +2214,7 @@
     "tone": "error"
   },
   {
-    "id": "m452",
+    "id": "m504",
     "text": "در حال روشن کردن دوربین…",
     "file": "src/components/classroom/classroom-qr-scan-dialog.tsx",
     "line": 196,
@@ -1890,115 +2223,484 @@
     "tone": "info"
   },
   {
-    "id": "m453",
+    "id": "m505",
     "text": "بارگذاری بازی",
     "file": "src/components/classroom/classroom-room.tsx",
-    "line": 308,
+    "line": 314,
     "group": "کامپوننت‌ها · classroom",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m454",
+    "id": "m506",
     "text": "بارگذاری",
     "file": "src/components/classroom/classroom-room.tsx",
-    "line": 364,
+    "line": 370,
     "group": "کامپوننت‌ها · classroom",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m174",
+    "id": "m178",
+    "text": "کلاب «…» ساخته شد.",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 232,
+    "group": "کامپوننت‌ها · club",
+    "surface": "toast",
+    "tone": "success"
+  },
+  {
+    "id": "m179",
+    "text": "عضو کلاب «…» شدی.",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 274,
+    "group": "کامپوننت‌ها · club",
+    "surface": "toast",
+    "tone": "success"
+  },
+  {
+    "id": "m507",
+    "text": "ساخت کلاب تازه",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 730,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m508",
+    "text": "با ساخت کلاب مدیر آن می‌شوی و بقیه می‌توانند از فهرست به تو بپیوندند.",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 741,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m509",
+    "text": "نام‌های آزاد: …",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 768,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m510",
+    "text": "نام‌های آزاد:",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 769,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m511",
+    "text": "نام کلاب … / …",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 790,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m512",
+    "text": "مثلاً: عقاب",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 799,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m513",
+    "text": "نشان کلاب",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 808,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m514",
+    "text": "توضیح کوتاه … / …",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 818,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m515",
+    "text": "کلاب ما برای بازی‌های دوستانه و جنگ‌های ماهانه است.",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 825,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m516",
+    "text": "… ثبت",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 835,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m517",
+    "text": "کلاب چطور کار می‌کند؟",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 881,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m518",
+    "text": "یک کلاب برای هر بازیکن",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 904,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m519",
+    "text": "هر بازیکن فقط عضو یک کلاب است. اگر عضو کلابی هستی، برای ساخت یا عضویت در کلاب دیگر اول باید از کلاب فعلی خارج شوی.",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 907,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "error"
+  },
+  {
+    "id": "m520",
+    "text": "بدون محدودیت جذب عضو",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 914,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m521",
+    "text": "محدودیتی برای جذب عضو در کلاب وجود ندارد؛ کلاب می‌تواند به‌صورت نامحدود عضو بگیرد.",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 917,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m522",
+    "text": "نکته: کاربری که عضو یک کلاب است نمی‌تواند کلاب تازه بسازد؛ و مدیر کلاب نمی‌تواند عضو کلاب دیگری شود.",
+    "file": "src/components/club/club-hub-page.tsx",
+    "line": 922,
+    "group": "کامپوننت‌ها · club",
+    "surface": "dialog",
+    "tone": "error"
+  },
+  {
+    "id": "m180",
+    "text": "درخواست چالش برای «…» ارسال شد.",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 114,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "toast",
+    "tone": "success"
+  },
+  {
+    "id": "m181",
     "text": "از باشگاه «…» خارج می‌شوی؟",
     "file": "src/components/clubs/club-detail-page.tsx",
-    "line": 156,
+    "line": 157,
     "group": "کامپوننت‌ها · clubs",
     "surface": "inline",
     "tone": "error"
   },
   {
-    "id": "m175",
+    "id": "m182",
     "text": "باشگاه «…» برای همیشه منحل می‌شود و همهٔ اعضا آزاد می‌شوند. مطمئنی؟",
     "file": "src/components/clubs/club-detail-page.tsx",
-    "line": 184,
+    "line": 185,
     "group": "کامپوننت‌ها · clubs",
     "surface": "inline",
     "tone": "info"
   },
   {
-    "id": "m176",
+    "id": "m183",
     "text": "مدیریت باشگاه به «…» منتقل شود؟ تو دیگر مدیر نخواهی بود.",
     "file": "src/components/clubs/club-detail-page.tsx",
-    "line": 236,
+    "line": 237,
     "group": "کامپوننت‌ها · clubs",
     "surface": "inline",
     "tone": "info"
   },
   {
-    "id": "m455",
+    "id": "m523",
+    "text": "ارسال چالش",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 141,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m524",
+    "text": "درخواست برای باشگاه «…» فرستاده می‌شود. زمان‌ها به وقت تهران است.",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 148,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m525",
+    "text": "بستن ارسال چالش",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 155,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m526",
+    "text": "زمان شروع",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 167,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m527",
+    "text": "زمان پایان",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 176,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m528",
+    "text": "کنترل زمان مسابقه",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 185,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m529",
+    "text": "مثلاً 1|2 bullet یا 3+2 blitz …",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 197,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m530",
+    "text": "مثلاً 1|2 bullet یا 3+2 blitz",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 198,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m531",
+    "text": "توضیحات (اختیاری) …/…",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 206,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m532",
+    "text": "… ارسال چالش",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 227,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m533",
+    "text": "چالش‌های باشگاه",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 330,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m534",
+    "text": "درخواست‌های رسیده به «…» — … در انتظار بررسی",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 337,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m535",
+    "text": "درخواست‌های رسیده به «…»",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 337,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m536",
+    "text": "بستن چالش‌ها",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 347,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m537",
+    "text": "در حال خواندن چالش‌ها…",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 359,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m538",
+    "text": "هنوز درخواست چالشی به این باشگاه نرسیده است.",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 364,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m539",
+    "text": "در انتظار",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 375,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m540",
+    "text": "تایید شده",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 375,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m541",
+    "text": "رد شده",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 375,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m542",
+    "text": "… رد",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 417,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m543",
+    "text": "… تایید",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 428,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m544",
+    "text": "در انتظار بررسی مدیر باشگاه",
+    "file": "src/components/clubs/club-challenges.tsx",
+    "line": 443,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m545",
     "text": "بستن توضیح …",
     "file": "src/components/clubs/club-detail-page.tsx",
-    "line": 742,
+    "line": 797,
     "group": "کامپوننت‌ها · clubs",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m456",
+    "id": "m546",
     "text": "مدیریت باشگاه",
     "file": "src/components/clubs/club-detail-page.tsx",
-    "line": 1243,
+    "line": 1300,
     "group": "کامپوننت‌ها · clubs",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m457",
+    "id": "m547",
     "text": "(تو)",
     "file": "src/components/clubs/club-detail-page.tsx",
-    "line": 1431,
+    "line": 1488,
     "group": "کامپوننت‌ها · clubs",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m458",
+    "id": "m548",
     "text": "بستن کارت بازیکن",
     "file": "src/components/clubs/club-detail-page.tsx",
-    "line": 1439,
+    "line": 1496,
     "group": "کامپوننت‌ها · clubs",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m459",
+    "id": "m549",
     "text": "تاریخ عضویت",
     "file": "src/components/clubs/club-detail-page.tsx",
-    "line": 1454,
+    "line": 1511,
     "group": "کامپوننت‌ها · clubs",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m460",
+    "id": "m550",
     "text": "پروفایل",
     "file": "src/components/clubs/club-detail-page.tsx",
-    "line": 1460,
+    "line": 1517,
     "group": "کامپوننت‌ها · clubs",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m461",
+    "id": "m551",
     "text": "انتقال مدیریت",
     "file": "src/components/clubs/club-detail-page.tsx",
-    "line": 1467,
+    "line": 1524,
     "group": "کامپوننت‌ها · clubs",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m462",
+    "id": "m552",
     "text": "بستن راهنما",
     "file": "src/components/clubs/club-guide-dialog.tsx",
     "line": 65,
@@ -2007,7 +2709,61 @@
     "tone": "info"
   },
   {
-    "id": "m177",
+    "id": "m553",
+    "text": "ساخت باشگاه تازه",
+    "file": "src/components/clubs/clubs-page.tsx",
+    "line": 416,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m554",
+    "text": "نام باشگاه … / …",
+    "file": "src/components/clubs/clubs-page.tsx",
+    "line": 461,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m555",
+    "text": "تگ … / …",
+    "file": "src/components/clubs/clubs-page.tsx",
+    "line": 479,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m556",
+    "text": "مثلاً: EAGLE",
+    "file": "src/components/clubs/clubs-page.tsx",
+    "line": 487,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m557",
+    "text": "نشان باشگاه",
+    "file": "src/components/clubs/clubs-page.tsx",
+    "line": 497,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m558",
+    "text": "باشگاه ما برای بازی‌های دوستانه و جنگ‌های ماهانه است.",
+    "file": "src/components/clubs/clubs-page.tsx",
+    "line": 510,
+    "group": "کامپوننت‌ها · clubs",
+    "surface": "dialog",
+    "tone": "info"
+  },
+  {
+    "id": "m184",
     "text": "خطا در تغییر نام کاربری.",
     "file": "src/components/home/home-shell.tsx",
     "line": 2218,
@@ -2016,7 +2772,7 @@
     "tone": "error"
   },
   {
-    "id": "m178",
+    "id": "m185",
     "text": "فقط فایل تصویری قابل پذیرش است.",
     "file": "src/components/home/home-shell.tsx",
     "line": 2231,
@@ -2025,7 +2781,7 @@
     "tone": "info"
   },
   {
-    "id": "m179",
+    "id": "m186",
     "text": "حجم فایل نباید از ۱۰ مگابایت بیشتر باشد.",
     "file": "src/components/home/home-shell.tsx",
     "line": 2237,
@@ -2034,7 +2790,7 @@
     "tone": "info"
   },
   {
-    "id": "m180",
+    "id": "m187",
     "text": "تصویر پروفایل به‌روزرسانی شد.",
     "file": "src/components/home/home-shell.tsx",
     "line": 2327,
@@ -2043,7 +2799,7 @@
     "tone": "success"
   },
   {
-    "id": "m181",
+    "id": "m188",
     "text": "خواندن یا بارگذاری تصویر انجام نشد.",
     "file": "src/components/home/home-shell.tsx",
     "line": 2329,
@@ -2052,7 +2808,7 @@
     "tone": "error"
   },
   {
-    "id": "m182",
+    "id": "m189",
     "text": "کد … کپی شد.",
     "file": "src/components/home/home-shell.tsx",
     "line": 3561,
@@ -2061,7 +2817,7 @@
     "tone": "success"
   },
   {
-    "id": "m183",
+    "id": "m190",
     "text": "مرورگر اجازهٔ کپی نداد.",
     "file": "src/components/home/home-shell.tsx",
     "line": 3563,
@@ -2070,7 +2826,7 @@
     "tone": "error"
   },
   {
-    "id": "m184",
+    "id": "m191",
     "text": "خطا در دریافت اطلاعات دوستان.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4097,
@@ -2079,7 +2835,7 @@
     "tone": "error"
   },
   {
-    "id": "m185",
+    "id": "m192",
     "text": "خطا در دریافت نوتیف‌ها.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4190,
@@ -2088,7 +2844,7 @@
     "tone": "error"
   },
   {
-    "id": "m186",
+    "id": "m193",
     "text": "Gmail به حساب شما اضافه شد.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4381,
@@ -2097,7 +2853,7 @@
     "tone": "success"
   },
   {
-    "id": "m187",
+    "id": "m194",
     "text": "نشست ورود پیدا نشد. دوباره با گوگل وارد شوید.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4406,
@@ -2106,7 +2862,7 @@
     "tone": "error"
   },
   {
-    "id": "m188",
+    "id": "m195",
     "text": "با موفقیت با گوگل وارد شدید.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4439,
@@ -2115,7 +2871,7 @@
     "tone": "success"
   },
   {
-    "id": "m189",
+    "id": "m196",
     "text": "خطا در دریافت نشست ورود.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4443,
@@ -2124,7 +2880,7 @@
     "tone": "error"
   },
   {
-    "id": "m190",
+    "id": "m197",
     "text": "شناسهٔ حساب دریافت نشد. دوباره تلاش کنید.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4625,
@@ -2133,7 +2889,7 @@
     "tone": "error"
   },
   {
-    "id": "m191",
+    "id": "m198",
     "text": "نام کاربری به «…» تغییر کرد.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4676,
@@ -2142,7 +2898,7 @@
     "tone": "success"
   },
   {
-    "id": "m192",
+    "id": "m199",
     "text": "وضعیت حضور به‌روزرسانی شد.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4719,
@@ -2151,7 +2907,7 @@
     "tone": "success"
   },
   {
-    "id": "m193",
+    "id": "m200",
     "text": "خطا در ثبت وضعیت حضور.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4721,
@@ -2160,7 +2916,7 @@
     "tone": "error"
   },
   {
-    "id": "m194",
+    "id": "m201",
     "text": "وضعیت تاریخچه بازی‌ها به‌روزرسانی شد.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4768,
@@ -2169,7 +2925,7 @@
     "tone": "success"
   },
   {
-    "id": "m195",
+    "id": "m202",
     "text": "خطا در ثبت وضعیت تاریخچه بازی‌ها.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4771,
@@ -2178,7 +2934,7 @@
     "tone": "error"
   },
   {
-    "id": "m196",
+    "id": "m203",
     "text": "شما از قبل یک بازی باز داشتید؛ به همان بازی برگشتید.",
     "file": "src/components/home/home-shell.tsx",
     "line": 4899,
@@ -2187,197 +2943,206 @@
     "tone": "info"
   },
   {
-    "id": "m197",
+    "id": "m204",
     "text": "نام مهمان باید حداقل ۳ کاراکتر باشد.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5325,
-    "group": "کامپوننت‌ها · home",
-    "surface": "toast",
-    "tone": "info"
-  },
-  {
-    "id": "m198",
-    "text": "شما به عنوان مهمان وارد شدید.",
-    "file": "src/components/home/home-shell.tsx",
-    "line": 5332,
-    "group": "کامپوننت‌ها · home",
-    "surface": "toast",
-    "tone": "info"
-  },
-  {
-    "id": "m199",
-    "text": "برای ادامه باید وارد حساب کاربری شوید.",
-    "file": "src/components/home/home-shell.tsx",
-    "line": 5376,
-    "group": "کامپوننت‌ها · home",
-    "surface": "toast",
-    "tone": "info"
-  },
-  {
-    "id": "m200",
-    "text": "برای دیدن لیست دوستان اول وارد حساب کاربری شوید.",
-    "file": "src/components/home/home-shell.tsx",
-    "line": 5396,
-    "group": "کامپوننت‌ها · home",
-    "surface": "toast",
-    "tone": "info"
-  },
-  {
-    "id": "m201",
-    "text": "ارسال دعوت بازی ممکن نیست.",
-    "file": "src/components/home/home-shell.tsx",
-    "line": 5442,
-    "group": "کامپوننت‌ها · home",
-    "surface": "toast",
-    "tone": "error"
-  },
-  {
-    "id": "m202",
-    "text": "خطا در ارسال دعوت بازی.",
-    "file": "src/components/home/home-shell.tsx",
-    "line": 5485,
-    "group": "کامپوننت‌ها · home",
-    "surface": "toast",
-    "tone": "error"
-  },
-  {
-    "id": "m203",
-    "text": "ابتدا وارد حساب کاربری شوید.",
-    "file": "src/components/home/home-shell.tsx",
-    "line": 5497,
-    "group": "کامپوننت‌ها · home",
-    "surface": "toast",
-    "tone": "info"
-  },
-  {
-    "id": "m204",
-    "text": "دعوت بازی … را قبول کردی.",
-    "file": "src/components/home/home-shell.tsx",
-    "line": 5534,
+    "line": 5323,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "info"
   },
   {
     "id": "m205",
-    "text": "دعوت بازی … رد شد.",
+    "text": "شما به عنوان مهمان وارد شدید.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5537,
+    "line": 5330,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "info"
   },
   {
     "id": "m206",
-    "text": "رمز عبور باید حداقل ۶ کاراکتر باشد.",
+    "text": "برای ادامه باید وارد حساب کاربری شوید.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5698,
+    "line": 5374,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "info"
   },
   {
     "id": "m207",
-    "text": "تکرار رمز عبور با رمز عبور یکسان نیست.",
+    "text": "برای دیدن لیست دوستان اول وارد حساب کاربری شوید.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5702,
+    "line": 5394,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
-    "tone": "error"
+    "tone": "info"
   },
   {
     "id": "m208",
-    "text": "خطا در ارتباط با سرور پروفایل.",
+    "text": "ارسال دعوت بازی ممکن نیست.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5770,
+    "line": 5440,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "error"
   },
   {
     "id": "m209",
-    "text": "شماره موبایل به حساب شما اضافه شد.",
+    "text": "خطا در ارسال دعوت بازی.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5783,
+    "line": 5483,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
-    "tone": "success"
+    "tone": "error"
   },
   {
     "id": "m210",
-    "text": "رمز عبور فعلی را وارد کنید.",
+    "text": "ابتدا وارد حساب کاربری شوید.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5797,
+    "line": 5495,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "info"
   },
   {
     "id": "m211",
-    "text": "رمز عبور جدید باید حداقل ۶ کاراکتر باشد.",
+    "text": "دعوت بازی … را قبول کردی.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5801,
+    "line": 5532,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "info"
   },
   {
     "id": "m212",
-    "text": "تکرار رمز عبور جدید با هم یکسان نیست.",
+    "text": "دعوت بازی … رد شد.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5805,
+    "line": 5535,
+    "group": "کامپوننت‌ها · home",
+    "surface": "toast",
+    "tone": "info"
+  },
+  {
+    "id": "m213",
+    "text": "رمز عبور باید حداقل ۶ کاراکتر باشد.",
+    "file": "src/components/home/home-shell.tsx",
+    "line": 5696,
+    "group": "کامپوننت‌ها · home",
+    "surface": "toast",
+    "tone": "info"
+  },
+  {
+    "id": "m214",
+    "text": "تکرار رمز عبور با رمز عبور یکسان نیست.",
+    "file": "src/components/home/home-shell.tsx",
+    "line": 5700,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "error"
   },
   {
-    "id": "m213",
+    "id": "m215",
+    "text": "خطا در ارتباط با سرور پروفایل.",
+    "file": "src/components/home/home-shell.tsx",
+    "line": 5768,
+    "group": "کامپوننت‌ها · home",
+    "surface": "toast",
+    "tone": "error"
+  },
+  {
+    "id": "m216",
+    "text": "شماره موبایل به حساب شما اضافه شد.",
+    "file": "src/components/home/home-shell.tsx",
+    "line": 5781,
+    "group": "کامپوننت‌ها · home",
+    "surface": "toast",
+    "tone": "success"
+  },
+  {
+    "id": "m217",
+    "text": "رمز عبور فعلی را وارد کنید.",
+    "file": "src/components/home/home-shell.tsx",
+    "line": 5795,
+    "group": "کامپوننت‌ها · home",
+    "surface": "toast",
+    "tone": "info"
+  },
+  {
+    "id": "m218",
+    "text": "رمز عبور جدید باید حداقل ۶ کاراکتر باشد.",
+    "file": "src/components/home/home-shell.tsx",
+    "line": 5799,
+    "group": "کامپوننت‌ها · home",
+    "surface": "toast",
+    "tone": "info"
+  },
+  {
+    "id": "m219",
+    "text": "تکرار رمز عبور جدید با هم یکسان نیست.",
+    "file": "src/components/home/home-shell.tsx",
+    "line": 5803,
+    "group": "کامپوننت‌ها · home",
+    "surface": "toast",
+    "tone": "error"
+  },
+  {
+    "id": "m220",
     "text": "رمز عبور با موفقیت تغییر کرد.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5831,
+    "line": 5829,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "success"
   },
   {
-    "id": "m214",
+    "id": "m221",
     "text": "رمز عبور با موفقیت ثبت شد. از این پس می‌توانی با آن وارد شوی.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5875,
+    "line": 5873,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "success"
   },
   {
-    "id": "m215",
+    "id": "m222",
     "text": "درخواست دوستی برای … ارسال شد.",
+    "file": "src/components/home/home-shell.tsx",
+    "line": 5909,
+    "group": "کامپوننت‌ها · home",
+    "surface": "toast",
+    "tone": "success"
+  },
+  {
+    "id": "m223",
+    "text": "خطا در ارسال درخواست دوستی.",
     "file": "src/components/home/home-shell.tsx",
     "line": 5911,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
-    "tone": "success"
-  },
-  {
-    "id": "m216",
-    "text": "خطا در ارسال درخواست دوستی.",
-    "file": "src/components/home/home-shell.tsx",
-    "line": 5913,
-    "group": "کامپوننت‌ها · home",
-    "surface": "toast",
     "tone": "error"
   },
   {
-    "id": "m217",
+    "id": "m224",
     "text": "خطا در ثبت پاسخ درخواست دوستی.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 5957,
+    "line": 5955,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "error"
   },
   {
-    "id": "m218",
+    "id": "m225",
     "text": "درخواست ارسالی به … لغو شد.",
+    "file": "src/components/home/home-shell.tsx",
+    "line": 5992,
+    "group": "کامپوننت‌ها · home",
+    "surface": "toast",
+    "tone": "error"
+  },
+  {
+    "id": "m226",
+    "text": "خطا در لغو درخواست دوستی.",
     "file": "src/components/home/home-shell.tsx",
     "line": 5994,
     "group": "کامپوننت‌ها · home",
@@ -2385,43 +3150,34 @@
     "tone": "error"
   },
   {
-    "id": "m219",
-    "text": "خطا در لغو درخواست دوستی.",
-    "file": "src/components/home/home-shell.tsx",
-    "line": 5996,
-    "group": "کامپوننت‌ها · home",
-    "surface": "toast",
-    "tone": "error"
-  },
-  {
-    "id": "m220",
+    "id": "m227",
     "text": "… از لیست دوستان حذف شد.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 6028,
+    "line": 6026,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "success"
   },
   {
-    "id": "m221",
+    "id": "m228",
     "text": "خطا در حذف دوست.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 6030,
+    "line": 6028,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "error"
   },
   {
-    "id": "m222",
+    "id": "m229",
     "text": "خطا در به‌روزرسانی نوتیف‌ها.",
     "file": "src/components/home/home-shell.tsx",
-    "line": 6068,
+    "line": 6066,
     "group": "کامپوننت‌ها · home",
     "surface": "toast",
     "tone": "error"
   },
   {
-    "id": "m463",
+    "id": "m559",
     "text": "تکمیل حساب کاربری",
     "file": "src/components/home/home-shell.tsx",
     "line": 873,
@@ -2430,7 +3186,7 @@
     "tone": "info"
   },
   {
-    "id": "m464",
+    "id": "m560",
     "text": "حساب شما هنوز به Gmail یا شماره موبایل متصل نیست. با توجه به ارتقای سامانه ورود، لطفاً تا پایان مهلت اعلام‌شده یکی از آن‌ها را اضافه کنید؛ در غیر این صورت دسترسی شما به این حساب محدود می‌شود.",
     "file": "src/components/home/home-shell.tsx",
     "line": 883,
@@ -2439,7 +3195,7 @@
     "tone": "error"
   },
   {
-    "id": "m465",
+    "id": "m561",
     "text": "افزودن Gmail",
     "file": "src/components/home/home-shell.tsx",
     "line": 889,
@@ -2448,7 +3204,7 @@
     "tone": "info"
   },
   {
-    "id": "m466",
+    "id": "m562",
     "text": "افزودن شماره موبایل",
     "file": "src/components/home/home-shell.tsx",
     "line": 901,
@@ -2457,7 +3213,7 @@
     "tone": "info"
   },
   {
-    "id": "m467",
+    "id": "m563",
     "text": "با اتصال Gmail یا شماره موبایل، ورود به حساب امن‌تر می‌شود و امکان بازیابی حساب وجود خواهد داشت.",
     "file": "src/components/home/home-shell.tsx",
     "line": 911,
@@ -2466,34 +3222,34 @@
     "tone": "info"
   },
   {
-    "id": "m468",
+    "id": "m564",
     "text": "دعوت به بازی با …",
     "file": "src/components/home/home-shell.tsx",
-    "line": 6530,
+    "line": 6528,
     "group": "کامپوننت‌ها · home",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m469",
+    "id": "m565",
     "text": "زمان بازی",
     "file": "src/components/home/home-shell.tsx",
-    "line": 6542,
+    "line": 6540,
     "group": "کامپوننت‌ها · home",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m470",
+    "id": "m566",
     "text": "ارسال درخواست بازی",
     "file": "src/components/home/home-shell.tsx",
-    "line": 6559,
+    "line": 6557,
     "group": "کامپوننت‌ها · home",
     "surface": "dialog",
     "tone": "info"
   },
   {
-    "id": "m471",
+    "id": "m567",
     "text": "تمام آیتم‌های تخفیف‌دار (… آیتم)",
     "file": "src/components/menu/special-items-carousel.tsx",
     "line": 239,
@@ -2502,7 +3258,7 @@
     "tone": "info"
   },
   {
-    "id": "m472",
+    "id": "m568",
     "text": "ویرایش",
     "file": "src/components/menu/special-items-carousel.tsx",
     "line": 272,
@@ -2511,7 +3267,7 @@
     "tone": "info"
   },
   {
-    "id": "m473",
+    "id": "m569",
     "text": "تومان",
     "file": "src/components/menu/special-items-carousel.tsx",
     "line": 303,
@@ -2520,7 +3276,7 @@
     "tone": "info"
   },
   {
-    "id": "m474",
+    "id": "m570",
     "text": "تخفیف ویژه",
     "file": "src/components/menu/special-items-carousel.tsx",
     "line": 309,
@@ -2529,7 +3285,7 @@
     "tone": "info"
   },
   {
-    "id": "m475",
+    "id": "m571",
     "text": "ویرایش قیمت: …",
     "file": "src/components/menu/special-items-carousel.tsx",
     "line": 329,
@@ -2538,7 +3294,7 @@
     "tone": "info"
   },
   {
-    "id": "m476",
+    "id": "m572",
     "text": "قیمت جدید (تومان)",
     "file": "src/components/menu/special-items-carousel.tsx",
     "line": 345,
@@ -2547,7 +3303,7 @@
     "tone": "info"
   },
   {
-    "id": "m477",
+    "id": "m573",
     "text": "قیمت را وارد کنید",
     "file": "src/components/menu/special-items-carousel.tsx",
     "line": 353,
@@ -2556,7 +3312,7 @@
     "tone": "info"
   },
   {
-    "id": "m223",
+    "id": "m230",
     "text": "این خبر در دسترس نیست.",
     "file": "src/components/news/news-article.tsx",
     "line": 155,
@@ -2565,7 +3321,7 @@
     "tone": "error"
   },
   {
-    "id": "m224",
+    "id": "m231",
     "text": "متن اصلی در دسترس نیست.",
     "file": "src/components/news/news-article.tsx",
     "line": 180,
@@ -2574,7 +3330,7 @@
     "tone": "error"
   },
   {
-    "id": "m225",
+    "id": "m232",
     "text": "آرشیو فیده جلو نرفت؛ دوباره تلاش کن.",
     "file": "src/components/news/news-desk.tsx",
     "line": 614,
@@ -2583,16 +3339,25 @@
     "tone": "info"
   },
   {
-    "id": "m226",
+    "id": "m233",
+    "text": "… در حال حاضر آفلاین است؛ لطفاً بعداً دوباره تلاش کنید.",
+    "file": "src/components/profile/user-profile-page.tsx",
+    "line": 418,
+    "group": "کامپوننت‌ها · profile",
+    "surface": "toast",
+    "tone": "info"
+  },
+  {
+    "id": "m234",
     "text": "با موفقیت از حساب کاربری خارج شدید.",
     "file": "src/components/profile/user-profile-page.tsx",
-    "line": 426,
+    "line": 440,
     "group": "کامپوننت‌ها · profile",
     "surface": "toast",
     "tone": "error"
   },
   {
-    "id": "m478",
+    "id": "m574",
     "text": "انتخاب سطح بازی",
     "file": "src/components/profile/guest-level-prompt.tsx",
     "line": 68,
@@ -2601,7 +3366,7 @@
     "tone": "info"
   },
   {
-    "id": "m479",
+    "id": "m575",
     "text": "سطح شما چقدر است؟",
     "file": "src/components/profile/guest-level-prompt.tsx",
     "line": 84,
@@ -2610,7 +3375,7 @@
     "tone": "info"
   },
   {
-    "id": "m480",
+    "id": "m576",
     "text": "امتیاز اولیه‌ خود را انتخاب کنید؛ بعد از هر بازی امتیاز جدید به‌روز می‌شود.",
     "file": "src/components/profile/guest-level-prompt.tsx",
     "line": 87,
@@ -2619,7 +3384,7 @@
     "tone": "info"
   },
   {
-    "id": "m481",
+    "id": "m577",
     "text": "قوانین امتیاز پازل",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 302,
@@ -2628,7 +3393,7 @@
     "tone": "info"
   },
   {
-    "id": "m482",
+    "id": "m578",
     "text": "ریتینگ و امتیاز پازل",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 308,
@@ -2637,7 +3402,7 @@
     "tone": "info"
   },
   {
-    "id": "m483",
+    "id": "m579",
     "text": "حل کردن پازل",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 321,
@@ -2646,7 +3411,7 @@
     "tone": "info"
   },
   {
-    "id": "m484",
+    "id": "m580",
     "text": "ریتینگ شما بالا می‌رود؛ هرچه آن پازل از شما سخت‌تر بوده باشد، بیشتر بالا می‌رود. حل یک پازل خیلی آسان، تغییر کمی دارد.",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 322,
@@ -2655,7 +3420,7 @@
     "tone": "info"
   },
   {
-    "id": "m485",
+    "id": "m581",
     "text": "نمایش حل",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 328,
@@ -2664,7 +3429,7 @@
     "tone": "info"
   },
   {
-    "id": "m486",
+    "id": "m582",
     "text": "ریتینگ شما پایین می‌آید؛ هرچه آن پازل برایتان آسان‌تر بوده، بیشتر پایین می‌آید. روی یک پازل خیلی سخت تقریباً هیچ هزینه‌ای ندارد.",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 329,
@@ -2673,7 +3438,7 @@
     "tone": "info"
   },
   {
-    "id": "m487",
+    "id": "m583",
     "text": "راهنما",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 335,
@@ -2682,7 +3447,7 @@
     "tone": "info"
   },
   {
-    "id": "m488",
+    "id": "m584",
     "text": "مهره‌ای را که باید حرکت کند نشان می‌دهد، ولی ریتینگ را مثل رد کردن حساب می‌کند — حتی اگر بعد از راهنما پازل را حل کنید.",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 336,
@@ -2691,7 +3456,7 @@
     "tone": "info"
   },
   {
-    "id": "m489",
+    "id": "m585",
     "text": "رد کردن",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 342,
@@ -2700,7 +3465,7 @@
     "tone": "info"
   },
   {
-    "id": "m490",
+    "id": "m586",
     "text": "ریتینگ شما را تغییر نمی‌دهد. فقط شمارندهٔ «رد شده» یکی زیاد می‌شود.",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 343,
@@ -2709,7 +3474,7 @@
     "tone": "error"
   },
   {
-    "id": "m491",
+    "id": "m587",
     "text": "حرکت اشتباه",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 346,
@@ -2718,7 +3483,7 @@
     "tone": "error"
   },
   {
-    "id": "m492",
+    "id": "m588",
     "text": "ریتینگ را تغییر نمی‌دهد و پازل هم مصرف نمی‌شود؛ مهره برمی‌گردد و می‌توانید دوباره تلاش کنید. فقط شمارندهٔ «خطا» یکی زیاد می‌شود.",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 347,
@@ -2727,7 +3492,7 @@
     "tone": "error"
   },
   {
-    "id": "m493",
+    "id": "m589",
     "text": "پازل بعدی",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 353,
@@ -2736,7 +3501,7 @@
     "tone": "info"
   },
   {
-    "id": "m494",
+    "id": "m590",
     "text": "از پازل‌های نزدیک ریتینگ شما انتخاب می‌شود، بدون تکرار. وقتی پازل‌های یک بازه تمام شوند، بازه بزرگ‌تر می‌شود.",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 354,
@@ -2745,7 +3510,7 @@
     "tone": "info"
   },
   {
-    "id": "m495",
+    "id": "m591",
     "text": "انتخاب سطح",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 360,
@@ -2754,7 +3519,7 @@
     "tone": "info"
   },
   {
-    "id": "m496",
+    "id": "m592",
     "text": "اگر خودتان سطحی را انتخاب کنید، فقط پازل‌های همان سطح می‌آیدند و ریتینگ دیگر پله را تنظیم نمی‌کند.",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 361,
@@ -2763,7 +3528,7 @@
     "tone": "error"
   },
   {
-    "id": "m497",
+    "id": "m593",
     "text": "پیاپی",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 367,
@@ -2772,7 +3537,7 @@
     "tone": "info"
   },
   {
-    "id": "m498",
+    "id": "m594",
     "text": "شمار حل‌های پشت‌سرهم بدون خطا؛ با هر خطا یا راهنما صفر می‌شود.",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 368,
@@ -2781,7 +3546,7 @@
     "tone": "error"
   },
   {
-    "id": "m499",
+    "id": "m595",
     "text": "پازل به درستی حل شد",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 2208,
@@ -2790,7 +3555,7 @@
     "tone": "info"
   },
   {
-    "id": "m500",
+    "id": "m596",
     "text": "سطح خود را انتخاب کنید",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 2753,
@@ -2799,7 +3564,7 @@
     "tone": "info"
   },
   {
-    "id": "m501",
+    "id": "m597",
     "text": "برای شروع یکی از سطوح زیر را انتخاب کنید.",
     "file": "src/components/puzzle/puzzle-content.tsx",
     "line": 2759,
@@ -2808,16 +3573,16 @@
     "tone": "info"
   },
   {
-    "id": "m227",
+    "id": "m235",
     "text": "چیلی‌چس نصب شد.",
     "file": "src/components/pwa/pwa-client.tsx",
-    "line": 99,
+    "line": 112,
     "group": "کامپوننت‌ها · pwa",
     "surface": "toast",
     "tone": "success"
   },
   {
-    "id": "m228",
+    "id": "m236",
     "text": "حساب lichess متصل شد؛ بازی‌ها در حال دریافت است.",
     "file": "src/components/sync/sync-page.tsx",
     "line": 193,
@@ -2826,7 +3591,7 @@
     "tone": "success"
   },
   {
-    "id": "m229",
+    "id": "m237",
     "text": "اتصال به lichess لغو شد.",
     "file": "src/components/sync/sync-page.tsx",
     "line": 195,
@@ -2835,7 +3600,7 @@
     "tone": "error"
   },
   {
-    "id": "m230",
+    "id": "m238",
     "text": "هر ماه فقط یک بار می‌توانید حساب همگام‌سازی را متصل یا تغییر دهید.",
     "file": "src/components/sync/sync-page.tsx",
     "line": 200,
@@ -2844,7 +3609,7 @@
     "tone": "error"
   },
   {
-    "id": "m231",
+    "id": "m239",
     "text": "اتصال به lichess ناموفق بود. دوباره تلاش کنید.",
     "file": "src/components/sync/sync-page.tsx",
     "line": 202,
@@ -2853,7 +3618,7 @@
     "tone": "error"
   },
   {
-    "id": "m232",
+    "id": "m240",
     "text": "کپی کد ممکن نشد؛ کد را دستی انتخاب کنید.",
     "file": "src/components/sync/sync-page.tsx",
     "line": 343,
@@ -2862,7 +3627,7 @@
     "tone": "error"
   },
   {
-    "id": "m233",
+    "id": "m241",
     "text": "کد تأیید ساخته نشد.",
     "file": "src/components/sync/sync-page.tsx",
     "line": 879,
@@ -2871,7 +3636,7 @@
     "tone": "error"
   },
   {
-    "id": "m234",
+    "id": "m242",
     "text": "آدرس اتصال ساخته نشد.",
     "file": "src/components/sync/sync-page.tsx",
     "line": 942,
@@ -2880,7 +3645,7 @@
     "tone": "error"
   },
   {
-    "id": "m502",
+    "id": "m598",
     "text": "اطلاعات …",
     "file": "src/components/sync/opponent-popover.tsx",
     "line": 245,
@@ -2889,7 +3654,7 @@
     "tone": "info"
   },
   {
-    "id": "m503",
+    "id": "m599",
     "text": "امتیاز …",
     "file": "src/components/sync/opponent-popover.tsx",
     "line": 284,
@@ -2898,7 +3663,7 @@
     "tone": "info"
   },
   {
-    "id": "m504",
+    "id": "m600",
     "text": "عضو از …",
     "file": "src/components/sync/opponent-popover.tsx",
     "line": 292,
@@ -2907,7 +3672,7 @@
     "tone": "info"
   },
   {
-    "id": "m505",
+    "id": "m601",
     "text": "… بازی",
     "file": "src/components/sync/opponent-popover.tsx",
     "line": 294,
@@ -2916,7 +3681,7 @@
     "tone": "info"
   },
   {
-    "id": "m506",
+    "id": "m602",
     "text": "در حال خواندن پروفایل…",
     "file": "src/components/sync/opponent-popover.tsx",
     "line": 298,
@@ -2925,7 +3690,7 @@
     "tone": "info"
   },
   {
-    "id": "m507",
+    "id": "m603",
     "text": "رکورد حریف در برابر شما …",
     "file": "src/components/sync/opponent-popover.tsx",
     "line": 319,
@@ -2934,7 +3699,7 @@
     "tone": "info"
   },
   {
-    "id": "m508",
+    "id": "m604",
     "text": "رکورد حریف در برابر شما",
     "file": "src/components/sync/opponent-popover.tsx",
     "line": 320,
@@ -2943,7 +3708,7 @@
     "tone": "info"
   },
   {
-    "id": "m509",
+    "id": "m605",
     "text": "برد / مساوی / باخت حریف در بازی‌های واردشده",
     "file": "src/components/sync/opponent-popover.tsx",
     "line": 345,
@@ -2952,7 +3717,7 @@
     "tone": "info"
   },
   {
-    "id": "m510",
+    "id": "m606",
     "text": "مشاهده در lichess",
     "file": "src/components/sync/opponent-popover.tsx",
     "line": 351,
@@ -2961,7 +3726,7 @@
     "tone": "info"
   },
   {
-    "id": "m511",
+    "id": "m607",
     "text": "مشاهده در chess.com",
     "file": "src/components/sync/opponent-popover.tsx",
     "line": 351,
@@ -2970,7 +3735,7 @@
     "tone": "info"
   },
   {
-    "id": "m512",
+    "id": "m608",
     "text": "۲۰٪ تخفیف روی همگام‌سازی حساب بگیر",
     "file": "src/components/sync/sync-upgrade-dialog.tsx",
     "line": 72,
@@ -2979,7 +3744,7 @@
     "tone": "info"
   },
   {
-    "id": "m513",
+    "id": "m609",
     "text": "فرصت محدود!",
     "file": "src/components/sync/sync-upgrade-dialog.tsx",
     "line": 78,
@@ -2988,7 +3753,7 @@
     "tone": "info"
   },
   {
-    "id": "m514",
+    "id": "m610",
     "text": "تهیهٔ اشتراک",
     "file": "src/components/sync/sync-upgrade-dialog.tsx",
     "line": 80,
@@ -2997,7 +3762,7 @@
     "tone": "info"
   },
   {
-    "id": "m235",
+    "id": "m243",
     "text": "گزارش فعالیت خوانده نشد.",
     "file": "src/lib/admin/audit.ts",
     "line": 75,
@@ -3006,7 +3771,7 @@
     "tone": "error"
   },
   {
-    "id": "m236",
+    "id": "m244",
     "text": "ADMIN_PASSWORD تنظیم نشده است.",
     "file": "src/lib/admin/data.ts",
     "line": 31,
@@ -3015,7 +3780,7 @@
     "tone": "error"
   },
   {
-    "id": "m237",
+    "id": "m245",
     "text": "اتصال به دیتابیس برقرار نیست.",
     "file": "src/lib/admin/data.ts",
     "line": 34,
@@ -3024,7 +3789,7 @@
     "tone": "error"
   },
   {
-    "id": "m238",
+    "id": "m246",
     "text": "شناسه اتاق نامعتبر است.",
     "file": "src/lib/admin/data.ts",
     "line": 879,
@@ -3033,7 +3798,7 @@
     "tone": "error"
   },
   {
-    "id": "m239",
+    "id": "m247",
     "text": "ردیف بکاپ ساخته نشد.",
     "file": "src/lib/admin/data.ts",
     "line": 1529,
@@ -3042,7 +3807,7 @@
     "tone": "error"
   },
   {
-    "id": "m240",
+    "id": "m248",
     "text": "برای این بخش دسترسی ندارید.",
     "file": "src/lib/admin/guard.ts",
     "line": 46,
@@ -3051,7 +3816,7 @@
     "tone": "error"
   },
   {
-    "id": "m241",
+    "id": "m249",
     "text": "… باید یک عدد صحیح مثبت باشد.",
     "file": "src/lib/admin/scale.ts",
     "line": 65,
@@ -3060,7 +3825,7 @@
     "tone": "info"
   },
   {
-    "id": "m242",
+    "id": "m250",
     "text": "درصد تخفیف باید بین ۰ تا ۹۰ باشد.",
     "file": "src/lib/admin/scale.ts",
     "line": 73,
@@ -3069,7 +3834,7 @@
     "tone": "info"
   },
   {
-    "id": "m243",
+    "id": "m251",
     "text": "… نامعتبر است.",
     "file": "src/lib/admin/scale.ts",
     "line": 87,
@@ -3078,7 +3843,7 @@
     "tone": "error"
   },
   {
-    "id": "m244",
+    "id": "m252",
     "text": "پلن نامعتبر است.",
     "file": "src/lib/admin/scale.ts",
     "line": 296,
@@ -3087,7 +3852,7 @@
     "tone": "error"
   },
   {
-    "id": "m245",
+    "id": "m253",
     "text": "شناسهٔ تغییر نامعتبر است.",
     "file": "src/lib/admin/scale.ts",
     "line": 340,
@@ -3096,7 +3861,7 @@
     "tone": "error"
   },
   {
-    "id": "m246",
+    "id": "m254",
     "text": "تغییر در انتظار تأیید پیدا نشد.",
     "file": "src/lib/admin/scale.ts",
     "line": 349,
@@ -3105,7 +3870,7 @@
     "tone": "error"
   },
   {
-    "id": "m247",
+    "id": "m255",
     "text": "قیمت آروان ثبت نشد.",
     "file": "src/lib/admin/scale.ts",
     "line": 391,
@@ -3114,7 +3879,7 @@
     "tone": "error"
   },
   {
-    "id": "m248",
+    "id": "m256",
     "text": "شناسهٔ قیمت نامعتبر است.",
     "file": "src/lib/admin/scale.ts",
     "line": 396,
@@ -3123,7 +3888,7 @@
     "tone": "error"
   },
   {
-    "id": "m249",
+    "id": "m257",
     "text": "قیمت در انتظار تأیید پیدا نشد.",
     "file": "src/lib/admin/scale.ts",
     "line": 406,
@@ -3132,7 +3897,7 @@
     "tone": "error"
   },
   {
-    "id": "m250",
+    "id": "m258",
     "text": "حداقل یک آستانه لازم است.",
     "file": "src/lib/admin/scale.ts",
     "line": 429,
@@ -3141,7 +3906,7 @@
     "tone": "info"
   },
   {
-    "id": "m251",
+    "id": "m259",
     "text": "آستانهٔ نامعتبر است.",
     "file": "src/lib/admin/scale.ts",
     "line": 445,
@@ -3150,7 +3915,7 @@
     "tone": "error"
   },
   {
-    "id": "m252",
+    "id": "m260",
     "text": "معیار آستانه نامعتبر است.",
     "file": "src/lib/admin/scale.ts",
     "line": 453,
@@ -3159,7 +3924,7 @@
     "tone": "error"
   },
   {
-    "id": "m253",
+    "id": "m261",
     "text": "درصد هشدار باید بین ۱ تا ۹۹ باشد.",
     "file": "src/lib/admin/scale.ts",
     "line": 458,
@@ -3168,7 +3933,7 @@
     "tone": "info"
   },
   {
-    "id": "m254",
+    "id": "m262",
     "text": "درصد بحرانی باید بزرگ‌تر از هشدار و حداکثر ۱۰۰ باشد.",
     "file": "src/lib/admin/scale.ts",
     "line": 461,
@@ -3177,7 +3942,7 @@
     "tone": "info"
   },
   {
-    "id": "m255",
+    "id": "m263",
     "text": "ارتباط با API آروان برقرار نشد.",
     "file": "src/lib/admin/scale.ts",
     "line": 499,
@@ -3186,7 +3951,7 @@
     "tone": "error"
   },
   {
-    "id": "m256",
+    "id": "m264",
     "text": "API آروان پاسخ … داد.",
     "file": "src/lib/admin/scale.ts",
     "line": 503,
@@ -3195,7 +3960,7 @@
     "tone": "info"
   },
   {
-    "id": "m257",
+    "id": "m265",
     "text": "پاسخ API آروان قابل خواندن نبود.",
     "file": "src/lib/admin/scale.ts",
     "line": 510,
@@ -3204,7 +3969,7 @@
     "tone": "info"
   },
   {
-    "id": "m258",
+    "id": "m266",
     "text": "پلن «…» در پاسخ آروان پیدا نشد.",
     "file": "src/lib/admin/scale.ts",
     "line": 519,
@@ -3213,7 +3978,7 @@
     "tone": "error"
   },
   {
-    "id": "m259",
+    "id": "m267",
     "text": "قیمت ماهانه در پاسخ آروان نامعتبر است.",
     "file": "src/lib/admin/scale.ts",
     "line": 524,
@@ -3222,7 +3987,7 @@
     "tone": "error"
   },
   {
-    "id": "m260",
+    "id": "m268",
     "text": "ثبت‌نام با رمز عبور غیرفعال است؛ با شماره موبایل ثبت‌نام کنید.",
     "file": "src/lib/auth/password-signup.ts",
     "line": 16,
@@ -3231,7 +3996,7 @@
     "tone": "info"
   },
   {
-    "id": "m261",
+    "id": "m269",
     "text": "پایگاه داده در دسترس نیست؛ متغیرهای Supabase را بررسی کنید.",
     "file": "src/lib/chess/anti-cheat/audit.ts",
     "line": 55,
@@ -3240,7 +4005,7 @@
     "tone": "error"
   },
   {
-    "id": "m262",
+    "id": "m270",
     "text": "صف موتور تحلیل پر است. کمی بعد دوباره تلاش کنید.",
     "file": "src/lib/chess/anti-cheat/engine-pool.ts",
     "line": 286,
@@ -3249,7 +4014,7 @@
     "tone": "info"
   },
   {
-    "id": "m263",
+    "id": "m271",
     "text": "درخواست در صف موتور بیش از حد منتظر ماند.",
     "file": "src/lib/chess/anti-cheat/engine-pool.ts",
     "line": 313,
@@ -3258,7 +4023,7 @@
     "tone": "info"
   },
   {
-    "id": "m264",
+    "id": "m272",
     "text": "استخر موتور تحلیل بسته شد.",
     "file": "src/lib/chess/anti-cheat/engine-pool.ts",
     "line": 325,
@@ -3267,7 +4032,7 @@
     "tone": "info"
   },
   {
-    "id": "m265",
+    "id": "m273",
     "text": "اجرای موتور بیش از سقف زمانی طول کشید و متوقف شد.",
     "file": "src/lib/chess/anti-cheat/engine-pool.ts",
     "line": 360,
@@ -3276,7 +4041,7 @@
     "tone": "info"
   },
   {
-    "id": "m266",
+    "id": "m274",
     "text": "هیچ worker موتوری باقی نماند.",
     "file": "src/lib/chess/anti-cheat/engine-pool.ts",
     "line": 442,
@@ -3285,16 +4050,16 @@
     "tone": "info"
   },
   {
-    "id": "m267",
+    "id": "m275",
     "text": "بستن هشدار انجام نشد.",
     "file": "src/lib/chess/client.ts",
-    "line": 1387,
+    "line": 1412,
     "group": "کتابخانه · chess",
     "surface": "inline",
     "tone": "error"
   },
   {
-    "id": "m268",
+    "id": "m276",
     "text": "تعداد حرکات شما بیشتر از سقف تحلیل بازی است.",
     "file": "src/lib/chess/review-depth.ts",
     "line": 252,
@@ -3303,7 +4068,7 @@
     "tone": "error"
   },
   {
-    "id": "m269",
+    "id": "m277",
     "text": "بودجهٔ موتور امروز برای تحلیل این بازی کافی نیست؛ فردا دوباره تلاش کنید.",
     "file": "src/lib/chess/review-depth.ts",
     "line": 264,
@@ -3312,43 +4077,142 @@
     "tone": "error"
   },
   {
-    "id": "m270",
+    "id": "m278",
+    "text": "کنترل زمان را به شکل «دقیقه|ثانیه دسته» وارد کن؛ مثلاً 1|2 bullet.",
+    "file": "src/lib/clubs/challenges.ts",
+    "line": 68,
+    "group": "کتابخانه · clubs",
+    "surface": "inline",
+    "tone": "info"
+  },
+  {
+    "id": "m279",
+    "text": "فقط یک دستهٔ زمانی می‌توانی انتخاب کنی.",
+    "file": "src/lib/clubs/challenges.ts",
+    "line": 93,
+    "group": "کتابخانه · clubs",
+    "surface": "inline",
+    "tone": "info"
+  },
+  {
+    "id": "m280",
+    "text": "کنترل زمان معتبر نیست.",
+    "file": "src/lib/clubs/challenges.ts",
+    "line": 112,
+    "group": "کتابخانه · clubs",
+    "surface": "inline",
+    "tone": "error"
+  },
+  {
+    "id": "m281",
+    "text": "زمان بازی باید بین ۱۵ ثانیه و ۱۲۰ دقیقه و افزایش آن حداکثر ۶۰ ثانیه باشد.",
+    "file": "src/lib/clubs/challenges.ts",
+    "line": 125,
+    "group": "کتابخانه · clubs",
+    "surface": "inline",
+    "tone": "info"
+  },
+  {
+    "id": "m282",
+    "text": "دستهٔ زمانی با کنترل زمان هم‌خوانی ندارد.",
+    "file": "src/lib/clubs/challenges.ts",
+    "line": 133,
+    "group": "کتابخانه · clubs",
+    "surface": "inline",
+    "tone": "info"
+  },
+  {
+    "id": "m283",
+    "text": "زمان شروع چالش معتبر نیست.",
+    "file": "src/lib/clubs/challenges.ts",
+    "line": 150,
+    "group": "کتابخانه · clubs",
+    "surface": "inline",
+    "tone": "error"
+  },
+  {
+    "id": "m284",
+    "text": "زمان شروع چالش باید بعد از زمان فعلی باشد.",
+    "file": "src/lib/clubs/challenges.ts",
+    "line": 156,
+    "group": "کتابخانه · clubs",
+    "surface": "inline",
+    "tone": "info"
+  },
+  {
+    "id": "m285",
+    "text": "زمان پایان چالش معتبر نیست.",
+    "file": "src/lib/clubs/challenges.ts",
+    "line": 160,
+    "group": "کتابخانه · clubs",
+    "surface": "inline",
+    "tone": "error"
+  },
+  {
+    "id": "m286",
+    "text": "زمان پایان چالش باید بعد از زمان شروع باشد.",
+    "file": "src/lib/clubs/challenges.ts",
+    "line": 166,
+    "group": "کتابخانه · clubs",
+    "surface": "inline",
+    "tone": "info"
+  },
+  {
+    "id": "m287",
+    "text": "توضیحات چالش معتبر نیست.",
+    "file": "src/lib/clubs/challenges.ts",
+    "line": 181,
+    "group": "کتابخانه · clubs",
+    "surface": "inline",
+    "tone": "error"
+  },
+  {
+    "id": "m288",
+    "text": "توضیحات چالش حداکثر ۲۸۰ نویسه است.",
+    "file": "src/lib/clubs/challenges.ts",
+    "line": 190,
+    "group": "کتابخانه · clubs",
+    "surface": "inline",
+    "tone": "info"
+  },
+  {
+    "id": "m289",
     "text": "نام باشگاه باید حداقل ۳ نویسه باشد.",
     "file": "src/lib/clubs/rules.ts",
-    "line": 233,
+    "line": 239,
     "group": "کتابخانه · clubs",
     "surface": "inline",
     "tone": "info"
   },
   {
-    "id": "m271",
+    "id": "m290",
     "text": "نام باشگاه حداکثر ۷ نویسه است.",
     "file": "src/lib/clubs/rules.ts",
-    "line": 236,
+    "line": 242,
     "group": "کتابخانه · clubs",
     "surface": "inline",
     "tone": "info"
   },
   {
-    "id": "m272",
+    "id": "m291",
     "text": "تگ ۲ تا ۵ نویسهٔ انگلیسی یا رقم است؛ مثلاً BOLT.",
     "file": "src/lib/clubs/rules.ts",
-    "line": 256,
+    "line": 262,
     "group": "کتابخانه · clubs",
     "surface": "inline",
     "tone": "info"
   },
   {
-    "id": "m273",
+    "id": "m292",
     "text": "توضیح باشگاه حداکثر ۳۰ نویسه است.",
     "file": "src/lib/clubs/rules.ts",
-    "line": 267,
+    "line": 273,
     "group": "کتابخانه · clubs",
     "surface": "inline",
     "tone": "info"
   },
   {
-    "id": "m274",
+    "id": "m293",
     "text": "… الزامی است.",
     "file": "src/lib/discounts/service.ts",
     "line": 223,
@@ -3357,7 +4221,7 @@
     "tone": "info"
   },
   {
-    "id": "m275",
+    "id": "m294",
     "text": "… باید عددی بین … و … باشد.",
     "file": "src/lib/discounts/service.ts",
     "line": 243,
@@ -3366,7 +4230,7 @@
     "tone": "info"
   },
   {
-    "id": "m276",
+    "id": "m295",
     "text": "مبلغ تخفیف الزامی است.",
     "file": "src/lib/discounts/service.ts",
     "line": 286,
@@ -3375,7 +4239,7 @@
     "tone": "info"
   },
   {
-    "id": "m277",
+    "id": "m296",
     "text": "پلن انتخاب‌شده معتبر نیست.",
     "file": "src/lib/discounts/service.ts",
     "line": 293,
@@ -3384,16 +4248,7 @@
     "tone": "error"
   },
   {
-    "id": "m278",
-    "text": "زمان پایان باید بعد از زمان شروع باشد.",
-    "file": "src/lib/discounts/service.ts",
-    "line": 299,
-    "group": "کتابخانه · discounts",
-    "surface": "inline",
-    "tone": "info"
-  },
-  {
-    "id": "m279",
+    "id": "m297",
     "text": "حداقل یک نام کاربری لازم است.",
     "file": "src/lib/discounts/service.ts",
     "line": 365,
@@ -3402,7 +4257,7 @@
     "tone": "info"
   },
   {
-    "id": "m280",
+    "id": "m298",
     "text": "یک گروه یا نام کاربری برای ارسال انتخاب کنید.",
     "file": "src/lib/discounts/service.ts",
     "line": 412,
@@ -3411,7 +4266,7 @@
     "tone": "info"
   },
   {
-    "id": "m281",
+    "id": "m299",
     "text": "نوع ساخت کد نامعتبر است.",
     "file": "src/lib/discounts/service.ts",
     "line": 467,
@@ -3420,7 +4275,7 @@
     "tone": "error"
   },
   {
-    "id": "m282",
+    "id": "m300",
     "text": "این کد قبلاً ساخته شده است.",
     "file": "src/lib/discounts/service.ts",
     "line": 493,
@@ -3429,7 +4284,7 @@
     "tone": "success"
   },
   {
-    "id": "m283",
+    "id": "m301",
     "text": "برای این انتخاب هیچ حساب کاربری پیدا نشد.",
     "file": "src/lib/discounts/service.ts",
     "line": 504,
@@ -3438,7 +4293,7 @@
     "tone": "error"
   },
   {
-    "id": "m284",
+    "id": "m302",
     "text": "ساخت کدهای تخفیف کامل نشد.",
     "file": "src/lib/discounts/service.ts",
     "line": 554,
@@ -3447,7 +4302,7 @@
     "tone": "error"
   },
   {
-    "id": "m285",
+    "id": "m303",
     "text": "کد تخفیف پیدا نشد.",
     "file": "src/lib/discounts/service.ts",
     "line": 619,
@@ -3456,7 +4311,7 @@
     "tone": "error"
   },
   {
-    "id": "m286",
+    "id": "m304",
     "text": "این کد متوقف شده است.",
     "file": "src/lib/discounts/service.ts",
     "line": 622,
@@ -3465,7 +4320,7 @@
     "tone": "info"
   },
   {
-    "id": "m287",
+    "id": "m305",
     "text": "این کد منقضی شده و ارسال آن فایده‌ای ندارد.",
     "file": "src/lib/discounts/service.ts",
     "line": 624,
@@ -3474,7 +4329,7 @@
     "tone": "error"
   },
   {
-    "id": "m288",
+    "id": "m306",
     "text": "ظرفیت این کد پر شده است.",
     "file": "src/lib/discounts/service.ts",
     "line": 627,
@@ -3483,7 +4338,7 @@
     "tone": "error"
   },
   {
-    "id": "m289",
+    "id": "m307",
     "text": "کد تخفیف را وارد کنید.",
     "file": "src/lib/discounts/service.ts",
     "line": 879,
@@ -3492,7 +4347,7 @@
     "tone": "info"
   },
   {
-    "id": "m290",
+    "id": "m308",
     "text": "متن کامل خبر از صفحهٔ منبع خوانده نشد.",
     "file": "src/lib/news/deepseek/job.ts",
     "line": 182,
@@ -3501,7 +4356,7 @@
     "tone": "error"
   },
   {
-    "id": "m291",
+    "id": "m309",
     "text": "متن کامل خبر کوتاه‌تر از آن است که بازنویسی شود.",
     "file": "src/lib/news/deepseek/job.ts",
     "line": 281,
@@ -3510,7 +4365,7 @@
     "tone": "info"
   },
   {
-    "id": "m292",
+    "id": "m310",
     "text": "تعداد درخواست‌ها زیاد است؛ کمی بعد دوباره تلاش کنید.",
     "file": "src/lib/security/api-rate-limit.ts",
     "line": 224,
@@ -3519,7 +4374,7 @@
     "tone": "info"
   },
   {
-    "id": "m293",
+    "id": "m311",
     "text": "این درخواست از مبدأ مجاز ارسال نشده است.",
     "file": "src/lib/security/request-guards.ts",
     "line": 37,
@@ -3528,7 +4383,7 @@
     "tone": "error"
   },
   {
-    "id": "m517",
+    "id": "m613",
     "text": "تساوی توافقی",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3537,7 +4392,7 @@
     "tone": "info"
   },
   {
-    "id": "m518",
+    "id": "m614",
     "text": "تساوی — پات",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3546,7 +4401,7 @@
     "tone": "info"
   },
   {
-    "id": "m519",
+    "id": "m615",
     "text": "تساوی — مهره ناکافی",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3555,7 +4410,7 @@
     "tone": "info"
   },
   {
-    "id": "m520",
+    "id": "m616",
     "text": "تساوی — تکرار سه‌باره",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3564,7 +4419,7 @@
     "tone": "info"
   },
   {
-    "id": "m521",
+    "id": "m617",
     "text": "تساوی — قانون ۵۰ حرکت",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3573,7 +4428,7 @@
     "tone": "info"
   },
   {
-    "id": "m522",
+    "id": "m618",
     "text": "تساوی — سقف حرکات بازی",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3582,7 +4437,7 @@
     "tone": "info"
   },
   {
-    "id": "m523",
+    "id": "m619",
     "text": "تساوی",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3591,7 +4446,7 @@
     "tone": "info"
   },
   {
-    "id": "m524",
+    "id": "m620",
     "text": "بازی لغو شد — هیچ‌کس حرکت اول را انجام نداد. ریتینگ تغییری نکرد.",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3600,7 +4455,7 @@
     "tone": "error"
   },
   {
-    "id": "m525",
+    "id": "m621",
     "text": "بازی لغو شد — یکی از بازیکنان انصراف داد. ریتینگ تغییری نکرد.",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3609,7 +4464,7 @@
     "tone": "error"
   },
   {
-    "id": "m526",
+    "id": "m622",
     "text": "بازی لغو شد — بازی با ربات دیگری شروع شد.",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3618,7 +4473,7 @@
     "tone": "error"
   },
   {
-    "id": "m527",
+    "id": "m623",
     "text": "بازی لغو شد — بازی بدون نتیجه بسته شد.",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3627,7 +4482,7 @@
     "tone": "error"
   },
   {
-    "id": "m528",
+    "id": "m624",
     "text": "… برنده شد (زمان … تمام شد)",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3636,7 +4491,7 @@
     "tone": "error"
   },
   {
-    "id": "m529",
+    "id": "m625",
     "text": "… با مات برنده شد",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -3645,7 +4500,7 @@
     "tone": "info"
   },
   {
-    "id": "m530",
+    "id": "m626",
     "text": "… انصراف داد.",
     "file": "src/lib/chess/game-result.ts",
     "line": 0,
@@ -4285,6 +5140,15 @@
   },
   {
     "id": "m71",
+    "text": "آرنا انتخاب نشده است.",
+    "file": "src/app/api/arena/queue/route.ts",
+    "line": 13,
+    "group": "API · arena",
+    "surface": "toast",
+    "tone": "error"
+  },
+  {
+    "id": "m72",
     "text": "نشست فعالی وجود ندارد.",
     "file": "src/app/api/auth/session/route.ts",
     "line": 15,
@@ -4293,7 +5157,7 @@
     "tone": "info"
   },
   {
-    "id": "m72",
+    "id": "m73",
     "text": "برای گزارش باید وارد حساب شوی.",
     "file": "src/app/api/chat/reports/route.ts",
     "line": 48,
@@ -4302,7 +5166,7 @@
     "tone": "info"
   },
   {
-    "id": "m73",
+    "id": "m74",
     "text": "ثبت گزارش فعلاً ممکن نیست.",
     "file": "src/app/api/chat/reports/route.ts",
     "line": 89,
@@ -4311,7 +5175,7 @@
     "tone": "error"
   },
   {
-    "id": "m74",
+    "id": "m75",
     "text": "ثبت گزارش انجام نشد.",
     "file": "src/app/api/chat/reports/route.ts",
     "line": 108,
@@ -4320,7 +5184,7 @@
     "tone": "error"
   },
   {
-    "id": "m75",
+    "id": "m76",
     "text": "جای تخته لازم است.",
     "file": "src/app/api/chess/best-move/route.ts",
     "line": 128,
@@ -4329,7 +5193,7 @@
     "tone": "info"
   },
   {
-    "id": "m76",
+    "id": "m77",
     "text": "این جای تخته خوانده نمی‌شود.",
     "file": "src/app/api/chess/best-move/route.ts",
     "line": 141,
@@ -4338,7 +5202,7 @@
     "tone": "error"
   },
   {
-    "id": "m77",
+    "id": "m78",
     "text": "موتور تحلیل در حال حاضر اشباع است. چند لحظه بعد دوباره تلاش کنید.",
     "file": "src/app/api/chess/best-move/route.ts",
     "line": 230,
@@ -4347,7 +5211,7 @@
     "tone": "info"
   },
   {
-    "id": "m78",
+    "id": "m79",
     "text": "پایگاه داده در دسترس نیست.",
     "file": "src/app/api/chess/bot-games/reopen/route.ts",
     "line": 41,
@@ -4356,7 +5220,7 @@
     "tone": "error"
   },
   {
-    "id": "m79",
+    "id": "m80",
     "text": "بازکردن بازی ممکن نشد.",
     "file": "src/app/api/chess/bot-games/reopen/route.ts",
     "line": 58,
@@ -4365,7 +5229,7 @@
     "tone": "error"
   },
   {
-    "id": "m80",
+    "id": "m81",
     "text": "اتاق و توکن لازم‌اند.",
     "file": "src/app/api/chess/bot-live-review/route.ts",
     "line": 40,
@@ -4374,7 +5238,7 @@
     "tone": "info"
   },
   {
-    "id": "m81",
+    "id": "m82",
     "text": "این بازی با ربات نیست.",
     "file": "src/app/api/chess/bot-live-review/route.ts",
     "line": 53,
@@ -4383,7 +5247,7 @@
     "tone": "error"
   },
   {
-    "id": "m82",
+    "id": "m83",
     "text": "این بازی هنوز حرکتی ندارد.",
     "file": "src/app/api/chess/bot-live-review/route.ts",
     "line": 59,
@@ -4392,7 +5256,7 @@
     "tone": "info"
   },
   {
-    "id": "m83",
+    "id": "m84",
     "text": "شناسه بازیکن لازم است.",
     "file": "src/app/api/chess/bot-stars/route.ts",
     "line": 39,
@@ -4401,7 +5265,7 @@
     "tone": "info"
   },
   {
-    "id": "m84",
+    "id": "m85",
     "text": "خواندن ستاره‌ها ممکن نشد.",
     "file": "src/app/api/chess/bot-stars/route.ts",
     "line": 50,
@@ -4410,7 +5274,7 @@
     "tone": "error"
   },
   {
-    "id": "m85",
+    "id": "m86",
     "text": "اتاق، توکن و شناسه لازم‌اند.",
     "file": "src/app/api/chess/bot-stars/route.ts",
     "line": 87,
@@ -4419,7 +5283,7 @@
     "tone": "info"
   },
   {
-    "id": "m86",
+    "id": "m87",
     "text": "حریف این بازی ربات نبود.",
     "file": "src/app/api/chess/bot-stars/route.ts",
     "line": 106,
@@ -4428,7 +5292,7 @@
     "tone": "info"
   },
   {
-    "id": "m87",
+    "id": "m88",
     "text": "بازی هنوز تمام نشده است.",
     "file": "src/app/api/chess/bot-stars/route.ts",
     "line": 124,
@@ -4437,7 +5301,7 @@
     "tone": "error"
   },
   {
-    "id": "m88",
+    "id": "m89",
     "text": "بازی در شروع لغو شد.",
     "file": "src/app/api/chess/bot-stars/route.ts",
     "line": 130,
@@ -4446,7 +5310,7 @@
     "tone": "error"
   },
   {
-    "id": "m89",
+    "id": "m90",
     "text": "امتیازدهی ممکن نشد.",
     "file": "src/app/api/chess/bot-stars/route.ts",
     "line": 182,
@@ -4455,7 +5319,7 @@
     "tone": "error"
   },
   {
-    "id": "m90",
+    "id": "m91",
     "text": "ثبت ستاره ممکن نشد.",
     "file": "src/app/api/chess/bot-stars/route.ts",
     "line": 217,
@@ -4464,7 +5328,7 @@
     "tone": "error"
   },
   {
-    "id": "m91",
+    "id": "m92",
     "text": "این لینک دیگر به بازی زنده‌ای وصل نیست.",
     "file": "src/app/api/chess/invite/[roomId]/watch/route.ts",
     "line": 28,
@@ -4473,7 +5337,7 @@
     "tone": "error"
   },
   {
-    "id": "m92",
+    "id": "m93",
     "text": "این بازی هنوز شروع نشده است.",
     "file": "src/app/api/chess/rooms/[roomId]/analysis/route.ts",
     "line": 82,
@@ -4482,7 +5346,7 @@
     "tone": "error"
   },
   {
-    "id": "m93",
+    "id": "m94",
     "text": "تحلیل بازی بعد از پایان بازی در دسترس است.",
     "file": "src/app/api/chess/rooms/[roomId]/analysis/route.ts",
     "line": 96,
@@ -4491,16 +5355,16 @@
     "tone": "error"
   },
   {
-    "id": "m94",
+    "id": "m95",
     "text": "این بازی در شروع لغو شد و حرکتی برای تحلیل ندارد.",
     "file": "src/app/api/chess/rooms/[roomId]/analysis/route.ts",
-    "line": 110,
+    "line": 115,
     "group": "API · chess",
     "surface": "toast",
     "tone": "error"
   },
   {
-    "id": "m95",
+    "id": "m96",
     "text": "برای ثبت تحلیل باید وارد حساب شوید.",
     "file": "src/app/api/chess/rooms/[roomId]/client-analysis/route.ts",
     "line": 58,
@@ -4509,7 +5373,7 @@
     "tone": "info"
   },
   {
-    "id": "m96",
+    "id": "m97",
     "text": "حساب پیدا نشد.",
     "file": "src/app/api/chess/rooms/[roomId]/client-analysis/route.ts",
     "line": 79,
@@ -4518,7 +5382,7 @@
     "tone": "error"
   },
   {
-    "id": "m97",
+    "id": "m98",
     "text": "شما در این بازی جایگاه ندارید.",
     "file": "src/app/api/chess/rooms/[roomId]/client-analysis/route.ts",
     "line": 95,
@@ -4527,7 +5391,7 @@
     "tone": "info"
   },
   {
-    "id": "m98",
+    "id": "m99",
     "text": "ثبت تحلیل ممکن نشد.",
     "file": "src/app/api/chess/rooms/[roomId]/client-analysis/route.ts",
     "line": 136,
@@ -4536,7 +5400,7 @@
     "tone": "error"
   },
   {
-    "id": "m99",
+    "id": "m100",
     "text": "توکن اتاق لازم است.",
     "file": "src/app/api/chess/rooms/[roomId]/live-review/route.ts",
     "line": 47,
@@ -4545,7 +5409,7 @@
     "tone": "info"
   },
   {
-    "id": "m100",
+    "id": "m101",
     "text": "شماره حرکت نامعتبر است.",
     "file": "src/app/api/chess/rooms/[roomId]/live-review/route.ts",
     "line": 53,
@@ -4554,7 +5418,7 @@
     "tone": "error"
   },
   {
-    "id": "m101",
+    "id": "m102",
     "text": "تحلیل زنده فقط برای بازی در جریان انجام می‌شود.",
     "file": "src/app/api/chess/rooms/[roomId]/live-review/route.ts",
     "line": 65,
@@ -4563,7 +5427,7 @@
     "tone": "info"
   },
   {
-    "id": "m102",
+    "id": "m103",
     "text": "این حرکت هنوز ثبت نشده است.",
     "file": "src/app/api/chess/rooms/[roomId]/live-review/route.ts",
     "line": 84,
@@ -4572,7 +5436,7 @@
     "tone": "error"
   },
   {
-    "id": "m103",
+    "id": "m104",
     "text": "چنین شمارنده‌ای ثبت نشده است.",
     "file": "src/app/api/chess/usage/route.ts",
     "line": 79,
@@ -4581,7 +5445,7 @@
     "tone": "error"
   },
   {
-    "id": "m104",
+    "id": "m105",
     "text": "چالش انتخاب نشده است.",
     "file": "src/app/api/clubs/war/queue/route.ts",
     "line": 13,
@@ -4590,7 +5454,7 @@
     "tone": "error"
   },
   {
-    "id": "m105",
+    "id": "m106",
     "text": "بررسی کد تخفیف در دسترس نیست.",
     "file": "src/app/api/discounts/validate/route.ts",
     "line": 101,
@@ -4599,7 +5463,7 @@
     "tone": "error"
   },
   {
-    "id": "m106",
+    "id": "m107",
     "text": "مبدأ نامعتبر است.",
     "file": "src/app/api/history/analysis/route.ts",
     "line": 81,
@@ -4608,7 +5472,7 @@
     "tone": "error"
   },
   {
-    "id": "m107",
+    "id": "m108",
     "text": "شناسهٔ بازی نامعتبر است.",
     "file": "src/app/api/history/analysis/route.ts",
     "line": 87,
@@ -4617,7 +5481,7 @@
     "tone": "error"
   },
   {
-    "id": "m108",
+    "id": "m109",
     "text": "بازی‌ای ثبت نشده است.",
     "file": "src/app/api/history/analysis/route.ts",
     "line": 98,
@@ -4626,7 +5490,7 @@
     "tone": "error"
   },
   {
-    "id": "m109",
+    "id": "m110",
     "text": "این بازی پیدا نشد.",
     "file": "src/app/api/history/analysis/route.ts",
     "line": 102,
@@ -4635,7 +5499,7 @@
     "tone": "error"
   },
   {
-    "id": "m110",
+    "id": "m111",
     "text": "این حساب متصل نیست.",
     "file": "src/app/api/history/analysis/route.ts",
     "line": 108,
@@ -4644,7 +5508,7 @@
     "tone": "error"
   },
   {
-    "id": "m111",
+    "id": "m112",
     "text": "این بازی هیچ حرکتی ندارد و قابل تحلیل نیست.",
     "file": "src/app/api/history/analysis/route.ts",
     "line": 150,
@@ -4653,7 +5517,7 @@
     "tone": "error"
   },
   {
-    "id": "m112",
+    "id": "m113",
     "text": "تاریخچه بازی‌های این کاربر برای شما قابل مشاهده نیست.",
     "file": "src/app/api/history/route.ts",
     "line": 47,
@@ -4662,7 +5526,7 @@
     "tone": "error"
   },
   {
-    "id": "m113",
+    "id": "m114",
     "text": "نتیجه معتبر نیست.",
     "file": "src/app/api/history/route.ts",
     "line": 64,
@@ -4671,7 +5535,7 @@
     "tone": "error"
   },
   {
-    "id": "m114",
+    "id": "m115",
     "text": "نام کاربری الزامی است.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 144,
@@ -4680,7 +5544,7 @@
     "tone": "info"
   },
   {
-    "id": "m115",
+    "id": "m116",
     "text": "سرویس تصاویر در دسترس نیست.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 152,
@@ -4689,7 +5553,7 @@
     "tone": "error"
   },
   {
-    "id": "m116",
+    "id": "m117",
     "text": "تصویری برای این حساب نیست.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 184,
@@ -4698,7 +5562,7 @@
     "tone": "error"
   },
   {
-    "id": "m117",
+    "id": "m118",
     "text": "درخواست باید multipart/form-data باشد.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 203,
@@ -4707,7 +5571,7 @@
     "tone": "info"
   },
   {
-    "id": "m118",
+    "id": "m119",
     "text": "نام کاربری و فایل تصویر الزامی است.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 213,
@@ -4716,7 +5580,7 @@
     "tone": "info"
   },
   {
-    "id": "m119",
+    "id": "m120",
     "text": "کاربر موردنظر پیدا نشد.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 232,
@@ -4725,7 +5589,7 @@
     "tone": "error"
   },
   {
-    "id": "m120",
+    "id": "m121",
     "text": "تعداد تلاش‌ها زیاد است؛ کمی بعد دوباره تلاش کنید.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 242,
@@ -4734,7 +5598,7 @@
     "tone": "info"
   },
   {
-    "id": "m121",
+    "id": "m122",
     "text": "حجم تصویر باید کمتر از ۵۱۲ کیلوبایت باشد.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 254,
@@ -4743,7 +5607,7 @@
     "tone": "info"
   },
   {
-    "id": "m122",
+    "id": "m123",
     "text": "فقط تصاویر WebP، JPEG یا PNG پذیرفته می‌شوند.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 268,
@@ -4752,7 +5616,7 @@
     "tone": "info"
   },
   {
-    "id": "m123",
+    "id": "m124",
     "text": "بررسی تصویر در حال حاضر ظرفیت آزاد ندارد؛ کمی بعد دوباره تلاش کنید.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 287,
@@ -4761,7 +5625,7 @@
     "tone": "error"
   },
   {
-    "id": "m124",
+    "id": "m125",
     "text": "بررسی تصویر در حال حاضر در دسترس نیست؛ کمی بعد دوباره تلاش کنید.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 298,
@@ -4770,7 +5634,7 @@
     "tone": "error"
   },
   {
-    "id": "m125",
+    "id": "m126",
     "text": "بارگذاری تصویر انجام نشد.",
     "file": "src/app/api/profile/avatar/route.ts",
     "line": 341,
@@ -4779,7 +5643,7 @@
     "tone": "error"
   },
   {
-    "id": "m126",
+    "id": "m127",
     "text": "برای حذف حساب باید وارد شده باشی.",
     "file": "src/app/api/profile/delete-account/route.ts",
     "line": 31,
@@ -4788,7 +5652,7 @@
     "tone": "info"
   },
   {
-    "id": "m127",
+    "id": "m128",
     "text": "برای تأیید، نام کاربری حسابت را دقیق بنویس.",
     "file": "src/app/api/profile/delete-account/route.ts",
     "line": 56,
@@ -4797,7 +5661,7 @@
     "tone": "info"
   },
   {
-    "id": "m128",
+    "id": "m129",
     "text": "حذف حساب فعلاً ممکن نیست.",
     "file": "src/app/api/profile/delete-account/route.ts",
     "line": 66,
@@ -4806,7 +5670,7 @@
     "tone": "error"
   },
   {
-    "id": "m129",
+    "id": "m130",
     "text": "حذف حساب انجام نشد؛ بعداً تلاش کن.",
     "file": "src/app/api/profile/delete-account/route.ts",
     "line": 79,
@@ -4815,7 +5679,7 @@
     "tone": "error"
   },
   {
-    "id": "m130",
+    "id": "m131",
     "text": "اتصال lichess روی این سرور پیکربندی نشده است.",
     "file": "src/app/api/sync/route.ts",
     "line": 388,

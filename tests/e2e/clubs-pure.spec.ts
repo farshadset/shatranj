@@ -2,7 +2,6 @@ import { expect, test } from '@playwright/test'
 
 import {
   CLUB_DESCRIPTION_MAX,
-  CLUB_MEMBER_CAP,
   CLUB_NAME_MAX,
   WAR_CHALLENGE_TEMPLATES,
   clubNameCandidates,
@@ -13,8 +12,7 @@ import {
 } from '@/lib/clubs/rules'
 
 test.describe('club war rules', () => {
-  test('member cap and description limits are the published numbers', () => {
-    expect(CLUB_MEMBER_CAP).toBe(50)
+  test('name and description limits are the published numbers', () => {
     expect(CLUB_NAME_MAX).toBe(7)
     expect(CLUB_DESCRIPTION_MAX).toBe(30)
   })

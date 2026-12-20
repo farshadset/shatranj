@@ -15,7 +15,6 @@ import {
   Loader2,
   Medal,
   Swords,
-  Trophy,
   Users,
   X,
 } from 'lucide-react'
@@ -47,7 +46,8 @@ import { useBoardSkin } from '@/lib/chess/board-skin-preference'
 import { pieceFileName, pieceImagePath } from '@/lib/chess/piece-skins'
 import { usePieceSkin } from '@/lib/chess/piece-skin-preference'
 import { writeStoredSession, readStoredSession } from '@/lib/chess/session-storage'
-import { formatArenaSchedule } from '@/lib/arena/schedule'
+import { formatArenaTimeControl } from '@/lib/arena/category'
+import { formatArenaMatchTime, formatArenaSchedule } from '@/lib/arena/schedule'
 import { toPersianDigits } from '@/lib/news/format'
 
 type ArenaPanel = 'standings' | 'games'
@@ -57,6 +57,14 @@ const CATEGORY_LABEL: Record<ArenaCategory, string> = {
   bullet: 'بولت',
   blitz: 'بلیتز',
   rapid: 'راپید',
+}
+
+const CATEGORY_ORDER: ArenaCategory[] = ['bullet', 'blitz', 'rapid']
+
+const CATEGORY_LABEL_EN: Record<ArenaCategory, string> = {
+  bullet: 'Bullet',
+  blitz: 'Blitz',
+  rapid: 'Rapid',
 }
 
 const CATEGORY_ICON: Record<ArenaCategory, string> = {
@@ -80,14 +88,6 @@ const ARENA_LIST_TABS: Array<{ id: ArenaListTab; label: string }> = [
 
 function fa(value: string | number): string {
   return toPersianDigits(String(value))
-}
-
-function rawTimeControlLabel(ms: number, incrementMs: number): string {
-  const minutes = ms / 60_000
-  const base = Number.isInteger(minutes)
-    ? String(minutes)
-    : String(Number(minutes.toFixed(2)))
-  return `${base}|${incrementMs / 1000}`
 }
 
 function ratingRangeLabel(min: number, max: number | null): string {
@@ -274,7 +274,7 @@ function StatCard({
   captionClassName?: string
 }) {
   return (
-    <div className="rounded-xl bg-[#2A2A2A] px-3 py-3">
+    <div className="bg-[#2A2A2A] px-3 py-3 first:rounded-tr-xl first:border-l first:border-[#3A3A3A] last:rounded-tl-xl">
       <div className="flex items-center justify-between gap-2.5" dir="ltr">
         {icon}
         <div className="min-w-0 text-right">
@@ -585,9 +585,21 @@ export function ArenaPage({ initialArenaId = null }: { initialArenaId?: string |
   const selectedPanel =
     selected && state && selectedArena ? (
       <section
-        className="overflow-hidden rounded-xl border border-[#3A3A3A] bg-gradient-to-b from-[#242424] to-[#1B1B1B]"
+        className="relative flex min-h-screen w-full flex-1 flex-col overflow-hidden rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B]"
         data-testid="arena-selected"
       >
+        <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-3 sm:px-4">
+          <Link
+            href="/arena"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 transition hover:text-slate-200"
+            data-testid="arena-detail-back"
+          >
+            <ArrowRight className="h-4 w-4" />
+            بازگشت به آرنا
+          </Link>
+          <ArenaScoringHelpButton />
+        </div>
+
         <ArenaHero
           arena={selectedArena}
           clock={clock}
@@ -646,8 +658,14 @@ export function ArenaPage({ initialArenaId = null }: { initialArenaId?: string |
     >
       <PageRail activeDestinationId="arena" />
 
-      <div className="min-w-0 flex-1">
-        <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 lg:py-7">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div
+          className={
+            detailMode
+              ? 'flex w-full flex-1 flex-col'
+              : 'mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 lg:py-7'
+          }
+        >
           {error ? (
             <div
               role="alert"
@@ -729,25 +747,15 @@ export function ArenaPage({ initialArenaId = null }: { initialArenaId?: string |
               در حال خواندن آرناها...
             </div>
           ) : !state ? null : detailMode ? (
-            <div className="mx-auto mt-5 w-full max-w-3xl">
-              <Link
-                href="/arena"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 transition hover:text-slate-200"
-                data-testid="arena-detail-back"
-              >
-                <ArrowRight className="h-4 w-4" />
-                بازگشت به آرنا
-              </Link>
-              <div className="mt-3">
-                {selected && selectedArena && selectedArena.id === initialArenaId ? (
-                  selectedPanel
-                ) : (
-                  <div className="rounded-xl border border-dashed border-[#3A3A3A] bg-[#1E1E1E] p-10 text-center text-xs leading-6 text-slate-500">
-                    این آرنا پیدا نشد یا دیگر در دسترس نیست.
-                  </div>
-                )}
+            selected && selectedArena && selectedArena.id === initialArenaId ? (
+              selectedPanel
+            ) : (
+              <div className="flex flex-1 items-center justify-center p-4">
+                <div className="w-full max-w-3xl rounded-xl border border-dashed border-[#3A3A3A] bg-[#1E1E1E] p-10 text-center text-xs leading-6 text-slate-500">
+                  این آرنا پیدا نشد یا دیگر در دسترس نیست.
+                </div>
               </div>
-            </div>
+            )
           ) : (
             <>
               <ArenaTimelineSection
@@ -903,7 +911,7 @@ function ArenaHero({
 
 function ArenaMetaCards({ arena }: { arena: ArenaEventView }) {
   return (
-    <dl className="grid grid-cols-2 gap-2">
+    <dl className="grid grid-cols-2 gap-0">
       <StatCard
         icon={
           <span className="flex shrink-0 items-center gap-2" dir="ltr">
@@ -916,7 +924,7 @@ function ArenaMetaCards({ arena }: { arena: ArenaEventView }) {
               className="h-8 w-8 shrink-0 object-contain"
             />
             <span className="text-xs font-bold text-slate-300">
-              {rawTimeControlLabel(arena.timeControlMs, arena.incrementMs)}
+              {formatArenaTimeControl(arena.timeControlMs, arena.incrementMs)}
             </span>
           </span>
         }
@@ -944,14 +952,22 @@ function ArenaGames({
   const showLive =
     selected.arena.status === 'active' || selected.liveMatches.length > 0
   return (
-    <div className="space-y-4">
+    <div>
       <ArenaMetaCards arena={selected.arena} />
+      <div className="[&>section]:rounded-t-none">
+        {showLive ? (
+          <LiveMatchesCard arena={selected.arena} matches={selected.liveMatches} />
+        ) : (
+          <RecentMatchesCard matches={selected.recentMatches} />
+        )}
+      </div>
       {showLive ? (
-        <LiveMatchesCard arena={selected.arena} matches={selected.liveMatches} />
+        <div className="mt-4">
+          <RecentMatchesCard matches={selected.recentMatches} />
+        </div>
       ) : null}
-      <RecentMatchesCard matches={selected.recentMatches} />
       {selected.recentMatchCount > selected.recentMatches.length ? (
-        <p className="text-center text-[10px] leading-5 text-slate-500">
+        <p className="mt-4 text-center text-[10px] leading-5 text-slate-500">
           نمایش {fa(selected.recentMatches.length)} بازی اخیر از{' '}
           {fa(selected.recentMatchCount)} بازی
         </p>
@@ -965,17 +981,38 @@ function StandingsCard({
 }: {
   selected: NonNullable<ArenaState['selected']>
 }) {
+  const podium = [
+    {
+      place: 1,
+      single: 'نفر اول',
+      plural: 'نفرات اول',
+      tone: 'border-amber-300/40 bg-amber-300/10 text-amber-200',
+    },
+    {
+      place: 2,
+      single: 'نفر دوم',
+      plural: 'نفرات دوم',
+      tone: 'border-slate-300/30 bg-slate-300/10 text-slate-200',
+    },
+    {
+      place: 3,
+      single: 'نفر سوم',
+      plural: 'نفرات سوم',
+      tone: 'border-orange-400/40 bg-orange-400/10 text-orange-200',
+    },
+  ].map((entry) => ({
+    ...entry,
+    players: selected.standings.filter(
+      (row) => row.place === entry.place && row.gamesPlayed > 0,
+    ),
+  }))
   return (
     <section
       className="overflow-hidden rounded-lg border border-[#3A3A3A] bg-[#1E1E1E]"
       data-testid="arena-standings"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3A3A3A] px-3 py-2.5">
-        <h2 className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-          <Trophy className="h-3.5 w-3.5 text-amber-300" />
-          جدول امتیازها
-        </h2>
-        {selected.myStanding ? (
+      {selected.myStanding ? (
+        <div className="flex flex-wrap items-center justify-end gap-2 border-b border-[#3A3A3A] px-3 py-2.5">
           <span className="text-[11px] text-slate-400">
             جایگاه تو:{' '}
             <span className="font-semibold text-slate-200">
@@ -987,14 +1024,52 @@ function StandingsCard({
             </span>{' '}
             امتیاز
           </span>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
       {selected.standings.length === 0 ? (
         <p className="px-4 py-8 text-center text-xs text-slate-500">
           هنوز کسی وارد این آرنا نشده است. اولین نفر باش!
         </p>
       ) : (
-        <div className="overflow-x-auto">
+        <>
+          <div
+            className="grid grid-cols-3 gap-0 border-b border-[#3A3A3A]"
+            data-testid="arena-standings-podium"
+          >
+            {podium.map((tier) => {
+              const names = tier.players.map((player) => player.username).join('، ')
+              return (
+                <div
+                  key={tier.place}
+                  className={`min-w-0 border px-2 py-2 text-center first:rounded-tr-lg last:rounded-tl-lg ${tier.tone}`}
+                >
+                  <div className="flex items-center justify-center gap-1 text-[10px] font-bold">
+                    <Medal className="h-3 w-3 shrink-0" />
+                    {tier.players.length > 1 ? tier.plural : tier.single}
+                  </div>
+                  <div
+                    className="mt-1 break-words text-[10px] font-semibold leading-5 text-slate-100"
+                    title={names || undefined}
+                  >
+                    {names || '—'}
+                  </div>
+                  {tier.players.length > 0 && tier.players[0].awardPoints > 0 ? (
+                    <div className="mt-1 flex items-center justify-center gap-1">
+                      <span
+                        title="امتیاز ماهانه بابت مقام در این آرنا: نفر اول ۳، دوم ۲، سوم ۱"
+                        data-testid="arena-award-badge"
+                        dir="ltr"
+                        className="shrink-0 rounded bg-amber-300/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-200"
+                      >
+                        +{fa(tier.players[0].awardPoints)}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+          <div className="overflow-x-auto">
           <table className="w-full table-fixed text-right text-xs">
             <thead className="bg-[#1B1B1B] text-[10px] font-bold text-slate-500">
               <tr>
@@ -1017,15 +1092,19 @@ function StandingsCard({
               </tr>
             </thead>
             <tbody>
-              {selected.standings.map((row) => (
+              {selected.standings.map((row, index) => (
                 <tr
                   key={row.profileId}
                   className={`border-t border-[#3A3A3A] transition ${
-                    row.isMe ? 'bg-[#749bbf]/15' : 'hover:bg-[#2A2A2A]/60'
+                    row.isMe
+                      ? 'bg-[#749bbf]/15'
+                      : `hover:bg-[#2A2A2A]/60 ${
+                          index % 2 === 0 ? 'bg-[#262626]' : ''
+                        }`
                   }`}
                   data-testid={row.isMe ? 'arena-my-standing-row' : undefined}
                 >
-                  <td className="px-[clamp(4px,1.5vw,12px)] py-2.5 text-center text-sm font-black text-sky-300">
+                  <td className="px-[clamp(4px,1.5vw,12px)] py-2.5 text-center text-sm font-black text-white">
                     {fa(row.points)}
                   </td>
                   <td className="px-[clamp(4px,1.5vw,12px)] py-2.5">
@@ -1035,15 +1114,6 @@ function StandingsCard({
                     >
                       <MiniAvatar name={row.username} />
                       <span className="truncate">{row.username}</span>
-                      {row.awardPoints > 0 ? (
-                        <span
-                          title="امتیاز ماهانه بابت مقام در این آرنا: نفر اول ۳، دوم ۲، سوم ۱"
-                          data-testid="arena-award-badge"
-                          className="shrink-0 rounded bg-amber-300/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-200"
-                        >
-                          +{fa(row.awardPoints)}
-                        </span>
-                      ) : null}
                       {row.isMe ? (
                         <span className="shrink-0 rounded bg-[#749bbf]/25 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
                           تو
@@ -1068,6 +1138,7 @@ function StandingsCard({
             </tbody>
           </table>
         </div>
+        </>
       )}
     </section>
   )
@@ -1083,6 +1154,7 @@ function ArenaMatchRow({
   const router = useRouter()
   const cancelled = match.status === 'cancelled'
   const showScore = cancelled || match.status === 'finished'
+  const endedAt = match.endedAt ? formatArenaMatchTime(match.endedAt) : null
   const open = watchable ? () => router.push(`/arena/watch/${match.id}`) : undefined
   return (
     <li
@@ -1130,6 +1202,16 @@ function ArenaMatchRow({
           <span>{showScore && !cancelled ? scoreGlyph(match.whiteScore) : '–'}</span>
           <span>{showScore && !cancelled ? scoreGlyph(match.blackScore) : '–'}</span>
         </div>
+        {endedAt ? (
+          <time
+            dateTime={match.endedAt ?? undefined}
+            className="pointer-events-none hidden tabular-nums text-slate-400 sm:absolute sm:left-1/2 sm:top-1/2 sm:block sm:-translate-x-1/2 sm:-translate-y-1/2 sm:text-xs sm:font-semibold"
+            dir="ltr"
+            data-testid="arena-match-ended-at"
+          >
+            {endedAt}
+          </time>
+        ) : null}
       </div>
 
       {match.myColor !== null ? (
@@ -1240,7 +1322,7 @@ function ArenaTimelineCard({ timeline }: { timeline: ArenaCategoryTimeline }) {
   const label = CATEGORY_LABEL[category]
   return (
     <article
-      className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-[#3A3A3A] bg-[#1B1B1B]"
+      className="flex min-w-0 flex-col overflow-hidden rounded-none border border-[#3A3A3A] bg-[#1B1B1B]"
       data-testid={`arena-timeline-${category}`}
     >
       <header className="flex items-center justify-between gap-1 border-b border-[#3A3A3A] px-1.5 py-1.5 sm:gap-2 sm:px-3 sm:py-2">
@@ -1249,8 +1331,8 @@ function ArenaTimelineCard({ timeline }: { timeline: ArenaCategoryTimeline }) {
           alt={label}
           className="h-5 w-5 shrink-0 object-contain sm:h-7 sm:w-7"
         />
-        <span className="shrink-0 whitespace-nowrap rounded-full border border-[#3A3A3A] bg-[#242424] px-1.5 py-0.5 text-[8px] font-semibold text-slate-300 sm:px-2 sm:text-[10px]">
-          {currentMonth.label}
+        <span className="shrink-0 text-[10px] font-bold text-slate-300 sm:text-xs">
+          {CATEGORY_LABEL_EN[category]}
         </span>
       </header>
 
@@ -1259,12 +1341,6 @@ function ArenaTimelineCard({ timeline }: { timeline: ArenaCategoryTimeline }) {
           <div data-testid={`arena-timeline-winner-${category}`}>
             <div className="space-y-2 sm:space-y-3">
               {podium.map((leader, index) => {
-                const placeLabel =
-                  leader.place === 1
-                    ? 'نفر اول ماه'
-                    : leader.place === 2
-                      ? 'نفر دوم ماه'
-                      : 'نفر سوم ماه'
                 const placeColor =
                   leader.place === 1
                     ? 'text-amber-300'
@@ -1279,22 +1355,6 @@ function ArenaTimelineCard({ timeline }: { timeline: ArenaCategoryTimeline }) {
                     index > 0 ? 'border-t border-[#3A3A3A] pt-2 sm:pt-3' : undefined
                   }
                 >
-                  <div className="mb-1 flex items-center justify-between gap-1">
-                    <span className="flex min-w-0 items-center gap-1">
-                      <Medal aria-hidden="true" className={`h-3 w-3 shrink-0 ${placeColor}`} />
-                      <span
-                        className={`truncate text-[8px] font-semibold sm:text-[10px] ${placeColor}`}
-                      >
-                        {placeLabel}
-                      </span>
-                    </span>
-                    <span
-                      title="امتیاز عملکرد ماه: هر مقام اول ۳، دوم ۲، سوم ۱"
-                      className="shrink-0 rounded-full border border-[#3A3A3A] bg-[#242424] px-1 py-0.5 text-[7px] font-semibold text-slate-300 sm:px-1.5 sm:text-[9px]"
-                    >
-                      {fa(leader.performancePoints)} امتیاز
-                    </span>
-                  </div>
                   <div className="flex items-start gap-2" dir="ltr">
                     <MiniAvatar name={leader.username} size="lg" />
                     <div className="min-w-0 flex-1">
@@ -1302,18 +1362,22 @@ function ArenaTimelineCard({ timeline }: { timeline: ArenaCategoryTimeline }) {
                         <p className="min-w-0 flex-1 truncate text-[10px] font-bold text-slate-100 sm:text-sm">
                           {leader.username}
                         </p>
+                        <Medal
+                          aria-hidden="true"
+                          className={`h-3 w-3 shrink-0 ${placeColor}`}
+                        />
                       </div>
                       <dl className="mt-1 flex items-center justify-start gap-2 text-center sm:gap-2.5">
                         <div className="flex min-w-0 flex-col items-center">
-                          <dt title="مقام اول (۳ امتیاز)">
+                          <dt title="مقام سوم (۱ امتیاز)">
                             <Medal
                               aria-hidden="true"
-                              className="h-3 w-3 text-amber-300 sm:h-3.5 sm:w-3.5"
+                              className="h-3 w-3 text-[#D99A6C] sm:h-3.5 sm:w-3.5"
                             />
-                            <span className="sr-only">مقام اول</span>
+                            <span className="sr-only">مقام سوم</span>
                           </dt>
-                          <dd className="mt-0.5 text-[9px] font-bold text-amber-200 sm:text-[10px]">
-                            {fa(leader.firsts)}
+                          <dd className="mt-0.5 text-[9px] font-bold text-orange-200 sm:text-[10px]">
+                            {fa(leader.thirds)}
                           </dd>
                         </div>
                         <div className="flex min-w-0 flex-col items-center">
@@ -1329,15 +1393,15 @@ function ArenaTimelineCard({ timeline }: { timeline: ArenaCategoryTimeline }) {
                           </dd>
                         </div>
                         <div className="flex min-w-0 flex-col items-center">
-                          <dt title="مقام سوم (۱ امتیاز)">
+                          <dt title="مقام اول (۳ امتیاز)">
                             <Medal
                               aria-hidden="true"
-                              className="h-3 w-3 text-[#D99A6C] sm:h-3.5 sm:w-3.5"
+                              className="h-3 w-3 text-amber-300 sm:h-3.5 sm:w-3.5"
                             />
-                            <span className="sr-only">مقام سوم</span>
+                            <span className="sr-only">مقام اول</span>
                           </dt>
-                          <dd className="mt-0.5 text-[9px] font-bold text-orange-200 sm:text-[10px]">
-                            {fa(leader.thirds)}
+                          <dd className="mt-0.5 text-[9px] font-bold text-amber-200 sm:text-[10px]">
+                            {fa(leader.firsts)}
                           </dd>
                         </div>
                       </dl>
@@ -1358,6 +1422,224 @@ function ArenaTimelineCard({ timeline }: { timeline: ArenaCategoryTimeline }) {
         )}
       </div>
     </article>
+  )
+}
+
+function ArenaScoringHelpButton() {
+  const [open, setOpen] = useState(false)
+  const close = useCallback(() => setOpen(false), [])
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label="توضیح قوانین امتیازدهی آرنا"
+        title="قوانین امتیازدهی آرنا"
+        data-testid="arena-scoring-help"
+        className="grid h-7 w-7 place-items-center rounded-full border border-[#3A3A3A] bg-[#242424] text-slate-400 transition hover:border-slate-500 hover:text-slate-100"
+      >
+        <HelpCircle className="h-4 w-4" />
+      </button>
+      {open ? <ArenaScoringHelpDialog onClose={close} /> : null}
+    </>
+  )
+}
+
+function ArenaScoringHelpDialog({ onClose }: { onClose: () => void }) {
+  const titleId = useId()
+  const closeRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    closeRef.current?.focus()
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.body.style.overflow = previousOverflow
+    }
+  }, [onClose])
+
+  if (typeof document === 'undefined') return null
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="presentation"
+      onClick={onClose}
+      data-testid="arena-scoring-help-dialog"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        dir="rtl"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] p-4 text-right text-slate-300 shadow-2xl sm:p-5"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <h2
+            id={titleId}
+            className="flex items-center gap-2 text-sm font-black text-slate-100"
+          >
+            <HelpCircle className="h-4 w-4 shrink-0 text-amber-300" />
+            قوانین امتیازدهی آرنا
+          </h2>
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            aria-label="بستن قوانین امتیازدهی"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#3A3A3A] bg-[#242424] text-slate-400 transition hover:border-slate-500 hover:text-slate-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mt-3 space-y-4 text-[11px] leading-6">
+          <section>
+            <h3 className="text-xs font-bold text-slate-200">
+              قوانین پایه امتیازدهی
+            </h3>
+            <p className="mt-1">
+              در مسابقات آرنا، امتیازدهی بر اساس نتیجه هر بازی به شرح زیر است:
+            </p>
+            <table className="mt-2 w-full overflow-hidden rounded-lg border border-[#3A3A3A] text-center text-[11px]">
+              <thead className="bg-[#242424] text-[10px] font-bold text-slate-400">
+                <tr>
+                  <th className="px-3 py-2 font-bold">نتیجه</th>
+                  <th className="px-3 py-2 font-bold">امتیاز</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#3A3A3A]">
+                <tr>
+                  <td className="px-3 py-2">برد</td>
+                  <td className="px-3 py-2 font-semibold text-emerald-300">
+                    ۲ امتیاز
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2">مساوی</td>
+                  <td className="px-3 py-2 font-semibold text-yellow-300">
+                    ۱ امتیاز
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2">باخت</td>
+                  <td className="px-3 py-2 font-semibold text-red-400">
+                    ۰ امتیاز
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section>
+            <h3 className="text-xs font-bold text-slate-200">
+              امتیاز اضافی بردهای متوالی
+            </h3>
+            <p className="mt-1">
+              اگر در آرنا چندین بازی را به طور متوالی ببرید، امتیاز هر برد افزایش
+              می‌یابد:
+            </p>
+            <table className="mt-2 w-full overflow-hidden rounded-lg border border-[#3A3A3A] text-center text-[11px]">
+              <thead className="bg-[#242424] text-[10px] font-bold text-slate-400">
+                <tr>
+                  <th className="px-3 py-2 font-bold">برد متوالی</th>
+                  <th className="px-3 py-2 font-bold">امتیاز</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#3A3A3A]">
+                <tr>
+                  <td className="px-3 py-2">دو برد متوالی</td>
+                  <td className="px-3 py-2 font-semibold text-blue-400">
+                    ۳ امتیاز
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2">سه برد متوالی به بالا</td>
+                  <td className="px-3 py-2 font-semibold text-blue-400">
+                    ۴ امتیاز
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <ArenaMonthlyAwardsHelp />
+
+          <p>
+            <span className="font-bold text-slate-200">نکته: </span>
+            اگر چند بازیکن امتیاز مشابه داشته باشند، بازیکنی که بازی بیشتری انجام
+            داده باشد رتبهٔ بالاتری می‌گیرد.
+          </p>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+function ArenaMonthlyAwardsHelp() {
+  return (
+        <section>
+          <h3 className="text-xs font-bold text-slate-200">امتیاز ماهانه</h3>
+          <p className="mt-1">
+            پس از پایان و نهایی‌شدن هر آرنا، سه جایگاه اول جدول امتیاز آرنا
+            امتیاز ماهانه می‌گیرند؛ همان بج کنار هر جایگاه در سکوی قهرمانان:
+          </p>
+          <table className="mt-2 w-full overflow-hidden rounded-lg border border-[#3A3A3A] text-center text-[11px]">
+            <thead className="bg-[#242424] text-[10px] font-bold text-slate-400">
+              <tr>
+                <th className="px-3 py-2 font-bold">جایگاه در آرنا</th>
+                <th className="px-3 py-2 font-bold">امتیاز ماهانه</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#3A3A3A]">
+              <tr>
+                <td className="px-3 py-2">نفر اول</td>
+                <td className="px-3 py-2 font-semibold text-amber-300">۳ امتیاز</td>
+              </tr>
+              <tr>
+                <td className="px-3 py-2">نفر دوم</td>
+                <td className="px-3 py-2 font-semibold text-amber-300">۲ امتیاز</td>
+              </tr>
+              <tr>
+                <td className="px-3 py-2">نفر سوم</td>
+                <td className="px-3 py-2 font-semibold text-amber-300">۱ امتیاز</td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="mt-2">
+            این امتیازها برای هر تایم‌کنترل (بولت، بلیتز، راپید) و هر ماه
+            جداگانه جمع می‌شوند و رتبهٔ «بازیکنان برتر این ماه» را می‌سازند.
+            اگر چند بازیکن جایگاه مشترک بگیرند، هر کدام امتیاز همان جایگاه را
+            می‌گیرند.
+          </p>
+        </section>
+  )
+}
+
+function ArenaTimelineHelpButton() {
+  const [open, setOpen] = useState(false)
+  const close = useCallback(() => setOpen(false), [])
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label="توضیح بازیکنان برتر این ماه"
+        title="بازیکنان برتر این ماه چطور انتخاب می‌شوند؟"
+        data-testid="arena-timeline-help"
+        className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-[#3A3A3A] bg-[#242424] text-slate-400 transition hover:border-slate-500 hover:text-slate-100 sm:h-7 sm:w-7"
+      >
+        <HelpCircle className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+      </button>
+      {open ? <ArenaTimelineHelpDialog onClose={close} /> : null}
+    </>
   )
 }
 
@@ -1393,7 +1675,7 @@ function ArenaTimelineHelpDialog({ onClose }: { onClose: () => void }) {
         aria-modal="true"
         aria-labelledby={titleId}
         dir="rtl"
-        className="max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] p-4 text-right text-slate-300 shadow-2xl sm:p-5"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] p-4 text-right text-slate-300 shadow-2xl sm:p-5"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -1401,100 +1683,22 @@ function ArenaTimelineHelpDialog({ onClose }: { onClose: () => void }) {
             id={titleId}
             className="flex items-center gap-2 text-sm font-black text-slate-100"
           >
-            <HelpCircle className="h-4 w-4 shrink-0 text-amber-300" />
-            بازیکنان برتر این ماه چطور انتخاب می‌شوند؟
+            <Crown className="h-4 w-4 shrink-0 text-amber-300" />
+            بازیکنان برتر این ماه
           </h2>
           <button
             ref={closeRef}
             type="button"
             onClick={onClose}
-            aria-label="بستن توضیح"
+            aria-label="بستن توضیح بازیکنان برتر این ماه"
             className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#3A3A3A] bg-[#242424] text-slate-400 transition hover:border-slate-500 hover:text-slate-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-3 space-y-4 text-[11px] leading-6">
-          <section>
-            <h3 className="text-xs font-bold text-slate-200">
-              ۱. کدام آرناها حساب می‌شوند؟
-            </h3>
-            <ul className="mt-1 list-disc space-y-1 pr-4 marker:text-slate-600">
-              <li>
-                فقط آرناهای منتشرشده و تمام‌شده (نهایی‌شده) که لغو نشده‌اند. آرنای
-                در حال اجرا یا پیش‌نویس تا پایان و نهایی‌شدن در فهرست نمی‌آید.
-                به‌محض بسته‌شدن آرنا، امتیاز نفرات اول تا سوم ثبت و به امتیاز
-                ماهانهٔ آن‌ها اضافه می‌شود.
-              </li>
-              <li>
-                ماه هر آرنا بر اساس زمان پایان آن به وقت تهران است؛ آرنایی که اواخر
-                یک ماه شروع شود و در ماه بعد بسته شود، در ماه بعد حساب می‌شود.
-                راپید، بلیتز و بولت جدا از هم محاسبه می‌شوند و هر سه کارت همیشه
-                نمایش داده می‌شوند.
-              </li>
-            </ul>
-          </section>
-
-          <section>
-            <h3 className="text-xs font-bold text-slate-200">
-              ۲. رتبهٔ بازیکن در هر آرنا
-            </h3>
-            <ul className="mt-1 list-disc space-y-1 pr-4 marker:text-slate-600">
-              <li>
-                فقط بازیکنانی که در آن آرنا حداقل یک بازی انجام داده‌اند وارد
-                محاسبه می‌شوند.
-              </li>
-              <li>
-                رتبهٔ اول بر اساس امتیاز بیشتر و در صورت تساوی، برد بیشتر تعیین
-                می‌شود.
-              </li>
-              <li>
-                اگر دو یا چند بازیکن هم‌امتیاز و هم‌برد باشند، رتبهٔ مشترک می‌گیرند
-                و نفر بعدی یک رتبه رد می‌شود؛ مثلاً دو نفر اول می‌شوند و نفر بعدی
-                سوم.
-              </li>
-              <li>
-                زمان ثبت‌نام یا عضویت در آرنا در رتبه‌بندی اثری ندارد.
-              </li>
-            </ul>
-          </section>
-
-          <section>
-            <h3 className="text-xs font-bold text-slate-200">
-              ۳. انتخاب سه بازیکن برتر ماه
-            </h3>
-            <p className="mt-1">
-              برای هر تایم‌کنترل، امتیاز عملکرد هر بازیکن از روی جایگاه‌هایش در
-              آرناهای همان ماه محاسبه می‌شود:
-            </p>
-            <ul className="mt-1 list-disc space-y-1 pr-4 marker:text-slate-600">
-              <li>
-                نفر اول هر آرنا ۳ امتیاز، نفر دوم ۲ امتیاز، نفر سوم ۱ امتیاز و
-                نفر چهارم و پایین‌تر ۰ امتیاز می‌گیرد.
-              </li>
-              <li>
-                امتیاز عملکرد ماه = (۳ × تعداد اولی‌ها) + (۲ × تعداد دومی‌ها) +
-                (۱ × تعداد سومی‌ها).
-              </li>
-              <li>
-                سه بازیکن با بیشترین امتیاز عملکرد، برترین‌های ماه‌اند؛ این امتیاز
-                با امتیاز شطرنجی داخل آرنا فرق دارد.
-              </li>
-              <li>
-                اگر امتیاز عملکرد دو یا چند بازیکن برابر باشد، همه در همان جایگاه
-                مشترک نمایش داده می‌شوند و نفر بعدی با امتیاز کمتر جایگاه بعدی را
-                می‌گیرد؛ مثلاً دو نفر مشترکاً دوم می‌شوند و نفر بعدی سوم. اگر هر سه
-                جایگاه مشترک باشند، همهٔ نفرات آن جایگاه‌ها نمایش داده می‌شوند.
-              </li>
-            </ul>
-          </section>
-
-          <p className="border-t border-[#3A3A3A] pt-3 text-[10px] leading-5 text-slate-500">
-            اگر در ماه جاری هنوز آرنای تمام‌شده‌ای در یک تایم‌کنترل نباشد، کارت
-            همان تایم‌کنترل پیام خالی بودن را نشان می‌دهد. نتیجهٔ آرنای جاری بعد از
-            پایان و نهایی‌شدنش به‌طور خودکار اضافه می‌شود.
-          </p>
+        <div className="mt-3 text-[11px] leading-6">
+          <ArenaMonthlyAwardsHelp />
         </div>
       </div>
     </div>,
@@ -1511,9 +1715,6 @@ function ArenaTimelineSection({
   loading: boolean
   error: string | null
 }) {
-  const [helpOpen, setHelpOpen] = useState(false)
-  const closeHelp = useCallback(() => setHelpOpen(false), [])
-
   return (
     <section
       className="mt-5 overflow-hidden rounded-xl border border-[#3A3A3A] bg-[#1E1E1E]"
@@ -1524,18 +1725,8 @@ function ArenaTimelineSection({
           <Crown className="h-3.5 w-3.5 text-amber-300" />
           بازیکنان برتر این ماه
         </h2>
-        <button
-          type="button"
-          onClick={() => setHelpOpen(true)}
-          aria-label="توضیح انتخاب بازیکنان برتر این ماه"
-          title="بازیکنان برتر چطور محاسبه می‌شوند؟"
-          data-testid="arena-timeline-help"
-          className="grid h-6 w-6 place-items-center rounded-full border border-[#3A3A3A] bg-[#242424] text-slate-400 transition hover:border-slate-500 hover:text-slate-100"
-        >
-          <HelpCircle className="h-3.5 w-3.5" />
-        </button>
+        <ArenaTimelineHelpButton />
       </div>
-      {helpOpen ? <ArenaTimelineHelpDialog onClose={closeHelp} /> : null}
       {loading && !timeline ? (
         <div className="flex items-center justify-center gap-2 px-4 py-8 text-xs text-slate-400">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -1549,10 +1740,15 @@ function ArenaTimelineSection({
           {error}
         </p>
       ) : timeline ? (
-        <div className="grid grid-cols-3 gap-1.5 p-2 sm:gap-3 sm:p-4">
-          {timeline.categories.map((entry) => (
-            <ArenaTimelineCard key={entry.category} timeline={entry} />
-          ))}
+        <div className="grid grid-cols-3 gap-0">
+          {[...timeline.categories]
+            .sort(
+              (a, b) =>
+                CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category),
+            )
+            .map((entry) => (
+              <ArenaTimelineCard key={entry.category} timeline={entry} />
+            ))}
         </div>
       ) : null}
     </section>
@@ -1574,26 +1770,67 @@ function ArenaListPanel({
   onTabChange: (tab: ArenaListTab) => void
   onSelect: (arenaId: string) => void
 }) {
-  const events =
+  const [category, setCategory] = useState<ArenaCategory | 'all'>('all')
+  const events = (
     tab === 'active' ? state.active : tab === 'upcoming' ? state.upcoming : state.history
+  ).filter((event) => category === 'all' || event.category === category)
   const counts: Record<ArenaListTab, number> = {
     active: state.active.length,
     upcoming: state.upcoming.length,
     history: state.history.length,
   }
-  const total = counts.active + counts.upcoming + counts.history
 
   return (
     <section
       className="overflow-hidden rounded-xl border border-[#3A3A3A] bg-[#1E1E1E]"
       data-testid="arena-list-card"
     >
-      <div className="flex items-center justify-between gap-2 px-3 pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-3">
         <h2 className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
           <ListOrdered className="h-3.5 w-3.5 text-sky-300" />
           آرناها
         </h2>
-        <span className="text-[10px] text-slate-500">{fa(total)} رقابت</span>
+        <div
+          className="flex items-center gap-1"
+          role="group"
+          aria-label="فیلتر تایم‌کنترل"
+        >
+          <button
+            type="button"
+            onClick={() => setCategory('all')}
+            aria-pressed={category === 'all'}
+            data-testid="arena-filter-all"
+            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+              category === 'all'
+                ? 'border-sky-300/60 bg-sky-400/10 text-sky-200'
+                : 'border-[#3A3A3A] bg-[#242424] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            همه
+          </button>
+          {(['bullet', 'blitz', 'rapid'] as ArenaCategory[]).map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => setCategory(item)}
+              aria-pressed={category === item}
+              aria-label={CATEGORY_LABEL[item]}
+              title={CATEGORY_LABEL[item]}
+              data-testid={`arena-filter-${item}`}
+              className={`grid h-6 w-6 place-items-center rounded-full border transition ${
+                category === item
+                  ? 'border-sky-300/60 bg-sky-400/10'
+                  : 'border-[#3A3A3A] bg-[#242424] opacity-70 hover:opacity-100'
+              }`}
+            >
+              <img
+                src={CATEGORY_ICON[item]}
+                alt={CATEGORY_LABEL[item]}
+                className="h-3.5 w-3.5 object-contain"
+              />
+            </button>
+          ))}
+        </div>
       </div>
       <div
         className="mt-1 flex border-b border-[#3A3A3A] px-1"
@@ -1664,7 +1901,7 @@ function ArenaListPanel({
                         className="h-8 w-8 shrink-0 object-contain"
                       />
                       <span className="text-xs font-bold text-slate-300">
-                        {rawTimeControlLabel(event.timeControlMs, event.incrementMs)}
+                        {formatArenaTimeControl(event.timeControlMs, event.incrementMs)}
                       </span>
                     </span>
                   </div>

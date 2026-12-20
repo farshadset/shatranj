@@ -14,6 +14,7 @@ for (const line of fs.readFileSync('.env.local', 'utf8').split('\n')) {
   }
 }
 
+import { arenaCategoryForTimeControl } from '../src/lib/arena/category'
 import type { ArenaCategory } from '../src/lib/arena/types'
 import {
   arenaAwardPoints,
@@ -25,6 +26,8 @@ import { getSupabaseAdmin } from '../src/lib/profile/supabase-persistence'
 interface ArenaRow {
   id: string
   category: ArenaCategory
+  time_control_ms: number
+  increment_ms: number
   ends_at: string
 }
 
@@ -93,7 +96,7 @@ async function main(): Promise<void> {
   const arenas = await fetchAll<ArenaRow>((from, to) =>
     admin
       .from('arena_events')
-      .select('id, category, ends_at')
+      .select('id, category, time_control_ms, increment_ms, ends_at')
       .not('finalized_at', 'is', null)
       .eq('is_published', true)
       .is('cancelled_at', null)
@@ -128,8 +131,12 @@ async function main(): Promise<void> {
   const awards: AwardRow[] = []
   const combos = new Set<string>()
   for (const arena of arenas) {
+    const category = arenaCategoryForTimeControl(
+      Number(arena.time_control_ms),
+      Number(arena.increment_ms),
+    )
     const monthKey = timelineMonthKeyForIso(arena.ends_at)
-    combos.add(`${monthKey}|${arena.category}`)
+    combos.add(`${monthKey}|${category}`)
     const list = participantsByArena.get(arena.id) ?? []
     const byId = new Map(list.map((row) => [row.profile_id, row]))
     for (const placement of assignArenaPlaces(
@@ -151,7 +158,7 @@ async function main(): Promise<void> {
         arena_id: arena.id,
         profile_id: participant.profile_id,
         username: participant.username,
-        category: arena.category,
+        category,
         month_key: monthKey,
         place: placement.place,
         points: arenaAwardPoints(placement.place),

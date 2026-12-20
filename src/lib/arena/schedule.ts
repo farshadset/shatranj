@@ -15,6 +15,13 @@ const timeFormatter = new Intl.DateTimeFormat('fa-IR', {
   minute: '2-digit',
 })
 
+const matchTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: TIME_ZONE,
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+
 const dayFormatter = new Intl.DateTimeFormat('en-CA', {
   timeZone: TIME_ZONE,
   year: 'numeric',
@@ -38,6 +45,12 @@ export function formatArenaTime(iso: string): string {
   const ms = Date.parse(iso)
   if (!Number.isFinite(ms)) return '—'
   return timeFormatter.format(new Date(ms))
+}
+
+export function formatArenaMatchTime(iso: string): string {
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return '—'
+  return matchTimeFormatter.format(new Date(ms))
 }
 
 export function formatArenaSchedule(startsAt: string, endsAt: string): string {

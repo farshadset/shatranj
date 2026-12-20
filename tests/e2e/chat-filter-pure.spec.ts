@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 import { filterChatText } from '@/lib/moderation/chat-filter'
 import { usernameValidationMessage } from '@/lib/profile/username'
 import { validateClubInput } from '@/lib/clubs/rules'
+import { validateClubChallengeInput } from '@/lib/clubs/challenges'
 
 /**
  * The shared content rule and the fields it is wired into.
@@ -79,12 +80,23 @@ test.describe('the filter is applied to names, not only chat', () => {
 
   test('club names and descriptions', () => {
     expect(
-      validateClubInput({ name: 'عقاب‌های تهران', tag: 'EAGLE', description: 'یک باشگاه شطرنجی' }).ok,
+      validateClubInput({ name: 'عقاب', tag: 'EAGLE', description: 'یک باشگاه شطرنجی' }).ok,
     ).toBe(true)
     expect(validateClubInput({ name: 'باشگاه کیر', tag: 'BAD' }).ok).toBe(false)
     expect(
       validateClubInput({ name: 'باشگاه عقاب', tag: 'BAD', description: 'توضیح سکس' }).ok,
     ).toBe(false)
+  })
+
+  test('club challenge descriptions', () => {
+    const now = Date.parse('2026-12-21T10:00:00.000Z')
+    const base = {
+      startsAt: '2026-12-22T10:00:00.000Z',
+      endsAt: '2026-12-22T12:00:00.000Z',
+      timeControl: '3|2 blitz',
+    }
+    expect(validateClubChallengeInput({ ...base, description: 'بازی دوستانه' }, now).ok).toBe(true)
+    expect(validateClubChallengeInput({ ...base, description: 'توضیح سکس' }, now).ok).toBe(false)
   })
 })
 

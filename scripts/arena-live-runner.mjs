@@ -184,6 +184,7 @@ const DEFAULTS = {
   startDelaySeconds: 2,
   bots: 8,
   botPrefix: 'ArenaBot',
+  botNames: '',
   botPassword: '',
   engine: 'stockfish',
   stockfishPath: '',
@@ -257,6 +258,7 @@ Options:
   --start-delay-seconds <n>   Default 2
   --bots <n>                  Default 8
   --bot-prefix <text>         Default ArenaBot
+  --bot-names <list>          Comma-separated usernames; overrides --bots and --bot-prefix
   --bot-password <text>       Default from ARENA_BOT_PASSWORD or local default
   --engine <stockfish|scripted> Bot move source (default: stockfish)
   --stockfish-path <file>     Stockfish binary (default: engine-native/stockfish-macos)
@@ -1314,7 +1316,7 @@ async function playGame(ctx, bot, match) {
             to,
             ...(promotion ? { promotion } : {}),
           },
-          expectedCodes: ['NOT_YOUR_TURN', 'GAME_ABORTED', 'GAME_OVER', 'INVALID_MOVE'],
+          expectedCodes: ['NOT_YOUR_TURN', 'GAME_ABORTED', 'GAME_OVER', 'GAME_FINISHED', 'TIMEOUT', 'INVALID_MOVE'],
         })
       } catch (error) {
         match.snapshotVersion = null
@@ -1832,6 +1834,11 @@ async function main() {
     throw new Error('--engine must be either stockfish or scripted')
   }
   const botPassword = options.botPassword || envValue('ARENA_BOT_PASSWORD') || 'ArenaBot-local-2026'
+  const botNames = String(options.botNames ?? '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean)
+  if (botNames.length > 0) options.bots = botNames.length
   options.arenaIdForRun = options.arenaId || ''
 
   const runStartedAt = Date.now()
@@ -1852,6 +1859,7 @@ async function main() {
     startDelaySeconds: options.startDelaySeconds,
     botCount: options.bots,
     botPrefix: options.botPrefix,
+    botNames: botNames.length > 0 ? botNames : null,
     engine: options.engine,
     stockfishPath: options.engine === 'stockfish' ? (options.stockfishPath || defaultStockfishPath()) : null,
     pollMs: options.pollMs,
@@ -1887,17 +1895,17 @@ async function main() {
     const stockfishPath = options.stockfishPath || defaultStockfishPath()
     const levelOccurrences = new Map()
     for (let index = 0; index < options.bots; index += 1) {
-      let username
+      let username = botNames[index] ?? ''
       let skill = null
       let movetimeMs = null
       if (options.engine === 'stockfish') {
         skill = levelForBot(index, options.bots, stockfishLevels)
         const seen = (levelOccurrences.get(skill) ?? 0) + 1
         levelOccurrences.set(skill, seen)
-        username = `${options.botPrefix}-L${skill}${seen > 1 ? `-${seen}` : ''}`
+        username = username || `${options.botPrefix}-L${skill}${seen > 1 ? `-${seen}` : ''}`
         movetimeMs = options.thinkMs > 0 ? options.thinkMs : stockfishMovetimeFor(skill)
       }
-      const account = await authenticateBot(http, logger, options, index, botPassword, username)
+      const account = await authenticateBot(http, logger, options, index, botPassword, username || undefined)
       let engine = null
       if (options.engine === 'stockfish') {
         engine = new StockfishEngine({

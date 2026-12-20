@@ -10,7 +10,6 @@
 
 import { filterChatText, NAME_BLOCKED_MESSAGE } from '@/lib/moderation/chat-filter'
 
-export const CLUB_MEMBER_CAP = 50
 export const CLUB_NAME_MIN = 3
 export const CLUB_NAME_MAX = 7
 export const CLUB_DESCRIPTION_MAX = 30
@@ -40,6 +39,22 @@ const EMBLEM_LABELS: Record<ClubEmblem, string> = {
   dragon: 'اژدها',
   knight: 'اسب',
   rocket: 'موشک',
+}
+
+const EMBLEM_TAGS: Record<ClubEmblem, string> = {
+  bolt: 'BOLT',
+  crown: 'CROWN',
+  flame: 'FLAME',
+  shield: 'SHLD',
+  star: 'STAR',
+  dragon: 'DRGN',
+  knight: 'KNGT',
+  rocket: 'RCKT',
+}
+
+/** Clubs created without a tag form still need one for the war tables and listings. */
+export function clubTagForEmblem(emblem: ClubEmblem): string {
+  return EMBLEM_TAGS[emblem]
 }
 
 export function isClubEmblem(value: unknown): value is ClubEmblem {

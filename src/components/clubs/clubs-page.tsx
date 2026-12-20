@@ -27,7 +27,6 @@ import {
 } from '@/lib/clubs/client'
 import {
   CLUB_DESCRIPTION_MAX,
-  CLUB_MEMBER_CAP,
   CLUB_NAME_MAX,
   CLUB_TAG_MAX,
   type ClubEmblem as EmblemId,
@@ -46,12 +45,12 @@ const labelClass = 'club-label block space-y-2 text-xs font-bold'
 
 const CLUB_GUIDE_RULES: ClubGuideRule[] = [
   {
-    title: 'یک باشگاه، یک تیم',
-    body: `هر بازیکن فقط عضو یک باشگاه است و هر باشگاه تا ${CLUB_MEMBER_CAP.toLocaleString('fa-IR')} عضو می‌پذیرد؛ پس هر عضو، بخشی از یک تیم واحد است.`,
+    title: 'یک باشگاه برای هر بازیکن',
+    body: 'هر بازیکن فقط عضو یک باشگاه است و باشگاه محدودیتی برای جذب عضو ندارد. برای عضویت در باشگاه دیگر باید از باشگاه فعلی خارج شوی.',
   },
   {
     title: 'ساخت و عضویت',
-    body: 'با ساخت باشگاه مدیر آن می‌شوی و بقیه از همین فهرست به تو می‌پیوندند؛ نام، توضیح و نشان باشگاه را هم خودت انتخاب می‌کنی.',
+    body: 'با ساخت باشگاه مدیر آن می‌شوی و بقیه از همین فهرست به تو می‌پیوندند. اگر عضو باشگاهی هستی، برای ساخت باشگاه تازه اول از آن خارج شو.',
   },
   {
     title: 'جنگ ماهانه',
@@ -125,23 +124,26 @@ export function ClubsPage({
                 className="club-rule mb-4 flex flex-wrap items-center justify-between gap-2 border-b pb-3"
               >
                 {viewer ? (
-                  myClub ? (
-                    <Link
-                      href={`/clubs/${myClub.id}`}
-                      className="club-btn-primary inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-black transition disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      باشگاه من
-                    </Link>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setShowCreate((open) => !open)}
-                      className={primaryButton}
-                    >
-                      <Plus className="h-4 w-4" strokeWidth={4} />
-                      ساخت باشگاه
-                    </button>
-                  )
+                  <div className="flex flex-wrap items-center gap-2">
+                    {myClub ? (
+                      <Link
+                        href={`/clubs/${myClub.id}`}
+                        className="club-btn-primary inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-black transition disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        باشگاه من
+                      </Link>
+                    ) : null}
+                    {!myClub ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowCreate((open) => !open)}
+                        className={primaryButton}
+                      >
+                        <Plus className="h-4 w-4" strokeWidth={4} />
+                        ساخت باشگاه
+                      </button>
+                    ) : null}
+                  </div>
                 ) : (
                   <Link href="/login" className={primaryButton}>
                     ورود برای عضویت

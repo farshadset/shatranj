@@ -186,12 +186,14 @@ export function ClubFlag({
 export function EmblemPicker({
   value,
   onChange,
+  label = 'نشان باشگاه',
 }: {
   value: ClubEmblem
   onChange: (emblem: ClubEmblem) => void
+  label?: string
 }) {
   return (
-    <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="نشان باشگاه">
+    <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={label}>
       {CLUB_EMBLEMS.map((emblem) => {
         const selected = emblem.id === value
         return (

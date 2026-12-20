@@ -1,5 +1,7 @@
 import type { RoomSession } from '@/lib/chess/types'
 import type {
+  ClubChallengeInbox,
+  ClubChallengeView,
   ClubDetail,
   ClubsOverview,
   WarState,
@@ -158,6 +160,38 @@ export function setClubWarEnabled(
   return request<{ ok: true }>(
     `/api/clubs/${encodeURIComponent(clubId)}/war`,
     { method: 'PUT', body: JSON.stringify({ enabled }) },
+  )
+}
+
+export function fetchClubChallengeInbox(clubId: string): Promise<ClubChallengeInbox> {
+  return request<ClubChallengeInbox>(
+    `/api/clubs/${encodeURIComponent(clubId)}/challenges`,
+  )
+}
+
+export function sendClubChallenge(
+  clubId: string,
+  input: {
+    startsAt: string
+    endsAt: string
+    timeControl: string
+    description: string
+  },
+): Promise<{ challenge: ClubChallengeView }> {
+  return request<{ challenge: ClubChallengeView }>(
+    `/api/clubs/${encodeURIComponent(clubId)}/challenges`,
+    { method: 'POST', body: JSON.stringify(input) },
+  )
+}
+
+export function respondClubChallenge(
+  clubId: string,
+  challengeId: string,
+  action: 'accept' | 'reject',
+): Promise<{ challenge: ClubChallengeView; pendingCount: number }> {
+  return request<{ challenge: ClubChallengeView; pendingCount: number }>(
+    `/api/clubs/${encodeURIComponent(clubId)}/challenges/${encodeURIComponent(challengeId)}`,
+    { method: 'PATCH', body: JSON.stringify({ action }) },
   )
 }
 

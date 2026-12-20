@@ -3,7 +3,6 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react'
-import { createPortal } from 'react-dom'
 import {
   ChevronLeft,
   Info,
@@ -23,6 +22,8 @@ import { IranSearchIcon } from '@/components/clubs/iran-search-icon'
 import { ClubPageShell } from '@/components/clubs/club-shell'
 import { EmblemArtwork, EmblemPicker, CLUB_FLAG_EMBLEM_TINT } from '@/components/clubs/club-emblem'
 import { ClubLayersEditor } from '@/components/clubs/club-layers-editor'
+import { ChallengeComposeDialog, ChallengeInboxDialog } from '@/components/clubs/club-challenges'
+import { ClubDialogLayer } from '@/components/clubs/club-dialog-layer'
 import type { ClubThemeId } from '@/components/clubs/club-theme-switcher'
 import {
   ClubClientError,
@@ -36,7 +37,6 @@ import {
 } from '@/lib/clubs/client'
 import {
   CLUB_DESCRIPTION_MAX,
-  CLUB_MEMBER_CAP,
   CLUB_NAME_MAX,
   CLUB_TAG_MAX,
   warWindow,
@@ -75,18 +75,20 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
   const [memberCard, setMemberCard] = useState<ClubMemberView | null>(null)
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
   const [managementOpen, setManagementOpen] = useState(false)
+  const [challengeDialog, setChallengeDialog] = useState<'inbox' | 'send' | null>(null)
 
   useEffect(() => {
-    if (!confirmRequest && !memberCard && !managementOpen) return
+    if (!confirmRequest && !memberCard && !managementOpen && !challengeDialog) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       setConfirmRequest(null)
       setMemberCard(null)
       setManagementOpen(false)
+      setChallengeDialog(null)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [confirmRequest, memberCard, managementOpen])
+  }, [confirmRequest, memberCard, managementOpen, challengeDialog])
 
   const load = useCallback(async () => {
     setError(null)
@@ -243,7 +245,12 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
 
   const isMember = club?.myRole != null
   const isLeader = club?.myRole === 'leader'
-  const full = (club?.memberCount ?? 0) >= CLUB_MEMBER_CAP
+  const otherMembership =
+    club?.viewerMembership && club.viewerMembership.clubId !== club.id
+      ? club.viewerMembership
+      : null
+  const canSendChallenge = Boolean(viewer && otherMembership?.role === 'leader')
+  const pendingChallenges = club?.incomingChallengeCount ?? 0
 
   return (
     <ClubPageShell
@@ -429,19 +436,43 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
                   >
                     {!isMember ? (
                       viewer ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleJoin()}
-                          disabled={busy || full}
-                          className={primaryButton}
-                        >
-                          {busy ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <UserPlus className="h-4 w-4" />
-                          )}
-                          {full ? 'باشگاه پر است' : 'عضویت در باشگاه'}
-                        </button>
+                        otherMembership ? (
+                          <>
+                            {canSendChallenge ? (
+                              <button
+                                type="button"
+                                onClick={() => setChallengeDialog('send')}
+                                className={primaryButton}
+                                data-testid="club-challenge-send-button"
+                              >
+                                <Swords className="h-4 w-4" />
+                                چالش
+                              </button>
+                            ) : null}
+                            <Link
+                              href={`/clubs/${otherMembership.clubId}`}
+                              className={secondaryButton}
+                              title="تو در حال حاضر عضو یک باشگاه هستی."
+                            >
+                              <Shield className="h-4 w-4" />
+                              باشگاه من
+                            </Link>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleJoin()}
+                            disabled={busy}
+                            className={primaryButton}
+                          >
+                            {busy ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <UserPlus className="h-4 w-4" />
+                            )}
+                            عضویت در باشگاه
+                          </button>
+                        )
                       ) : (
                         <Link href="/login" className={primaryButton}>
                           <UserPlus className="h-4 w-4" />
@@ -450,6 +481,28 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
                       )
                     ) : (
                       <>
+                        <button
+                          type="button"
+                          onClick={() => setChallengeDialog('inbox')}
+                          className={`${primaryButton} relative`}
+                          aria-label={
+                            pendingChallenges > 0
+                              ? `چالش‌های باشگاه، ${pendingChallenges.toLocaleString('fa-IR')} در انتظار`
+                              : 'چالش‌های باشگاه'
+                          }
+                          data-testid="club-challenge-inbox-button"
+                        >
+                          <Swords className="h-4 w-4" />
+                          چالش
+                          {pendingChallenges > 0 ? (
+                            <span
+                              className="absolute -left-2 -top-2 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border border-[#ffe9a8] bg-[#a92f2f] px-1 text-[10px] font-black text-white shadow"
+                              dir="ltr"
+                            >
+                              {pendingChallenges.toLocaleString('fa-IR')}
+                            </span>
+                          ) : null}
+                        </button>
                         {!isLeader ? (
                           <button
                             type="button"
@@ -530,6 +583,24 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
             </div>
           </div>
         )}
+
+        {challengeDialog === 'send' && club ? (
+          <ChallengeComposeDialog club={club} onClose={() => setChallengeDialog(null)} />
+        ) : null}
+
+        {challengeDialog === 'inbox' && club ? (
+          <ChallengeInboxDialog
+            club={club}
+            canRespond={isLeader}
+            onClose={() => setChallengeDialog(null)}
+            onChanged={(pendingCount) => {
+              setClub((current) =>
+                current ? { ...current, incomingChallengeCount: pendingCount } : current,
+              )
+              void load()
+            }}
+          />
+        ) : null}
 
         {managementOpen && isLeader && club ? (
           <ManagementDialog
@@ -684,29 +755,6 @@ function ClubStats({ club }: { club: ClubDetail }) {
   )
 }
 
-function ClubDialogLayer({
-  onClose,
-  children,
-}: {
-  onClose: () => void
-  children: React.ReactNode
-}) {
-  const [host, setHost] = useState<HTMLElement | null>(null)
-
-  useEffect(() => {
-    setHost(document.querySelector<HTMLElement>('[data-club-theme]'))
-  }, [])
-
-  if (!host) return null
-
-  return createPortal(
-    <div className="club-dialog-layer" role="presentation" onClick={onClose}>
-      {children}
-    </div>,
-    host,
-  )
-}
-
 function InfoDialog({
   title,
   body,
@@ -802,9 +850,8 @@ function MembersCard({
       <div className="club-rule flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
         <div className="flex items-center gap-2">
           <Users className="club-gold h-4 w-4" />
-          <h2 className="club-gold text-sm font-black" dir="ltr">
-            {club.memberCount.toLocaleString('fa-IR')} /{' '}
-            {CLUB_MEMBER_CAP.toLocaleString('fa-IR')}
+          <h2 className="club-gold text-sm font-black">
+            {club.memberCount.toLocaleString('fa-IR')} عضو
           </h2>
           {isLeader && onOpenManagement ? (
             <button

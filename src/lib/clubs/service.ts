@@ -3,7 +3,6 @@ import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { recordModerationBlock } from '@/lib/moderation/events'
 import { ClubError, translateClubError } from '@/lib/clubs/errors'
 import {
-  CLUB_MEMBER_CAP,
   clubNameCandidates,
   isClubEmblem,
   validateClubInput,
@@ -20,10 +19,10 @@ import type {
 /**
  * Clubs, as the API and the pages need them.
  *
- * Every write that has a rule (one membership, the cap, the leader-only switch) goes
- * through a SQL function and is reported with a `ClubError` the route can hand back
- * unchanged. Reads are assembled here because a club card needs a count, a leader's
- * name and a viewer's own role, and those live in three tables.
+ * Every write that has a rule (membership, one created club, the leader-only switch)
+ * goes through a SQL function and is reported with a `ClubError` the route can hand
+ * back unchanged. Reads are assembled here because a club card needs a count, a
+ * leader's name and a viewer's own role, and those live in three tables.
  *
  * The generated database types predate these tables, so reads and writes go through
  * `as never` casts — the same escape `lib/discounts` and `lib/admin/scale` use for
@@ -308,7 +307,7 @@ export async function getClubDetail(
   const club = await fetchClubRow(clubId)
   if (!club) throw new ClubError(404, 'CLUB_NOT_FOUND', 'این باشگاه پیدا نشد یا منحل شده است.')
 
-  const [memberResult, settingsResult, scoreResult] = await Promise.all([
+  const [memberResult, settingsResult, scoreResult, challengeCountResult] = await Promise.all([
     table('club_members')
       .select('*')
       .eq('club_id', clubId)
@@ -320,10 +319,15 @@ export async function getClubDetail(
     table('club_war_scores')
       .select('points')
       .eq('club_id', clubId),
+    table('club_challenges')
+      .select('id', { count: 'exact', head: true })
+      .eq('to_club_id', clubId)
+      .eq('status', 'pending'),
   ])
   if (memberResult.error) throw memberResult.error
   if (settingsResult.error) throw settingsResult.error
   if (scoreResult.error) throw scoreResult.error
+  if (challengeCountResult.error) throw challengeCountResult.error
 
   const members = (memberResult.data ?? []) as MemberRow[]
   const { data: settingsData } = settingsResult
@@ -353,6 +357,13 @@ export async function getClubDetail(
   const myMember = viewer
     ? members.find((member) => member.profile_id === viewer.profileId) ?? null
     : null
+  const otherMembership =
+    viewer && !myMember ? await fetchMembership(viewer.profileId) : null
+  const viewerMembership = myMember
+    ? { clubId: clubId, role: myMember.role }
+    : otherMembership
+      ? { clubId: otherMembership.club_id, role: otherMembership.role }
+      : null
   const myRole = myMember?.role ?? null
   const leaderUsername = profileMap.get(club.leader_profile_id)?.username ?? null
   const rating = memberViews.length
@@ -372,8 +383,12 @@ export async function getClubDetail(
     members: memberViews,
     warPoints,
     myRole,
+    viewerMembership,
     warEnabled: Boolean((settingsData as { enabled?: boolean } | null)?.enabled),
     canManage: myRole === 'leader',
+    ...(myMember
+      ? { incomingChallengeCount: Number(challengeCountResult.count ?? 0) }
+      : {}),
   }
 }
 
@@ -488,11 +503,7 @@ export async function getClubsOverview(
         warPoints: warPoints.get(club.id) ?? 0,
       }),
     )
-    .sort((left, right) => {
-      if (left.memberCount >= CLUB_MEMBER_CAP && right.memberCount < CLUB_MEMBER_CAP) return 1
-      if (right.memberCount >= CLUB_MEMBER_CAP && left.memberCount < CLUB_MEMBER_CAP) return -1
-      return right.rating - left.rating
-    })
+    .sort((left, right) => right.rating - left.rating)
 
   const myClub =
     viewer && myMembership

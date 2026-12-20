@@ -109,8 +109,9 @@ export function compareTimelineStandings(
 }
 
 /**
- * Arena places use points then wins; players equal on both share a place, so a
- * sign-up timestamp never decides a monthly timeline.
+ * Arena places are dense by arena points, then games played: equal points are
+ * split by more games first, while players with the same points and games share
+ * a place. Ties never skip a place or the monthly points that come with it.
  */
 export function assignArenaPlaces(participants: TimelineParticipantInput[]): ArenaPlacement[] {
   const eligible = participants
@@ -118,22 +119,22 @@ export function assignArenaPlaces(participants: TimelineParticipantInput[]): Are
     .slice()
     .sort((a, b) => {
       if (b.points !== a.points) return b.points - a.points
-      if (b.wins !== a.wins) return b.wins - a.wins
+      if (b.gamesPlayed !== a.gamesPlayed) return b.gamesPlayed - a.gamesPlayed
       return a.profileId.localeCompare(b.profileId)
     })
 
   let previousPoints: number | null = null
-  let previousWins: number | null = null
+  let previousGames: number | null = null
   let currentPlace = 0
-  return eligible.map((participant, index) => {
+  return eligible.map((participant) => {
     if (
       previousPoints === null ||
       participant.points !== previousPoints ||
-      participant.wins !== previousWins
+      participant.gamesPlayed !== previousGames
     ) {
-      currentPlace = index + 1
+      currentPlace += 1
       previousPoints = participant.points
-      previousWins = participant.wins
+      previousGames = participant.gamesPlayed
     }
     return { profileId: participant.profileId, place: currentPlace }
   })

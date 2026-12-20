@@ -10,8 +10,9 @@ import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
 import type { RoomSession } from '@/lib/chess/types'
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { finalFensForRooms } from '@/lib/history/site-games'
+import { arenaCategoryForTimeControl } from './category'
 import { ArenaError, translateArenaError } from './errors'
-import { timelineMonthKeyForIso } from './timeline'
+import { assignArenaPlaces, timelineMonthKeyForIso } from './timeline'
 import type {
   ArenaCategory,
   ArenaCategoryRatings,
@@ -132,7 +133,10 @@ function toEventView(
   return {
     id: row.id,
     title: row.title,
-    category: row.category,
+    category: arenaCategoryForTimeControl(
+      Number(row.time_control_ms),
+      Number(row.increment_ms),
+    ),
     timeControlMs: Number(row.time_control_ms),
     incrementMs: Number(row.increment_ms),
     minRating: Number(row.min_rating),
@@ -850,6 +854,7 @@ async function buildArenaState(
         .select('*')
         .eq('arena_id', selectedEvent.id)
         .order('points', { ascending: false })
+        .order('games_played', { ascending: false })
         .order('wins', { ascending: false })
         .order('joined_at', { ascending: true })
         .limit(100),
@@ -872,7 +877,7 @@ async function buildArenaState(
       table('arena_matches')
         .select('*')
         .eq('arena_id', selectedEvent.id)
-        .in('status', ['finished', 'cancelled'])
+        .eq('status', 'finished')
         .order('created_at', { ascending: false })
         .limit(12),
       table('arena_matches')
@@ -882,7 +887,7 @@ async function buildArenaState(
       table('arena_matches')
         .select('id', { count: 'exact', head: true })
         .eq('arena_id', selectedEvent.id)
-        .in('status', ['finished', 'cancelled']),
+        .eq('status', 'finished'),
     ])
     if (standingsRes.error) throw standingsRes.error
     if (awardsRes.error) throw awardsRes.error
@@ -897,10 +902,25 @@ async function buildArenaState(
         Number(row.points),
       ]),
     )
-    const standings = ((standingsRes.data ?? []) as ParticipantRow[]).map((row, index) =>
+    const participantRows = (standingsRes.data ?? []) as ParticipantRow[]
+    const placeByProfile = new Map(
+      assignArenaPlaces(
+        participantRows.map((row) => ({
+          arenaId: selectedEvent.id,
+          profileId: row.profile_id,
+          username: row.username,
+          points: Number(row.points),
+          gamesPlayed: Number(row.games_played),
+          wins: Number(row.wins),
+          draws: Number(row.draws),
+          losses: Number(row.losses),
+        })),
+      ).map((placement) => [placement.profileId, placement.place]),
+    )
+    const standings = participantRows.map((row, index) =>
       toStanding(
         row,
-        index + 1,
+        placeByProfile.get(row.profile_id) ?? index + 1,
         viewer?.profileId ?? null,
         awardPointsByProfile.get(row.profile_id) ?? 0,
       ),
@@ -908,14 +928,25 @@ async function buildArenaState(
     const myParticipant = myStandingRes.data as ParticipantRow | null
     let myStanding = standings.find((row) => row.isMe) ?? null
     if (myParticipant && !myStanding) {
-      const { count, error: countError } = await table('arena_participants')
-        .select('profile_id', { count: 'exact', head: true })
+      const { data: higherRows, error: countError } = await table('arena_participants')
+        .select('points, games_played')
         .eq('arena_id', selectedEvent.id)
-        .gt('points', Number(myParticipant.points))
+        .gt('games_played', 0)
       if (countError) throw countError
+      const myPoints = Number(myParticipant.points)
+      const myGames = Number(myParticipant.games_played)
+      const higherDistinct = new Set(
+        ((higherRows ?? []) as Array<{ points: number; games_played: number }>)
+          .map((row) => ({ points: Number(row.points), games: Number(row.games_played) }))
+          .filter(
+            (row) =>
+              row.points > myPoints || (row.points === myPoints && row.games > myGames),
+          )
+          .map((row) => `${row.points}:${row.games}`),
+      ).size
       myStanding = toStanding(
         myParticipant,
-        Number(count ?? 0) + 1,
+        higherDistinct + 1,
         viewer?.profileId ?? null,
         awardPointsByProfile.get(myParticipant.profile_id) ?? 0,
       )

@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
+import { arenaCategoryForTimeControl } from './category'
 import { ArenaError } from './errors'
 import { isSameTehranDay } from './schedule'
 import { finalizeArena } from './service'
@@ -90,7 +91,10 @@ function toAdminArena(
   return {
     id: row.id,
     title: row.title,
-    category: row.category,
+    category: arenaCategoryForTimeControl(
+      Number(row.time_control_ms),
+      Number(row.increment_ms),
+    ),
     timeControlMs: Number(row.time_control_ms),
     incrementMs: Number(row.increment_ms),
     minRating: Number(row.min_rating),
@@ -171,10 +175,6 @@ function normalizeInput(input: ArenaInput, current?: ArenaRow): {
   if (title.length < 2 || title.length > 80) {
     throw new ArenaError(400, 'INVALID_TITLE', 'عنوان آرنا باید بین ۲ تا ۸۰ نویسه باشد.')
   }
-  const categoryRaw = String(input.category ?? current?.category ?? '')
-  if (categoryRaw !== 'bullet' && categoryRaw !== 'blitz' && categoryRaw !== 'rapid') {
-    throw new ArenaError(400, 'INVALID_CATEGORY', 'دسته‌بندی آرنا معتبر نیست.')
-  }
   const timeControlMs = Math.floor(Number(input.timeControlMs ?? current?.time_control_ms ?? 0))
   if (
     !Number.isFinite(timeControlMs) ||
@@ -220,7 +220,7 @@ function normalizeInput(input: ArenaInput, current?: ArenaRow): {
       : Boolean(input.isPublished)
   return {
     title,
-    category: categoryRaw,
+    category: arenaCategoryForTimeControl(timeControlMs, incrementMs),
     time_control_ms: timeControlMs,
     increment_ms: incrementMs,
     min_rating: minRating,

@@ -16,7 +16,10 @@ import {
 } from 'lucide-react'
 
 import type { AdminArena, AdminArenaData } from '@/lib/arena/admin'
-import { arenaCategoryForTimeControl } from '@/lib/arena/category'
+import {
+  arenaCategoryForTimeControl,
+  formatArenaTimeControl,
+} from '@/lib/arena/category'
 import { formatArenaSchedule, isSameTehranDay } from '@/lib/arena/schedule'
 import type { ArenaCategory, ArenaStatus } from '@/lib/arena/types'
 import {
@@ -254,14 +257,6 @@ function formFromArena(arena: AdminArena): FormState {
     startsAt,
     endsAt,
   }
-}
-
-function rawTimeControlLabel(arena: AdminArena): string {
-  const minutes = arena.timeControlMs / 60_000
-  const base = Number.isInteger(minutes)
-    ? String(minutes)
-    : String(Number(minutes.toFixed(2)))
-  return `${base}|${arena.incrementMs / 1000}`
 }
 
 export function AdminArenaManager({ initialData }: { initialData: AdminArenaData }) {
@@ -652,7 +647,7 @@ export function AdminArenaManager({ initialData }: { initialData: AdminArenaData
                 type="number"
                 min={0}
                 max={60}
-                step={1}
+                step="any"
                 value={form.incrementSeconds}
                 onChange={(event) =>
                   setForm((current) => {
@@ -902,7 +897,7 @@ export function AdminArenaManager({ initialData }: { initialData: AdminArenaData
                             className="h-8 w-8 shrink-0 object-contain"
                           />
                           <span className="text-xs font-bold text-slate-300">
-                            {rawTimeControlLabel(arena)}
+                            {formatArenaTimeControl(arena.timeControlMs, arena.incrementMs)}
                           </span>
                         </span>
                       </div>

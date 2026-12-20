@@ -102,7 +102,7 @@ test.describe('arena timeline rules', () => {
     expect(compareTimelineStandings(third, fourth)).toBeLessThan(0)
   })
 
-  test('arena places award 3/2/1 and share ties without skipping the next place type', () => {
+  test('arena places are dense by arena points then games played so every distinct level earns the next monthly award', () => {
     expect(arenaAwardPoints(1)).toBe(3)
     expect(arenaAwardPoints(2)).toBe(2)
     expect(arenaAwardPoints(3)).toBe(1)
@@ -111,16 +111,20 @@ test.describe('arena timeline rules', () => {
     const places = assignArenaPlaces([
       participant('a1', 'p-b', 'B', 7, 4, 3),
       participant('a1', 'p-a', 'A', 7, 4, 3),
-      participant('a1', 'p-c', 'C', 7, 4, 2),
+      participant('a1', 'p-c', 'C', 7, 4, 1),
+      participant('a1', 'p-g', 'G', 7, 2, 2),
       participant('a1', 'p-d', 'D', 0, 0, 0),
       participant('a1', 'p-e', 'E', 3, 2, 1),
+      participant('a1', 'p-f', 'F', 0, 1, 0),
     ])
 
     expect(places).toEqual([
       { profileId: 'p-a', place: 1 },
       { profileId: 'p-b', place: 1 },
-      { profileId: 'p-c', place: 3 },
-      { profileId: 'p-e', place: 4 },
+      { profileId: 'p-c', place: 1 },
+      { profileId: 'p-g', place: 2 },
+      { profileId: 'p-e', place: 3 },
+      { profileId: 'p-f', place: 4 },
     ])
   })
 

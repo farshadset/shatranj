@@ -4,11 +4,21 @@ import Link from 'next/link'
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
 } from 'react'
-import { Loader2, Plus, Search, Shield, UserPlus } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import {
+  HelpCircle,
+  Loader2,
+  Plus,
+  Search,
+  Shield,
+  UserPlus,
+  X,
+} from 'lucide-react'
 
 import { PageRail } from '@/components/home/page-rail'
 import { ProfileAvatar } from '@/components/profile/profile-avatar'
@@ -22,14 +32,13 @@ import {
 } from '@/lib/clubs/client'
 import {
   CLUB_DESCRIPTION_MAX,
-  CLUB_MEMBER_CAP,
   CLUB_NAME_MAX,
-  CLUB_TAG_MAX,
+  clubTagForEmblem,
   type ClubEmblem as EmblemId,
 } from '@/lib/clubs/rules'
 import type { ClubSummary, ClubsOverview } from '@/lib/clubs/types'
 
-type ClubHubTab = 'overview' | 'members' | 'create' | 'join'
+type ClubHubTab = 'overview' | 'members' | 'join'
 
 const inputClass =
   'w-full rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2 text-sm text-slate-100 outline-none ring-[#b3b3b3] transition placeholder:text-slate-500 focus:ring-2'
@@ -95,10 +104,14 @@ export function ClubHubPage({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [activeTab, setActiveTab] = useState<ClubHubTab>(() =>
-    initialOverview?.myClub ? 'overview' : 'create',
+    initialOverview?.myClub ? 'overview' : 'join',
   )
+  const [createOpen, setCreateOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  const createTitleId = useId()
+  const helpTitleId = useId()
   const [name, setName] = useState('')
-  const [tag, setTag] = useState('')
   const [description, setDescription] = useState('')
   const [emblem, setEmblem] = useState<EmblemId>('bolt')
   const [createBusy, setCreateBusy] = useState(false)
@@ -107,6 +120,7 @@ export function ClubHubPage({
   const [joiningId, setJoiningId] = useState<string | null>(null)
   const [joinError, setJoinError] = useState<string | null>(null)
   const debounceRef = useRef<number | null>(null)
+  const firstLoadRef = useRef(true)
 
   const load = useCallback(async (term = '') => {
     setLoadError(null)
@@ -124,29 +138,63 @@ export function ClubHubPage({
   }, [])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    setHost(document.body)
+  }, [])
 
   useEffect(() => {
+    const first = firstLoadRef.current
+    firstLoadRef.current = false
+    if (first && initialOverview) return
     if (debounceRef.current) window.clearTimeout(debounceRef.current)
-    debounceRef.current = window.setTimeout(() => {
-      void load(search)
-    }, 280)
+    debounceRef.current = window.setTimeout(
+      () => {
+        void load(search)
+      },
+      first ? 0 : 280,
+    )
     return () => {
       if (debounceRef.current) window.clearTimeout(debounceRef.current)
     }
-  }, [search, load])
+  }, [search, load, initialOverview])
 
   const viewer = overview?.viewer ?? null
   const myClub = overview?.myClub ?? null
+  const canCreate = viewer !== null && !myClub
 
   useEffect(() => {
-    if (myClub && (activeTab === 'create' || activeTab === 'join')) {
-      setActiveTab('overview')
-    } else if (!myClub && (activeTab === 'overview' || activeTab === 'members')) {
-      setActiveTab('create')
+    if (!overview) return
+    if (myClub && activeTab === 'join') setActiveTab('overview')
+    if (!myClub && (activeTab === 'overview' || activeTab === 'members')) {
+      setActiveTab('join')
     }
-  }, [myClub, activeTab])
+  }, [overview, myClub, activeTab])
+
+  const closeCreate = useCallback(() => {
+    setCreateOpen(false)
+    setName('')
+    setDescription('')
+    setEmblem('bolt')
+    setCreateError(null)
+    setSuggestions([])
+  }, [])
+
+  useEffect(() => {
+    if (!createOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !createBusy) closeCreate()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [createOpen, createBusy, closeCreate])
+
+  useEffect(() => {
+    if (!helpOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setHelpOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [helpOpen])
 
   const submitCreate = useCallback(
     async (event: FormEvent) => {
@@ -158,26 +206,29 @@ export function ClubHubPage({
       try {
         const club = await createClub({
           name: name.trim(),
-          tag: tag.trim().toUpperCase(),
+          tag: clubTagForEmblem(emblem),
           description: description.trim(),
           emblem,
         })
         setName('')
-        setTag('')
         setDescription('')
         setEmblem('bolt')
-        setOverview((current) =>
-          current
-            ? {
-                ...current,
-                myClub: club,
-                clubs: current.clubs.map((item) =>
-                  item.id === club.id ? { ...item, isMine: true } : item,
-                ),
-              }
-            : current,
-        )
+        setOverview((current) => {
+          if (!current) return current
+          return {
+            ...current,
+            myClub: club,
+            clubs: current.clubs.some((item) => item.id === club.id)
+              ? current.clubs.map((item) =>
+                  item.id === club.id
+                    ? { ...item, isMine: true, memberCount: club.memberCount }
+                    : item,
+                )
+              : current.clubs,
+          }
+        })
         setActiveTab('overview')
+        setCreateOpen(false)
         showAppToast(`کلاب «${club.name}» ساخته شد.`, 'success')
         void load(search)
       } catch (error: unknown) {
@@ -193,7 +244,7 @@ export function ClubHubPage({
         setCreateBusy(false)
       }
     },
-    [createBusy, name, tag, description, emblem, load, search],
+    [createBusy, name, description, emblem, load, search],
   )
 
   const handleJoin = useCallback(
@@ -203,17 +254,22 @@ export function ClubHubPage({
       setJoinError(null)
       try {
         const result = await joinClub(club.id)
-        setOverview((current) =>
-          current
-            ? {
-                ...current,
-                myClub: result.club,
-                clubs: current.clubs.map((item) =>
-                  item.id === club.id ? { ...item, isMine: true } : item,
-                ),
-              }
-            : current,
-        )
+        setOverview((current) => {
+          if (!current) return current
+          return {
+            ...current,
+            myClub: result.club,
+            clubs: current.clubs.map((item) =>
+              item.id === club.id
+                ? {
+                    ...item,
+                    isMine: true,
+                    memberCount: result.club.memberCount,
+                  }
+                : item,
+            ),
+          }
+        })
         setActiveTab('overview')
         showAppToast(`عضو کلاب «${result.club.name}» شدی.`, 'success')
         void load(search)
@@ -235,10 +291,7 @@ export function ClubHubPage({
         { id: 'overview', label: 'کلاب من' },
         { id: 'members', label: 'اعضا' },
       ]
-    : [
-        { id: 'create', label: 'ساخت کلاب' },
-        { id: 'join', label: 'عضویت در کلاب' },
-      ]
+    : []
 
   return (
     <main
@@ -250,11 +303,74 @@ export function ClubHubPage({
 
       <div className="flex min-w-0 flex-1 items-start">
         <section className="w-full space-y-5 rounded-none bg-gradient-to-b from-[#242424] to-[#1B1B1B] p-5 shadow-none">
+          <header className="space-y-1.5 text-center">
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+              <div className="justify-self-start">
+                {canCreate ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateError(null)
+                      setSuggestions([])
+                      setCreateOpen(true)
+                    }}
+                    data-testid="club-hub-create-open"
+                    className={primaryButton}
+                  >
+                    <Plus
+                      className="h-4 w-4"
+                      strokeWidth={3}
+                      aria-hidden="true"
+                    />
+                    ساخت کلاب
+                  </button>
+                ) : null}
+              </div>
+              <h1 className="text-2xl font-black leading-tight text-white lg:text-3xl">
+                کلاب
+              </h1>
+              <div className="justify-self-end">
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(true)}
+                  aria-label="راهنمای کلاب"
+                  title="کلاب چطور کار می‌کند؟"
+                  data-testid="club-hub-help-open"
+                  className="grid h-9 w-9 place-items-center rounded-full border border-[#3A3A3A] bg-[#2A2A2A] text-slate-300 transition hover:border-[#4d4d4d] hover:bg-[#333333] hover:text-white"
+                >
+                  <HelpCircle className="h-5 w-5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <p className="mx-auto max-w-2xl text-xs leading-6 text-slate-300 lg:text-sm">
+              یک کلاب بساز یا به یکی بپیوند. با شرکت در رقابت‌ها امتیاز خودت و کلابت را بالا ببر.
+            </p>
+          </header>
+
           {loading && !overview ? (
             <p className="flex items-center gap-2 text-xs text-slate-400">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               در حال خواندن کلاب‌ها…
             </p>
+          ) : null}
+
+          {!overview && loadError ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 px-4 py-3 text-xs leading-6 text-rose-200"
+            >
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoading(true)
+                  void load(search)
+                }}
+                className={secondaryButton}
+              >
+                تلاش دوباره
+              </button>
+            </div>
           ) : null}
 
           {overview ? (
@@ -273,18 +389,6 @@ export function ClubHubPage({
                       >
                         {myClub.name}
                       </p>
-                      <span
-                        dir="rtl"
-                        className="ml-auto flex shrink-0 items-baseline gap-1.5 whitespace-nowrap text-xs text-slate-400 lg:hidden"
-                      >
-                        تگ{' '}
-                        <span
-                          dir="ltr"
-                          className="font-semibold text-slate-200"
-                        >
-                          {myClub.tag}
-                        </span>
-                      </span>
                     </div>
                     <div
                       className="order-first mt-0 flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400 lg:mt-4"
@@ -311,54 +415,10 @@ export function ClubHubPage({
                           {fa(myClub.warPoints)}
                         </span>
                       </span>
-                      <span className="hidden ms-auto items-baseline gap-1.5 whitespace-nowrap lg:flex">
-                        تگ{' '}
-                        <span
-                          dir="ltr"
-                          className="font-semibold text-slate-200"
-                        >
-                          {myClub.tag}
-                        </span>
-                      </span>
                     </div>
                   </div>
                 </div>
-              ) : (
-                <div className="flex flex-row-reverse items-center gap-4">
-                  <ProfileAvatar name={viewer?.username ?? ''} size={96} />
-                  <div className="relative flex min-w-0 flex-1 flex-col lg:block">
-                    <div
-                      dir="ltr"
-                      className="mt-4 flex items-center gap-2 lg:mt-0 lg:pr-8"
-                    >
-                      <p
-                        className="truncate text-base font-bold text-white"
-                        data-testid="club-hub-viewer"
-                      >
-                        {viewer?.username ?? 'مهمان'}
-                      </p>
-                    </div>
-                    <div
-                      className="order-first mt-0 flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400 lg:mt-4"
-                      data-testid="club-hub-facts"
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <span
-                          className="h-2 w-2 rounded-full bg-[#565650]"
-                          aria-hidden="true"
-                        />
-                        {viewer ? 'بدون کلاب' : 'وارد نشده‌ای'}
-                      </span>
-                      <span>
-                        <span className="font-semibold text-slate-200">
-                          {fa(overview.clubs.length)}
-                        </span>{' '}
-                        کلاب
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
+              ) : null}
 
               {loadError ? (
                 <div
@@ -392,34 +452,36 @@ export function ClubHubPage({
                 </div>
               ) : (
                 <>
-                  <div
-                    className="flex border-b border-[#3A3A3A]"
-                    role="tablist"
-                    aria-label="بخش‌های کلاب"
-                    data-testid="club-hub-tabs"
-                  >
-                    {tabs.map((tab) => {
-                      const selected = activeTab === tab.id
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={selected}
-                          onClick={() => setActiveTab(tab.id)}
-                          data-testid={`club-hub-tab-${tab.id}`}
-                          className={[
-                            tabBase,
-                            selected
-                              ? 'border-sky-300 text-white'
-                              : 'border-transparent text-slate-400 hover:text-slate-200',
-                          ].join(' ')}
-                        >
-                          {tab.label}
-                        </button>
-                      )
-                    })}
-                  </div>
+                  {tabs.length > 0 ? (
+                    <div
+                      className="flex border-b border-[#3A3A3A]"
+                      role="tablist"
+                      aria-label="بخش‌های کلاب"
+                      data-testid="club-hub-tabs"
+                    >
+                      {tabs.map((tab) => {
+                        const selected = activeTab === tab.id
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={selected}
+                            onClick={() => setActiveTab(tab.id)}
+                            data-testid={`club-hub-tab-${tab.id}`}
+                            className={[
+                              tabBase,
+                              selected
+                                ? 'border-sky-300 text-white'
+                                : 'border-transparent text-slate-400 hover:text-slate-200',
+                            ].join(' ')}
+                          >
+                            {tab.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : null}
 
                   {myClub && activeTab === 'overview' ? (
                     <div
@@ -440,7 +502,7 @@ export function ClubHubPage({
                         <ClubStatCard
                           label="اعضا"
                           value={fa(myClub.memberCount)}
-                          hint={`از ${fa(CLUB_MEMBER_CAP)} نفر`}
+                          hint="بدون سقف عضو"
                         />
                         <ClubStatCard
                           label="جنگ‌ها"
@@ -510,144 +572,7 @@ export function ClubHubPage({
                     </div>
                   ) : null}
 
-                  {!myClub && activeTab === 'create' ? (
-                    <form
-                      onSubmit={submitCreate}
-                      className="profile-tab-pane space-y-4 rounded-xl border border-[#3A3A3A] bg-[#262626] p-4"
-                      data-testid="club-hub-create-form"
-                    >
-                      <div className="space-y-1">
-                        <p className="text-sm font-semibold text-slate-200">
-                          ساخت کلاب تازه
-                        </p>
-                        <p className="text-xs leading-6 text-slate-400">
-                          با ساخت کلاب مدیر آن می‌شوی و بقیه می‌توانند از فهرست به
-                          تو بپیوندند.
-                        </p>
-                      </div>
-
-                      {createError ? (
-                        <p
-                          role="alert"
-                          className="rounded-lg border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
-                        >
-                          {createError}
-                        </p>
-                      ) : null}
-
-                      {suggestions.length > 0 ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[10px] text-slate-400">
-                            نام‌های آزاد:
-                          </span>
-                          {suggestions.map((suggestion) => (
-                            <button
-                              key={suggestion}
-                              type="button"
-                              onClick={() => {
-                                setName(suggestion)
-                                setSuggestions([])
-                                setCreateError(null)
-                              }}
-                              className="rounded-full border border-[#3A3A3A] bg-[#2A2A2A] px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-[#4d4d4d] hover:bg-[#333333]"
-                            >
-                              {suggestion}
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
-
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                        <label className="block space-y-2 text-xs text-slate-200">
-                          نام کلاب
-                          <input
-                            value={name}
-                            onChange={(event) => {
-                              setName(event.target.value)
-                              setSuggestions([])
-                            }}
-                            maxLength={CLUB_NAME_MAX}
-                            placeholder="مثلاً: عقاب"
-                            className={inputClass}
-                            data-testid="club-hub-create-name"
-                            required
-                          />
-                          <span className="block text-[10px] font-normal text-slate-500">
-                            {fa(name.length)} / {fa(CLUB_NAME_MAX)}
-                          </span>
-                        </label>
-                        <label className="block space-y-2 text-xs text-slate-200">
-                          تگ
-                          <input
-                            value={tag}
-                            onChange={(event) =>
-                              setTag(
-                                event.target.value
-                                  .toUpperCase()
-                                  .replace(/[^A-Z0-9]/g, ''),
-                              )
-                            }
-                            maxLength={CLUB_TAG_MAX}
-                            placeholder="مثلاً: EAGLE"
-                            className={`${inputClass} tracking-[0.2em]`}
-                            dir="ltr"
-                            data-testid="club-hub-create-tag"
-                            required
-                          />
-                          <span className="block text-[10px] font-normal text-slate-500">
-                            {fa(tag.length)} / {fa(CLUB_TAG_MAX)}
-                          </span>
-                        </label>
-                        <div className="block space-y-2 text-xs text-slate-200">
-                          نشان کلاب
-                          <EmblemPicker value={emblem} onChange={setEmblem} />
-                        </div>
-                      </div>
-
-                      <label className="block space-y-2 text-xs text-slate-200">
-                        توضیح کوتاه
-                        <textarea
-                          value={description}
-                          onChange={(event) =>
-                            setDescription(event.target.value)
-                          }
-                          maxLength={CLUB_DESCRIPTION_MAX}
-                          rows={2}
-                          placeholder="کلاب ما برای بازی‌های دوستانه و جنگ‌های ماهانه است."
-                          className={inputClass}
-                          data-testid="club-hub-create-description"
-                        />
-                        <span className="block text-[10px] font-normal text-slate-500">
-                          {fa(description.length)} / {fa(CLUB_DESCRIPTION_MAX)}
-                        </span>
-                      </label>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="submit"
-                          disabled={createBusy}
-                          data-testid="club-hub-create-submit"
-                          className={primaryButton}
-                        >
-                          {createBusy ? (
-                            <Loader2
-                              className="h-4 w-4 animate-spin"
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <Plus
-                              className="h-4 w-4"
-                              strokeWidth={3}
-                              aria-hidden="true"
-                            />
-                          )}
-                          ساخت کلاب
-                        </button>
-                      </div>
-                    </form>
-                  ) : null}
-
-                  {!myClub && activeTab === 'join' ? (
+                  {activeTab === 'join' ? (
                     <div
                       className="profile-tab-pane space-y-3"
                       data-testid="club-hub-join"
@@ -705,7 +630,8 @@ export function ClubHubPage({
                           data-testid="club-hub-list"
                         >
                           {overview.clubs.map((club) => {
-                            const full = club.memberCount >= CLUB_MEMBER_CAP
+                            const joined =
+                              club.isMine || myClub?.id === club.id
                             const joining = joiningId === club.id
                             return (
                               <div
@@ -731,12 +657,6 @@ export function ClubHubPage({
                                       >
                                         {club.name}
                                       </Link>
-                                      <span
-                                        dir="ltr"
-                                        className="text-[10px] font-bold tracking-[0.18em] text-slate-500"
-                                      >
-                                        {club.tag}
-                                      </span>
                                     </div>
                                     <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-400">
                                       {club.description || 'بدون توضیح'}
@@ -750,13 +670,18 @@ export function ClubHubPage({
                                 <button
                                   type="button"
                                   onClick={() => void handleJoin(club)}
-                                  disabled={joiningId !== null || full}
+                                  disabled={joiningId !== null || joined}
                                   data-testid={`club-hub-join-${club.id}`}
-                                  className={`${primaryButton} shrink-0 px-3 py-2 text-[11px]`}
+                                  className={`${joined ? secondaryButton : primaryButton} shrink-0 px-3 py-2 text-[11px]`}
                                 >
                                   {joining ? (
                                     <Loader2
                                       className="h-4 w-4 animate-spin"
+                                      aria-hidden="true"
+                                    />
+                                  ) : joined ? (
+                                    <Shield
+                                      className="h-4 w-4"
                                       aria-hidden="true"
                                     />
                                   ) : (
@@ -765,7 +690,7 @@ export function ClubHubPage({
                                       aria-hidden="true"
                                     />
                                   )}
-                                  {full ? 'پر است' : 'عضویت'}
+                                  {joined ? 'عضو هستی' : 'عضویت'}
                                 </button>
                               </div>
                             )
@@ -780,6 +705,230 @@ export function ClubHubPage({
           ) : null}
         </section>
       </div>
+
+      {createOpen && host
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4"
+              role="presentation"
+              onClick={() => {
+                if (!createBusy) closeCreate()
+              }}
+            >
+              <form
+                id="club-hub-create-form"
+                onSubmit={submitCreate}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={createTitleId}
+                className="max-h-[calc(100dvh-2rem)] w-full max-w-3xl space-y-4 overflow-y-auto rounded-2xl border border-[#3A3A3A] bg-[#1E1E1E] p-5 text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
+                data-testid="club-hub-create-form"
+                onClick={(event) => event.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <h2
+                      id={createTitleId}
+                      className="flex items-center gap-1.5 text-base font-black text-white"
+                    >
+                      <Plus
+                        className="h-4 w-4"
+                        strokeWidth={3}
+                        aria-hidden="true"
+                      />
+                      ساخت کلاب تازه
+                    </h2>
+                    <p className="text-xs leading-6 text-slate-400">
+                      با ساخت کلاب مدیر آن می‌شوی و بقیه می‌توانند از فهرست به
+                      تو بپیوندند.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeCreate}
+                    disabled={createBusy}
+                    aria-label="بستن"
+                    title="بستن"
+                    className="shrink-0 rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] p-1.5 text-slate-300 transition hover:border-[#4d4d4d] hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {createError ? (
+                  <p
+                    role="alert"
+                    className="rounded-lg border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                  >
+                    {createError}
+                  </p>
+                ) : null}
+
+                {suggestions.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] text-slate-400">
+                      نام‌های آزاد:
+                    </span>
+                    {suggestions.map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        onClick={() => {
+                          setName(suggestion)
+                          setSuggestions([])
+                          setCreateError(null)
+                        }}
+                        className="rounded-full border border-[#3A3A3A] bg-[#2A2A2A] px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-[#4d4d4d] hover:bg-[#333333]"
+                      >
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
+                  <label className="block space-y-2 text-xs text-slate-200">
+                    نام کلاب
+                    <input
+                      value={name}
+                      onChange={(event) => {
+                        setName(event.target.value)
+                        setSuggestions([])
+                      }}
+                      maxLength={CLUB_NAME_MAX}
+                      placeholder="مثلاً: عقاب"
+                      className={inputClass}
+                      data-testid="club-hub-create-name"
+                      required
+                    />
+                    <span className="block text-[10px] font-normal text-slate-500">
+                      {fa(name.length)} / {fa(CLUB_NAME_MAX)}
+                    </span>
+                  </label>
+                  <div className="block space-y-2 text-xs text-slate-200">
+                    نشان کلاب
+                    <EmblemPicker
+                      value={emblem}
+                      onChange={setEmblem}
+                      label="نشان کلاب"
+                    />
+                  </div>
+                </div>
+
+                <label className="block space-y-2 text-xs text-slate-200">
+                  توضیح کوتاه
+                  <textarea
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
+                    maxLength={CLUB_DESCRIPTION_MAX}
+                    rows={2}
+                    placeholder="کلاب ما برای بازی‌های دوستانه و جنگ‌های ماهانه است."
+                    className={inputClass}
+                    data-testid="club-hub-create-description"
+                  />
+                  <span className="block text-[10px] font-normal text-slate-500">
+                    {fa(description.length)} / {fa(CLUB_DESCRIPTION_MAX)}
+                  </span>
+                </label>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={createBusy}
+                    data-testid="club-hub-create-submit"
+                    className={primaryButton}
+                  >
+                    {createBusy ? (
+                      <Loader2
+                        className="h-4 w-4 animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    ثبت
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeCreate}
+                    disabled={createBusy}
+                    data-testid="club-hub-create-cancel"
+                    className={secondaryButton}
+                  >
+                    لغو
+                  </button>
+                </div>
+              </form>
+            </div>,
+            host,
+          )
+        : null}
+
+      {helpOpen && host
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4"
+              role="presentation"
+              onClick={() => setHelpOpen(false)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={helpTitleId}
+                data-testid="club-hub-help"
+                className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#3A3A3A] bg-[#1E1E1E] p-5 text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
+                onClick={(event) => event.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <h2
+                    id={helpTitleId}
+                    className="flex items-center gap-1.5 text-base font-black text-white"
+                  >
+                    <HelpCircle
+                      className="h-4 w-4"
+                      aria-hidden="true"
+                    />
+                    کلاب چطور کار می‌کند؟
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setHelpOpen(false)}
+                    aria-label="بستن"
+                    title="بستن"
+                    className="shrink-0 rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] p-1.5 text-slate-300 transition hover:border-[#4d4d4d] hover:bg-[#333333]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="mt-4 space-y-4">
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-bold text-slate-100">
+                      یک کلاب برای هر بازیکن
+                    </h3>
+                    <p className="text-xs leading-6 text-slate-300">
+                      هر بازیکن فقط عضو یک کلاب است. اگر عضو کلابی هستی، برای
+                      ساخت یا عضویت در کلاب دیگر اول باید از کلاب فعلی خارج
+                      شوی.
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-bold text-slate-100">
+                      بدون محدودیت جذب عضو
+                    </h3>
+                    <p className="text-xs leading-6 text-slate-300">
+                      محدودیتی برای جذب عضو در کلاب وجود ندارد؛ کلاب
+                      می‌تواند به‌صورت نامحدود عضو بگیرد.
+                    </p>
+                  </div>
+                  <p className="rounded-xl border border-[#d9a441]/30 bg-[#d9a441]/10 px-3 py-2 text-xs leading-6 text-[#e5b757]">
+                    نکته: کاربری که عضو یک کلاب است نمی‌تواند کلاب تازه بسازد؛
+                    و مدیر کلاب نمی‌تواند عضو کلاب دیگری شود.
+                  </p>
+                </div>
+              </div>
+            </div>,
+            host,
+          )
+        : null}
     </main>
   )
 }

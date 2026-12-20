@@ -1,5 +1,6 @@
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 
+import { arenaCategoryForTimeControl } from './category'
 import { ArenaError } from './errors'
 import { reconcileExpiredArenas } from './service'
 import {
@@ -11,7 +12,8 @@ import {
 import type { ArenaCategory, ArenaTimeline } from './types'
 
 interface TimelineArenaRow {
-  category: ArenaCategory
+  time_control_ms: number
+  increment_ms: number
 }
 
 interface TimelineMonthlyScoreRow {
@@ -50,7 +52,7 @@ export async function getArenaTimeline(): Promise<ArenaTimeline> {
       .eq('month_key', monthKey),
     db
       .from('arena_events')
-      .select('category')
+      .select('time_control_ms, increment_ms')
       .eq('is_published', true)
       .is('cancelled_at', null)
       .not('finalized_at', 'is', null)
@@ -62,7 +64,11 @@ export async function getArenaTimeline(): Promise<ArenaTimeline> {
 
   const arenaCounts: Partial<Record<ArenaCategory, number>> = {}
   for (const row of (arenasRes.data ?? []) as TimelineArenaRow[]) {
-    arenaCounts[row.category] = (arenaCounts[row.category] ?? 0) + 1
+    const category = arenaCategoryForTimeControl(
+      Number(row.time_control_ms),
+      Number(row.increment_ms),
+    )
+    arenaCounts[category] = (arenaCounts[category] ?? 0) + 1
   }
 
   const scores: TimelineMonthlyScoreInput[] = (

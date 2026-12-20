@@ -30,10 +30,45 @@ export interface ClubMemberView {
 export interface ClubDetail extends ClubSummary {
   members: ClubMemberView[]
   myRole: ClubRole | null
+  /** The viewer's one membership, whether it is this club or another. */
+  viewerMembership: { clubId: string; role: ClubRole } | null
   warEnabled: boolean
   canManage: boolean
   /** Present only for members: how many clubmates are online right now. */
   onlineMemberCount?: number
+  /** Present only for members: pending club-to-club challenges addressed to this club. */
+  incomingChallengeCount?: number
+}
+
+export type ClubChallengeStatus = 'pending' | 'accepted' | 'rejected'
+export type ClubChallengeCategory = 'bullet' | 'blitz' | 'rapid'
+
+export interface ClubChallengeClubView {
+  id: string
+  name: string
+  tag: string
+  emblem: ClubEmblem
+}
+
+export interface ClubChallengeView {
+  id: string
+  fromClub: ClubChallengeClubView
+  toClub: ClubChallengeClubView
+  startsAt: string
+  endsAt: string
+  timeControlMs: number
+  incrementMs: number
+  category: ClubChallengeCategory
+  description: string
+  status: ClubChallengeStatus
+  createdAt: string
+  respondedAt: string | null
+}
+
+export interface ClubChallengeInbox {
+  challenges: ClubChallengeView[]
+  pendingCount: number
+  canRespond: boolean
 }
 
 export interface ClubsOverview {
@@ -159,6 +194,7 @@ export type ClubActionErrorCode =
   | 'NO_SESSION'
   | 'CLUB_NOT_FOUND'
   | 'ALREADY_IN_CLUB'
+  | 'ALREADY_LEADS_CLUB'
   | 'NOT_A_MEMBER'
   | 'NOT_LEADER'
   | 'NOT_IN_WAR'
@@ -170,6 +206,12 @@ export type ClubActionErrorCode =
   | 'LEADER_MUST_TRANSFER'
   | 'WAR_NOT_ACTIVE'
   | 'CHALLENGE_NOT_FOUND'
+  | 'CHALLENGE_REQUEST_NOT_FOUND'
+  | 'CHALLENGE_REQUEST_HANDLED'
+  | 'CHALLENGE_SELF'
+  | 'CHALLENGE_TIME_INVALID'
+  | 'CHALLENGE_CLOCK_INVALID'
+  | 'CHALLENGE_TEXT_INVALID'
   | 'MATCH_NOT_FOUND'
   | 'NOT_WHITE'
   | 'MATCH_NOT_OPEN'
