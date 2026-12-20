@@ -10,7 +10,6 @@ export { conceptsForMove, dangerInPosition } from './concepts'
 
 const FORCED_MATE_FLOOR_CP = 9_001
 const SEVERE_DROP_CP = 200
-const SEVERE_POINTS_LOST = 0.2
 
 function evalInReaderFrame(
   cp: number | undefined,
@@ -113,10 +112,10 @@ export function explainPosition(
     afterReader <= -FORCED_MATE_FLOOR_CP &&
     beforeReader > -FORCED_MATE_FLOOR_CP
   const severeDrop =
-    (beforeReader !== null &&
-      afterReader !== null &&
-      beforeReader - afterReader >= SEVERE_DROP_CP) ||
-    (reader && (options.expectedPointsLost ?? 0) >= SEVERE_POINTS_LOST)
+    beforeReader !== null &&
+    afterReader !== null &&
+    afterReader < 0 &&
+    beforeReader - afterReader >= SEVERE_DROP_CP
   const danger = chess.isGameOver()
     ? null
     : buildDanger({

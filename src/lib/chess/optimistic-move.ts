@@ -128,8 +128,46 @@ export function applyOptimisticMove(
     activeSince: now,
     // A move declines a draw offer, so the prompt must not outlive it.
     drawOffer: undefined,
-    // The opening countdown ends with the opening move.
-    firstMove: snapshot.firstMove ? { ...snapshot.firstMove, msLeft: null } : undefined,
+    // The mover's opening window closes with the move; the other side's opens
+    // only once white's first move lands, and is cleared by black's.
+    firstMove: nextFirstMoveTimer(snapshot.firstMove, snapshot.moves.length, snapshot.turn),
     updatedAt: now,
+  }
+}
+
+function nextFirstMoveTimer(
+  firstMove: RoomSnapshot['firstMove'],
+  moveCount: number,
+  mover: RoomSnapshot['turn']
+): RoomSnapshot['firstMove'] {
+  if (!firstMove) return undefined
+  const legacySeconds = firstMove.seconds
+  const cleared = (side: typeof firstMove.white) =>
+    side ? { ...side, msLeft: null, aborted: false } : side
+  const started = (side: typeof firstMove.white) => {
+    const seconds = side?.seconds ?? legacySeconds
+    return {
+      msLeft: seconds !== null ? seconds * 1000 : null,
+      seconds,
+      aborted: false,
+    }
+  }
+  let white = firstMove.white
+  let black = firstMove.black
+  if (mover === 'white') {
+    white = cleared(white)
+    if (moveCount === 0) black = started(black)
+  } else {
+    black = cleared(black)
+    if (moveCount === 0) white = started(white)
+  }
+  const active = moveCount < 2 ? (mover === 'white' ? black : white) : undefined
+  return {
+    ...firstMove,
+    msLeft: active?.msLeft ?? null,
+    seconds: active?.seconds ?? legacySeconds,
+    aborted: false,
+    ...(firstMove.white ? { white } : {}),
+    ...(firstMove.black ? { black } : {}),
   }
 }

@@ -49,7 +49,9 @@ export const SIDEBAR_DESTINATIONS: SidebarDestination[] = [
   { id: 'game', label: 'خانه', tab: 'home' },
   { id: 'puzzle', label: 'پازل', tab: 'puzzle' },
   { id: 'classroom', label: 'کلاس درس', tab: 'home', href: '/classroom' },
+  { id: 'arena', label: 'آرنا', tab: 'home', href: '/arena' },
   { id: 'clubs', label: 'باشگاه', tab: 'home', href: '/clubs' },
+  { id: 'club', label: 'کلاب', tab: 'home', href: '/club' },
   { id: 'news', label: 'اخبار', tab: 'news', href: '/news' },
   { id: 'profile', label: 'پروفایل', tab: 'profile' },
   { id: 'pricing', label: 'قیمت', tab: 'home', href: '/pricing' },
@@ -115,7 +117,9 @@ const DRAWN_ICONS: Record<
   { src: string; canvasWidth: number; canvasHeight: number; drawnPx: number }
 > = {
   classroom: { src: '/icons/nav/learn.png', canvasWidth: 806, canvasHeight: 1080, drawnPx: 514 },
+  arena: { src: '/icons/nav/arena.svg', canvasWidth: 64, canvasHeight: 64, drawnPx: 54 },
   clubs: { src: '/icons/nav/clubs.svg', canvasWidth: 64, canvasHeight: 64, drawnPx: 54 },
+  club: { src: '/icons/nav/club.svg', canvasWidth: 64, canvasHeight: 64, drawnPx: 54 },
   news: { src: '/icons/nav/news.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 352 },
   profile: { src: '/icons/nav/profile.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 273 },
   puzzle: { src: '/icons/nav/puzzle.png', canvasWidth: 720, canvasHeight: 1080, drawnPx: 307 },

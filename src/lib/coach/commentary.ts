@@ -157,7 +157,7 @@ function costClause(facts: Facts): string | null {
   if (facts.chanceLost >= 25) return 'بخش بزرگی از شانس بردت'
   if (facts.chanceLost >= 10) return 'بخش خوبی از شانس بردت'
   if (facts.chanceLost >= 1) return 'یه خرده از شانس بردت'
-  if (facts.cp > 0) return 'یه خرده از برتری'
+  if (facts.cp > 0) return 'یه خرده از شانس بردت'
   return null
 }
 
@@ -251,7 +251,7 @@ const DETAILS: Record<Group, Detail[]> = {
         : 'نوبت رو هم از دست ندادی.',
   ],
   solid: [
-    (f) => (f.best ? `${f.best} انتخاب بهتری بود، ولی اختلافش کمه.` : 'انتخاب خوبی بود.'),
+    () => 'انتخاب خوبی بود.',
     (f) => {
       const cost = costClause(f)
       return cost ? `فقط ${cost} کم شد.` : 'چیزی از دست ندادی.'
@@ -312,9 +312,9 @@ function detailsFor(group: Group, facts: Facts): string[] {
 
 /** How much the opponent gave up, said as their loss rather than the reader's. */
 function opponentCost(facts: Facts): string | null {
-  if (facts.chanceLost >= 25) return 'بخش بزرگی از برتری‌اش رو از دست داد'
-  if (facts.chanceLost >= 10) return 'بخش خوبی از برتری‌اش رو از دست داد'
-  if (facts.cp > 0) return 'یه خرده از برتری‌اش رو از دست داد'
+  if (facts.chanceLost >= 25) return 'بخش بزرگی از شانس بردش رو از دست داد'
+  if (facts.chanceLost >= 10) return 'بخش خوبی از شانس بردش رو از دست داد'
+  if (facts.cp > 0) return 'یه خرده از شانس بردش رو از دست داد'
   return null
 }
 
@@ -413,11 +413,11 @@ const VOICES: Record<CoachId, Voice> = {
         'ببین، {piece} رفت خونهٔ {to}… خوب نشست.',
       ],
       solid: [
-        'بد نبود، ولی بهتر هم می‌شد.',
+        'بد نبود؛ قبولش دارم.',
         'قبولش دارم.',
-        'نزدیک بود، ولی بهتر هم می‌شد.',
+        'خوب بود؛ ادامه بده.',
         '{san}؛ بد نیست.',
-        'خوب بود، ولی نه بهترین.',
+        'خوب بود.',
         'خب، {piece} رفت خونهٔ {to}… قبوله.',
       ],
       slip: [
@@ -460,11 +460,11 @@ const VOICES: Record<CoachId, Voice> = {
         'دفعهٔ بعد هم همین‌قدر خوب بازی کن.',
       ],
       solid: [
-        'دفعهٔ بعد یه کم بیشتر فکر کن.',
-        'همهٔ گزینه‌ها رو ببین، بعد حرکت کن.',
+        'همین مسیر رو ادامه بده.',
+        'تمرکزت رو نگه دار.',
         'هر حرکت یک فرصت تازه است؛ پیش برو.',
-        'یه کم بیشتر فکر کن، همین.',
-        'به کم راضی نشو؛ بیشتر بخواه.',
+        'با همین دقت پیش برو.',
+        'حواست به ادامهٔ بازی باشه.',
       ],
       slip: [
         'دفعهٔ بعد صفحه رو دقیق‌تر بررسی کن.',
@@ -503,7 +503,7 @@ const VOICES: Record<CoachId, Voice> = {
       solid: [
         'حریف حرکت بدی نزد.',
         'حریف بد بازی نکرد.',
-        'حریف وضعیت رو عوض نکرد.',
+        'حریف حرکت معمولی زد.',
       ],
       slip: [
         'حریف یه لحظه حواسش پرت شد.',
@@ -529,13 +529,13 @@ const VOICES: Record<CoachId, Voice> = {
       ],
       sharp: [
         'حواست به حرکاتش باشه.',
-        'دفاع رو جدی بگیر.',
+        'حواست به مهره‌هات باشه.',
         'ادامهٔ بازی رو با دقت ببین.',
       ],
       solid: [
         'پیش برو، چیزی از دست نرفته.',
         'نوبت توست که بهتر بازی کنی.',
-        'حواست رو جمع کن، بازی نزدیکه.',
+        'حواست به ادامهٔ بازی باشه.',
       ],
       slip: [
         'این فرصت رو جدی بگیر.',

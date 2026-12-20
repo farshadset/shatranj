@@ -519,7 +519,7 @@ export async function listSiteHistory(
 }
 
 /** Replays each room's plies from its opening position and returns the FEN it ended in. */
-async function finalFensForRooms(
+export async function finalFensForRooms(
   rooms: Array<{ id: string; startFen: string | null }>
 ): Promise<Map<string, string>> {
   const admin = getSupabaseAdmin()

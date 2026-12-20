@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 import { conceptsForMove, explainAt, explainPosition } from '@/lib/coach/explain'
 import { coachAudioKey, parseCoachAudioManifest } from '@/lib/coach/audio-bank'
 import { coachLine } from '@/lib/coach/commentary'
+import { openingAt } from '@/lib/coach/openings'
 import type { AnalysisMove } from '@/lib/chess/analysis/types'
 
 /**
@@ -37,6 +38,10 @@ test.describe('coach explainer concepts', () => {
 
   test('does not announce a pin that was already there', () => {
     expect(kinds('4k3/p7/2n5/8/8/8/4B3/4K3 b - - 0 1', 'a6')).not.toContain('pin')
+  })
+
+  test('does not call a pawn pinned when it can capture the pinner', () => {
+    expect(kinds('r4rk1/1p3ppp/2n1b3/3B4/8/8/8/4K3 w - - 0 1', 'Bxc6')).not.toContain('pin')
   })
 
   test('finds a discovered check', () => {
@@ -201,6 +206,83 @@ test.describe('coach explainer lines', () => {
       expect(explanation?.text).not.toContain('اشتباه کردی')
     }
   })
+
+  test('does not offer a better alternative for a move that lost nothing', () => {
+    const move: AnalysisMove = {
+      ply: 1,
+      san: 'g8=Q',
+      from: 'g7',
+      to: 'g8',
+      piece: 'p',
+      color: 'white',
+      class: 'excellent',
+      expectedPointsLost: 0,
+      cpLoss: 0,
+      isBestMove: false,
+      bestMoveSan: 'Re4',
+      bestMoveFrom: 'c4',
+      bestMoveTo: 'e4',
+      note: null,
+      evalBeforeCp: 1713,
+      evalAfterCp: 9998,
+      thinkMs: 0,
+    }
+    for (const moveClass of ['good', 'excellent'] as const) {
+      for (let seed = 0; seed < 16; seed += 1) {
+        const line = coachLine('babak', {
+          move: { ...move, class: moveClass, ply: 2 * seed + 1 },
+          mover: 'farshad',
+          gameKey: `solid-${seed}`,
+          readerColor: 'white',
+        })
+        expect(line).not.toContain('Re4')
+        expect(line).not.toMatch(/بهتر بود|بهتر هم می‌شد|انتخاب بهتری/)
+      }
+    }
+  })
+
+  test('does not call a losing opponent advantaged or the game close', () => {
+    const move: AnalysisMove = {
+      ply: 1,
+      san: 'Qb8',
+      from: 'b8',
+      to: 'd7',
+      piece: 'q',
+      color: 'black',
+      class: 'inaccuracy',
+      expectedPointsLost: 0.08,
+      cpLoss: 160,
+      isBestMove: false,
+      bestMoveSan: 'Qd7',
+      bestMoveFrom: 'b8',
+      bestMoveTo: 'd7',
+      note: null,
+      evalBeforeCp: 1500,
+      evalAfterCp: 1340,
+      thinkMs: 1200,
+    }
+    for (const moveClass of ['best', 'good', 'excellent', 'inaccuracy', 'mistake', 'blunder'] as const) {
+      for (let seed = 0; seed < 16; seed += 1) {
+        const line = coachLine('babak', {
+          move: { ...move, class: moveClass, ply: 2 * seed + 1 },
+          mover: 'Maia',
+          gameKey: `losing-${moveClass}-${seed}`,
+          readerColor: 'white',
+        })
+        expect(line).not.toContain('برتری‌اش')
+        expect(line).not.toContain('بازی نزدیکه')
+        expect(line).not.toContain('دفاع رو جدی بگیر')
+        expect(line).not.toContain('حریف تعادل رو حفظ کرد')
+      }
+    }
+  })
+
+  test('does not name an opening while the prefix matches more than one', () => {
+    expect(openingAt(['e4', 'e5'])).toBeNull()
+    expect(openingAt(['e4', 'e5', 'Nf3', 'Nc6'])).toBeNull()
+    expect(openingAt(['e4', 'e5', 'Nf3', 'Nf6'])).toBeNull()
+    expect(openingAt(['e4', 'e5', 'Nf3', 'Nc6', 'Bb5'])?.name).toBe('پیشایش اسپانیایی')
+  })
 })
 
 test.describe('coach explainer expanded concepts', () => {
@@ -216,6 +298,15 @@ test.describe('coach explainer expanded concepts', () => {
 
   test('finds an x-ray through equal pieces', () => {
     expect(kinds('7k/8/b7/8/n7/8/8/1R5K w - - 0 1', 'Ra1')).toContain('x-ray')
+    for (let seed = 0; seed < 20; seed += 1) {
+      const explanation = explainPosition(
+        '7k/8/b7/8/n7/8/8/1R5K w - - 0 1',
+        'Ra1',
+        { gameKey: `x-ray-${seed}`, moveClass: 'excellent' },
+      )
+      expect(explanation?.lines.join(' ')).toContain('ایکس‌ری')
+      expect(explanation?.lines.join(' ')).not.toMatch(/جلوی دید .+ نیست/)
+    }
   })
 
   test('finds a queen and bishop battery', () => {
@@ -261,6 +352,18 @@ test.describe('coach explainer expanded concepts', () => {
       { ...options, readerColor: 'black' },
     )
     expect(safe?.danger).toBeNull()
+    const stillWinning = explainPosition(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      'e4',
+      {
+        gameKey: 'drop-while-winning',
+        moveClass: 'good',
+        evalBeforeCp: 900,
+        evalAfterCp: 650,
+        readerColor: 'white',
+      },
+    )
+    expect(stillWinning?.danger).toBeNull()
   })
 
   test('warns on a forced mate after the move', () => {

@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server'
 import { getSupabaseRoomService } from '@/lib/chess/supabase-room-service'
 import { asApiError, jsonResponse, normalizeRoomId } from '@/lib/chess/http'
 import { MAX_REPORTED_LAG_MS } from '@/lib/chess/connection-lag'
+import { enforceArenaRoomExpiry } from '@/lib/arena/service'
 
 export const dynamic = 'force-dynamic'
 
@@ -56,6 +57,9 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
     // nothing to send.
     const clientIsCurrent =
       Number.isFinite(clientVersion) && clientVersion > 0 ? clientVersion : undefined
+    await enforceArenaRoomExpiry(roomId).catch((expiryError: unknown) => {
+      console.warn('[arena] room expiry check failed', roomId, expiryError)
+    })
     const result = await getSupabaseRoomService().getRoomSnapshotIfChanged(
       roomId,
       token,

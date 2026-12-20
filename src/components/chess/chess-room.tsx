@@ -38,6 +38,15 @@ import {
 import { reportClientEvent } from "@/lib/telemetry/client";
 import { reportAutoRecovery } from "@/lib/telemetry/recovery";
 import { markRoomHealthy, requestAutoReload } from "@/lib/chess/room-auto-heal";
+import {
+  ArenaClientError,
+  claimArenaRoom,
+  joinArenaQueue,
+} from "@/lib/arena/client";
+import {
+  readArenaRoomContext,
+  writeArenaRoomContext,
+} from "@/lib/arena/room-context";
 import { describeMove, describeOutcome } from "@/lib/chess/move-announcer";
 import { speechTag, useSpeechLanguages } from "@/lib/chess/speech-language";
 import {
@@ -1288,6 +1297,15 @@ export function ChessRoom() {
    */
 
   const hydratedSnapshot = snapshot;
+
+  const arenaContext = useMemo(
+    () =>
+      hydratedSnapshot?.roomId
+        ? readArenaRoomContext(hydratedSnapshot.roomId)
+        : null,
+    [hydratedSnapshot?.roomId],
+  );
+  const [arenaNextPending, setArenaNextPending] = useState(false);
 
   /**
    * The move list read from navigation callbacks.
@@ -3862,8 +3880,82 @@ export function ChessRoom() {
     }
   };
 
+  const handleArenaExit = () => {
+    const context =
+      arenaContext ??
+      (snapshotRef.current?.roomId
+        ? readArenaRoomContext(snapshotRef.current.roomId)
+        : null);
+    const target = context?.arenaId
+      ? `/arena?arenaId=${encodeURIComponent(context.arenaId)}`
+      : "/arena";
+    window.location.assign(target);
+  };
+
+  const handleArenaNext = async () => {
+    if (!session?.color || arenaNextPending) return;
+    const context =
+      arenaContext ??
+      (snapshotRef.current?.roomId
+        ? readArenaRoomContext(snapshotRef.current.roomId)
+        : null);
+    if (!context) return;
+    setArenaNextPending(true);
+    setError(null);
+    try {
+      const response = await joinArenaQueue(context.arenaId);
+      const handoff = response.room;
+      if (handoff) {
+        writeStoredSession({ roomId: handoff.roomId, session: handoff.session });
+        writeArenaRoomContext({
+          arenaId: handoff.arenaId,
+          matchId: handoff.matchId,
+          arenaTitle: handoff.arenaTitle,
+          roomId: handoff.roomId,
+        });
+        window.location.assign(
+          `/online?room=${encodeURIComponent(handoff.roomId)}`,
+        );
+        return;
+      }
+      const match = response.state.myMatch;
+      if (match?.roomId && match.color === "black") {
+        try {
+          const claimed = await claimArenaRoom(match.matchId);
+          writeStoredSession({
+            roomId: claimed.roomId,
+            session: claimed.session,
+          });
+          writeArenaRoomContext({
+            arenaId: claimed.arenaId,
+            matchId: match.matchId,
+            arenaTitle: claimed.arenaTitle,
+            roomId: claimed.roomId,
+          });
+          window.location.assign(
+            `/online?room=${encodeURIComponent(claimed.roomId)}`,
+          );
+          return;
+        } catch {
+          // The arena page shows the waiting state and retries the claim.
+        }
+      }
+      window.location.assign(
+        `/arena?arenaId=${encodeURIComponent(context.arenaId)}`,
+      );
+    } catch (cause: unknown) {
+      setArenaNextPending(false);
+      showAppToast(
+        cause instanceof ArenaClientError
+          ? cause.message
+          : 'ورود به صف بازی بعدی ممکن نشد.',
+        "error",
+      );
+    }
+  };
+
   const handleNewGame = async () => {
-    if (!session || !snapshot) return;
+    if (!session || !snapshot || !session.color) return;
     setGameOverModalOpen(false);
     setError(null);
     try {
@@ -3888,7 +3980,7 @@ export function ChessRoom() {
   };
 
   const handleRematchOffer = async () => {
-    if (!snapshot || !session) return;
+    if (!snapshot || !session || !session.color) return;
     // One offer at a time: a standing, still answerable offer is already in the
     // room, and offering again here would re-stamp it and restart the opponent's
     // 15 second window — the prompt would never run out.
@@ -4415,16 +4507,23 @@ export function ChessRoom() {
 
   /**
    * The opening countdown, as chess.com shows it: once both players are seated
-   * they each get a short window to make their first move, and if nobody moves
-   * the game is abandoned rather than decided. It is not on the game clocks,
-   * because at this point nobody is "on the clock" yet, and it stops the moment
-   * the first move lands.
+   * each side gets its own short window for its first move. White's window
+   * closes when white moves and opens black's; black's closes when black
+   * replies. A side that lets its window run out abandons the game rather than
+   * losing it. It is not on the game clocks, because the game has not properly
+   * begun until both sides have moved.
    *
    * Counted locally between polls and re-based on every snapshot, so the number
    * the player reads comes from the server's deadline rather than drifting with
    * however long the last request took.
    */
-  const firstMoveFromServer = hydratedSnapshot?.firstMove?.msLeft ?? null;
+  const firstMoveState = hydratedSnapshot?.firstMove;
+  const firstMoveSide =
+    hydratedSnapshot?.turn === "black"
+      ? firstMoveState?.black
+      : firstMoveState?.white;
+  const firstMoveFromServer =
+    firstMoveSide?.msLeft ?? firstMoveState?.msLeft ?? null;
   const [firstMoveMsLeft, setFirstMoveMsLeft] = useState<number | null>(null);
 
   const firstMoveDeadline = useRef<number | null>(null);
@@ -4437,7 +4536,12 @@ export function ChessRoom() {
     }
     firstMoveDeadline.current = Date.now() + firstMoveFromServer;
     setFirstMoveMsLeft(firstMoveFromServer);
-  }, [firstMoveFromServer, hydratedSnapshot?.roomId, snapshot?.version]);
+  }, [
+    firstMoveFromServer,
+    hydratedSnapshot?.roomId,
+    hydratedSnapshot?.turn,
+    snapshot?.version,
+  ]);
 
   useEffect(() => {
     if (firstMoveDeadline.current === null) return;
@@ -4450,22 +4554,22 @@ export function ChessRoom() {
     return () => window.clearInterval(timer);
   }, [firstMoveDeadline.current]);
 
-  const firstMoveSecondsTotal = hydratedSnapshot?.firstMove?.seconds ?? null;
+  const firstMoveSecondsTotal =
+    firstMoveSide?.seconds ?? hydratedSnapshot?.firstMove?.seconds ?? null;
   const showFirstMoveTimer =
     !isBotGame &&
     firstMoveMsLeft !== null &&
     firstMoveMsLeft > 0 &&
     firstMoveSecondsTotal !== null &&
     hydratedSnapshot?.status === "active" &&
-    hydratedSnapshot?.firstMove?.aborted !== true;
+    (firstMoveSide?.aborted ?? hydratedSnapshot?.firstMove?.aborted) !== true;
 
   /**
-   * True while a seat has still never moved.
+   * True while the opening is still under way.
    *
-   * The countdown banner is cleared by the first move of the game, but the game
-   * has not really begun until both sides have played: ply 1 is white and ply 2 is
-   * black. So the give-up control outlives the banner, which is what lets black
-   * abandon an opening white has already answered.
+   * The banner follows the side to move, and the game has not really begun
+   * until both sides have played: ply 1 is white and ply 2 is black. So either
+   * player can still abandon the opening after white moves, before black replies.
    *
    * False in a bot game, which has no opening window to abandon — the resign
    * control in the side panel is how a player leaves one.
@@ -5694,9 +5798,10 @@ export function ChessRoom() {
    *
    * A bot has nobody to talk to, so the panel, the toggle that opens it and the
    * last-message preview under it are all absent rather than empty: a chat that
-   * says "هنوز پیامی ارسال نشده" is a conversation with nobody in it.
+   * says "هنوز پیامی ارسال نشده" is a conversation with nobody in it. A spectator
+   * holds no seat, so the players' conversation is not theirs to see or join.
    */
-  const hasChat = !isBotGame;
+  const hasChat = !isBotGame && Boolean(session?.color);
 
   /**
    * Asks for the bot's turn to be attempted again after a pause.
@@ -6368,7 +6473,7 @@ export function ChessRoom() {
                 testIdPrefix="own"
                 profileHref={seatProfileHref(playerColor)}
                 showClock={!isBotGame}
-                connection={ownConnection}
+                connection={isGameOver ? null : ownConnection}
                 statusNote={
                   botRetrying ? "اتصال به سرور برقرار نشد؛ تلاش دوباره…" : null
                 }
@@ -6438,13 +6543,10 @@ export function ChessRoom() {
                 moves when one is shown. */}
             {(() => {
               if (isWaitingForOpponent) return null;
-              const message = session.color
-                ? isPlayerTurn
-                  ? isMakingMove
-                    ? "در حال ارسال حرکت…"
-                    : null
-                  : null
-                : "حالت تماشاچی";
+              const message =
+                session.color && isPlayerTurn && isMakingMove
+                  ? "در حال ارسال حرکت…"
+                  : null;
               return message ? (
                 <p className="text-sm text-[#bfb9b1]">{message}</p>
               ) : null;
@@ -6728,42 +6830,46 @@ export function ChessRoom() {
                             <path d="m7 14 3.5-4 3 3L21 6" />
                           </svg>
                         </a>
-                      <button
-                        type="button"
-                        onClick={() => void handleRematchOffer()}
-                        disabled={isSubmitting || Boolean(ownRematchOffer) || opponentLeftRoom}
-                        className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
-                        title="بازی مجدد"
-                      >
-                        <RematchIcon />
-                      </button>
-                      {/* A finished bot game has its own way forward — the return
-                          to the ladder is the rematch of the bot seats — so the
-                          new-game button, an invitation into a room where the
-                          opponent is unless present, could only start a game the
-                          ladder already handles better by state. */}
-                       {!isBotGame ? (
-                         <button
-                           type="button"
-                           onClick={() => void handleNewGame()}
-                           className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
-                           title="بازی جدید"
-                         >
-                           <svg
-                             xmlns="http://www.w3.org/2000/svg"
-                             viewBox="0 0 24 24"
-                             fill="none"
-                             stroke="currentColor"
-                             strokeWidth="2"
-                             strokeLinecap="round"
-                             strokeLinejoin="round"
-                             className="h-5 w-5"
-                           >
-                             <line x1="12" y1="5" x2="12" y2="19" />
-                             <line x1="5" y1="12" x2="19" y2="12" />
-                           </svg>
-                         </button>
-                       ) : null}
+                      {session.color ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleRematchOffer()}
+                            disabled={isSubmitting || Boolean(ownRematchOffer) || opponentLeftRoom}
+                            className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+                            title="بازی مجدد"
+                          >
+                            <RematchIcon />
+                          </button>
+                          {/* A finished bot game has its own way forward — the return
+                              to the ladder is the rematch of the bot seats — so the
+                              new-game button, an invitation into a room where the
+                              opponent is unless present, could only start a game the
+                              ladder already handles better by state. */}
+                           {!isBotGame ? (
+                             <button
+                               type="button"
+                               onClick={() => void handleNewGame()}
+                               className="rounded-[4px] px-2 py-2 text-[#b9b5ae] transition-colors hover:bg-[#403d39] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+                               title="بازی جدید"
+                             >
+                               <svg
+                                 xmlns="http://www.w3.org/2000/svg"
+                                 viewBox="0 0 24 24"
+                                 fill="none"
+                                 stroke="currentColor"
+                                 strokeWidth="2"
+                                 strokeLinecap="round"
+                                 strokeLinejoin="round"
+                                 className="h-5 w-5"
+                               >
+                                 <line x1="12" y1="5" x2="12" y2="19" />
+                                 <line x1="5" y1="12" x2="19" y2="12" />
+                               </svg>
+                             </button>
+                           ) : null}
+                        </>
+                      ) : null}
                      </>
                    )}
                 </div>
@@ -7148,10 +7254,21 @@ export function ChessRoom() {
           }
           // A bot game says why it has no rating; a short agreed draw says only
           // that it has none, without explaining a decision the player cannot act on.
-          ratingUnrated={Boolean(session?.color) && (isBotGame || shortAgreedDrawUnrated)}
-          ratingUnratedReason={
-            session?.color && isBotGame ? "بازی با ربات ریتینگ ندارد." : null
+          ratingUnrated={
+            Boolean(session?.color) &&
+            (isBotGame || shortAgreedDrawUnrated || Boolean(arenaContext))
           }
+          ratingUnratedReason={
+            session?.color && arenaContext
+              ? "بازی آرنا ریتینگ را تغییر نمی‌دهد؛ امتیازش در جدول آرنا ثبت می‌شود."
+              : session?.color && isBotGame
+                ? "بازی با ربات ریتینگ ندارد."
+                : null
+          }
+          arenaMode={Boolean(arenaContext)}
+          arenaNextPending={arenaNextPending}
+          onArenaNext={() => void handleArenaNext()}
+          onArenaExit={handleArenaExit}
           rematchPending={Boolean(ownRematchOffer)}
           rematchLocked={opponentLeftRoom}
           rematchPendingSecondsLeft={

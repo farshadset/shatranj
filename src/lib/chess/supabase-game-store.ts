@@ -1165,19 +1165,30 @@ export async function seedProfileStartingRating(
   }
 }
 
-export interface FirstMoveState {
-  /** Milliseconds left, or null when no countdown applies any more. */
+export interface FirstMoveSideState {
+  /** Milliseconds left in this side's window, or null when none applies. */
   msLeft: number | null
-  /** The budget the room started with, for rendering "out of N seconds". */
+  /** The budget this side's window opened with. */
   seconds: number | null
-  /** True once the window ran out and the game was ended. */
+  /** True once this side's window was recorded as aborted. */
   aborted: boolean
 }
 
-export const NO_FIRST_MOVE_TIMER: FirstMoveState = {
+export interface FirstMoveState extends FirstMoveSideState {
+  white: FirstMoveSideState
+  black: FirstMoveSideState
+}
+
+const NO_FIRST_MOVE_SIDE: FirstMoveSideState = {
   msLeft: null,
   seconds: null,
   aborted: false,
+}
+
+export const NO_FIRST_MOVE_TIMER: FirstMoveState = {
+  ...NO_FIRST_MOVE_SIDE,
+  white: NO_FIRST_MOVE_SIDE,
+  black: NO_FIRST_MOVE_SIDE,
 }
 
 /**
@@ -1193,13 +1204,34 @@ export async function readFirstMoveState(roomId: string): Promise<FirstMoveState
   const { data, error } = await admin.rpc('first_move_state', { p_room_id: roomId })
   if (error) throw new GamePersistenceError(error.message)
   const row = (data ?? [])[0] as
-    | { ms_left?: number | null; seconds?: number | null; aborted?: boolean }
+    | {
+        ms_left?: number | null
+        seconds?: number | null
+        aborted?: boolean
+        white_ms_left?: number | null
+        white_seconds?: number | null
+        white_aborted?: boolean
+        black_ms_left?: number | null
+        black_seconds?: number | null
+        black_aborted?: boolean
+      }
     | undefined
   if (!row) return NO_FIRST_MOVE_TIMER
+  const side = (
+    msLeft: unknown,
+    seconds: unknown,
+    aborted: unknown,
+  ): FirstMoveSideState => ({
+    msLeft: typeof msLeft === 'number' ? msLeft : null,
+    seconds: typeof seconds === 'number' ? seconds : null,
+    aborted: aborted === true,
+  })
   return {
     msLeft: row.ms_left ?? null,
     seconds: row.seconds ?? null,
     aborted: row.aborted ?? false,
+    white: side(row.white_ms_left, row.white_seconds, row.white_aborted),
+    black: side(row.black_ms_left, row.black_seconds, row.black_aborted),
   }
 }
 

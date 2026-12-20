@@ -119,9 +119,9 @@ export interface WarChallengeTemplate {
 }
 
 /**
- * The four clocks every war offers.
+ * The three clocks every war offers.
  *
- * Two bullets and two blitz, so a player who cannot give ten minutes still has a
+ * One bullet and two blitz, so a player who cannot give ten minutes still has a
  * meaningful way to put a point on the board. Points are uniform: the war is a test of
  * turnout and skill, not of who could sit still longest.
  */
@@ -131,15 +131,6 @@ export const WAR_CHALLENGE_TEMPLATES: WarChallengeTemplate[] = [
     category: 'bullet',
     timeControlMs: 60_000,
     incrementMs: 0,
-    winPoints: 3,
-    drawPoints: 1,
-    lossPoints: 0,
-  },
-  {
-    name: 'بولت ۲|۱',
-    category: 'bullet',
-    timeControlMs: 120_000,
-    incrementMs: 1_000,
     winPoints: 3,
     drawPoints: 1,
     lossPoints: 0,

@@ -1161,9 +1161,27 @@ test.describe("elo ratings end to end", () => {
     };
     await expect.poll(() => secondsLeft(whitePage)).toBeGreaterThan(50);
 
-    // Either side can clear it, and once cleared it stays gone.
+    // Each side has its own window: white's first move closes white's and
+    // opens black's 60-second one, and black's reply closes that for good.
     await whitePage.getByTestId("chess-square-e2").click();
     await whitePage.getByTestId("chess-square-e4").click();
+    await expect(whitePage.getByTestId("first-move-timer")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(blackPage.getByTestId("first-move-timer")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect.poll(() => secondsLeft(whitePage)).toBeGreaterThan(50);
+    await expect.poll(() => secondsLeft(blackPage)).toBeGreaterThan(50);
+    await expect(blackPage.getByTestId("move-list")).toContainText("e4", {
+      timeout: 15_000,
+    });
+
+    await blackPage.getByTestId("chess-square-e7").click();
+    await blackPage.getByTestId("chess-square-e5").click();
+    await expect(whitePage.getByTestId("move-list")).toContainText("e5", {
+      timeout: 15_000,
+    });
     await expect(whitePage.getByTestId("first-move-timer")).toHaveCount(0, {
       timeout: 15_000,
     });
@@ -1259,6 +1277,110 @@ test.describe("elo ratings end to end", () => {
         { timeout: 20_000 },
       )
       .toBe("draw");
+
+    await expect(whitePage.getByTestId("first-move-timer")).toHaveCount(0, {
+      timeout: 15_000,
+    });
+
+    const after = await readRatings(request, roomId);
+    expect(after.white?.rating).toBe(1600);
+    expect(after.black?.rating).toBe(1600);
+    expect(after.white?.gamesPlayed ?? 0).toBe(0);
+    expect(after.black?.gamesPlayed ?? 0).toBe(0);
+
+    await whitePage.context().close();
+    await blackPage.context().close();
+  });
+
+  test("black's own first-move window aborts the game after white moved", async ({
+    browser,
+    request,
+  }) => {
+    const stamp = `${Date.now()}`;
+    const whiteGuest = `fm-black-w-${stamp}`;
+    const blackGuest = `fm-black-b-${stamp}`;
+    const openRoom = async (guestId: string) => {
+      const context = await browser.newContext();
+      const guestPage = await context.newPage();
+      await guestPage.goto("/");
+      await guestPage.evaluate((id) => {
+        localStorage.clear();
+        localStorage.setItem("realtime-chess-client-id", id);
+      }, guestId);
+      await guestPage.reload();
+      await guestPage.getByTestId("online-time-option-30-0").click();
+      await guestPage.getByTestId("guest-level-improver").click();
+      await expect(guestPage).toHaveURL(/\/online\?room=/, { timeout: 30_000 });
+      return guestPage;
+    };
+
+    await seed(request, whiteGuest, 1600);
+    await seed(request, blackGuest, 1600);
+
+    const whitePage = await openRoom(whiteGuest);
+    const blackPage = await openRoom(blackGuest);
+    for (const guestPage of [whitePage, blackPage]) {
+      CREATED_ROOMS.add(
+        new URL(guestPage.url()).searchParams.get("room") ?? "",
+      );
+    }
+    const roomId = new URL(whitePage.url()).searchParams.get("room") ?? "";
+    expect(new URL(blackPage.url()).searchParams.get("room")).toBe(roomId);
+
+    await expect(whitePage.getByTestId("first-move-timer")).toBeVisible();
+    await whitePage.getByTestId("chess-square-e2").click();
+    await whitePage.getByTestId("chess-square-e4").click();
+    await expect(whitePage.getByTestId("first-move-timer")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(blackPage.getByTestId("first-move-timer")).toBeVisible({
+      timeout: 15_000,
+    });
+
+    const before = await readRatings(request, roomId);
+    expect(before.white?.rating).toBe(1600);
+    expect(before.black?.rating).toBe(1600);
+
+    const supabaseUrl = supabaseEnv("SUPABASE_URL");
+    const serviceKey = supabaseEnv("SUPABASE_SERVICE_ROLE_KEY");
+    const headers = {
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+    };
+    const shifted = await globalThis.fetch(
+      `${supabaseUrl}/rest/v1/rpc/expire_first_move_timer`,
+      {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_room_id: roomId }),
+      },
+    );
+    expect(
+      shifted.ok,
+      "expire_first_move_timer should have found black's pending timer",
+    ).toBe(true);
+
+    await expect
+      .poll(
+        async () => {
+          const read = await globalThis.fetch(
+            `${supabaseUrl}/rest/v1/games?room_id=eq.${roomId}&select=status,winner,draw_reason`,
+            { headers },
+          );
+          const rows = (await read.json()) as Array<{
+            status: string;
+            winner: string | null;
+            draw_reason: string | null;
+          }>;
+          return rows[0];
+        },
+        { timeout: 20_000 },
+      )
+      .toMatchObject({
+        status: "draw",
+        winner: null,
+        draw_reason: "aborted: no contest",
+      });
 
     await expect(whitePage.getByTestId("first-move-timer")).toHaveCount(0, {
       timeout: 15_000,
@@ -1454,10 +1576,13 @@ test.describe("elo ratings end to end", () => {
     expect(before.black?.rating).toBe(1600);
 
     // White moves first, so it is black giving up on an opening white has already
-    // answered. The countdown is still running when they do.
+    // answered. Black's own countdown is still running when they do.
     await whitePage.getByTestId("chess-square-e2").click();
     await whitePage.getByTestId("chess-square-e4").click();
-    await expect(whitePage.getByTestId("first-move-timer")).toHaveCount(0, {
+    await expect(whitePage.getByTestId("first-move-timer")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(blackPage.getByTestId("first-move-timer")).toBeVisible({
       timeout: 15_000,
     });
     await blackPage

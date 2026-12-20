@@ -47,6 +47,7 @@
 /playwright-report/
 /blob-report/
 /tests/load/reports/
+/.arena-logs/
 *.tsbuildinfo
 
 # One-off debugging scripts written against a running dev server. Kept out of the

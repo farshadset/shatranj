@@ -26,6 +26,8 @@
     "model:quantize": "python3 scripts/quantize-maia.py",
     "bot:calibrate": "node scripts/maia-rating-probe.mjs",
     "bot:faces": "node --experimental-strip-types scripts/bot-faces.mjs",
+    "arena:live": "node --experimental-strip-types --no-warnings scripts/arena-live-runner.mjs",
+    "arena:backfill": "npx tsx scripts/backfill-arena-monthly.mts",
     "anti-cheat:eval:tournament": "tsx src/lib/chess/anti-cheat/evalChessFraud.ts /tmp/chessfraud/moves.json",
     "anti-cheat:eval:assist": "tsx src/lib/chess/anti-cheat/evalSynthAssist.ts /tmp/chessfraud/synth.jsonl",
     "anti-cheat:calibrate": "tsx src/lib/chess/anti-cheat/calibrate.ts",

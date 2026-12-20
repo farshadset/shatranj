@@ -100,9 +100,14 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
       )
     }
 
-    // A game abandoned in the opening has no result to review. Answering with the
-    // reason rather than a failure keeps the button from looking broken.
-    if (snapshot.drawReason?.startsWith('aborted:')) {
+    // A game abandoned before its first move has no result to review. Answering with
+    // the reason rather than a failure keeps the button from looking broken. A game
+    // aborted after moves were played (an arena ending mid-game) still has a game to
+    // judge, so it is reviewed like any other finished one.
+    if (
+      snapshot.drawReason?.startsWith('aborted:') &&
+      (snapshot.moves?.length ?? 0) === 0
+    ) {
       return jsonResponse(
         {
           error: {

@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   Clock,
-  Crown,
   HelpCircle,
   Hourglass,
   Loader2,
@@ -33,6 +32,7 @@ import {
   leaveWarQueue,
 } from '@/lib/clubs/client'
 import { useVisiblePoll } from '@/hooks/use-visible-poll'
+import { warWindow } from '@/lib/clubs/rules'
 import { readStoredSession, writeStoredSession } from '@/lib/chess/session-storage'
 import type { RoomSession } from '@/lib/chess/types'
 import type {
@@ -51,28 +51,25 @@ const secondaryButton =
 
 const CHALLENGE_THEME: Record<
   WarChallenge['category'],
-  { card: string; badge: string; button: string; icon: string; fallback: React.ReactNode }
+  { badge: string; button: string; icon: string; fallback: React.ReactNode }
 > = {
   bullet: {
-    card: 'border-[#3d77c9]/60 bg-[linear-gradient(160deg,#123a78,#07142a_72%)]',
     badge: 'bg-[#1b4d9b] text-[#d7e7ff]',
     button: 'bg-[linear-gradient(180deg,#3f8cff,#1d55ae)] text-white',
     icon: 'text-[#8fc0ff]',
-    fallback: <Zap className="h-8 w-8" />,
+    fallback: <Zap className="h-6 w-6 sm:h-8 sm:w-8" />,
   },
   blitz: {
-    card: 'border-[#c9a24a]/65 bg-[linear-gradient(160deg,#5a3a10,#1e1406_72%)]',
     badge: 'bg-[#6b4512] text-[#ffe6a8]',
     button: 'bg-[linear-gradient(180deg,#f3cf71,#b97822)] text-[#241504]',
     icon: 'text-[#ffd980]',
-    fallback: <Clock className="h-8 w-8" />,
+    fallback: <Clock className="h-6 w-6 sm:h-8 sm:w-8" />,
   },
   rapid: {
-    card: 'border-[#7c5bb8]/60 bg-[linear-gradient(160deg,#3e2a67,#130e24_72%)]',
     badge: 'bg-[#4e3487] text-[#eadcff]',
     button: 'bg-[linear-gradient(180deg,#a98bff,#6542b8)] text-white',
     icon: 'text-[#c8b4ff]',
-    fallback: <Hourglass className="h-8 w-8" />,
+    fallback: <Hourglass className="h-6 w-6 sm:h-8 sm:w-8" />,
   },
 }
 
@@ -92,8 +89,8 @@ const WAR_GUIDE_RULES: ClubGuideRule[] = [
     body: 'باشگاه‌های فعال بر اساس ریتینگ مرتب و در گروه‌های ۲ تا ۴ تایی هم‌سطح قرار می‌گیرند تا رقابت عادلانه باشد.',
   },
   {
-    title: 'چهار چالش',
-    body: 'اعضا در بولت ۱|۰، بولت ۲|۱، بلیتز ۳|۲ و بلیتز ۵|۳ به مصاف هم می‌روند و هر دو بازیکن در هر چالش فقط یک بار مقابل هم قرار می‌گیرند.',
+    title: 'سه چالش',
+    body: 'اعضا در بولت ۱|۰، بلیتز ۳|۲ و بلیتز ۵|۳ به مصاف هم می‌روند و هر دو بازیکن در هر چالش فقط یک بار مقابل هم قرار می‌گیرند.',
   },
   {
     title: 'امتیاز و رتبه',
@@ -241,7 +238,7 @@ export function WarPage() {
 
   if (loading) {
     return (
-      <ClubPageShell sidebarVariant="glass">
+      <ClubPageShell sidebarVariant="glass" mobileBarVariant="clubs">
         <div className="flex items-center justify-center rounded-2xl border border-[#343434] bg-[#242424] py-20 text-sm text-[#b9b5ae]">
           <Loader2 className="ml-2 h-5 w-5 animate-spin" />
           در حال خواندن جنگ…
@@ -252,7 +249,7 @@ export function WarPage() {
 
   if (!state) {
     return (
-      <ClubPageShell sidebarVariant="glass">
+      <ClubPageShell sidebarVariant="glass" mobileBarVariant="clubs">
         <div className="rounded-2xl border border-[#343434] bg-[#242424] px-6 py-16 text-center">
           <p className="text-sm font-bold text-rose-300">
             {error ?? 'جنگ خوانده نشد.'}
@@ -286,7 +283,7 @@ export function WarPage() {
   )
 
   return (
-    <ClubPageShell sidebarVariant="glass" theme="classic">
+    <ClubPageShell sidebarVariant="glass" theme="classic" mobileBarVariant="clubs">
       <div className="relative -mx-3 -my-5 overflow-hidden bg-[#040b17] px-3 py-5 text-[#f4e7c3] lg:-mx-8 lg:-my-10 lg:px-8 lg:py-8">
         <div
           aria-hidden="true"
@@ -333,14 +330,30 @@ export function WarPage() {
               </div>
             </div>
 
-            <div className="px-4 py-6 lg:px-8 lg:py-8">
-              <h1 className="club-title mt-1 bg-clip-text text-3xl font-black leading-tight text-transparent lg:text-5xl">
-                جنگ باشگاه‌ها
-              </h1>
-              <p className="club-soft mx-auto mt-2 max-w-2xl text-[11px] leading-6 lg:text-xs">
-                {war ? `از ${formatDate(war.startsAt)} تا ${formatDate(war.endsAt)}` : 'جنگ این ماه'}
-                {state.myGroup ? ` · گروه ${state.myGroup.name}` : ''}
-              </p>
+            <div className="relative px-4 py-6 lg:px-8 lg:py-8">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1/2 top-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 opacity-[0.14] lg:h-56 lg:w-56"
+              >
+                <Image
+                  src="/images/clubs/war/war-crest-gold.webp"
+                  alt=""
+                  fill
+                  sizes="224px"
+                  unoptimized
+                  className="select-none object-contain"
+                />
+              </div>
+              <div className="relative">
+                <h1 className="club-title mt-1 bg-clip-text text-3xl font-black leading-tight text-transparent lg:text-5xl">
+                  جنگ باشگاه‌ها
+                </h1>
+                <p className="club-soft mx-auto mt-2 max-w-2xl text-[11px] leading-6 lg:text-xs">
+                  {war ? `از ${formatDate(war.startsAt)} تا ${formatDate(war.endsAt)}` : 'جنگ این ماه'}
+                  {state.myGroup ? ` · گروه ${state.myGroup.name}` : ''}
+                </p>
+                <WarClock />
+              </div>
             </div>
           </header>
 
@@ -432,7 +445,7 @@ export function WarPage() {
 
           <section className="mt-6">
             <SectionTitle>نبردت را انتخاب کن</SectionTitle>
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-3 gap-1 sm:gap-1.5">
               {state.challenges.map((challenge) => (
                 <ChallengeCard
                   key={challenge.id}
@@ -666,11 +679,7 @@ function WarLobby({
   return (
     <section className="relative mt-5 overflow-hidden rounded-[1.5rem] border-2 border-[#c9a24a]/35 bg-[#061426]/55 px-4 py-10 text-center shadow-[0_0_36px_rgba(23,61,115,0.25)] backdrop-blur-[2px]">
       <div className="relative">
-        <Crown
-          className="mx-auto h-12 w-12 text-[#f5cf6a] drop-shadow-[0_0_18px_rgba(245,207,106,0.4)]"
-          strokeWidth={1.4}
-        />
-        <p className="mt-3 text-sm font-black text-[#f6d988]">
+        <p className="text-sm font-black text-[#f6d988]">
           میدان نبرد در انتظار توست
         </p>
         <p className="mx-auto mt-1 max-w-xl text-[11px] leading-6 text-[#a9c3e3]">
@@ -710,17 +719,26 @@ function WarDuel({
 }) {
   return (
     <section className="mt-5">
-      <div className="rounded-2xl border-2 border-[#c9a24a]/60 bg-[linear-gradient(90deg,#08285b,#081728_50%,#460d18)] px-4 py-2 shadow-[0_0_30px_rgba(217,164,65,0.16)]">
-        <div className="flex items-center justify-between gap-3">
-          <ScoreValue label="باشگاه تو" points={myPoints} tone="blue" />
-          <div className="flex flex-col items-center px-1">
-            <Crown
-              className="h-6 w-6 text-[#f5cf6a] drop-shadow-[0_0_10px_rgba(245,207,106,0.5)]"
-              strokeWidth={1.6}
-            />
-            <span className="text-[9px] tracking-[0.25em] text-[#e6c675]">✦ ✦ ✦</span>
+      <div className="relative mx-auto w-full max-w-3xl">
+        <div className="relative aspect-[735/95]">
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 -scale-x-100 bg-[url('/images/clubs/war/war-crest-duel.webp')] bg-[length:100%_auto] bg-center bg-no-repeat drop-shadow-[0_8px_20px_rgba(0,0,0,0.45)]"
+          />
+          <div className="absolute inset-0 flex items-center gap-2 px-[5%] sm:gap-4 sm:px-[6%]">
+            <ScoreValue label="باشگاه تو" points={myPoints} tone="blue" />
+            <span className="relative h-8 w-7 shrink-0 sm:h-11 sm:w-10" aria-hidden="true">
+              <Image
+                src="/images/clubs/war/war-crest-gold.webp"
+                alt=""
+                fill
+                sizes="40px"
+                unoptimized
+                className="select-none object-contain drop-shadow-[0_0_8px_rgba(245,207,106,0.5)]"
+              />
+            </span>
+            <ScoreValue label="حریف" points={rivalPoints} tone="red" />
           </div>
-          <ScoreValue label="حریف" points={rivalPoints} tone="red" />
         </div>
       </div>
 
@@ -772,16 +790,16 @@ function ScoreValue({
   tone: 'blue' | 'red'
 }) {
   return (
-    <div className={`min-w-0 flex-1 ${tone === 'blue' ? 'text-right' : 'text-left'}`}>
+    <div className="min-w-0 flex-1 text-center">
       <p
-        className={`truncate text-[10px] font-bold ${
-          tone === 'blue' ? 'text-[#9fc3ef]' : 'text-[#f3b3bd]'
+        className={`truncate text-[8px] font-bold drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)] sm:text-[10px] ${
+          tone === 'blue' ? 'text-[#d6e6ff]' : 'text-[#ffd9dd]'
         }`}
       >
         {label}
       </p>
       <p
-        className="font-mono text-2xl font-black leading-none text-white lg:text-3xl"
+        className="font-mono text-lg font-black leading-none text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)] sm:text-2xl"
         dir="ltr"
       >
         {points.toLocaleString('fa-IR')}
@@ -815,7 +833,7 @@ function ClubBanner({
       ].join(' ')}
     >
       <WarArt
-        src={`/images/clubs/war/flag-${side}.webp`}
+        src={`/images/clubs/war/war-flag-${side}.webp`}
         alt=""
         className="object-cover object-[center_24%] opacity-80"
         fallback={null}
@@ -872,6 +890,21 @@ function Arena({
 }) {
   return (
     <div className="relative min-h-[230px] overflow-hidden rounded-[1.3rem] border-2 border-[#c9a24a]/50 bg-[#061426]/35 shadow-[0_0_36px_rgba(23,61,115,0.35)] backdrop-blur-[2px] lg:min-h-[300px]">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 flex items-center justify-center"
+      >
+        <span className="relative h-52 w-40 opacity-[0.12]">
+          <Image
+            src="/images/clubs/war/war-crest-dark.webp"
+            alt=""
+            fill
+            sizes="160px"
+            unoptimized
+            className="select-none object-contain"
+          />
+        </span>
+      </div>
       <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(4,16,31,0.45),transparent_38%,transparent_62%,rgba(4,16,31,0.72))]" />
       <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 px-4 text-center">
         <p className="text-xs font-black tracking-[0.2em] text-[#f7df9b]">رقابت روی پل</p>
@@ -990,6 +1023,69 @@ function ContributorPanel({
   )
 }
 
+function WarClock() {
+  const [now, setNow] = useState<Date | null>(null)
+
+  useEffect(() => {
+    setNow(new Date())
+    const timer = window.setInterval(() => setNow(new Date()), 1_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  if (!now) return null
+
+  const current = warWindow(now)
+  const next = warWindow(
+    new Date(Date.UTC(current.startsAt.getUTCFullYear(), current.startsAt.getUTCMonth() + 1, 1)),
+  )
+  const phase =
+    now < current.startsAt
+      ? { target: current.startsAt, label: 'تا شروع جنگ' }
+      : now < current.endsAt
+        ? { target: current.endsAt, label: 'تا پایان جنگ' }
+        : { target: next.startsAt, label: 'تا جنگ بعدی' }
+
+  const total = Math.max(0, Math.floor((phase.target.getTime() - now.getTime()) / 1_000))
+  const fa = (value: number) =>
+    value.toLocaleString('fa-IR', { minimumIntegerDigits: 2, useGrouping: false })
+  const days = Math.floor(total / 86_400)
+  const clock = `${fa(Math.floor((total % 86_400) / 3_600))}:${fa(Math.floor((total % 3_600) / 60))}:${fa(total % 60)}`
+  const text = days > 0 ? `${days.toLocaleString('fa-IR')} روز ${clock}` : clock
+
+  return (
+    <div
+      role="timer"
+      aria-live="off"
+      aria-label={`${phase.label}: ${text}`}
+      className="mx-auto mt-4 w-full max-w-md"
+    >
+      <div className="relative aspect-[752/125]">
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 -scale-x-100 bg-[url('/images/clubs/war/war-crest-dark.webp')] bg-[length:100%_auto] bg-center bg-no-repeat drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+        />
+        <div className="absolute inset-0 flex items-center justify-center gap-2 pl-[16%] pr-[10%] sm:gap-3">
+          <Clock className="h-3.5 w-3.5 shrink-0 text-[#e5b757]" />
+          <span className="shrink-0 text-[9px] font-bold text-[#e8d9ae] sm:text-[10px]">
+            {phase.label}
+          </span>
+          {days > 0 ? (
+            <span className="shrink-0 text-[8px] text-[#9fb4cf] sm:text-[9px]">
+              {days.toLocaleString('fa-IR')} روز
+            </span>
+          ) : null}
+          <span
+            dir="ltr"
+            className="font-mono text-xs font-black tracking-widest text-[#ffe9a8] sm:text-sm"
+          >
+            {clock}
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
     <div className="mb-4 flex items-center justify-center gap-3">
@@ -1081,8 +1177,7 @@ function ChallengeCard({
   return (
     <article
       className={[
-        'relative overflow-hidden rounded-[1.5rem] border-2 p-4 shadow-[0_10px_24px_rgba(0,0,0,0.25)]',
-        theme.card,
+        'war-card-frame relative min-w-0 overflow-hidden rounded-xl p-2 shadow-[0_10px_24px_rgba(0,0,0,0.25)] sm:rounded-2xl sm:p-4',
         inQueue ? 'ring-2 ring-[#f0c96d]/70' : '',
       ].join(' ')}
     >
@@ -1091,30 +1186,27 @@ function ChallengeCard({
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.16),transparent_55%)]"
       />
       <div className="relative flex flex-col items-center text-center">
-        <h3 className="mt-2 text-base font-black text-white">{challenge.name}</h3>
-        <div className="relative mt-3 flex h-16 w-16 items-center justify-center rounded-full border border-white/15 bg-black/25">
+        <h3 className="mt-1 text-[11px] font-black leading-tight text-white sm:mt-2 sm:text-base">
+          {challenge.name.split(/\s+/).pop() ?? challenge.name}
+        </h3>
+        <div className="relative mt-2 flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#e8c46a]/70 bg-black/30 shadow-[0_0_18px_rgba(232,196,106,0.18)] sm:mt-3 sm:h-16 sm:w-16">
+          <span
+            aria-hidden="true"
+            className="absolute inset-1 rounded-full border border-white/20"
+          />
           <span className={theme.icon}>{theme.fallback}</span>
         </div>
-        <div className="mt-3 grid w-full grid-cols-3 rounded-xl border border-white/10 bg-black/25 px-2 py-2 text-[10px] text-[#c9d8ea]">
-          <span>
-            برد <b className="text-white">{challenge.winPoints.toLocaleString('fa-IR')}</b>
-          </span>
-          <span>
-            مساوی <b className="text-white">{challenge.drawPoints.toLocaleString('fa-IR')}</b>
-          </span>
-          <span>
-            باخت <b className="text-white">{challenge.lossPoints.toLocaleString('fa-IR')}</b>
-          </span>
-        </div>
-        <div className="mt-3 w-full">
+        <div className="mt-2 w-full sm:mt-3">
           {inQueue ? (
             <button
               type="button"
               onClick={onCancel}
               disabled={disabled}
-              className={`${secondaryButton} w-full`}
+              className="inline-flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[#c9a24a]/35 bg-[#08182d] px-1 py-2 text-[10px] font-bold text-[#f2dfae] transition hover:border-[#e2b34a]/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 sm:gap-1.5 sm:rounded-xl sm:px-3 sm:text-xs"
             >
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              {busy ? (
+                <Loader2 className="h-3 w-3 animate-spin sm:h-4 sm:w-4" />
+              ) : null}
               در صف — لغو
             </button>
           ) : (
@@ -1122,14 +1214,14 @@ function ChallengeCard({
               type="button"
               onClick={onJoin}
               disabled={disabled}
-              className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-black shadow-[0_3px_0_rgba(0,0,0,0.3)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 ${theme.button}`}
+              className="inline-flex w-full items-center justify-center gap-1 whitespace-nowrap bg-[url('/images/clubs/war/war-join-button.webp')] bg-[length:100%_100%] bg-center bg-no-repeat px-3 py-2 text-[10px] font-black text-[#241504] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60 sm:gap-1.5 sm:px-4 sm:py-2.5 sm:text-sm"
             >
               {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Swords className="h-4 w-4" />
-              )}
-              {hasQueue ? 'تغییر به این چالش' : 'ورود به صف'}
+                <Loader2 className="h-3 w-3 animate-spin sm:h-4 sm:w-4" />
+              ) : null}
+              {hasQueue
+                ? 'تغییر به این چالش'
+                : (challenge.name.split(/\s+/).pop() ?? challenge.name)}
             </button>
           )}
         </div>

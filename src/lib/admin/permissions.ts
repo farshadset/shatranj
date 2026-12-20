@@ -33,6 +33,8 @@ export const PERMISSIONS = [
   'discounts.manage',
   'clubs.view',
   'clubs.manage',
+  'arena.view',
+  'arena.manage',
   'scale.view',
   'backups.view',
   'backups.manage',
@@ -76,6 +78,8 @@ const ROLE_PERMISSIONS: Record<AdminRole, readonly Permission[]> = {
     'discounts.manage',
     'clubs.view',
     'clubs.manage',
+    'arena.view',
+    'arena.manage',
   ],
   viewer: [
     'games.view',
@@ -88,6 +92,7 @@ const ROLE_PERMISSIONS: Record<AdminRole, readonly Permission[]> = {
     'news.view',
     'discounts.view',
     'clubs.view',
+    'arena.view',
   ],
 }
 
@@ -121,6 +126,8 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'discounts.manage': 'مدیریت تخفیف‌ها',
   'clubs.view': 'دیدن باشگاه‌ها',
   'clubs.manage': 'مدیریت باشگاه‌ها',
+  'arena.view': 'دیدن آرنا',
+  'arena.manage': 'مدیریت آرنا',
   'scale.view': 'دیدن مقیاس',
   'backups.view': 'دیدن بکاپ‌ها',
   'backups.manage': 'اجرای بکاپ',
@@ -180,6 +187,7 @@ export function landingPath(permissions: readonly string[]): string | null {
     ['learn.view', '/admin/learn'],
     ['discounts.view', '/admin/discounts'],
     ['clubs.view', '/admin/clubs'],
+    ['arena.view', '/admin/arena'],
     ['sessions.view', '/admin/sessions'],
     ['unanswered.view', '/admin/unmatched'],
     ['errors.view', '/admin/errors'],

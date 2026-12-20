@@ -67,7 +67,7 @@ const OPPONENT_OPENERS: Record<Group, string[]> = {
   solid: [
     'حریف حرکت قابل قبولی زد.',
     'حریف حرکت سالمی زد.',
-    'حریف تعادل رو حفظ کرد.',
+    'حریف حرکت معمولی زد.',
   ],
   slip: [
     'حریف اینجا دقیق نبود.',
@@ -99,7 +99,7 @@ const GROUP_OPENERS: Record<Group, string[]> = {
   solid: [
     'این حرکت قابل قبول بود.',
     'حرکت سالمی بود.',
-    'تعادل حفظ شد.',
+    'حرکت معمولی بود.',
   ],
   slip: [
     'این حرکت دقیق نبود.',
@@ -138,8 +138,8 @@ const CONCEPT_LINES: Record<ConceptKind, string[]> = {
   ],
   'x-ray': [
     'ایکس‌ری؛ {piece} از پشت {target} رد می‌شه و {behind} رو هم می‌بینه.',
-    'ایکس‌ری؛ {target} جلوی دید {piece} نیست و {behind} هم در تیررسه.',
-    'ایکس‌ری؛ {piece} از میان {target} به {behind} نگاه می‌کنه.',
+    'ایکس‌ری؛ {target} جلوی دید {piece} رو گرفته، ولی {behind} پشتش در تیررسه.',
+    'ایکس‌ری؛ {piece} از پشت {target} به {behind} نگاه می‌کنه.',
   ],
   battery: [
     'باتری؛ {piece} روی یک خط چیده شدن و {square} رو هدف گرفتن.',
@@ -237,8 +237,8 @@ const CONCEPT_LINES: Record<ConceptKind, string[]> = {
     'چنگال؛ {piece} هم‌زمان این‌ها رو تهدید می‌کنه: {targets}.',
   ],
   pin: [
-    'آچمز؛ {target} به {behind} دوخته شده و نمی‌تونه تکون بخوره.',
-    'آچمز؛ اگر {target} جابه‌جا بشه، راه {behind} باز می‌شه.',
+    'آچمز؛ {target} به {behind} دوخته شده و از این خط نمی‌تونه خارج بشه.',
+    'آچمز؛ {target} جلوی {behind} رو گرفته، ولی حرکتش محدود به همین خطه.',
     'آچمز؛ {piece} در {from} {target} رو قفل کرده.',
     'آچمز؛ {target} گیر افتاده و پشتش {behind} ایستاده.',
   ],
@@ -309,7 +309,7 @@ const OPPONENT_CONCEPT_LINES: Partial<Record<ConceptKind, string[]>> = {
   ],
   'x-ray': [
     'ایکس‌ری حریف؛ {piece} از پشت {target} رد می‌شه و {behind} رو هم می‌بینه.',
-    'ایکس‌ری حریف؛ {target} جلوی دید {piece} نیست و {behind} در تیررسه.',
+    'ایکس‌ری حریف؛ {piece} از پشت {target}، {behind} رو هم تهدید می‌کنه.',
   ],
   battery: [
     'باتری حریف؛ {piece} روی یک خط چیده شدن و {square} رو هدف گرفتن.',
@@ -410,13 +410,10 @@ const OPENING_LINES = [
 const FALLBACK_DETAILS: Record<Group, string[]> = {
   book: [],
   sharp: [
-    'چیزی از دست ندادی.',
+    'چیز مهمی از دست ندادی.',
     'انتخاب خوبی بود.',
   ],
-  solid: [
-    '{best} کمی بهتر بود.',
-    'چیزی از دست ندادی.',
-  ],
+  solid: [],
   slip: ['{best} بهتر بود.'],
   mistake: ['{best} بهتر بود.'],
   blunder: ['{best} بهتر بود.'],

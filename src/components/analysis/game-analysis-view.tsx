@@ -1132,12 +1132,13 @@ export function GameAnalysisView({
 
       // The same refusals the server route makes. A review of a game in progress would
       // classify moves nobody has played, and storing it would serve that partial review
-      // after the game ends; an abandoned game has no result to review. Asking the
-      // server keeps the page's error the one it would have shown before.
+      // after the game ends; an abandoned game with no moves has no result to review.
+      // Asking the server keeps the page's error the one it would have shown before.
       if (
         snapshot.status === "waiting" ||
         snapshot.status === "active" ||
-        snapshot.drawReason?.startsWith("aborted:")
+        (snapshot.drawReason?.startsWith("aborted:") &&
+          (snapshot.moves?.length ?? 0) === 0)
       ) {
         loadServerAnalysis();
         return;
@@ -1973,10 +1974,15 @@ export function GameAnalysisView({
    * engine's green so the two kinds of advice cannot be mistaken for each other.
    * Nothing on the answer: the moves there are the engine's, so there is no
    * preferred alternative to point at, and the game's one is about another position.
+   * Only slip-or-worse classes get the arrow: a solid move is not advised against,
+   * and a shallow review can dislike a zero-loss move (42.g8=Q at depth 8).
    */
   const coachArrow = useMemo(() => {
     if (coachOnAnswer) return [];
     if (!coachMove?.bestMoveFrom || !coachMove?.bestMoveTo || coachMove.isBestMove) {
+      return [];
+    }
+    if (!['inaccuracy', 'mistake', 'blunder', 'miss'].includes(coachMove.class)) {
       return [];
     }
     return [

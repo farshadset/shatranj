@@ -2,6 +2,7 @@ import Link from 'next/link'
 import {
   Activity,
   BookOpen,
+  Crown,
   DatabaseBackup,
   Eye,
   Gauge,
@@ -69,6 +70,7 @@ const GROUPS: Array<{ label: string; items: AdminNavItem[] }> = [
       { href: '/admin/news', id: 'news', label: 'اخبار', icon: Newspaper, permission: 'news.view' },
       { href: '/admin/discounts', id: 'discounts', label: 'تخفیف‌ها', icon: Percent, permission: 'discounts.view' },
       { href: '/admin/clubs', id: 'clubs', label: 'باشگاه‌ها', icon: Trophy, permission: 'clubs.view' },
+      { href: '/admin/arena', id: 'arena', label: 'آرنا', icon: Crown, permission: 'arena.view' },
     ],
   },
   {

@@ -211,7 +211,7 @@ export function ClubsPage({
               <div
                 data-club-layer="clubs-list"
                 data-club-layer-label="کارت فهرست باشگاه‌ها"
-                className={`${glassCard} origin-top-left translate-x-[-7px] translate-y-px scale-[1.047] overflow-hidden sm:origin-center sm:translate-x-0 sm:translate-y-0 sm:scale-100`}
+                className={`${glassCard} origin-center scale-[1.047] overflow-hidden sm:scale-100`}
               >
                 {overview ? (
                   <div className="club-rule flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
@@ -288,7 +288,7 @@ function ClubCard({ club }: { club: ClubSummary }) {
           width={1024}
           height={1024}
           draggable={false}
-          className="h-9 w-9 shrink-0 translate-x-[27px] select-none object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.35)] sm:h-10 sm:w-10 sm:translate-x-[10px]"
+          className="h-9 w-9 shrink-0 translate-x-[27px] select-none object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.35)] sm:h-10 sm:w-10 sm:translate-x-[22px]"
         />
         <span
           title="امتیاز جنگ"
@@ -304,7 +304,7 @@ function ClubCard({ club }: { club: ClubSummary }) {
           width={1024}
           height={1024}
           draggable={false}
-          className="h-9 w-9 shrink-0 translate-x-[27px] select-none object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.35)] sm:h-10 sm:w-10 sm:translate-x-[10px]"
+          className="h-9 w-9 shrink-0 translate-x-[27px] select-none object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.35)] sm:h-10 sm:w-10 sm:translate-x-[22px]"
         />
       </span>
       <div className="min-w-0 flex-1">

@@ -44,6 +44,18 @@ const MORE_ITEMS: MoreItem[] = [
     icon: "/icons/nav/learn.png",
   },
   {
+    id: "arena",
+    label: "آرنا",
+    href: "/arena",
+    icon: "/icons/nav/arena.svg",
+  },
+  {
+    id: "club",
+    label: "کلاب",
+    href: "/club",
+    icon: "/icons/nav/club.svg",
+  },
+  {
     id: "pricing",
     label: "قیمت",
     href: "/pricing",

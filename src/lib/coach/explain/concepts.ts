@@ -122,7 +122,10 @@ function rayHits(chess: Chess, color: Color): RayHit[] {
               if (seen.color === color || seen.type === 'k') break
               first = { square: cursor, type: seen.type }
             } else {
-              if (seen.color !== color) {
+              if (
+                seen.color !== color &&
+                !chess.attackers(piece.square, opposite(color)).includes(first.square)
+              ) {
                 const firstValue = PIECE_VALUE[first.type]
                 const secondValue = PIECE_VALUE[seen.type]
                 if (seen.type === 'k' || secondValue > firstValue) {

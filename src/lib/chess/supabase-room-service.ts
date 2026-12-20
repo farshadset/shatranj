@@ -59,6 +59,7 @@ import {
   type LiveRoom,
 } from "./live-room-overlay";
 import { unratedReason } from "@/lib/chess/rated-result";
+import { dbClockNow } from "./db-clock";
 import { chessFromStoredGame } from "./stored-position";
 import { getSupabaseAdmin } from "@/lib/profile/supabase-persistence";
 import type {
@@ -649,10 +650,37 @@ export class SupabaseRoomService {
     };
   }
 
+  /**
+   * Mints a read-only spectator seat in a public arena game.
+   *
+   * Same seat-less session as `watchInvite`: no colour, no client id, so every
+   * action is refused, chat is hidden and matchmaking never counts it.
+   */
+  async watchRoom(
+    roomId: string,
+  ): Promise<{ roomId: string; session: RoomSession } | null> {
+    const row = await readGame(roomId);
+    if (!row) return null;
+    const playerId = `spectator-${randomUUID()}`;
+    const token = randomUUID();
+    await insertSession({
+      token,
+      roomId,
+      playerId,
+      playerName: "تماشاچی",
+      color: null,
+    });
+    return {
+      roomId,
+      session: { token, playerId, color: null, name: "تماشاچی" },
+    };
+  }
+
   async joinRoom(input: {
     roomId: string;
     name: string;
     clientId?: string;
+    skipHostPresenceCheck?: boolean;
   }): Promise<{ snapshot: RoomSnapshot; session: RoomSession }> {
     const name = input.name.trim();
     if (name.length < 2) {
@@ -687,6 +715,7 @@ export class SupabaseRoomService {
     // any other dead row, and the sweep removes it.
     const waitingRow = await readGame(input.roomId);
     if (
+      !input.skipHostPresenceCheck &&
       waitingRow?.status === "waiting" &&
       !waitingRow.correspondence &&
       !waitingRow.opponent_is_bot &&
@@ -1032,6 +1061,28 @@ export class SupabaseRoomService {
         dropLiveRoom(roomId);
       }
     }
+  }
+
+  /**
+   * Closes an arena room at the arena's deadline. The match is already marked
+   * cancelled, so this writes the same aborted shape as a no-contest game and
+   * never records a rating. Waiting rooms are closed too: an arena must not
+   * leave a board behind that can still be joined after it has ended.
+   */
+  async abortArenaRoom(roomId: string): Promise<boolean> {
+    await flushLiveRoom(roomId).catch(() => undefined);
+    const row = await readGame(roomId);
+    if (!row) return false;
+    if (row.status !== "waiting" && row.status !== "active") return false;
+    const finalRow = await finishGame({
+      roomId,
+      winner: null,
+      drawReason: "aborted: arena ended",
+      status: "draw",
+    });
+    if (!finalRow) return false;
+    this.syncLiveRow(roomId, finalRow);
+    return true;
   }
 
   /**
@@ -1721,6 +1772,19 @@ export class SupabaseRoomService {
         } catch (error) {
           console.warn(
             "[live-room] could not mirror or rate a finished game yet",
+            input.roomId,
+            error,
+          );
+        }
+      } else if (Number(applied.row.move_count ?? 0) <= 2) {
+        // Opening moves are mirrored before the response, so the database
+        // timer switches from white's window to black's in step with the
+        // board. A failure is retried by the mirror's own timer.
+        try {
+          await flushLiveRoom(input.roomId);
+        } catch (error) {
+          console.warn(
+            "[live-room] opening move mirror failed, retrying later",
             input.roomId,
             error,
           );
@@ -2626,19 +2690,32 @@ export class SupabaseRoomService {
       return { row, firstMove: null };
     }
 
-    // Once the window is known to be over, reading it again cannot change the
-    // answer: `cleared_at` and `aborted_at` are only ever set, and a rematch moves
-    // both players into a brand new room id. A row with a recorded move therefore
-    // needs no read at all, because the database clears the window in the same
-    // transaction that records the move.
-    if (row.last_move !== null && row.last_move !== undefined) {
+    // Once both sides have moved the opening is over. A last_move alone is not
+    // proof of that: after white's first move black's window is still running.
+    if (Number(row.move_count ?? 0) >= 2) {
       rememberOpeningWindowOver(row.room_id);
       return { row, firstMove: null };
     }
     if (openingWindowsOver.has(row.room_id)) return { row, firstMove: null };
 
+    const live = getLiveRoom(row.room_id);
+    if (live && live.pending.length > 0 && Number(row.move_count ?? 0) >= 1) {
+      // White's first move is buffered but not mirrored yet: the database
+      // still shows white to move and its old timer, and taking that at face
+      // value could abort a game whose black window has not even started.
+      return { row, firstMove: localFirstMoveState(row) };
+    }
+
     try {
       const opening = await readFirstMoveState(row.room_id);
+      // A move may have been buffered while the read was in flight.
+      if (
+        live &&
+        live.pending.length > 0 &&
+        Number(live.row.move_count ?? 0) >= 1
+      ) {
+        return { row, firstMove: localFirstMoveState(live.row) };
+      }
       // Still counting, or never counted: leave the row untouched.
       if (opening.msLeft === null && !opening.aborted) {
         // The window was cleared or never started. Neither can reopen, so the read
@@ -2796,11 +2873,13 @@ export class SupabaseRoomService {
   ): Promise<FirstMoveState> | FirstMoveState {
     if (preloaded !== undefined && preloaded !== null) return preloaded;
     if (row.opponent_is_bot) return NO_FIRST_MOVE_TIMER;
-    if (row.last_move !== null && row.last_move !== undefined) {
+    if (Number(row.move_count ?? 0) >= 2) {
       rememberOpeningWindowOver(row.room_id);
       return NO_FIRST_MOVE_TIMER;
     }
     if (openingWindowsOver.has(row.room_id)) return NO_FIRST_MOVE_TIMER;
+    const live = getLiveRoom(row.room_id);
+    if (live && live.pending.length > 0) return localFirstMoveState(row);
     return readFirstMoveState(row.room_id).catch(() => NO_FIRST_MOVE_TIMER);
   }
 }
@@ -2963,6 +3042,31 @@ function rememberOpeningWindowOver(roomId: string): void {
     if (!oldest.done) openingWindowsOver.delete(oldest.value);
   }
   openingWindowsOver.add(roomId);
+}
+
+/**
+ * The opening timer computed from the live row while the database mirror still
+ * lags behind it.
+ *
+ * Only the side-to-move window can be open: before white moves that is white's,
+ * and after white's buffered first move it is black's, anchored to the moment
+ * white's move landed (`active_since`). Reading the database in that gap would
+ * report white's already-cleared window and could abort a game that has only
+ * just begun.
+ */
+function localFirstMoveState(row: GameRow): FirstMoveState {
+  const seconds = row.time_control_ms < 10 * 60_000 ? 15 : 60
+  const plies = Number(row.move_count ?? 0)
+  const empty = { msLeft: null, seconds, aborted: false }
+  if (plies >= 2) {
+    return { msLeft: null, seconds, aborted: false, white: empty, black: empty }
+  }
+  const anchor = row.active_since ? Date.parse(row.active_since) : dbClockNow()
+  const msLeft = Math.max(0, Math.round(anchor + seconds * 1000 - dbClockNow()))
+  const active = { msLeft, seconds, aborted: false }
+  const white = row.turn === "black" ? empty : active
+  const black = row.turn === "black" ? active : empty
+  return { msLeft, seconds, aborted: false, white, black }
 }
 
 interface GameSessionRow {

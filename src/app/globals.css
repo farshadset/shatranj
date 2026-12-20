@@ -1543,3 +1543,11 @@ body {
     animation: none;
   }
 }
+
+/* The gold frame asset is portrait; border-image slices its corners and stretches
+   only the straight edges, so it wraps the landscape challenge cards without
+   cropping the frame or squashing the corner ornaments. */
+.war-card-frame {
+  border: 24px solid transparent;
+  border-image: url('/images/clubs/war/war-card-frame.webp') 90 fill / 24px stretch;
+}

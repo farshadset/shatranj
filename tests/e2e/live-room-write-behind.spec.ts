@@ -9,17 +9,18 @@ import {
  * The room a move happens in is memory; the database is the record.
  *
  * A live game's writes are checkpointed: eight buffered plies, five idle
- * seconds, or the move that ends the game — whichever comes first. The join
- * seeds the overlay, so every move of a joined game buffers, the first one
- * included. Correspondence games keep the old one-write-per-move mirror,
- * because their next reader is days away. These tests hold that arrangement
- * to its promises: the mover hears back without waiting for a write, a quiet
- * game reaches the database within the idle window, a checkpoint lands in
- * order under the version guard, a poll mid-game sees moves the database
- * does not have yet, a flag still settles the row at once, a control action
- * taken while moves are buffered does not lose them, a row finished by
- * something outside the process is adopted rather than overwritten, and a
- * bot game's clocks are never touched.
+ * seconds, or the move that ends the game — whichever comes first. The opening
+ * two plies are the exception: the per-side opening windows change hands with
+ * each of them, so those mirror immediately and later moves buffer. The join
+ * seeds the overlay, so every move after the opening buffers. Correspondence
+ * games keep the old one-write-per-move mirror, because their next reader is
+ * days away. These tests hold that arrangement to its promises: the mover
+ * hears back without waiting for a write, a quiet game reaches the database
+ * within the idle window, a checkpoint lands in order under the version guard,
+ * a poll mid-game sees moves the database does not have yet, a flag still
+ * settles the row at once, a control action taken while moves are buffered
+ * does not lose them, a row finished by something outside the process is
+ * adopted rather than overwritten, and a bot game's clocks are never touched.
  */
 
 const env = (key: string): string => {
@@ -130,35 +131,44 @@ test('a move answers from memory and the database does not see it yet', async ()
   const base = 'http://127.0.0.1:3001'
   const { roomId, white, black, version } = await pairUp(base)
 
+  // The opening pair mirrors at once so each side's window reaches the database
+  // with the move that opens it.
   const first = await move(base, roomId, white.token, 'e2', 'e4')
   expect(first.status).toBe(200)
-  const snap = first.body.snapshot as Record<string, unknown>
-  // The room the overlay holds is one write past the row the join returned:
-  // the move answered without waiting for the database at all.
-  expect(snap.version).toBe(version + 1)
-  // A single quiet move sits in the buffer: the checkpoint is five idle
-  // seconds away, so nothing has reached the database in the moment after
-  // the move answered.
-  expect(await readMoveRows(roomId)).toHaveLength(0)
+  const second = await move(base, roomId, black.token, 'e7', 'e5')
+  expect(second.status).toBe(200)
+  const opening = await readMoveRows(roomId)
+  expect(opening.map((r) => r.san)).toEqual(['e4', 'e5'])
+  const afterOpening = await readRow(roomId)
+  expect(afterOpening?.turn).toBe('white')
+  expect(Number(afterOpening?.version)).toBe(version + 2)
+
+  // The third ply sits in the buffer: the checkpoint is five idle seconds away,
+  // so the database has not seen it yet even though the move has answered.
+  const third = await move(base, roomId, white.token, 'g1', 'f3')
+  expect(third.status).toBe(200)
+  const snap = third.body.snapshot as Record<string, unknown>
+  expect(snap.version).toBe(version + 3)
+  expect(await readMoveRows(roomId)).toHaveLength(2)
 
   // The idle checkpoint lands it within the window, and the move row carries
   // the position after the move.
   await expect
     .poll(async () => (await readMoveRows(roomId)).length, { timeout: 15_000 })
-    .toBe(1)
-  expect((await readMoveRows(roomId))[0]?.san).toBe('e4')
+    .toBe(3)
+  expect((await readMoveRows(roomId))[2]?.san).toBe('Nf3')
   const row = await readRow(roomId)
   expect(row?.turn).toBe('black')
-  expect(String(row?.fen)).toContain('4P3')
+  expect(String(row?.fen)).toContain('N')
 
   // The next move buffers again, and the following checkpoint lands it.
-  const second = await move(base, roomId, black.token, 'e7', 'e5')
-  expect(second.status).toBe(200)
-  expect((second.body.snapshot as Record<string, unknown>).version).toBe(version + 2)
-  expect(await readMoveRows(roomId)).toHaveLength(1)
+  const fourth = await move(base, roomId, black.token, 'b8', 'c6')
+  expect(fourth.status).toBe(200)
+  expect((fourth.body.snapshot as Record<string, unknown>).version).toBe(version + 4)
+  expect(await readMoveRows(roomId)).toHaveLength(3)
   await expect
     .poll(async () => (await readMoveRows(roomId)).map((r) => r.san).join(' '), { timeout: 15_000 })
-    .toBe('e4 e5')
+    .toBe('e4 e5 Nf3 Nc6')
 })
 
 test('a burst of eight buffered plies is checkpointed in order, one version at a time', async () => {
@@ -196,18 +206,22 @@ test('a poll mid-game sees moves the database has not mirrored yet', async () =>
 
   const first = await move(base, roomId, white.token, 'e2', 'e4')
   expect(first.status).toBe(200)
-  const snapVersion = ((first.body.snapshot as Record<string, unknown>).version as number)
   const second = await move(base, roomId, black.token, 'e7', 'e5')
   expect(second.status).toBe(200)
+  const third = await move(base, roomId, white.token, 'g1', 'f3')
+  expect(third.status).toBe(200)
+  const snapVersion = ((third.body.snapshot as Record<string, unknown>).version as number)
+  const fourth = await move(base, roomId, black.token, 'b8', 'c6')
+  expect(fourth.status).toBe(200)
 
-  // Both seats are still inside the idle window, so the database is behind
-  // the room — the poll answers from memory anyway, and the version the
-  // first seat holds is the one the room is at.
-  expect(await readMoveRows(roomId)).toHaveLength(0)
+  // Both seats are still inside the idle window, so the database is behind the
+  // room by the two buffered plies — the poll answers from memory anyway, and
+  // the version the first seat holds is the one the room is at.
+  expect(await readMoveRows(roomId)).toHaveLength(2)
   const polled = await snapshot(base, roomId, black.token)
   expect(polled.version).toBe(snapVersion + 1)
   const moves = polled.moves as Array<{ san: string }>
-  expect(moves.map((m) => m.san)).toEqual(['e4', 'e5'])
+  expect(moves.map((m) => m.san)).toEqual(['e4', 'e5', 'Nf3', 'Nc6'])
 })
 
 test('a flag falls in memory and still settles the row', async () => {
@@ -216,7 +230,7 @@ test('a flag falls in memory and still settles the row', async () => {
   const roomId = `wb-mem-flag-${Date.now()}`
   CREATED_ROOMS.add(roomId)
 
-  // A room built outside the API, with an 1800ms clock, so the flag falls
+  // A room built outside the API, with a 3000ms clock, so the flag falls
   // within the test's patience. The first move goes through the database
   // path (nothing is seeded yet) and its write is what seeds the room.
   const insertRes = await fetch(`${url}/rest/v1/games`, {
@@ -231,9 +245,9 @@ test('a flag falls in memory and still settles the row', async () => {
       black_player_id: 'g:wb-mem-b',
       white_player: { id: 'g:wb-mem-w', name: 'سفید', color: 'white' },
       black_player: { id: 'g:wb-mem-b', name: 'سیاه', color: 'black' },
-      white_time_ms: 1800,
-      black_time_ms: 1800,
-      time_control_ms: 1800,
+      white_time_ms: 3000,
+      black_time_ms: 3000,
+      time_control_ms: 3000,
       increment_ms: 0,
       active_since: new Date().toISOString(),
       version: 1,
@@ -259,21 +273,24 @@ test('a flag falls in memory and still settles the row', async () => {
 
   // White spends none of the patience: the move lands while white's clock
   // still has room, and black's clock starts running from the anchor the
-  // write moved forward.
+  // write moved forward. Black answers before their clock runs out, so the
+  // later fall is on a side that has moved and is a real loss on time.
   const first = await move(base, roomId, 'wb-mem-white', 'e2', 'e4')
   expect(first.status).toBe(200)
+  const second = await move(base, roomId, 'wb-mem-black', 'e7', 'e5')
+  expect(second.status).toBe(200)
 
-  // Black sits on their hands. Polls answer from memory: settled, with the
+  // White sits on their hands. Polls answer from memory: settled, with the
   // reason history classifies.
   await expect
-    .poll(async () => (await snapshot(base, roomId, 'wb-mem-black')).status, {
+    .poll(async () => (await snapshot(base, roomId, 'wb-mem-white')).status, {
       timeout: 10_000,
       intervals: [250],
     })
     .toBe('timeout')
-  const polled = await snapshot(base, roomId, 'wb-mem-black')
-  expect(polled.winner).toBe('white')
-  expect(polled.drawReason).toBe('Black ran out of time')
+  const polled = await snapshot(base, roomId, 'wb-mem-white')
+  expect(polled.winner).toBe('black')
+  expect(polled.drawReason).toBe('White ran out of time')
 
   // A write that ends the game is mirrored at once: zeros on both clocks,
   // anchor cleared.
@@ -281,10 +298,10 @@ test('a flag falls in memory and still settles the row', async () => {
     .poll(async () => (await readRow(roomId))?.status, { timeout: 10_000 })
     .toBe('timeout')
   const row = await readRow(roomId)
-  expect(row?.winner).toBe('white')
-  expect(row?.draw_reason).toBe('Black ran out of time')
-  expect(Number(row?.white_time_ms)).toBeGreaterThan(0)
-  expect(row?.black_time_ms).toBe(0)
+  expect(row?.winner).toBe('black')
+  expect(row?.draw_reason).toBe('White ran out of time')
+  expect(Number(row?.white_time_ms)).toBe(0)
+  expect(Number(row?.black_time_ms)).toBeGreaterThan(0)
   expect(row?.active_since).toBeNull()
 })
 
@@ -298,8 +315,12 @@ test('a resignation while moves are still buffered keeps the moves', async () =>
   expect(first.status).toBe(200)
   const second = await move(base, roomId, black.token, 'e7', 'e5')
   expect(second.status).toBe(200)
-  // Both moves are buffered: the database does not have the opening yet.
-  expect(await readMoveRows(roomId)).toHaveLength(0)
+  const third = await move(base, roomId, white.token, 'g1', 'f3')
+  expect(third.status).toBe(200)
+  const fourth = await move(base, roomId, black.token, 'b8', 'c6')
+  expect(fourth.status).toBe(200)
+  // The opening mirror landed, but the next two plies are still buffered.
+  expect(await readMoveRows(roomId)).toHaveLength(2)
 
   const resign = await fetch(`${base}/api/chess/rooms/${roomId}/resign`, {
     method: 'POST',
@@ -308,11 +329,11 @@ test('a resignation while moves are still buffered keeps the moves', async () =>
   })
   expect(resign.status).toBe(200)
 
-  // Control actions flush what is buffered first, so the history keeps the
-  // opening even though the checkpoint never fired.
+  // Control actions flush what is buffered first, so the history keeps every
+  // move even though the checkpoint never fired.
   await expect
     .poll(async () => (await readMoveRows(roomId)).length, { timeout: 10_000 })
-    .toBe(2)
+    .toBe(4)
   const row = await readRow(roomId)
   expect(row?.status).toBe('checkmate')
   expect(row?.winner).toBe('black')
@@ -342,14 +363,23 @@ test('a row finished outside the process is adopted, not overwritten', async ({ 
   const res = await move(base, roomId, created.session.token, 'e2', 'e4')
   expect(res.status).toBe(200)
 
-  // The bot's reply rides the overlay, so the process holds a write the
-  // database has not seen.
+  // The bot's reply mirrors with the opening, so later plies are what ride the
+  // overlay while the database has not seen them.
   const bot = await fetch(`${base}/api/chess/rooms/${roomId}/bot-move`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token: created.session.token, from: 'e7', to: 'e5' }),
   })
   expect(bot.status).toBe(200)
+  const later = await move(base, roomId, created.session.token, 'g1', 'f3')
+  expect(later.status).toBe(200)
+  const botLater = await fetch(`${base}/api/chess/rooms/${roomId}/bot-move`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: created.session.token, from: 'b8', to: 'c6' }),
+  })
+  expect(botLater.status).toBe(200)
+  expect(await readMoveRows(roomId)).toHaveLength(2)
 
   // Something outside the room's process closes the game — the hourly clock
   // closer does exactly this, version bump included.
@@ -382,18 +412,24 @@ test('a row finished outside the process is adopted, not overwritten', async ({ 
   const settled = await readRow(roomId)
   expect(settled?.status).toBe('checkmate')
   expect(Number(settled?.version)).toBe(Number(row?.version) + 1)
-  expect(await readMoveRows(roomId)).toHaveLength(0)
+  expect((await readMoveRows(roomId)).map((r) => r.san)).toEqual(['e4', 'e5'])
 })
 
 test('an active row advanced outside the mirror is adopted so chat is not blocked', async () => {
   const base = 'http://127.0.0.1:3001'
-  const { roomId, white, version } = await pairUp(base)
+  const { roomId, white, black, version } = await pairUp(base)
 
-  const first = await move(base, roomId, white.token, 'e2', 'e4')
-  expect(first.status).toBe(200)
+  for (const [token, from, to] of [
+    [white.token, 'e2', 'e4'],
+    [black.token, 'e7', 'e5'],
+    [white.token, 'g1', 'f3'],
+  ] as const) {
+    const played = await move(base, roomId, token, from, to)
+    expect(played.status).toBe(200)
+  }
 
-  // The move is buffered. Another writer advances the still-active row, which
-  // is what a second instance or a racing client looks like to this process.
+  // The third ply is buffered. Another writer advances the still-active row,
+  // which is what a second instance or a racing client looks like to this process.
   const { url, headers } = rest()
   const patch = await fetch(`${url}/rest/v1/games?room_id=eq.${roomId}`, {
     method: 'PATCH',

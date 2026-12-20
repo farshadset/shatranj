@@ -9,10 +9,16 @@ export type RoomStatus = 'waiting' | 'active' | 'checkmate' | 'draw' | 'timeout'
  * is the budget the room opened with, and aborted records that the window ran
  * out rather than simply having been cleared by a move.
  */
-export interface FirstMoveTimer {
+export interface FirstMoveSideTimer {
   msLeft: number | null
   seconds: number | null
   aborted: boolean
+}
+
+export interface FirstMoveTimer extends FirstMoveSideTimer {
+  /** Per-colour windows, absent on snapshots from before they existed. */
+  white?: FirstMoveSideTimer
+  black?: FirstMoveSideTimer
 }
 
 export interface RoomPlayer {

@@ -395,9 +395,14 @@ export function applyLiveMove(
   });
 
   notifyRoomChanged(row.room_id);
-  // A finished game and a correspondence game land at once; the rest wait for
-  // the checkpoint, and the answering request never touches the database.
-  scheduleMirror(live, outcome.status !== "active" || row.correspondence === true);
+  // A finished game, a correspondence game and the opening pair land at once:
+  // each opening ply hands the countdown to the next side, so the database must
+  // agree with the board before the response returns. The rest wait for the
+  // checkpoint, and the answering request never touches the database.
+  scheduleMirror(
+    live,
+    outcome.status !== "active" || row.correspondence === true || nextPly <= 2,
+  );
 
   return { kind: "applied", row, ended: outcome.status !== "active", move };
 }

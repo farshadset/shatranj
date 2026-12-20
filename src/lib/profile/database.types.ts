@@ -1721,6 +1721,12 @@ export type Database = {
           ms_left: number | null
           seconds: number | null
           aborted: boolean
+          white_ms_left: number | null
+          white_seconds: number | null
+          white_aborted: boolean
+          black_ms_left: number | null
+          black_seconds: number | null
+          black_aborted: boolean
         }[]
       }
       abort_expired_first_moves: {

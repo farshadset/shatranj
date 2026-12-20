@@ -205,3 +205,32 @@ test('an opening window that ran out is aborted even with both clocks full', asy
   const firstMove = await readFirstMove(id)
   expect(firstMove.aborted_at).not.toBeNull()
 })
+
+test('black letting the first-move window run out after white moved is no contest', async () => {
+  const id = roomId('ob')
+  await insertGame({
+    ...baseGame(id),
+    status: 'active',
+    turn: 'black',
+    move_count: 1,
+    white_time_ms: 300_000,
+    black_time_ms: 300_000,
+    active_since: new Date().toISOString(),
+  })
+  await insertFirstMove({
+    room_id: id,
+    started_at: new Date(Date.now() - 120_000).toISOString(),
+    seconds: 60,
+  })
+
+  const closed = await sweepOne()
+  expect(closed.closed_no_contest).toBe(1)
+
+  const row = await readGame(id)
+  expect(row.status).toBe('draw')
+  expect(row.winner).toBeNull()
+  expect(row.draw_reason).toBe('aborted: no contest')
+
+  const firstMove = await readFirstMove(id)
+  expect(firstMove.aborted_at).not.toBeNull()
+})

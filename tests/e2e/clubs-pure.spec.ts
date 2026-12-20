@@ -58,11 +58,11 @@ test.describe('club war rules', () => {
     expect(ratingDeltaForPlace(1, 1)).toBe(0)
   })
 
-  test('the four challenges are unique, rated and ordered by clock', () => {
-    expect(WAR_CHALLENGE_TEMPLATES).toHaveLength(4)
-    expect(new Set(WAR_CHALLENGE_TEMPLATES.map((challenge) => challenge.name)).size).toBe(4)
+  test('the three challenges are unique, rated and ordered by clock', () => {
+    expect(WAR_CHALLENGE_TEMPLATES).toHaveLength(3)
+    expect(new Set(WAR_CHALLENGE_TEMPLATES.map((challenge) => challenge.name)).size).toBe(3)
     const clocks = WAR_CHALLENGE_TEMPLATES.map((challenge) => challenge.timeControlMs)
-    expect(clocks).toEqual([60_000, 120_000, 180_000, 300_000])
+    expect(clocks).toEqual([60_000, 180_000, 300_000])
     expect(
       WAR_CHALLENGE_TEMPLATES.every(
         (challenge) =>

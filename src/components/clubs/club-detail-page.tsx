@@ -246,7 +246,12 @@ export function ClubDetailPage({ clubId }: { clubId: string }) {
   const full = (club?.memberCount ?? 0) >= CLUB_MEMBER_CAP
 
   return (
-    <ClubPageShell sidebarVariant="glass" wallpaper="club" theme={theme}>
+    <ClubPageShell
+      sidebarVariant="glass"
+      wallpaper="club"
+      theme={theme}
+      mobileBarVariant="clubs"
+    >
       <div className="mx-auto max-w-5xl">
         {loading ? (
           <div className={glassPanel}>

@@ -217,6 +217,20 @@ async function seedChallenges(warId: string): Promise<void> {
     ignoreDuplicates: true,
   })
   if (error) throw error
+
+  const { data: existing, error: existingError } = await table('club_war_challenges')
+    .select('id, name')
+    .eq('war_id', warId)
+  if (existingError) throw existingError
+  const wanted = new Set(WAR_CHALLENGE_TEMPLATES.map((challenge) => challenge.name))
+  const staleIds = ((existing ?? []) as { id: string; name: string }[])
+    .filter((row) => !wanted.has(row.name))
+    .map((row) => row.id)
+  if (staleIds.length === 0) return
+  const { error: staleError } = await table('club_war_challenges')
+    .update({ is_active: false } as never)
+    .in('id', staleIds)
+  if (staleError) throw staleError
 }
 
 async function advanceWar(war: WarRow, now: Date): Promise<WarRow> {
@@ -662,8 +676,11 @@ async function buildWarState(
   ])
   const { data: challengeData, error: challengeError } = challengeResult
   if (challengeError) throw challengeError
-  const challenges = ((challengeData ?? []) as ChallengeRow[]).map(toChallenge)
-  const challengeNames = new Map(challenges.map((challenge) => [challenge.id, challenge.name]))
+  const allChallenges = (challengeData ?? []) as ChallengeRow[]
+  const challenges = allChallenges.filter((challenge) => challenge.is_active).map(toChallenge)
+  const challengeNames = new Map(
+    allChallenges.map((challenge) => [challenge.id, challenge.name]),
+  )
 
   const { membership, club: myClub } = await myClubView(viewer)
 
