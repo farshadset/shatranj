@@ -311,7 +311,7 @@ function ArenaTabButton({
       data-testid={testId}
       className={`-mb-px flex-1 whitespace-nowrap border-b-2 px-2 py-2 text-xs font-semibold transition sm:px-3 sm:text-sm ${
         active
-          ? 'relative border-transparent text-white after:pointer-events-none after:absolute after:inset-x-0 after:bottom-[-2px] after:h-[2px] after:rounded-full after:bg-[linear-gradient(90deg,transparent_0%,rgba(56,189,248,0.55)_18%,#7dd3fc_50%,rgba(56,189,248,0.55)_82%,transparent_100%)] after:shadow-[0_0_10px_rgba(56,189,248,0.55)] after:content-[""]'
+          ? 'relative border-transparent text-white after:pointer-events-none after:absolute after:inset-x-0 after:bottom-[-2px] after:h-[2px] after:bg-sky-300 after:content-[""] after:[-webkit-mask-image:linear-gradient(90deg,transparent_0%,#000_10%,#000_90%,transparent_100%)] after:[mask-image:linear-gradient(90deg,transparent_0%,#000_10%,#000_90%,transparent_100%)]'
           : 'border-transparent text-slate-400 hover:text-slate-200'
       }`}
     >
