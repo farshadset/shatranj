@@ -311,7 +311,7 @@ function ArenaTabButton({
       data-testid={testId}
       className={`-mb-px flex-1 whitespace-nowrap border-b-2 px-2 py-2 text-xs font-semibold transition sm:px-3 sm:text-sm ${
         active
-          ? 'border-sky-300 text-white'
+          ? 'relative border-transparent text-white after:pointer-events-none after:absolute after:inset-x-0 after:bottom-[-2px] after:h-[2px] after:rounded-full after:bg-[linear-gradient(90deg,transparent_0%,rgba(56,189,248,0.55)_18%,#7dd3fc_50%,rgba(56,189,248,0.55)_82%,transparent_100%)] after:shadow-[0_0_10px_rgba(56,189,248,0.55)] after:content-[""]'
           : 'border-transparent text-slate-400 hover:text-slate-200'
       }`}
     >
@@ -781,11 +781,7 @@ export function ArenaPage({ initialArenaId = null }: { initialArenaId?: string |
                       هنوز آرنایی منتشر نشده است. به‌زودی رقابت‌های تازه اینجا
                       نمایش داده می‌شوند.
                     </div>
-                  ) : (
-                    <div className="rounded-xl border border-dashed border-[#3A3A3A] bg-[#1E1E1E] p-10 text-center text-xs leading-6 text-slate-500">
-                      برای دیدن جزئیات و تب‌های هر آرنا، آن را از فهرست انتخاب کن.
-                    </div>
-                  )}
+                  ) : null}
                 </div>
               </div>
             </>
@@ -1588,8 +1584,8 @@ function ArenaMonthlyAwardsHelp() {
         <section>
           <h3 className="text-xs font-bold text-slate-200">امتیاز ماهانه</h3>
           <p className="mt-1">
-            پس از پایان و نهایی‌شدن هر آرنا، سه جایگاه اول جدول امتیاز آرنا
-            امتیاز ماهانه می‌گیرند؛ همان بج کنار هر جایگاه در سکوی قهرمانان:
+            با پایان هر آرنا، رتبه‌های اول تا سوم امتیاز ماهانه آن محدوده زمانی را
+            دریافت می‌کنند.
           </p>
           <table className="mt-2 w-full overflow-hidden rounded-lg border border-[#3A3A3A] text-center text-[11px]">
             <thead className="bg-[#242424] text-[10px] font-bold text-slate-400">
@@ -1613,12 +1609,6 @@ function ArenaMonthlyAwardsHelp() {
               </tr>
             </tbody>
           </table>
-          <p className="mt-2">
-            این امتیازها برای هر تایم‌کنترل (بولت، بلیتز، راپید) و هر ماه
-            جداگانه جمع می‌شوند و رتبهٔ «بازیکنان برتر این ماه» را می‌سازند.
-            اگر چند بازیکن جایگاه مشترک بگیرند، هر کدام امتیاز همان جایگاه را
-            می‌گیرند.
-          </p>
         </section>
   )
 }
@@ -1793,7 +1783,7 @@ function ArenaListPanel({
         <div
           className="flex items-center gap-1"
           role="group"
-          aria-label="فیلتر تایم‌کنترل"
+          aria-label="فیلتر محدوده زمانی"
         >
           <button
             type="button"
