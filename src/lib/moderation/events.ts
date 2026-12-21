@@ -19,6 +19,7 @@ export type ModerationScope =
   | 'username'
   | 'player-name'
   | 'club'
+  | 'club-hub'
   | 'classroom'
   | 'classroom-name'
 

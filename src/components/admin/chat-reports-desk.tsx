@@ -51,6 +51,7 @@ const SCOPE_LABELS: Record<string, string> = {
   username: 'نام کاربری',
   'player-name': 'نام بازیکن',
   club: 'باشگاه',
+  'club-hub': 'کلاب',
   classroom: 'کلاس',
   'classroom-name': 'نام کلاس',
 }

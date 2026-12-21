@@ -4,6 +4,7 @@ import { filterChatText } from '@/lib/moderation/chat-filter'
 import { usernameValidationMessage } from '@/lib/profile/username'
 import { validateClubInput } from '@/lib/clubs/rules'
 import { validateClubChallengeInput } from '@/lib/clubs/challenges'
+import { validateHubClubInput } from '@/lib/club-hub/rules'
 
 /**
  * The shared content rule and the fields it is wired into.
@@ -85,6 +86,16 @@ test.describe('the filter is applied to names, not only chat', () => {
     expect(validateClubInput({ name: 'باشگاه کیر', tag: 'BAD' }).ok).toBe(false)
     expect(
       validateClubInput({ name: 'باشگاه عقاب', tag: 'BAD', description: 'توضیح سکس' }).ok,
+    ).toBe(false)
+  })
+
+  test('club hub names and descriptions', () => {
+    expect(
+      validateHubClubInput({ name: 'عقاب', tag: 'EAGLE', description: 'یک کلاب شطرنجی' }).ok,
+    ).toBe(true)
+    expect(validateHubClubInput({ name: 'کلاب کیر', tag: 'BAD' }).ok).toBe(false)
+    expect(
+      validateHubClubInput({ name: 'کلاب عقاب', tag: 'BAD', description: 'توضیح سکس' }).ok,
     ).toBe(false)
   })
 

@@ -23,20 +23,21 @@ import {
 import { PageRail } from '@/components/home/page-rail'
 import { ProfileAvatar } from '@/components/profile/profile-avatar'
 import { EmblemArtwork, EmblemPicker } from '@/components/clubs/club-emblem'
+import { IranSearchIcon } from '@/components/clubs/iran-search-icon'
 import { showAppToast } from '@/components/ui/app-toast'
 import {
-  ClubClientError,
-  createClub,
-  fetchClubs,
-  joinClub,
-} from '@/lib/clubs/client'
+  HubClubClientError,
+  createHubClub,
+  fetchHubClubs,
+  joinHubClub,
+} from '@/lib/club-hub/client'
 import {
   CLUB_DESCRIPTION_MAX,
   CLUB_NAME_MAX,
   clubTagForEmblem,
   type ClubEmblem as EmblemId,
-} from '@/lib/clubs/rules'
-import type { ClubSummary, ClubsOverview } from '@/lib/clubs/types'
+} from '@/lib/club-hub/rules'
+import type { HubClubSummary, HubClubsOverview } from '@/lib/club-hub/types'
 
 type ClubHubTab = 'overview' | 'members' | 'join'
 
@@ -97,9 +98,9 @@ function ClubStatCard({
 export function ClubHubPage({
   initialOverview = null,
 }: {
-  initialOverview?: ClubsOverview | null
+  initialOverview?: HubClubsOverview | null
 }) {
-  const [overview, setOverview] = useState<ClubsOverview | null>(initialOverview)
+  const [overview, setOverview] = useState<HubClubsOverview | null>(initialOverview)
   const [loading, setLoading] = useState(!initialOverview)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -125,10 +126,10 @@ export function ClubHubPage({
   const load = useCallback(async (term = '') => {
     setLoadError(null)
     try {
-      setOverview(await fetchClubs(term))
+      setOverview(await fetchHubClubs(term))
     } catch (error: unknown) {
       setLoadError(
-        error instanceof ClubClientError
+        error instanceof HubClubClientError
           ? error.message
           : 'فهرست کلاب‌ها خوانده نشد.',
       )
@@ -204,7 +205,7 @@ export function ClubHubPage({
       setCreateError(null)
       setSuggestions([])
       try {
-        const club = await createClub({
+        const club = await createHubClub({
           name: name.trim(),
           tag: clubTagForEmblem(emblem),
           description: description.trim(),
@@ -233,11 +234,11 @@ export function ClubHubPage({
         void load(search)
       } catch (error: unknown) {
         setCreateError(
-          error instanceof ClubClientError
+          error instanceof HubClubClientError
             ? error.message
-            : 'ساخت کلاب ممکن نشد.',
+            : 'ساختن کلاب انجام نشد.',
         )
-        if (error instanceof ClubClientError) {
+        if (error instanceof HubClubClientError) {
           setSuggestions(error.suggestions)
         }
       } finally {
@@ -248,12 +249,12 @@ export function ClubHubPage({
   )
 
   const handleJoin = useCallback(
-    async (club: ClubSummary) => {
+    async (club: HubClubSummary) => {
       if (joiningId) return
       setJoiningId(club.id)
       setJoinError(null)
       try {
-        const result = await joinClub(club.id)
+        const result = await joinHubClub(club.id)
         setOverview((current) => {
           if (!current) return current
           return {
@@ -275,7 +276,7 @@ export function ClubHubPage({
         void load(search)
       } catch (error: unknown) {
         setJoinError(
-          error instanceof ClubClientError
+          error instanceof HubClubClientError
             ? error.message
             : 'عضویت در کلاب ممکن نشد.',
         )
@@ -329,7 +330,15 @@ export function ClubHubPage({
               <h1 className="text-2xl font-black leading-tight text-white lg:text-3xl">
                 کلاب
               </h1>
-              <div className="justify-self-end">
+              <div className="flex items-center gap-1.5 justify-self-end">
+                <Link
+                  href="/club/clubs"
+                  aria-label="دیدن همهٔ کلاب‌ها"
+                  title="همهٔ کلاب‌ها"
+                  className="grid h-9 w-9 place-items-center rounded-full border border-[#3A3A3A] bg-[#2A2A2A] text-slate-300 transition hover:border-[#4d4d4d] hover:bg-[#333333] hover:text-white"
+                >
+                  <IranSearchIcon className="h-5 w-5" />
+                </Link>
                 <button
                   type="button"
                   onClick={() => setHelpOpen(true)}
@@ -518,18 +527,6 @@ export function ClubHubPage({
                           {myClub.description || 'این کلاب هنوز توضیحی ندارد.'}
                         </p>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                          href={`/clubs/${myClub.id}`}
-                          className={primaryButton}
-                          data-testid="club-hub-open-club"
-                        >
-                          صفحهٔ کلاب
-                        </Link>
-                        <Link href="/clubs/war" className={secondaryButton}>
-                          جنگ کلاب‌ها
-                        </Link>
-                      </div>
                     </div>
                   ) : null}
 
@@ -651,12 +648,9 @@ export function ClubHubPage({
                                   </span>
                                   <div className="min-w-0">
                                     <div className="flex flex-wrap items-center gap-2">
-                                      <Link
-                                        href={`/clubs/${club.id}`}
-                                        className="truncate text-sm font-semibold text-slate-100 hover:underline"
-                                      >
+                                      <span className="truncate text-sm font-semibold text-slate-100">
                                         {club.name}
-                                      </Link>
+                                      </span>
                                     </div>
                                     <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-400">
                                       {club.description || 'بدون توضیح'}

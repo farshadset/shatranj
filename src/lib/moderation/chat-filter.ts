@@ -15,6 +15,8 @@
  *   - player display names room create/join (`supabase-room-service`)
  *   - club name/tag/text   create and update (`lib/clubs/service.ts` runs
  *                          `validateClubInput`, which filters)
+ *   - club hub name/tag    create (`lib/club-hub/service.ts` runs
+ *     and description      `validateHubClubInput`, which filters)
  *   - club challenge text  sending a challenge (`lib/clubs/challenges.ts` runs
  *                          `validateClubChallengeInput`, which filters)
  *   - classroom names      host name, participant name and room title
