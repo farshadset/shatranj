@@ -258,9 +258,15 @@ export function ClubDirectoryPage({
                 return (
                   <article
                     key={club.id}
-                    className="flex flex-col gap-3 rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] p-4 md:flex-row md:items-center md:gap-4"
+                    className="relative flex flex-col gap-3 rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] p-4 transition-colors hover:border-[#4d4d4d] md:flex-row md:items-center md:gap-4"
                     data-testid={`club-directory-card-${club.id}`}
                   >
+                    <Link
+                      href={`/clubs/${club.id}`}
+                      aria-label={`مشاهده کلاب ${club.name}`}
+                      data-testid={`club-directory-open-${club.id}`}
+                      className="absolute inset-0 z-10 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b757]/70"
+                    />
                     <dl className="grid grid-cols-2 gap-2 text-center md:w-60 md:shrink-0">
                       <div className="rounded-lg border border-[#3A3A3A] bg-[#222222] px-2 py-1.5">
                         <dt className="text-[10px] text-slate-500">امتیاز</dt>
@@ -278,7 +284,7 @@ export function ClubDirectoryPage({
 
                     <div className="flex min-w-0 flex-1 items-start justify-end gap-3">
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                           <h2 className="truncate text-base font-bold text-white">
                             {club.name}
                           </h2>
@@ -304,7 +310,7 @@ export function ClubDirectoryPage({
                     </div>
 
                     {canJoin ? (
-                      <div className="mt-auto md:mt-0 md:w-36 md:shrink-0">
+                      <div className="relative z-20 mt-auto md:mt-0 md:w-36 md:shrink-0">
                         <button
                           type="button"
                           onClick={() => void handleJoin(club.id)}

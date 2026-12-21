@@ -45,45 +45,33 @@ if (
 // platforms.
 const stockfishFiles = ['./node_modules/stockfish/**/*', './engine/**/*']
 
-// The Maia neural network ships an onnxruntime bundle as ESM. Terser in this Next
-// version rejects `import.meta` outside module code and fails the whole build, which is
-// why the deployment looked fine on one run and not the next: the bundle only reached
-// the minifier once the engine files changed the trace. Excluded so it ships as written.
 const nextConfig = {
   // Self-hosting: `next build` emits a self-contained server in `.next/standalone`, which
   // is what the Docker image runs.
   output: 'standalone',
   // One less line of fingerprint for every response.
   poweredByHeader: false,
-  experimental: {
-    // `src/instrumentation.ts` is how the server's process-level error reporter
-    // gets installed. Next 14 still requires the flag; without it the file is
-    // ignored and a crash is only a line in the container log.
-    instrumentationHook: true,
-    // The avatar filter runs TensorFlow.js (pure JavaScript, CPU backend) and NSFWJS.
-    // Both are loaded from node_modules as written: NSFWJS has to stay beside its model
-    // files, and the two must resolve the same TensorFlow instance.
-    serverComponentsExternalPackages: ['@tensorflow/tfjs', 'nsfwjs', 'geoip-lite'],
-    outputFileTracingIncludes: {
-      // Every chess route can reach the engine: the review, the live evaluation,
-      // the best-move key and the bot move. The worker-thread entry point is in
-      // `engine/` too, so a route that only listed the WASM would start a pool
-      // with no worker file and silently fall back to the main thread.
-      '/api/chess/**': stockfishFiles,
-      // geoip-lite reads its .dat tables through fs at runtime, which file
-      // tracing cannot follow; without this the visit route ships without the
-      // data and every lookup answers "unknown".
-      '/api/visits/**': ['./node_modules/geoip-lite/**/*'],
-      // The model is reached through a require built from a relative string,
-      // which file tracing cannot follow; without this the route ships without
-      // its weights and every avatar upload fails closed.
-      '/api/profile/avatar': ['./node_modules/nsfwjs/dist/models/mobilenet_v2_mid/**/*']
-    }
+  // The avatar filter runs TensorFlow.js (pure JavaScript, CPU backend) and NSFWJS.
+  // Both are loaded from node_modules as written: NSFWJS has to stay beside its model
+  // files, and the two must resolve the same TensorFlow instance. Since Next 15 these
+  // are top-level options; the old `experimental.*` spellings are ignored (and are an
+  // error in Next 16).
+  serverExternalPackages: ['@tensorflow/tfjs', 'nsfwjs', 'geoip-lite'],
+  outputFileTracingIncludes: {
+    // Every chess route can reach the engine: the review, the live evaluation,
+    // the best-move key and the bot move. The worker-thread entry point is in
+    // `engine/` too, so a route that only listed the WASM would start a pool
+    // with no worker file and silently fall back to the main thread.
+    '/api/chess/**': stockfishFiles,
+    // geoip-lite reads its .dat tables through fs at runtime, which file
+    // tracing cannot follow; without this the visit route ships without the
+    // data and every lookup answers "unknown".
+    '/api/visits/**': ['./node_modules/geoip-lite/**/*'],
+    // The model is reached through a require built from a relative string,
+    // which file tracing cannot follow; without this the route ships without
+    // its weights and every avatar upload fails closed.
+    '/api/profile/avatar': ['./node_modules/nsfwjs/dist/models/mobilenet_v2_mid/**/*'],
   },
-  // Terser in this Next version rejects `import.meta` outside module code, and the
-  // onnxruntime bundle Maia ships is ESM, so the build fails outright. Turning off the
-  // minifier's module-mode assumption is the documented switch for this.
-  swcMinify: false,
   images: {
     // Next.js defaults images.contentSecurityPolicy to
     // "script-src 'none'; frame-src 'none'; sandbox;" when unset, which blocks
