@@ -8,7 +8,7 @@ import { apiRateLimitResponse, consumeApiRateLimit } from '@/lib/security/api-ra
 export const dynamic = 'force-dynamic'
 
 interface ClassroomRouteContext {
-  params: { roomId: string }
+  params: Promise<{ roomId: string }>
 }
 
 /**
@@ -20,10 +20,8 @@ interface ClassroomRouteContext {
  * TURN server validates. When TURN is not configured it returns an empty list and
  * the call keeps using the free direct/STUN path.
  */
-export async function GET(
-  request: Request,
-  { params }: ClassroomRouteContext,
-): Promise<Response> {
+export async function GET(request: Request, props: ClassroomRouteContext): Promise<Response> {
+  const params = await props.params;
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
     const viewer = await requireClassroomAccount(request)

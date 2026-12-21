@@ -39,9 +39,9 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
 interface Params {
-  params: {
+  params: Promise<{
     roomId: string
-  }
+  }>
 }
 
 /**
@@ -57,7 +57,8 @@ interface Params {
  * in progress would change under the player's feet and would classify moves they
  * have not made yet.
  */
-export async function GET(request: NextRequest, { params }: Params): Promise<Response> {
+export async function GET(request: NextRequest, props: Params): Promise<Response> {
+  const params = await props.params;
   const roomId = normalizeRoomId(params.roomId)
   try {
     const token = request.headers.get('x-room-token') ?? ''

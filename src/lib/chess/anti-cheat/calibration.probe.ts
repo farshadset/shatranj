@@ -104,13 +104,14 @@ function main() {
 
   console.log('\n=== the thresholds themselves ===\n')
   check('the bar is 7% of clean games', MAX_CLEAN_SIGNAL_RATE, 0.07)
-  // One signal alone must not be enough to accuse: the largest weight is 0.3, and
-  // the warning path additionally requires two agreeing signals.
+  // One signal alone must not be enough to accuse: the warning path requires two
+  // agreeing signals, and so does the flagged verdict that refunds a rating.
   check('two independent signals are required', MIN_AGREEING_SIGNALS, 2)
   check('one signal alone cannot reach the flagged band', healthy().cleanGames > 0, true)
 
-  // The scored weights mean the largest single signal is 0.3, so flagged at 0.6
-  // needs at least two signals. Verified by construction rather than asserted.
+  // The scored weights mean playedAboveLevel alone reaches 0.6, so flagged is gated
+  // on a count of agreeing signals in addition to the score. Verified by construction
+  // rather than asserted.
   const single = { ...healthy().signalRates }
   console.log(`  min games required: ${MIN_CLEAN_GAMES}`)
   console.log(`  signal counts: ${JSON.stringify(single)}`)

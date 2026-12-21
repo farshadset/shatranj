@@ -25,7 +25,7 @@ export const dynamic = 'force-dynamic'
 
 /** Refuse the request unless this browser holds the administrator's cookie. */
 async function isAdminRequest(): Promise<boolean> {
-  const jar = cookies()
+  const jar = await cookies()
   return verifyAdminToken(jar.get(ADMIN_COOKIE)?.value)
 }
 

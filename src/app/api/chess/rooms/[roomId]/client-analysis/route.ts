@@ -45,14 +45,14 @@ function sideClaim(value: unknown): ClientSideClaim {
 
 export async function POST(
   request: Request,
-  context: { params: { roomId: string } },
+  context: { params: Promise<{ roomId: string }> },
 ): Promise<Response> {
-  const roomId = normalizeRoomId(context.params.roomId)
+  const roomId = normalizeRoomId((await context.params).roomId)
   if (!roomId) {
     return jsonResponse({ error: { code: 'INVALID_ROOM', message: 'roomId is required.' } }, 400)
   }
 
-  const username = await verifyPlayerToken(cookies().get(PLAYER_SESSION_COOKIE)?.value)
+  const username = await verifyPlayerToken((await cookies()).get(PLAYER_SESSION_COOKIE)?.value)
   if (!username) {
     return jsonResponse(
       { error: { code: 'UNAUTHORISED', message: 'برای ثبت تحلیل باید وارد حساب شوید.' } },

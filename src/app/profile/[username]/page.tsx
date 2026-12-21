@@ -5,10 +5,11 @@ import { UserProfilePage } from '@/components/profile/user-profile-page'
  * Next.js hands the segment URL-decoded; the page passes it through and the
  * store decides whether an account with that name exists.
  */
-export default function ProfileRoute({
-  params,
-}: {
-  params: { username: string }
-}) {
+export default async function ProfileRoute(
+  props: {
+    params: Promise<{ username: string }>
+  }
+) {
+  const params = await props.params;
   return <UserProfilePage target={params.username ?? ''} />
 }

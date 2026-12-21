@@ -9,13 +9,14 @@ export const metadata = {
   description: 'کلاس شطرنج آنلاین با تخته مشترک، تحلیل زنده و تماس صوتی.',
 }
 
-export default async function ClassroomRoute({
-  searchParams,
-}: {
-  searchParams: { room?: string }
-}) {
+export default async function ClassroomRoute(
+  props: {
+    searchParams: Promise<{ room?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const roomId = (searchParams.room ?? '').trim().toLowerCase()
-  const username = await verifyPlayerToken(cookies().get(PLAYER_SESSION_COOKIE)?.value)
+  const username = await verifyPlayerToken((await cookies()).get(PLAYER_SESSION_COOKIE)?.value)
   if (!username) {
     const next = roomId ? `/classroom?room=${encodeURIComponent(roomId)}` : '/classroom'
     redirect(`/login?next=${encodeURIComponent(next)}`)

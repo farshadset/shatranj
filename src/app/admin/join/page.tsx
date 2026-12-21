@@ -33,11 +33,12 @@ function Notice({ tone, children }: { tone: 'error' | 'info'; children: React.Re
   )
 }
 
-export default async function AdminJoinPage({
-  searchParams,
-}: {
-  searchParams: { token?: string }
-}) {
+export default async function AdminJoinPage(
+  props: {
+    searchParams: Promise<{ token?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const token = typeof searchParams.token === 'string' ? searchParams.token : ''
   if (!token) {
     return (

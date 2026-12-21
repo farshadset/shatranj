@@ -23,10 +23,8 @@ function snapshot(row: Awaited<ReturnType<typeof loadAdmin>>): Record<string, un
 }
 
 /** Editing a team member's role or extra permissions. */
-export async function PATCH(
-  request: Request,
-  { params }: { params: { id: string } },
-): Promise<Response> {
+export async function PATCH(request: Request, props: { params: Promise<{ id: string }> }): Promise<Response> {
+  const params = await props.params;
   const crossOrigin = crossOriginRejection(request)
   if (crossOrigin) return crossOrigin
 
@@ -90,10 +88,8 @@ export async function PATCH(
  * foreign keys cascade to the passkey and invites; the audit row keeps the username
  * snapshot so the history still explains what happened.
  */
-export async function DELETE(
-  request: Request,
-  { params }: { params: { id: string } },
-): Promise<Response> {
+export async function DELETE(request: Request, props: { params: Promise<{ id: string }> }): Promise<Response> {
+  const params = await props.params;
   const crossOrigin = crossOriginRejection(request)
   if (crossOrigin) return crossOrigin
 

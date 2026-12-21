@@ -7,11 +7,12 @@ function readNumber(value: string | string[] | undefined): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
-export default function PersonalPage({
-  searchParams,
-}: {
-  searchParams?: { [key: string]: string | string[] | undefined }
-}) {
+export default async function PersonalPage(
+  props: {
+    searchParams?: Promise<{ [key: string]: string | string[] | undefined }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const minutes = readNumber(searchParams?.minutes)
   const increment = readNumber(searchParams?.increment)
 

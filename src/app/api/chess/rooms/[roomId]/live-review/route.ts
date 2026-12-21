@@ -22,9 +22,9 @@ export const maxDuration = 120
 export const dynamic = 'force-dynamic'
 
 interface Params {
-  params: {
+  params: Promise<{
     roomId: string
-  }
+  }>
 }
 
 interface LiveReviewBody {
@@ -33,7 +33,8 @@ interface LiveReviewBody {
   depth?: unknown
 }
 
-export async function POST(request: NextRequest, { params }: Params): Promise<Response> {
+export async function POST(request: NextRequest, props: Params): Promise<Response> {
+  const params = await props.params;
   const roomId = normalizeRoomId(params.roomId)
   try {
     const body = await parseJson<LiveReviewBody>(request)

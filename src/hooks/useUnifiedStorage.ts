@@ -81,7 +81,7 @@ export function useUnifiedStorage<T extends Record<string, any>>(
   })
 
   // Refs for auto-save
-  const autoSaveTimeoutRef = useRef<NodeJS.Timeout>()
+  const autoSaveTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined)
   const lastSaveRef = useRef<Date>(new Date())
 
   // Load data from storage on mount

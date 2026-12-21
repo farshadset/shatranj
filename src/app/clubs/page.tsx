@@ -21,7 +21,7 @@ export default async function ClubsRoute() {
   // cookie, so the server can ask the same question the API route asks.
   let initialOverview: ClubsOverview | null = null
   try {
-    const cookieHeader = cookies()
+    const cookieHeader = (await cookies())
       .getAll()
       .map((cookie) => `${cookie.name}=${cookie.value}`)
       .join('; ')

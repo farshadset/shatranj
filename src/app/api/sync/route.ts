@@ -77,8 +77,8 @@ interface ChesscomChallenge {
   expiresAt: string
 }
 
-function saveChesscomChallenge(challenge: ChesscomChallenge): void {
-  cookies().set(CHESSCOM_CHALLENGE_COOKIE, JSON.stringify(challenge), {
+async function saveChesscomChallenge(challenge: ChesscomChallenge): Promise<void> {
+  (await cookies()).set(CHESSCOM_CHALLENGE_COOKIE, JSON.stringify(challenge), {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
@@ -87,8 +87,8 @@ function saveChesscomChallenge(challenge: ChesscomChallenge): void {
   })
 }
 
-function clearChesscomChallenge(): void {
-  cookies().set(CHESSCOM_CHALLENGE_COOKIE, '', {
+async function clearChesscomChallenge(): Promise<void> {
+  (await cookies()).set(CHESSCOM_CHALLENGE_COOKIE, '', {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
@@ -97,8 +97,8 @@ function clearChesscomChallenge(): void {
   })
 }
 
-function readChesscomChallenge(): ChesscomChallenge | null {
-  const raw = cookies().get(CHESSCOM_CHALLENGE_COOKIE)?.value
+async function readChesscomChallenge(): Promise<ChesscomChallenge | null> {
+  const raw = (await cookies()).get(CHESSCOM_CHALLENGE_COOKIE)?.value
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as Partial<ChesscomChallenge>
@@ -139,7 +139,7 @@ export async function GET(request: Request): Promise<Response> {
 
     // A challenge survives a reload only in this browser, so returning it here is enough
     // to keep the instructions on screen without putting the code in any other store.
-    const challenge = readChesscomChallenge()
+    const challenge = await readChesscomChallenge()
     const activeChallenge =
       challenge &&
       challenge.ownerUsername === owner.username &&
@@ -374,12 +374,12 @@ async function enqueueImport(
  * The address the token is later asked for comes from `SYNC_PUBLIC_ORIGIN`, because the
  * process's own origin is the container's `http://0.0.0.0:3000` when it sits behind nginx.
  */
-function startLichessAuthorize(
+async function startLichessAuthorize(
   request: Request,
   ownerUsername: string,
   ownerKind: string | undefined,
   returnTo: SyncReturnTo
-): Response {
+): Promise<Response> {
   if (!isTokenEncryptionAvailable()) {
     return jsonResponse(
       {
@@ -394,7 +394,7 @@ function startLichessAuthorize(
 
   const origin = resolveSyncOrigin(request)
   const attempt = createPkceAttempt()
-  savePkceAttempt({
+  await savePkceAttempt({
     verifier: attempt.verifier,
     state: attempt.state,
     ownerUsername,
@@ -466,7 +466,7 @@ async function startChesscomVerification(
   const code = createChesscomVerificationCode()
   const expiresAt = new Date(Date.now() + CHESSCOM_CHALLENGE_TTL_MS).toISOString()
 
-  saveChesscomChallenge({
+  await saveChesscomChallenge({
     ownerUsername,
     ownerKind,
     username,
@@ -494,7 +494,7 @@ async function verifyChesscom(
   ownerKind: 'account' | 'guest',
   viewer: Viewer
 ) {
-  const challenge = readChesscomChallenge()
+  const challenge = await readChesscomChallenge()
   if (!challenge) {
     throw new ChessApiError(
       400,
@@ -504,7 +504,7 @@ async function verifyChesscom(
   }
 
   if (challenge.ownerUsername !== ownerUsername || challenge.ownerKind !== ownerKind) {
-    clearChesscomChallenge()
+    await clearChesscomChallenge()
     throw new ChessApiError(
       400,
       'CHESSCOM_CHALLENGE_OWNER_MISMATCH',
@@ -513,7 +513,7 @@ async function verifyChesscom(
   }
 
   if (Date.now() > Date.parse(challenge.expiresAt)) {
-    clearChesscomChallenge()
+    await clearChesscomChallenge()
     throw new ChessApiError(
       400,
       'CHESSCOM_CHALLENGE_EXPIRED',
@@ -523,7 +523,7 @@ async function verifyChesscom(
 
   const { profile, playerId, location } = await fetchChesscomProfile(challenge.username)
   if (playerId !== challenge.playerId) {
-    clearChesscomChallenge()
+    await clearChesscomChallenge()
     throw new ChessApiError(
       400,
       'CHESSCOM_PROFILE_CHANGED',
@@ -585,6 +585,6 @@ async function verifyChesscom(
     )
   }
 
-  clearChesscomChallenge()
+  await clearChesscomChallenge()
   return { ok: true, link, job }
 }

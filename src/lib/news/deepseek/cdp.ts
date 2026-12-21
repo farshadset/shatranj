@@ -271,7 +271,7 @@ export async function launchDeepSeekChrome(port = DEFAULT_PORT): Promise<LaunchR
 
   const executable = findChromeExecutable()
   const child = spawn(
-    executable,
+    /*turbopackIgnore: true*/ executable,
     [
       `--remote-debugging-port=${port}`,
       '--remote-allow-origins=*',

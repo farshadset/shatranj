@@ -70,11 +70,12 @@ function detailText(detail: AdminClientEventGroup['detail']): string {
     .join(' · ')
 }
 
-export default async function AdminErrorsPage({
-  searchParams,
-}: {
-  searchParams: { days?: string }
-}) {
+export default async function AdminErrorsPage(
+  props: {
+    searchParams: Promise<{ days?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const principal = await requireAdminPage('errors.view')
   if (!principal) return notFound()
 

@@ -25,7 +25,7 @@ import type { ArticleBlock } from './article-scraper'
  * a body the reader's server cannot open.
  */
 
-const DATA_DIR = path.resolve(process.cwd(), process.env.NEWS_DATA_DIR ?? '.news-data')
+const DATA_DIR = path.resolve(/*turbopackIgnore: true*/ process.cwd(), process.env.NEWS_DATA_DIR ?? '.news-data')
 const BODY_DIR = path.join(DATA_DIR, 'bodies')
 
 const ORIGINAL_TABLE = 'news_article_originals'

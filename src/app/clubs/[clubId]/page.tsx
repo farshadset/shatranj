@@ -9,6 +9,7 @@ export const metadata: Metadata = {
 
 export const dynamic = 'force-dynamic'
 
-export default function ClubRoute({ params }: { params: { clubId: string } }) {
+export default async function ClubRoute(props: { params: Promise<{ clubId: string }> }) {
+  const params = await props.params;
   return <ClubDetailPage clubId={params.clubId} />
 }

@@ -22,7 +22,7 @@ export const dynamic = 'force-dynamic'
  * wherever a player reaches them.
  */
 export default async function NewsRoute() {
-  const jar = cookies()
+  const jar = await cookies()
   const signedIn = await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value)
 
   if (!signedIn) {

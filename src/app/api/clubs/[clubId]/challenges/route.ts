@@ -8,10 +8,8 @@ import { resolveClubViewer } from '@/lib/clubs/service'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(
-  request: Request,
-  { params }: { params: { clubId: string } },
-): Promise<Response> {
+export async function GET(request: Request, props: { params: Promise<{ clubId: string }> }): Promise<Response> {
+  const params = await props.params;
   try {
     const viewer = await resolveClubViewer(request, { required: true })
     if (!viewer) throw new Error('unreachable')
@@ -21,10 +19,8 @@ export async function GET(
   }
 }
 
-export async function POST(
-  request: Request,
-  { params }: { params: { clubId: string } },
-): Promise<Response> {
+export async function POST(request: Request, props: { params: Promise<{ clubId: string }> }): Promise<Response> {
+  const params = await props.params;
   try {
     const viewer = await resolveClubViewer(request, { required: true })
     if (!viewer) throw new Error('unreachable')

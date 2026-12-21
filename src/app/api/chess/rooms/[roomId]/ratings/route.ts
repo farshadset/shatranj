@@ -22,9 +22,9 @@ export const dynamic = 'force-dynamic'
  */
 export async function GET(
   _request: Request,
-  context: { params: { roomId: string } }
+  context: { params: Promise<{ roomId: string }> }
 ): Promise<Response> {
-  const roomId = normalizeRoomId(context.params.roomId)
+  const roomId = normalizeRoomId((await context.params).roomId)
   if (!roomId) {
     return jsonResponse({ error: { code: 'INVALID_ROOM', message: 'roomId is required.' } }, 400)
   }

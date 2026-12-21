@@ -7,10 +7,8 @@ interface ChatBody {
   text?: string
 }
 
-export async function POST(
-  request: Request,
-  { params }: { params: { roomId: string } },
-): Promise<Response> {
+export async function POST(request: Request, props: { params: Promise<{ roomId: string }> }): Promise<Response> {
+  const params = await props.params;
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
     const token = readClassroomToken(request)

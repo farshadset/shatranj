@@ -16,10 +16,11 @@ import type { ClassroomStateAction } from '@/lib/classroom/types'
 export const dynamic = 'force-dynamic'
 
 interface ClassroomRouteContext {
-  params: { roomId: string }
+  params: Promise<{ roomId: string }>
 }
 
-export async function GET(request: Request, { params }: ClassroomRouteContext): Promise<Response> {
+export async function GET(request: Request, props: ClassroomRouteContext): Promise<Response> {
+  const params = await props.params;
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
     const token = readClassroomToken(request)
@@ -64,7 +65,8 @@ export async function GET(request: Request, { params }: ClassroomRouteContext): 
   }
 }
 
-export async function POST(request: Request, { params }: ClassroomRouteContext): Promise<Response> {
+export async function POST(request: Request, props: ClassroomRouteContext): Promise<Response> {
+  const params = await props.params;
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
     const token = readClassroomToken(request)
@@ -86,7 +88,8 @@ export async function POST(request: Request, { params }: ClassroomRouteContext):
   }
 }
 
-export async function DELETE(request: Request, { params }: ClassroomRouteContext): Promise<Response> {
+export async function DELETE(request: Request, props: ClassroomRouteContext): Promise<Response> {
+  const params = await props.params;
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
     const token = readClassroomToken(request)

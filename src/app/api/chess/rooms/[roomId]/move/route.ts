@@ -10,11 +10,11 @@ interface MoveBody {
 
 export async function POST(
   request: Request,
-  context: { params: { roomId: string } }
+  context: { params: Promise<{ roomId: string }> }
 ): Promise<Response> {
   try {
     const body = await parseJson<MoveBody>(request)
-    const roomId = normalizeRoomId(context.params.roomId)
+    const roomId = normalizeRoomId((await context.params).roomId)
     const snapshot = await getSupabaseRoomService().makeMove({
       roomId,
       token: body.token ?? '',

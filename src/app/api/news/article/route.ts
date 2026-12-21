@@ -93,7 +93,7 @@ async function rememberCardImage(
 
 /** Whether any of these strings came back as Persian rather than as the English original. */
 function containsPersian(strings: string[]): boolean {
-  return strings.some((value) => /[؀-ۿ]/.test(value))
+  return strings.some((value) => /[؀-ۿ]/.test(value));
 }
 
 /**
@@ -222,7 +222,7 @@ export async function GET(request: Request): Promise<Response> {
   // deciding whether a headline and its summary are what they want to show means seeing
   // what the card and the article actually look like, and publishing first to find out
   // would put an unreviewed story in front of readers.
-  const jar = cookies()
+  const jar = await cookies()
   const isAdmin = await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value)
   if (!article?.approvedAt && !isAdmin) {
     return jsonResponse({ error: { code: 'ARTICLE_NOT_FOUND', message: 'This article is not in the feed.' } }, 404)

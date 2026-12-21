@@ -14,10 +14,8 @@ export const dynamic = 'force-dynamic'
  * registered moments ago to that confirmation. Five wrong guesses invalidate the code;
  * the invite has to be reissued after that.
  */
-export async function POST(
-  request: Request,
-  { params }: { params: { id: string } },
-): Promise<Response> {
+export async function POST(request: Request, props: { params: Promise<{ id: string }> }): Promise<Response> {
+  const params = await props.params;
   const crossOrigin = crossOriginRejection(request)
   if (crossOrigin) return crossOrigin
 

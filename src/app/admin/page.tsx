@@ -61,11 +61,12 @@ export const dynamic = 'force-dynamic'
  * the address keeps the old behaviour: it parks on the "you are in" panel and hands the
  * visitor on to where they were headed.
  */
-export default async function AdminPage({
-  searchParams,
-}: {
-  searchParams: { next?: string }
-}) {
+export default async function AdminPage(
+  props: {
+    searchParams: Promise<{ next?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const principal = await getAdminPrincipal()
 
   if (principal && !principal.owner) {

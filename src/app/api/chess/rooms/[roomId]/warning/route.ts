@@ -8,9 +8,9 @@ interface WarningBody {
 }
 
 interface Params {
-  params: {
+  params: Promise<{
     roomId: string
-  }
+  }>
 }
 
 /**
@@ -24,7 +24,8 @@ interface Params {
  * The response never contains anything about another player, and never says what
  * specifically was measured. The caller is told only whether they were warned.
  */
-export async function GET(request: Request, { params }: Params): Promise<Response> {
+export async function GET(request: Request, props: Params): Promise<Response> {
+  const params = await props.params;
   try {
     const { searchParams } = new URL(request.url)
     const token = searchParams.get('token') ?? ''
@@ -45,7 +46,8 @@ export async function GET(request: Request, { params }: Params): Promise<Respons
   }
 }
 
-export async function POST(request: Request, { params }: Params): Promise<Response> {
+export async function POST(request: Request, props: Params): Promise<Response> {
+  const params = await props.params;
   try {
     const body = await parseJson<WarningBody>(request)
     const roomId = normalizeRoomId(params.roomId)

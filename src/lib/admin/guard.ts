@@ -13,7 +13,7 @@ import { principalStillValid } from '@/lib/admin/users'
  * checks the signature first, so an unauthorised request normally never gets this far.
  */
 export async function getAdminPrincipal(): Promise<AdminPrincipal | null> {
-  const token = cookies().get(ADMIN_COOKIE)?.value
+  const token = (await cookies()).get(ADMIN_COOKIE)?.value
   const principal = await verifyAdminPrincipal(token)
   if (!principal) return null
   try {

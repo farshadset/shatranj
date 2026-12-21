@@ -4,9 +4,9 @@ import { asApiError, jsonResponse, normalizeRoomId } from '@/lib/chess/http'
 export const dynamic = 'force-dynamic'
 
 interface Params {
-  params: {
+  params: Promise<{
     roomId: string
-  }
+  }>
 }
 
 /**
@@ -19,7 +19,8 @@ interface Params {
  *
  * Read-only: watching is a separate POST, which mints the seat-less session.
  */
-export async function GET(_request: Request, { params }: Params): Promise<Response> {
+export async function GET(_request: Request, props: Params): Promise<Response> {
+  const params = await props.params;
   try {
     const invite = await getSupabaseRoomService().resolveInvite(
       normalizeRoomId(params.roomId)

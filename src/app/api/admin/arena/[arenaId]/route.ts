@@ -11,10 +11,8 @@ import {
 
 export const dynamic = 'force-dynamic'
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: { arenaId: string } },
-): Promise<Response> {
+export async function PATCH(request: Request, props: { params: Promise<{ arenaId: string }> }): Promise<Response> {
+  const params = await props.params;
   const guard = await requireAdminApi('arena.manage')
   if (!guard.ok) return guard.response
   try {
@@ -30,10 +28,8 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  request: Request,
-  { params }: { params: { arenaId: string } },
-): Promise<Response> {
+export async function DELETE(request: Request, props: { params: Promise<{ arenaId: string }> }): Promise<Response> {
+  const params = await props.params;
   const guard = await requireAdminApi('arena.manage')
   if (!guard.ok) return guard.response
   try {

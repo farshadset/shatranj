@@ -20,11 +20,12 @@ import type { HistorySource } from '@/lib/history/types'
  * component, because the review is authorised by a thing that only exists in the
  * browser: the room by its token, the watched game by its owner.
  */
-export default function AnalysisPage({
-  searchParams,
-}: {
-  searchParams: { room?: string; game?: string; playedAt?: string }
-}) {
+export default async function AnalysisPage(
+  props: {
+    searchParams: Promise<{ room?: string; game?: string; playedAt?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const roomId = (searchParams.room ?? '').trim()
   const gameQuery = (searchParams.game ?? '').trim()
   const [source, gameId = ''] = gameQuery.split('/') as [string, string]

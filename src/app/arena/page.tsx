@@ -7,11 +7,12 @@ export const metadata: Metadata = {
   description: 'رقابت‌های پیوسته شطرنج در آرنای چیلی‌چس.',
 }
 
-export default function ArenaRoute({
-  searchParams,
-}: {
-  searchParams: { arenaId?: string }
-}) {
+export default async function ArenaRoute(
+  props: {
+    searchParams: Promise<{ arenaId?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const arenaId = (searchParams.arenaId ?? '').trim() || null
   return <ArenaPage key={arenaId ?? 'list'} initialArenaId={arenaId} />
 }

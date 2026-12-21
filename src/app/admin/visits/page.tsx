@@ -121,11 +121,12 @@ function Tables({ summary }: { summary: VisitSummary }) {
   )
 }
 
-export default async function AdminVisitsPage({
-  searchParams,
-}: {
-  searchParams: { days?: string }
-}) {
+export default async function AdminVisitsPage(
+  props: {
+    searchParams: Promise<{ days?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const principal = await requireAdminPage('sessions.view')
   if (!principal) return notFound()
 

@@ -10,10 +10,8 @@ export const dynamic = 'force-dynamic'
  * Cancelling an invite that has not become an administrator yet. If it was already claimed
  * but not activated, the pending account and its device are removed with it.
  */
-export async function DELETE(
-  request: Request,
-  { params }: { params: { id: string } },
-): Promise<Response> {
+export async function DELETE(request: Request, props: { params: Promise<{ id: string }> }): Promise<Response> {
+  const params = await props.params;
   const crossOrigin = crossOriginRejection(request)
   if (crossOrigin) return crossOrigin
 

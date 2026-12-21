@@ -22,10 +22,8 @@ const WAIT_MS = 15_000
  * every seat; a call signal rings only the peer it is addressed to, so a batch of
  * ICE candidates no longer wakes the whole class.
  */
-export async function GET(
-  request: Request,
-  { params }: { params: { roomId: string } },
-): Promise<Response> {
+export async function GET(request: Request, props: { params: Promise<{ roomId: string }> }): Promise<Response> {
+  const params = await props.params;
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
     const token = readClassroomToken(request)

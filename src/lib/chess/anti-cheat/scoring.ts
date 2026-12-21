@@ -451,9 +451,13 @@ export function signalCounts(name: keyof SignalSet): boolean {
  * decision requires several signals to agree before it says anything.
  */
 export function signalCount(signals: SignalSet): number {
-  return (Object.keys(signals) as Array<keyof SignalSet>).filter(
-    (name) => signalCounts(name) && signals[name]
-  ).length
+  return (Object.keys(signals) as Array<keyof SignalSet>).filter((name) => {
+    // `qualityDeviation` is the numeric size of one signal, not a signal of its own.
+    // Counting it as a boolean would let playedAboveLevel alone satisfy the
+    // two-signal requirement, because its own deviation is a non-zero number.
+    if (name === 'qualityDeviation') return false
+    return signalCounts(name) && signals[name] === true
+  }).length
 }
 
 export interface ScoreInput {
@@ -557,6 +561,37 @@ export function scoreSignals(signals: SignalSet): number {
   // Rounded to two places so the stored value is stable and comparable, rather
   // than carrying floating point noise into the database.
   return Math.round(score * 100) / 100
+}
+
+/**
+ * Scores at which a game enters the review queue or stops being stored as clean.
+ *
+ * `watch` is not an accusation; it is the queue for a human to look and does not
+ * notify anybody. `flagged` is the band that also refunds the rating.
+ */
+export const FLAGGED_AT = 0.6
+export const WATCH_AT = 0.35
+
+export type GameVerdict = 'clean' | 'watch' | 'flagged'
+
+/**
+ * The stored verdict for a game, from the two sides' scores and signals.
+ *
+ * A single signal cannot reach the flagged band even though playedAboveLevel carries
+ * the largest weight (0.6 on its own): flagged requires at least two live signals to
+ * agree, matching `decide`'s `minAgreeingSignals`. Without that check a one-sigma
+ * departure alone voided the game's rating, which is exactly the false-positive harm
+ * the two-signal rule exists to prevent.
+ */
+export function verdictFor(
+  sides: ReadonlyArray<{ score: number; signals: SignalSet }>
+): GameVerdict {
+  const flagged = sides.some(
+    (side) => side.score >= FLAGGED_AT && signalCount(side.signals) >= MIN_AGREEING_SIGNALS
+  )
+  if (flagged) return 'flagged'
+  if (sides.some((side) => side.score >= WATCH_AT)) return 'watch'
+  return 'clean'
 }
 
 /**

@@ -7,8 +7,9 @@ export const dynamic = 'force-dynamic'
 
 export async function PATCH(
   request: Request,
-  { params }: { params: { clubId: string; challengeId: string } },
+  props: { params: Promise<{ clubId: string; challengeId: string }> }
 ): Promise<Response> {
+  const params = await props.params;
   try {
     const viewer = await resolveClubViewer(request, { required: true })
     if (!viewer) throw new Error('unreachable')

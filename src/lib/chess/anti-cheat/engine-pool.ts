@@ -474,7 +474,7 @@ export interface NativeEngineConfig {
 export function nativeEngineConfig(): NativeEngineConfig | null {
   if (process.env.ENGINE_NATIVE !== '1') return null
   const binaryPath = process.env.STOCKFISH_NATIVE_PATH?.trim() ?? ''
-  if (!binaryPath || !existsSync(binaryPath)) return null
+  if (!binaryPath || !existsSync(/*turbopackIgnore: true*/ binaryPath)) return null
   const variant = process.env.STOCKFISH_NATIVE_VARIANT?.trim() || 'native'
   return { path: binaryPath, variant }
 }

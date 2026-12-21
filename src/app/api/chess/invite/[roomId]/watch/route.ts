@@ -4,9 +4,9 @@ import { asApiError, jsonResponse, normalizeRoomId } from '@/lib/chess/http'
 export const dynamic = 'force-dynamic'
 
 interface Params {
-  params: {
+  params: Promise<{
     roomId: string
-  }
+  }>
 }
 
 /**
@@ -17,7 +17,8 @@ interface Params {
  * hides the players' chat from it, and matchmaking never counts it as a player.
  * A link whose host is not in a game has nothing to watch and answers 409.
  */
-export async function POST(_request: Request, { params }: Params): Promise<Response> {
+export async function POST(_request: Request, props: Params): Promise<Response> {
+  const params = await props.params;
   try {
     const result = await getSupabaseRoomService().watchInvite(normalizeRoomId(params.roomId))
     if (!result) {

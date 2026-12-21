@@ -31,13 +31,14 @@ const SOURCE_LABELS: Record<HistorySource, string> = {
   chesscom: 'chess.com',
 }
 
-export default function GamePage({
-  params,
-  searchParams,
-}: {
-  params: { source: string; id: string }
-  searchParams: { playedAt?: string }
-}) {
+export default async function GamePage(
+  props: {
+    params: Promise<{ source: string; id: string }>
+    searchParams: Promise<{ playedAt?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const source = params.source as HistorySource
   const readable = SOURCES.includes(source)
 

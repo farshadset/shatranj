@@ -91,8 +91,8 @@ export const DEFAULT_ENGINE_DEPTH = 12
  * How many of the engine's lines a review asks for.
  *
  * A ranking needs a handful, not a list: the played move is either in the first few or
- * it is not among them, and in the second case the code already measures it against the
- * best move that was considered. Ten lines at a deep search is several times the work of
+ * it is not among them, and in the second case the code measures it against the position
+ * the move produced. Ten lines at a deep search is several times the work of
  * four for a question four answers.
  */
 export const DEFAULT_MULTIPV_WIDTH = 4
@@ -315,6 +315,17 @@ function attachEngine(
     const best = analysis.topMoves[0]
     const played = playedIndex >= 0 ? analysis.topMoves[playedIndex] : null
 
+    // The engine reports from the side to move. In the position after this move that
+    // is the opponent, so the sign has to be flipped to keep both evaluations in the
+    // mover's frame. Without the flip a move that threw away a rook reads as a large
+    // gain, because the evaluation rose from the opponent's point of view.
+    const afterCp = afterAnalyses?.[index]?.cp
+    const playedCp =
+      played?.cp ??
+      (afterCp === null || afterCp === undefined
+        ? analysis.topMoves[analysis.topMoves.length - 1]?.cp
+        : -afterCp)
+
     // Centipawn loss is the difference between the best move available and the move
     // that was actually played.
     //
@@ -324,17 +335,13 @@ function attachEngine(
     // zero, and every move would be reported as lossless. That is not a theoretical
     // concern: it made a game full of deliberate mistakes classify as flawless.
     //
-    // A move the engine did not list at all is measured against the best it did
-    // consider, which is the only reference available for it.
-    const cpLoss = best
-      ? best.cp - (played?.cp ?? best.cp)
-      : 0
-
-    // The engine reports from the side to move. In the position after this move that
-    // is the opponent, so the sign has to be flipped to keep both evaluations in the
-    // mover's frame. Without the flip a move that threw away a rook reads as a large
-    // gain, because the evaluation rose from the opponent's point of view.
-    const afterCp = afterAnalyses?.[index]?.cp
+    // A move the engine did not list at all has no entry of its own, so its loss is
+    // measured from the evaluation of the position it actually produced (flipped into
+    // the mover's frame). Falling back to the best line's own score would make an
+    // unlisted blunder look lossless; when the after-position answer is missing too,
+    // the worst line the engine did report is the conservative lower bound, because a
+    // move outside the list cannot be better than the last line in it.
+    const cpLoss = best && playedCp !== undefined ? best.cp - playedCp : 0
     return {
       ...ply,
       evalBeforeCp: best?.cp ?? null,

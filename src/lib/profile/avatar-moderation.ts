@@ -1,6 +1,7 @@
 import * as tf from '@tensorflow/tfjs'
 import * as nsfwjs from 'nsfwjs'
 import sharp from 'sharp'
+import type { OutputInfo } from 'sharp'
 import type { NSFWJS } from 'nsfwjs'
 
 /**
@@ -67,7 +68,7 @@ export async function moderateAvatarImage(
 ): Promise<AvatarModerationResult> {
   // The pixels come from the same upload the route already accepted by file
   // signature. Sharp decodes WebP as well, which tfjs-node alone does not.
-  let pixels: { data: Buffer; info: sharp.OutputInfo }
+  let pixels: { data: Buffer; info: OutputInfo }
   try {
     pixels = await sharp(bytes, { limitInputPixels: 16_000_000 })
       .rotate()

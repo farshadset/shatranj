@@ -262,7 +262,7 @@ export function ClubDirectoryPage({
                     data-testid={`club-directory-card-${club.id}`}
                   >
                     <Link
-                      href={`/clubs/${club.id}`}
+                      href={`/club/clubs/${club.id}`}
                       aria-label={`مشاهده کلاب ${club.name}`}
                       data-testid={`club-directory-open-${club.id}`}
                       className="absolute inset-0 z-10 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b757]/70"

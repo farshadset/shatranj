@@ -1,5 +1,7 @@
 'use client'
 
+import type { JSX } from 'react'
+
 import { CLASS_LABELS, type MoveClass } from '@/lib/chess/anti-cheat/classes'
 
 /**

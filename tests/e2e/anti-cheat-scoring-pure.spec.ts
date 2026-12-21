@@ -1,0 +1,176 @@
+import { expect, test } from '@playwright/test'
+import { Chess } from 'chess.js'
+
+import type { EngineMove } from '@/lib/chess/anti-cheat/engine-protocol'
+import {
+  analyseGameWith,
+  type EngineAnswerProvider,
+} from '@/lib/chess/anti-cheat/replay-core'
+import {
+  scoreSignals,
+  signalCount,
+  verdictFor,
+  type SignalSet,
+} from '@/lib/chess/anti-cheat/scoring'
+import type { GameForAnalysis, StoredMove } from '@/lib/chess/anti-cheat/types'
+
+const SANS = ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc5']
+
+function buildGame(): { game: GameForAnalysis; beforeFens: string[] } {
+  const chess = new Chess()
+  const moves: StoredMove[] = []
+  const beforeFens: string[] = []
+  SANS.forEach((san, ply) => {
+    beforeFens.push(chess.fen())
+    const move = chess.move(san)
+    moves.push({
+      ply: ply + 1,
+      san,
+      fromSquare: move.from,
+      toSquare: move.to,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, ply * 5)),
+      whiteTimeMs: 60_000 - ply * 500,
+      blackTimeMs: 60_000 - ply * 500,
+    })
+  })
+  return {
+    game: {
+      roomId: 'test-room',
+      startFen: new Chess().fen(),
+      moves,
+      whiteKey: 'u:white',
+      blackKey: 'u:black',
+      whiteName: 'White',
+      blackName: 'Black',
+      opponentIsBot: false,
+      timeControlMs: 180_000,
+      incrementMs: 0,
+    },
+    beforeFens,
+  }
+}
+
+function answer(cp: number, topMoves: Array<{ uci: string; cp: number }>): EngineMove {
+  return { uci: topMoves[0].uci, cp, topMoves }
+}
+
+function listed(cp: number, playedUci: string): EngineMove {
+  return answer(cp, [
+    { uci: playedUci, cp },
+    { uci: 'a2a3', cp: cp - 10 },
+    { uci: 'h2h3', cp: cp - 20 },
+    { uci: 'a2a4', cp: cp - 30 },
+  ])
+}
+
+class FakeProvider implements EngineAnswerProvider {
+  constructor(private readonly answers: Map<string, EngineMove | null>) {}
+  async read(): Promise<Map<string, EngineMove>> {
+    return new Map()
+  }
+  async search(fens: string[]): Promise<Array<EngineMove | null>> {
+    return fens.map((fen) => this.answers.get(fen) ?? null)
+  }
+  failure(): string | null {
+    return null
+  }
+}
+
+const OPTIONS = {
+  engineDepth: 8,
+  skipOpeningPlies: 0,
+  minPlies: 1,
+  engineElo: 2200,
+  multipvWidth: 4,
+}
+
+test.describe('anti-cheat replay scoring', () => {
+  test('a move outside every reported line is charged what the after-position shows', async () => {
+    const { game, beforeFens } = buildGame()
+    const answers = new Map<string, EngineMove | null>()
+    beforeFens.forEach((fen, index) => {
+      answers.set(fen, listed(20, `${game.moves[index].fromSquare}${game.moves[index].toSquare}`))
+    })
+    // Ply index 4 is Bc4 (f1c4). The engine reports four other moves, best 40cp.
+    answers.set(
+      beforeFens[4],
+      answer(40, [
+        { uci: 'd2d4', cp: 40 },
+        { uci: 'b1c3', cp: 20 },
+        { uci: 'c2c3', cp: 10 },
+        { uci: 'd2d3', cp: 0 },
+      ])
+    )
+    // The position after Bc4 is evaluated with Black to move at -30cp, so White
+    // gave up 30cp relative to the +40 best line: cpLoss = 40 - 30 = 10.
+    answers.set(beforeFens[5], listed(-30, 'f8c5'))
+
+    const analysis = await analyseGameWith(game, OPTIONS, new FakeProvider(answers))
+    expect(analysis.usable).toBe(true)
+    const bc4 = analysis.white.plies[2]
+    expect(bc4.fromSquareUci).toBe('f1')
+    expect(bc4.toSquareUci).toBe('c4')
+    expect(bc4.isTopMove).toBe(false)
+    expect(bc4.evalBeforeCp).toBe(40)
+    expect(bc4.evalAfterCp).toBe(30)
+    expect(bc4.cpLoss).toBe(10)
+  })
+
+  test('with no after-position answer, an unlisted move falls back to the worst reported line', async () => {
+    const { game, beforeFens } = buildGame()
+    const answers = new Map<string, EngineMove | null>()
+    beforeFens.forEach((fen, index) => {
+      answers.set(fen, listed(20, `${game.moves[index].fromSquare}${game.moves[index].toSquare}`))
+    })
+    answers.set(
+      beforeFens[4],
+      answer(40, [
+        { uci: 'd2d4', cp: 40 },
+        { uci: 'b1c3', cp: 20 },
+        { uci: 'c2c3', cp: 10 },
+        { uci: 'd2d3', cp: 0 },
+      ])
+    )
+    answers.set(beforeFens[5], null)
+
+    const analysis = await analyseGameWith(game, OPTIONS, new FakeProvider(answers))
+    expect(analysis.usable).toBe(true)
+    const bc4 = analysis.white.plies[2]
+    expect(bc4.isTopMove).toBe(false)
+    expect(bc4.evalAfterCp).toBeNull()
+    expect(bc4.cpLoss).toBe(40)
+  })
+})
+
+test.describe('anti-cheat signals and verdict', () => {
+  const signals: SignalSet = {
+    bimodalPlay: false,
+    steadyThinking: false,
+    timeIgnoresComplexity: false,
+    engineLikeAccuracy: false,
+    playedAboveLevel: true,
+    newAccount: false,
+    qualityDeviation: 1.5,
+  }
+
+  test('qualityDeviation is not counted as a second agreeing signal', () => {
+    expect(signalCount(signals)).toBe(1)
+    expect(scoreSignals(signals)).toBe(0.6)
+  })
+
+  test('one signal at 0.6 is watched, never flagged', () => {
+    expect(verdictFor([{ score: scoreSignals(signals), signals }])).toBe('watch')
+  })
+
+  test('two agreeing signals can reach the flagged band', () => {
+    const two: SignalSet = { ...signals, timeIgnoresComplexity: true }
+    expect(signalCount(two)).toBe(2)
+    expect(verdictFor([{ score: scoreSignals(two), signals: two }])).toBe('flagged')
+  })
+
+  test('a single low-weight signal stays clean', () => {
+    const low: SignalSet = { ...signals, playedAboveLevel: false, newAccount: true }
+    expect(signalCount(low)).toBe(1)
+    expect(verdictFor([{ score: scoreSignals(low), signals: low }])).toBe('clean')
+  })
+})

@@ -39,7 +39,7 @@ export async function GET(request: Request): Promise<Response> {
   const code = url.searchParams.get('code')
   const state = url.searchParams.get('state') ?? ''
   const providerError = url.searchParams.get('error')
-  let returnTo = peekPkceReturnTo()
+  let returnTo = await peekPkceReturnTo()
 
   // A denial arrives with no code at all, and the reader did nothing wrong by clicking
   // "cancel", so it goes back with a sentence rather than a failure.
@@ -57,7 +57,7 @@ export async function GET(request: Request): Promise<Response> {
   try {
     // The attempt cookie carries who started it, which is how this callback knows which
     // local account the link belongs to without either value appearing in the URL.
-    const attempt = consumePkceAttempt(state)
+    const attempt = await consumePkceAttempt(state)
     returnTo = attempt.returnTo
     const owner = resolveOwner(attempt.ownerUsername, attempt.ownerKind)
     const viewer = await resolveViewer(request, {

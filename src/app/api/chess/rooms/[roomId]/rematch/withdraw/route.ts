@@ -6,12 +6,13 @@ interface WithdrawBody {
 }
 
 interface Params {
-  params: {
+  params: Promise<{
     roomId: string
-  }
+  }>
 }
 
-export async function POST(request: Request, { params }: Params): Promise<Response> {
+export async function POST(request: Request, props: Params): Promise<Response> {
+  const params = await props.params;
   try {
     const body = await parseJson<WithdrawBody>(request)
     const store = getSupabaseRoomService()

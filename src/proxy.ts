@@ -13,8 +13,8 @@ import { safeNextPath } from '@/lib/admin/next-path'
  *
  * This file answers two questions cheaply, from the signed cookie only: is this a valid
  * session, and does its permission list contain the section's capability? It deliberately
- * does not read the database (edge runtime, and one query per asset request is too
- * expensive). The route handlers and pages re-read the administrator row, so revocation
+ * does not read the database (one query per asset request is too expensive, and the
+ * proxy runs before every matched page and API call). The route handlers and pages re-read the administrator row, so revocation
  * and permission edits take effect immediately even while a signed cookie still verifies.
  *
  * `/admin` itself is not in this list: it is the sign-in page, and for a signed-in
@@ -92,7 +92,7 @@ function allowed(principal: AdminPrincipal, rule: Rule, method: string): boolean
   return hasPermission(principal.permissions, permission)
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
 
   const rule = RULES.find(

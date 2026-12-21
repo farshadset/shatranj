@@ -4,9 +4,9 @@ import { asApiError, jsonResponse, normalizeRoomId } from '@/lib/chess/http'
 export const dynamic = 'force-dynamic'
 
 interface Params {
-  params: {
+  params: Promise<{
     roomId: string
-  }
+  }>
 }
 
 /**
@@ -26,7 +26,8 @@ interface Params {
  * was never your row", and both leave the lobby exactly as the cancel was meant to, so
  * an error status would only tell the player to press it again.
  */
-export async function POST(request: Request, { params }: Params): Promise<Response> {
+export async function POST(request: Request, props: Params): Promise<Response> {
+  const params = await props.params;
   try {
     const clientId = (request.headers.get('x-chess-client-id') ?? '').trim()
     const result = await getSupabaseRoomService().cancelLobbyRoom({

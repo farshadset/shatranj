@@ -12,11 +12,12 @@ export const metadata: Metadata = {
 /** Not cached: what this page shows is who was around in the last while. */
 export const dynamic = 'force-dynamic'
 
-export default async function AdminSessionsPage({
-  searchParams,
-}: {
-  searchParams: { minutes?: string }
-}) {
+export default async function AdminSessionsPage(
+  props: {
+    searchParams: Promise<{ minutes?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const principal = await requireAdminPage('sessions.view')
   if (!principal) return notFound()
 

@@ -24,10 +24,8 @@ export const dynamic = "force-dynamic";
 /** How long a request is held before answering "nothing yet". */
 const WAIT_MS = 15_000;
 
-export async function GET(
-  request: Request,
-  { params }: { params: { roomId: string } },
-): Promise<Response> {
+export async function GET(request: Request, props: { params: Promise<{ roomId: string }> }): Promise<Response> {
+  const params = await props.params;
   const roomId = params.roomId.trim().toLowerCase();
   const token = (request.headers.get("x-room-token") ?? "").trim();
 

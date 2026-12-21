@@ -1,5 +1,7 @@
 "use client";
 
+import type { JSX } from "react";
+
 import { Bot, X } from "lucide-react";
 
 import { SearchingDots } from "./player-strip";

@@ -12,11 +12,12 @@ export const metadata: Metadata = {
 /** Not cached: what this page shows is which games exist right now. */
 export const dynamic = 'force-dynamic'
 
-export default async function AdminGamesPage({
-  searchParams,
-}: {
-  searchParams: { status?: string; bot?: string }
-}) {
+export default async function AdminGamesPage(
+  props: {
+    searchParams: Promise<{ status?: string; bot?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const principal = await requireAdminPage('games.view')
   if (!principal) return notFound()
 

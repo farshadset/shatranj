@@ -32,7 +32,7 @@ import type { ArticleBlock } from "./article-scraper";
  */
 
 const DATA_DIR = path.resolve(
-  process.cwd(),
+  /*turbopackIgnore: true*/ process.cwd(),
   process.env.NEWS_DATA_DIR ?? ".news-data",
 );
 const DATA_FILE = path.join(DATA_DIR, "news.json");

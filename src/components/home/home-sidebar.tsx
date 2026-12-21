@@ -1,5 +1,7 @@
 'use client'
 
+import type { JSX } from 'react'
+
 /**
  * The home page's navigation, for wide viewports.
  *

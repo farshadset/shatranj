@@ -4,6 +4,8 @@ import {
   decide,
   detectSignals,
   scoreSignals,
+  verdictFor,
+  FLAGGED_AT,
   MIN_QUALITY_SAMPLES,
   type PlayerQualityHistory,
   type SignalSet
@@ -155,7 +157,9 @@ export async function analyseRoom(
       resolveSide('black', game.blackKey, analysis, settings.minBaselineSamples, settings)
     ])
 
-    const verdict = verdictFor([sides[0], sides[1]])
+    const verdict = verdictFor(
+      sides.map((side) => ({ score: side.score, signals: side.signalSet }))
+    )
 
     await writeAnalysis({
       roomId,
@@ -374,27 +378,6 @@ async function resolveSide(
     history: stored,
     decision
   }
-}
-
-/**
- * A game is worth a human's attention only above these scores.
- *
- * These are on the 0-1 scale and deliberately sit high. A single strong signal
- * cannot reach the flagged band on its own: the largest single weight is 0.3, so
- * reaching 0.6 already required at least two, and reaching 0.6 is where a game
- * first becomes reviewable rather than merely recorded.
- *
- * `watch` is not an accusation. It is the queue for a human to look, and it does
- * not notify anybody.
- */
-const FLAGGED_AT = 0.6
-const WATCH_AT = 0.35
-
-function verdictFor(sides: [ResolvedSide, ResolvedSide]): 'clean' | 'watch' | 'flagged' {
-  const max = Math.max(...sides.map((side) => side.score))
-  if (max >= FLAGGED_AT) return 'flagged'
-  if (max >= WATCH_AT) return 'watch'
-  return 'clean'
 }
 
 /**

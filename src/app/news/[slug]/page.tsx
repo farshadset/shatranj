@@ -25,8 +25,9 @@ export const dynamic = 'force-dynamic'
  * Articles belong to the news section, so they sit behind the same administrator cookie the
  * news page does: a reader who cannot open the list cannot open a story from it either.
  */
-export default async function NewsArticleRoute({ params }: { params: { slug: string } }) {
-  const jar = cookies()
+export default async function NewsArticleRoute(props: { params: Promise<{ slug: string }> }) {
+  const params = await props.params;
+  const jar = await cookies()
   const signedIn = await verifyAdminToken(jar.get(ADMIN_COOKIE)?.value)
 
   if (!signedIn) {

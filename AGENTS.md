@@ -267,8 +267,11 @@ risky. It only ever adds; ignored files (`.env*.local`, `/engine`) stay out.
 `ALLOW_LOCAL_SUPABASE_BUILD=1`, because this checkout points at the local stack). The old note about
 `src/components/__tests__` was stale: `tsconfig.json` excludes that directory, so
 neither `next build` nor `tsc --noEmit` typechecks those tests. `tsc --noEmit` and
-`next lint` pass (lint reports pre-existing warnings). A failing build is a change,
-not the baseline.
+`npm run lint` (ESLint flat config; `next lint` was removed in Next 16) pass with
+warnings. eslint-config-next@16 pulls in eslint-plugin-react-hooks v7, whose new
+`set-state-in-effect`, `refs`, `purity`, `immutability`, `preserve-manual-memoization`
+and `use-memo` rules are kept at warn in `eslint.config.mjs` for now. A failing build
+is a change, not the baseline.
 
 ## Conventions
 

@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
 export default async function ClubDirectoryRoute() {
   let initialOverview: HubClubsOverview | null = null
   try {
-    const cookieHeader = cookies()
+    const cookieHeader = (await cookies())
       .getAll()
       .map((cookie) => `${cookie.name}=${cookie.value}`)
       .join('; ')

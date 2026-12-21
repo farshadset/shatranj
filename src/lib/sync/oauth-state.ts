@@ -51,14 +51,14 @@ export function createPkceAttempt(): {
 }
 
 /** Writes the attempt down. `secure` follows the site, so this works on localhost too. */
-export function savePkceAttempt(attempt: {
+export async function savePkceAttempt(attempt: {
   verifier: string
   state: string
   ownerUsername: string
   ownerKind: string
   returnTo: string
-}): void {
-  const jar = cookies()
+}): Promise<void> {
+  const jar = await cookies()
   const options = {
     httpOnly: true,
     sameSite: 'lax' as const,
@@ -88,8 +88,8 @@ export interface PendingAttempt {
 }
 
 /** The return address without spending the attempt, for a provider-side denial. */
-export function peekPkceReturnTo(): SyncReturnTo {
-  const raw = cookies().get(OWNER_COOKIE)?.value
+export async function peekPkceReturnTo(): Promise<SyncReturnTo> {
+  const raw = (await cookies()).get(OWNER_COOKIE)?.value
   if (!raw) return SYNC_RETURN_TO.page
   try {
     const parsed = JSON.parse(raw) as unknown
@@ -112,8 +112,8 @@ export function peekPkceReturnTo(): SyncReturnTo {
  * whose ten minutes ran out — but a `state` that does not match the one sent is, because
  * that is the case the parameter exists to catch.
  */
-export function consumePkceAttempt(receivedState: string): PendingAttempt {
-  const jar = cookies()
+export async function consumePkceAttempt(receivedState: string): Promise<PendingAttempt> {
+  const jar = await cookies()
   const state = jar.get(STATE_COOKIE)?.value ?? ''
   const verifier = jar.get(VERIFIER_COOKIE)?.value ?? ''
   const owner = jar.get(OWNER_COOKIE)?.value ?? ''

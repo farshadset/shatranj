@@ -210,7 +210,7 @@ export function useDismissOnOutside(
   open: boolean,
   onDismiss: () => void,
   extraRefs: Array<React.RefObject<HTMLElement | null>> = []
-): React.RefObject<HTMLDivElement> {
+): React.RefObject<HTMLDivElement | null> {
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {

@@ -13,11 +13,12 @@ export const metadata: Metadata = {
 /** Not cached: what this page shows is who plays on the site right now. */
 export const dynamic = 'force-dynamic'
 
-export default async function AdminPlayersPage({
-  searchParams,
-}: {
-  searchParams: { kind?: string }
-}) {
+export default async function AdminPlayersPage(
+  props: {
+    searchParams: Promise<{ kind?: string }>
+  }
+) {
+  const searchParams = await props.searchParams;
   const principal = await requireAdminPage('players.view')
   if (!principal) return notFound()
 

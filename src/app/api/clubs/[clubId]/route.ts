@@ -10,10 +10,8 @@ import {
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(
-  request: Request,
-  { params }: { params: { clubId: string } },
-): Promise<Response> {
+export async function GET(request: Request, props: { params: Promise<{ clubId: string }> }): Promise<Response> {
+  const params = await props.params;
   try {
     const viewer = await resolveClubViewer(request, { required: false })
     const club = await getClubDetail(params.clubId, viewer)
@@ -38,10 +36,8 @@ export async function GET(
   }
 }
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: { clubId: string } },
-): Promise<Response> {
+export async function PATCH(request: Request, props: { params: Promise<{ clubId: string }> }): Promise<Response> {
+  const params = await props.params;
   try {
     const viewer = await resolveClubViewer(request, { required: true })
     if (!viewer) throw new Error('unreachable')
@@ -63,10 +59,8 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  request: Request,
-  { params }: { params: { clubId: string } },
-): Promise<Response> {
+export async function DELETE(request: Request, props: { params: Promise<{ clubId: string }> }): Promise<Response> {
+  const params = await props.params;
   try {
     const viewer = await resolveClubViewer(request, { required: true })
     if (!viewer) throw new Error('unreachable')

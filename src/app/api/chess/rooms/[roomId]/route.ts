@@ -7,9 +7,9 @@ import { enforceArenaRoomExpiry } from '@/lib/arena/service'
 export const dynamic = 'force-dynamic'
 
 interface RouteContext {
-  params: {
+  params: Promise<{
     roomId: string
-  }
+  }>
 }
 
 /**
@@ -32,7 +32,7 @@ interface RouteContext {
  */
 export async function GET(request: NextRequest, context: RouteContext): Promise<Response> {
   try {
-    const roomId = normalizeRoomId(context.params.roomId)
+    const roomId = normalizeRoomId((await context.params).roomId)
     const token = request.headers.get('x-room-token') ?? ''
     const rawVersion = request.nextUrl.searchParams.get('version')
     const clientVersion = rawVersion === null ? NaN : Number(rawVersion)
