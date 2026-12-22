@@ -1076,7 +1076,7 @@ export type AdminFlaggedPlayerRow = {
 }
 
 export async function listAntiCheat(filters: {
-  analysisFilter: 'all' | 'watch' | 'flagged'
+  analysisFilter: 'all' | 'suspicious' | 'watch' | 'flagged'
   limit: number
 }): Promise<{
   analyses: AdminAnalysisRow[]
@@ -1103,7 +1103,12 @@ export async function listAntiCheat(filters: {
       ].join(', '),
     )
 
-  if (filters.analysisFilter === 'watch') {
+  if (filters.analysisFilter === 'suspicious') {
+    // Both bands are review candidates: `watch` is a single signal and `flagged` is
+    // two agreeing ones, and a manager looking for suspicious players needs the whole
+    // queue rather than only the band that is rare enough to flag on its own.
+    analysisQuery = analysisQuery.in('verdict', ['watch', 'flagged'])
+  } else if (filters.analysisFilter === 'watch') {
     analysisQuery = analysisQuery.eq('verdict', 'watch')
   } else if (filters.analysisFilter === 'flagged') {
     analysisQuery = analysisQuery.eq('verdict', 'flagged')

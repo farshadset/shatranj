@@ -51,6 +51,9 @@ const nextConfig = {
   output: 'standalone',
   // One less line of fingerprint for every response.
   poweredByHeader: false,
+  // The dev server is started on localhost, so a browser at 127.0.0.1 is a different
+  // origin: Next blocks its /_next/hmr websocket and the page never hydrates.
+  allowedDevOrigins: ['127.0.0.1'],
   // The avatar filter runs TensorFlow.js (pure JavaScript, CPU backend) and NSFWJS.
   // Both are loaded from node_modules as written: NSFWJS has to stay beside its model
   // files, and the two must resolve the same TensorFlow instance. Since Next 15 these

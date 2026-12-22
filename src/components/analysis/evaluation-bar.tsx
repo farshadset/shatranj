@@ -108,6 +108,11 @@ function withinBarRange(cp: number): number {
  * The exact evaluation is not lost, only not printed: it is the strip's tooltip and it
  * is read out by a screen reader, which is what a column of numbers was for.
  */
+/** CSSOM serializes percentages to four decimals, so a longer width fails hydration. */
+function shareWidth(share: number): string {
+  return `${Number((share * 100).toFixed(4))}%`
+}
+
 export function EvaluationStrip({
   cp,
   className = '',
@@ -126,7 +131,7 @@ export function EvaluationStrip({
     >
       <div
         className="absolute inset-y-0 right-0 bg-[#f0f0f0]"
-        style={{ width: `${share * 100}%` }}
+        style={{ width: shareWidth(share) }}
       />
       {/* Black's share is the track showing through, so only White's is drawn and the
           two always tile the strip exactly. Anchored to the right rather than the left
@@ -181,7 +186,7 @@ export function EvaluationBar({
       <div className="absolute inset-0 overflow-hidden rounded-l-[3px]">
         <div
           className="absolute inset-x-0 bottom-0 bg-[#f0f0f0] transition-[height] duration-200"
-          style={{ height: `${share * 100}%` }}
+          style={{ height: shareWidth(share) }}
         />
         {/* The centre line. Present only because it is the bar's zero, and a bar with
             no visible zero gives nothing to measure the fill against. */}

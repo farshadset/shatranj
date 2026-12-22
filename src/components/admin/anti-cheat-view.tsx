@@ -24,6 +24,7 @@ type AntiCheatResponse = {
 }
 
 const FILTER_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'suspicious', label: 'موارد مشکوک (نشان‌شده + قابل توجه)' },
   { value: 'flagged', label: 'فقط نشان‌شده' },
   { value: 'watch', label: 'فقط قابل توجه' },
   { value: 'all', label: 'همه تحلیل‌ها' },
@@ -35,7 +36,7 @@ const buttonClass =
   'rounded-xl border border-slate-700 px-3 py-2 text-xs font-bold text-slate-300 transition hover:border-slate-500 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-50'
 
 export function AntiCheatView() {
-  const [filter, setFilter] = useState('flagged')
+  const [filter, setFilter] = useState('suspicious')
   const [data, setData] = useState<AntiCheatResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

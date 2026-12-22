@@ -13,7 +13,7 @@ import { AdminDataUnavailableError, listAntiCheat } from '@/lib/admin/data'
 
 export const dynamic = 'force-dynamic'
 
-const FILTERS = ['all', 'watch', 'flagged'] as const
+const FILTERS = ['all', 'suspicious', 'watch', 'flagged'] as const
 type AnalysisFilter = (typeof FILTERS)[number]
 
 export async function GET(request: Request): Promise<Response> {
@@ -25,8 +25,10 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   const params = new URL(request.url).searchParams
-  const rawFilter = params.get('filter') ?? 'flagged'
-  const filter = FILTERS.includes(rawFilter as AnalysisFilter) ? (rawFilter as AnalysisFilter) : 'flagged'
+  const rawFilter = params.get('filter') ?? 'suspicious'
+  const filter = FILTERS.includes(rawFilter as AnalysisFilter)
+    ? (rawFilter as AnalysisFilter)
+    : 'suspicious'
   const limitRaw = Number(params.get('limit'))
   const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 100
 
