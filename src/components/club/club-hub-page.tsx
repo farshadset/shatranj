@@ -633,7 +633,7 @@ export function ClubHubPage({
                             return (
                               <div
                                 key={club.id}
-                                className="flex items-center justify-between gap-3 rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2"
+                                className="flex flex-row-reverse items-center justify-between gap-3 rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2"
                                 data-testid={`club-hub-row-${club.id}`}
                               >
                                 <div className="flex min-w-0 items-center gap-3">
