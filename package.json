@@ -11,6 +11,8 @@
     "db:local:off": "bash scripts/use-local-supabase.sh off",
     "db:local:status": "bash scripts/use-local-supabase.sh",
     "db:local:reset": "npx supabase db reset",
+    "db:local:seed-clubs": "bash scripts/seed-club-hub.sh",
+    "db:local:backup": "bash scripts/backup-local-db.sh",
     "test": "npm run test:e2e",
     "build": "node scripts/copy-engine.mjs && next build",
     "start": "next start",

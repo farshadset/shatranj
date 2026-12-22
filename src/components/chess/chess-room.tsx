@@ -6435,6 +6435,7 @@ export function ChessRoom() {
                     {showLiveEval ? (
                       <EvaluationBar
                         cp={displayedEvaluationCp}
+                        perspective={(session.color ?? "white") as PlayerColor}
                         showNeutralWhenUnknown={false}
                         className="w-full"
                       />

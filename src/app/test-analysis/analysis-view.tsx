@@ -298,7 +298,7 @@ export function AnalysisTestView({
                     winningKing={winningKing}
                   />
                 </div>
-                <EvaluationBar cp={evalCp} className="w-[20px]" />
+                <EvaluationBar cp={evalCp} perspective={perspective} className="w-[20px]" />
               </div>
               <div className="overflow-hidden rounded-b-[4px]">
                 {renderStrip(bottomSeat)}

@@ -229,40 +229,54 @@ const ACCURACY_CALIBRATION = 2.0
  * widens the class: without the last, every move in a won position is brilliant; without
  * the second, every sacrifice that walks into trouble is.
  *
- * The generosity Chess.com applies to newer players is not reproduced: this has no
- * rating term in it at all, and a rule that pretended to scale with rating would be
- * guessing a calibration nobody has published.
+ * "Best or nearly best" is the caller's own filter — it only asks about moves already
+ * classed best or excellent — so there is no second gate on the engine's exact first
+ * choice: Chess.com's engine and an open engine disagree about the top move often
+ * enough that such a gate drops sound sacrifices both agree on a sacrifice.
+ *
+ * The generosity Chess.com applies to newer players is approximated: below the
+ * rating threshold, a smaller net offer counts and the position may give up a little
+ * more before the move stops counting as holding. Their exact mapping is not published.
  */
 function findSoundSacrifice(
-  before: Chess,
   after: Chess,
-  ply: { isTopMove?: boolean | null; secondBestCp?: number | null },
+  ply: { toSquareUci: string },
   winBefore: number,
   winAfter: number,
   rating: number | null
 ): string | null {
-  // Only the engine's own move, or one it rated next to it, can be brilliant — the
-  // caller has already established that by only asking about best and excellent.
-  if (ply.isTopMove !== true) return null
-
-  /* Material the mover has given up: compare the value each side holds after the move
-     against what it was worth before. Using the board rather than a piece list means
-     en-passant captures and promotions are counted correctly. */
-  const loss = materialBalance(before) - materialBalance(after)
   // Chess.com's model is more generous to newer players. Their mapping is not
   // published, so this is a stated approximation, not their algorithm: below the
-  // rating below, a pawn counts as a sacrifice and the position may give up a
-  // little more before the move stops counting as holding.
+  // rating threshold, an offer needs only a pawn's worth of net gain; otherwise a
+  // minor piece's.
   const newerPlayer = rating !== null && rating < BRILLIANT_NEWER_PLAYER_RATING
   const minSacrifice = newerPlayer ? PIECE_VALUES.pawn : PIECE_VALUES.knight
   const holdsTolerance = newerPlayer
     ? BRILLIANT_NEWER_PLAYER_TOLERANCE
     : BRILLIANT_HOLDS_TOLERANCE
-  if (loss < minSacrifice) return null
+
+  /* The piece the move put on its destination has to be on offer: after the move,
+     the opponent must be able to capture it (with every recapture on that square
+     played out) for at least the sacrifice the rating allows. Comparing the material
+     each side holds before and after cannot see this — a quiet move like 21...Bf4
+     changes neither side's material until the opponent accepts the offer.
+     Only a knight, bishop, rook or queen counts, as Chess.com's offer test does;
+     an ordinary pawn exchange is not the piece sacrifice the class is for. */
+  const destination = ply.toSquareUci as Square
+  const offered = after.get(destination)
+  if (!offered || offered.color === after.turn()) return null
+  if (offered.type !== 'n' && offered.type !== 'b' && offered.type !== 'r' && offered.type !== 'q') {
+    return null
+  }
+  const offeredValue = pieceValueOf(offered.type)
+  const offerGain = staticExchangeGain(after, destination, offeredValue)
+  if (offerGain < minSacrifice) return null
 
   /* "You should not be in a bad position after a Brilliant move": the sacrifice is
      allowed to cost something, but the position it produced still has to be worth about
-     what the position it was played in was worth. */
+     what the position it was played in was worth, and it cannot leave the mover in a
+     lost position — a sound sacrifice in a lost game is not this class. */
+  if (winAfter < PLAYABLE) return null
   if (winAfter < winBefore - holdsTolerance) return null
 
   /* "You should not be completely winning even if you hadn't found the move": in a
@@ -270,7 +284,7 @@ function findSoundSacrifice(
      changed nothing is not what this class is for. */
   if (winBefore >= ALREADY_WON) return null
 
-  return `فدای ${pieceNameFor(loss)}`
+  return `فدای ${pieceNameFor(offeredValue)}`
 }
 
 /**
@@ -515,17 +529,44 @@ const PIECE_VALUES: Record<string, number> = {
   queen: 900,
 }
 
-function materialBalance(chess: Chess): number {
-  const board = chess.board()
-  let total = 0
-  for (const row of board) {
-    for (const square of row) {
-      if (!square) continue
-      const value = PIECE_VALUES[square.type] ?? 0
-      total += square.color === 'w' ? value : -value
-    }
+function pieceValueOf(type: string): number {
+  switch (type) {
+    case 'p':
+      return PIECE_VALUES.pawn
+    case 'n':
+      return PIECE_VALUES.knight
+    case 'b':
+      return PIECE_VALUES.bishop
+    case 'r':
+      return PIECE_VALUES.rook
+    case 'q':
+      return PIECE_VALUES.queen
+    default:
+      return 0
   }
-  return total
+}
+
+/**
+ * The most material the side to move can win by capturing on one square, with every
+ * legal recapture and counter-recapture on that square played out. A non-positive
+ * result means the capture loses material, so declining it (zero) is better.
+ */
+function staticExchangeGain(chess: Chess, square: Square, victimValue: number): number {
+  let best = 0
+  for (const capture of chess.moves({ verbose: true })) {
+    if (capture.to !== square || !capture.captured) continue
+    const next = copyOf(chess)
+    const played = next.move({
+      from: capture.from,
+      to: capture.to,
+      promotion: capture.promotion,
+    })
+    if (!played) continue
+    const attackerValue = pieceValueOf(played.promotion ?? played.piece)
+    const gain = victimValue - staticExchangeGain(next, square, attackerValue)
+    if (gain > best) best = gain
+  }
+  return best
 }
 
 function pieceNameFor(value: number): string {
@@ -753,7 +794,6 @@ export function buildReview(
       if (!isBook && positionBefore && positionAfter) {
         if (moveClass === 'best' || moveClass === 'excellent') {
           const sacrifice = findSoundSacrifice(
-            positionBefore,
             positionAfter,
             ply,
             before,

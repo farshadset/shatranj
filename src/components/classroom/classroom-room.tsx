@@ -79,7 +79,7 @@ import type {
   ClassroomStateAction,
 } from '@/lib/classroom/types'
 import { materialByColour } from '@/lib/chess/captured'
-import type { PieceCode } from '@/lib/chess/types'
+import type { PieceCode, PlayerColor } from '@/lib/chess/types'
 import { fetchBestMoveBrowserOnly } from '@/lib/chess/client'
 import { evaluationAfterBestMove } from '@/lib/chess/analysis/engine-opinion'
 import { formatLobbyTimeControl } from '@/lib/chess/time-control'
@@ -213,10 +213,17 @@ function bestMoveFromUci(uci: string): { from: Square; to: Square } | null {
   return { from: from as Square, to: to as Square }
 }
 
-function EvaluationRail({ cp }: { cp: number | null }) {
+function EvaluationRail({
+  cp,
+  perspective,
+}: {
+  cp: number | null
+  perspective: PlayerColor
+}) {
   return (
     <EvaluationBar
       cp={cp}
+      perspective={perspective}
       showNeutralWhenUnknown={false}
       className="w-[20px]"
     />
@@ -1494,7 +1501,9 @@ export function ClassroomRoomView({
                     onDrawingChange={handleDrawingChange}
                   />
                 </div>
-                {showEvaluation ? <EvaluationRail cp={displayEvaluation} /> : null}
+                {showEvaluation ? (
+                  <EvaluationRail cp={displayEvaluation} perspective={viewOrientation} />
+                ) : null}
               </div>
               <ClassroomSeatStrip
                 name={bottomMatchPlayer?.name ?? session.me.name}

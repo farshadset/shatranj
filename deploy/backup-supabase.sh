@@ -227,6 +227,7 @@ finish_backup() {
   local encrypted_size="$6" encrypted_checksum="$7" encrypted_file="$8"
   local storage_objects="$9" storage_bytes="${10}" storage_file="${11}"
   local storage_error="${12}"
+  local hub_clubs="${13}" hub_members="${14}"
   local duration=$(( $(date +%s%3N) - START_MS ))
   local encrypted="false"
   [ -n "$encrypted_file" ] && encrypted="true"
@@ -242,6 +243,8 @@ finish_backup() {
         details = jsonb_build_object(
           'games', :'games',
           'profiles', :'profiles',
+          'club_hub_clubs', nullif(:'hub_clubs', '')::bigint,
+          'club_hub_members', nullif(:'hub_members', '')::bigint,
           'encrypted', :'encrypted'::boolean,
           'encrypted_size', :'encrypted_size'::bigint,
           'encrypted_checksum', :'encrypted_checksum',
@@ -260,6 +263,8 @@ finish_backup() {
     -v offsite="$offsite" \
     -v games="$games" \
     -v profiles="$profiles" \
+    -v hub_clubs="$hub_clubs" \
+    -v hub_members="$hub_members" \
     -v encrypted="$encrypted" \
     -v encrypted_size="$encrypted_size" \
     -v encrypted_checksum="$encrypted_checksum" \
@@ -375,6 +380,7 @@ sync_storage() {
 
 run_backup() {
   local stamp name size checksum offsite games profiles
+  local hub_clubs="" hub_members="" hub_log=""
   local encrypted_size=0 encrypted_checksum="" encrypted_file=""
   STORAGE_FILE=""
   STORAGE_OBJECTS=0
@@ -409,6 +415,18 @@ run_backup() {
   checksum="$(sha256sum "$BACKUP_FILE" | awk '{print $1}')"
   games="$(db_value "select count(*) from public.games;")"
   profiles="$(db_value "select count(*) from public.profiles;")"
+  # The club hub migrations ship separately from this script, so these tables
+  # do not exist on every deployment yet. When they do, their counts travel in
+  # details so the monthly restore test proves they came back as well.
+  if [ "$(db_value "select to_regclass('public.club_hub_clubs') is not null;")" = "t" ]; then
+    hub_clubs="$(db_value "select count(*) from public.club_hub_clubs;")"
+  fi
+  if [ "$(db_value "select to_regclass('public.club_hub_members') is not null;")" = "t" ]; then
+    hub_members="$(db_value "select count(*) from public.club_hub_members;")"
+  fi
+  if [ -n "$hub_clubs" ]; then
+    hub_log=", club_hub_clubs=${hub_clubs}, club_hub_members=${hub_members}"
+  fi
 
   if [ -n "$AGE_RECIPIENT" ]; then
     CURRENT_STAGE="encrypt"
@@ -465,7 +483,8 @@ run_backup() {
   CURRENT_STAGE="record"
   finish_backup "$size" "$checksum" "$offsite" "$games" "$profiles" \
     "$encrypted_size" "$encrypted_checksum" "$encrypted_file" \
-    "$STORAGE_OBJECTS" "$STORAGE_BYTES" "$STORAGE_FILE" "$STORAGE_ERROR"
+    "$STORAGE_OBJECTS" "$STORAGE_BYTES" "$STORAGE_FILE" "$STORAGE_ERROR" \
+    "$hub_clubs" "$hub_members"
 
   CURRENT_STAGE="retention"
   find "$BACKUP_DIR" -maxdepth 1 -type f \
@@ -473,17 +492,21 @@ run_backup() {
        -o -name 'chillichess-storage-*.tar.gz' -o -name 'chillichess-storage-*.tar.gz.age' \) \
     -mtime +"$RETENTION_DAYS" -delete
 
-  log "backup ok: $name (${size} bytes, games=${games}, profiles=${profiles}, offsite=${offsite})"
+  log "backup ok: $name (${size} bytes, games=${games}, profiles=${profiles}${hub_log}, offsite=${offsite})"
 }
 
 run_restore_test() {
   local source source_id source_path expected_games expected_profiles
+  local expected_hub_clubs expected_hub_members
   local name container restored_games restored_profiles duration
+  local restored_hub_clubs="" restored_hub_members="" hub_log=""
 
   CURRENT_STAGE="find backup"
   source="$(db_value "select id || '|' || file_path || '|' ||
       coalesce(details->>'games', '') || '|' ||
-      coalesce(details->>'profiles', '')
+      coalesce(details->>'profiles', '') || '|' ||
+      coalesce(details->>'club_hub_clubs', '') || '|' ||
+      coalesce(details->>'club_hub_members', '')
     from public.backup_runs
     where kind = 'backup'
       and status = 'succeeded'
@@ -491,7 +514,8 @@ run_restore_test() {
     order by finished_at desc
     limit 1;")"
   [ -n "$source" ] || die "no successful backup to restore"
-  IFS='|' read -r source_id source_path expected_games expected_profiles <<<"$source"
+  IFS='|' read -r source_id source_path expected_games expected_profiles \
+    expected_hub_clubs expected_hub_members <<<"$source"
   [ -f "$source_path" ] || die "backup file is missing: $source_path"
   name="$(basename "$source_path")"
 
@@ -550,12 +574,31 @@ run_restore_test() {
     "select count(*) from public.games;")"
   restored_profiles="$(docker exec "$container" psql -U postgres -d restore_test -Atc \
     "select count(*) from public.profiles;")"
+  if [ "$(docker exec "$container" psql -U postgres -d restore_test -Atc \
+    "select to_regclass('public.club_hub_clubs') is not null;")" = "t" ]; then
+    restored_hub_clubs="$(docker exec "$container" psql -U postgres -d restore_test -Atc \
+      "select count(*) from public.club_hub_clubs;")"
+  fi
+  if [ "$(docker exec "$container" psql -U postgres -d restore_test -Atc \
+    "select to_regclass('public.club_hub_members') is not null;")" = "t" ]; then
+    restored_hub_members="$(docker exec "$container" psql -U postgres -d restore_test -Atc \
+      "select count(*) from public.club_hub_members;")"
+  fi
 
   if [ -n "$expected_games" ] && [ "$expected_games" != "$restored_games" ]; then
     die "games count mismatch: backup says $expected_games, restored $restored_games"
   fi
   if [ -n "$expected_profiles" ] && [ "$expected_profiles" != "$restored_profiles" ]; then
     die "profiles count mismatch: backup says $expected_profiles, restored $restored_profiles"
+  fi
+  if [ -n "$expected_hub_clubs" ] && [ "$expected_hub_clubs" != "$restored_hub_clubs" ]; then
+    die "club_hub_clubs count mismatch: backup says $expected_hub_clubs, restored $restored_hub_clubs"
+  fi
+  if [ -n "$expected_hub_members" ] && [ "$expected_hub_members" != "$restored_hub_members" ]; then
+    die "club_hub_members count mismatch: backup says $expected_hub_members, restored $restored_hub_members"
+  fi
+  if [ -n "$restored_hub_clubs" ]; then
+    hub_log=" club_hub_clubs=$restored_hub_clubs club_hub_members=$restored_hub_members"
   fi
 
   duration=$(( $(date +%s%3N) - START_MS ))
@@ -572,7 +615,11 @@ run_restore_test() {
           'games', :'games',
           'profiles', :'profiles',
           'expected_games', :'expected_games',
-          'expected_profiles', :'expected_profiles'
+          'expected_profiles', :'expected_profiles',
+          'club_hub_clubs', nullif(:'hub_clubs', '')::bigint,
+          'club_hub_members', nullif(:'hub_members', '')::bigint,
+          'expected_club_hub_clubs', nullif(:'expected_hub_clubs', '')::bigint,
+          'expected_club_hub_members', nullif(:'expected_hub_members', '')::bigint
         )
     where id = :'id'::uuid;" \
     -v id="$RUN_ID" \
@@ -581,12 +628,16 @@ run_restore_test() {
     -v path="$source_path" \
     -v games="$restored_games" \
     -v profiles="$restored_profiles" \
+    -v hub_clubs="$restored_hub_clubs" \
+    -v hub_members="$restored_hub_members" \
     -v expected_games="$expected_games" \
-    -v expected_profiles="$expected_profiles"
+    -v expected_profiles="$expected_profiles" \
+    -v expected_hub_clubs="$expected_hub_clubs" \
+    -v expected_hub_members="$expected_hub_members"
 
   cleanup_restore
   trap - EXIT
-  log "restore test ok: games=$restored_games profiles=$restored_profiles"
+  log "restore test ok: games=$restored_games profiles=$restored_profiles${hub_log}"
 }
 
 case "$KIND" in

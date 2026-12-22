@@ -2990,7 +2990,7 @@ export function GameAnalysisView({
                 {/* `items-stretch` on the row is what makes the bar the board's height;
                     a height of its own would be measured against a row whose height the
                     board is still deciding. */}
-                <EvaluationBar cp={displayedEvalCp} className="w-[20px]" />
+                <EvaluationBar cp={displayedEvalCp} perspective={perspective} className="w-[20px]" />
               </div>
               <AnalysisPlayerTag
                 player={bottomSeat}

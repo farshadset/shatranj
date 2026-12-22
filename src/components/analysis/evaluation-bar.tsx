@@ -1,5 +1,7 @@
 'use client'
 
+import type { PlayerColor } from '@/lib/chess/types'
+
 /**
  * The vertical bar down the side of the board.
  *
@@ -149,6 +151,7 @@ export function EvaluationBar({
   cp,
   className = '',
   showNeutralWhenUnknown = true,
+  perspective = 'white',
 }: {
   /** Centipawns from White's side. Null when the engine has no opinion. */
   cp: number | null
@@ -161,6 +164,14 @@ export function EvaluationBar({
    * draw, and the neutral fill used to flash there and then slide to the real value.
    */
   showNeutralWhenUnknown?: boolean
+  /**
+   * The side at the bottom of the board beside this bar.
+   *
+   * White's fill always grows from White's side, so turning the board round has to turn
+   * the bar round too: otherwise a black-perspective reader sees the light half under
+   * their own pieces even when White is winning.
+   */
+  perspective?: PlayerColor
 }) {
   const share =
     cp === null ? (showNeutralWhenUnknown ? 0.5 : 0) : whiteShareFromCp(cp)
@@ -181,11 +192,11 @@ export function EvaluationBar({
       data-testid="evaluation-bar"
       dir="ltr"
     >
-      {/* White's half. Anchored to the bottom and sized as a share of the full bar,
-          so the boundary between the two halves is the line that moves. */}
+      {/* White's half. Anchored to White's side of the board and sized as a share of
+          the full bar, so the boundary between the two halves is the line that moves. */}
       <div className="absolute inset-0 overflow-hidden rounded-l-[3px]">
         <div
-          className="absolute inset-x-0 bottom-0 bg-[#f0f0f0] transition-[height] duration-200"
+          className={`absolute inset-x-0 ${perspective === 'white' ? 'bottom-0' : 'top-0'} bg-[#f0f0f0] transition-[height] duration-200`}
           style={{ height: shareWidth(share) }}
         />
         {/* The centre line. Present only because it is the bar's zero, and a bar with
