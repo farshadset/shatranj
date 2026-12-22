@@ -21,7 +21,7 @@
  * Usage: npx tsx src/lib/chess/anti-cheat/thresholds.probe.ts
  */
 import { DEFAULT_THRESHOLDS, DISABLED_SIGNALS, signalCounts } from './scoring'
-import { LIVE_SIGNALS, MAX_CLEAN_SIGNAL_RATE, MIN_AGREEING_SIGNALS } from './calibration'
+import { LIVE_SIGNALS, MAX_SIGNAL_RATE, MIN_AGREEING_SIGNALS } from './calibration'
 import { LIVE_SIGNAL_STATUS } from './capability'
 import { MIN_QUALITY_SAMPLES } from './scoring'
 
@@ -210,13 +210,13 @@ check(
 
 check(
   'and it sits inside the false-positive budget at that measured rate',
-  6.5 / 100 <= MAX_CLEAN_SIGNAL_RATE,
-  `the measured rate is 6.5% and the budget is ${(MAX_CLEAN_SIGNAL_RATE * 100).toFixed(1)}%`
+  6.5 / 100 <= MAX_SIGNAL_RATE,
+  `the measured rate is 6.5% and the budget is ${(MAX_SIGNAL_RATE * 100).toFixed(1)}%`
 )
 
 check(
   'the budget is not looser than what the corpus needed',
-  MAX_CLEAN_SIGNAL_RATE <= 0.07
+  MAX_SIGNAL_RATE <= 0.07
 )
 
 console.log('\n=== the state of the detector must not be quietly improved ===\n')

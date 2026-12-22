@@ -232,7 +232,7 @@ Not because they were judged too noisy, but because no measurement has shown the
 separate anything, and the only corpus available records timing while displaying the
 engine's move on screen, which contaminates the very thing it would measure. Re-enabling
 any of them requires games from this application with unprompted timing, which is why
-the activation gate demands clean games first.
+the activation gate demands analysed games with stored per-seat signal detail first.
 
 #### Reading the code
 

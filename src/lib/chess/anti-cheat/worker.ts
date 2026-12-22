@@ -21,8 +21,7 @@ import {
   failQueuedAnalysis,
   insideCooldown,
   noteSuspicion,
-  readCleanGameCounts,
-  readCleanSignalCounts,
+  readCalibrationSample,
   readGameForAnalysis,
   readHistory,
   EMPTY_QUALITY,
@@ -117,9 +116,9 @@ export async function drainAnalysisQueue(limit = 4): Promise<AnalysisOutcome[]> 
 /**
  * Analyses one game and folds the result into both players' histories.
  *
- * Both sides are recorded even when neither looks suspicious. The clean games are
- * what a future calibration is built from, so storing only the flagged ones would
- * destroy the reference the thresholds need.
+ * Both sides are recorded even when neither looks suspicious. Every analysed game
+ * is part of the calibration sample, so storing only the flagged ones would destroy
+ * the reference the thresholds need.
  */
 /**
  * Analyses one game.
@@ -244,10 +243,7 @@ export async function analyseRoom(
     // arm the detector at any time, including while the database still holds too
     // little clean play to justify it, and warnings must not go out on the strength
     // of that intent alone.
-    const calibration = await readCalibrationReport(
-      await readCleanGameCounts(),
-      await readCleanSignalCounts()
-    )
+    const calibration = await readCalibrationReport(await readCalibrationSample())
     const permission = warningsPermitted(settings, calibration)
 
     const warned: string[] = []

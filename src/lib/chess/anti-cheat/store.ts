@@ -1,6 +1,7 @@
 import { getSupabaseAdmin } from '@/lib/profile/supabase-persistence'
 import { readSeatRatingKeys } from '@/lib/chess/supabase-game-store'
 import type { GameAnalysis, SideMeasurement } from './types'
+import type { CalibrationSample } from './calibration'
 import { ANALYZER_VERSION } from './engine'
 
 /**
@@ -578,63 +579,73 @@ export async function noteWarning(playerKey: string): Promise<void> {
     console.warn('[anti-cheat] could not record warning for', playerKey, error.message)
   }
 }
-/**
- * How many games have been analysed, for the calibration gate.
- *
- * Only games the analyser judged usable are counted. A game too short to measure
- * contributes nothing to what the thresholds mean, and counting it would make the
- * gate look satisfied by games that told us nothing.
- */
-export async function readCleanGameCounts(): Promise<number> {
-  const { count, error } = await admin()
-    .from('game_strength_analyses')
-    .select('room_id', { count: 'exact', head: true })
-    .eq('verdict', 'clean')
-  if (error) throw new Error(error.message)
-  return count ?? 0
+
+/** Signals stored on each seat's detail record, including disabled measurements. */
+const RECORDED_SIGNALS = [
+  'bimodalPlay',
+  'steadyThinking',
+  'playedAboveLevel',
+  'timeIgnoresComplexity',
+  'engineLikeAccuracy',
+  'newAccount',
+] as const
+
+const CALIBRATION_PAGE_SIZE = 1000
+
+function seatSignals(detail: unknown, side: 'white' | 'black'): Record<string, unknown> | null {
+  if (!detail || typeof detail !== 'object') return null
+  const sideDetail = (detail as Record<string, unknown>)[side]
+  if (!sideDetail || typeof sideDetail !== 'object') return null
+  const signals = (sideDetail as Record<string, unknown>).signals
+  return signals && typeof signals === 'object' ? (signals as Record<string, unknown>) : null
 }
 
 /**
- * How often each signal fired across the games judged clean.
+ * Reads the calibration sample from every analysed game on record.
  *
- * This is the measured false-positive rate per signal, and it is the only evidence
- * that a threshold is set sensibly. `detail` holds the per-signal booleans the
- * scorer produced, so no extra column is needed to read them back.
+ * Deliberately not filtered by verdict. Reading only `verdict = 'clean'` selected on
+ * the signal outcome being measured: every game where a signal fired was excluded
+ * from the denominator, so a noisy signal reported a zero firing rate. Rows without
+ * signal detail on both seats are skipped so the seat denominator is always two per
+ * measured game. Pages through all rows because PostgREST caps an unbounded select.
  */
-export async function readCleanSignalCounts(): Promise<Record<string, number>> {
+export async function readCalibrationSample(): Promise<CalibrationSample> {
   const client = admin()
-  const { data, error } = await client
-    .from('game_strength_analyses')
-    .select('detail')
-    .eq('verdict', 'clean')
-  if (error) throw new Error(error.message)
+  const totals: Record<string, number> = Object.fromEntries(
+    RECORDED_SIGNALS.map((name) => [name, 0])
+  )
+  let measuredGames = 0
+  let measuredSeats = 0
 
-  const totals: Record<string, number> = {}
-  for (const row of (data ?? []) as Array<{ detail: unknown }>) {
-    const detail = row.detail as
-      | { white?: { signals?: Record<string, boolean> }; black?: { signals?: Record<string, boolean> } }
-      | null
-    for (const side of ['white', 'black']) {
-      const signals = detail?.[side as 'white' | 'black']?.signals
-      if (!signals) continue
-      for (const [name, fired] of Object.entries(signals)) {
-        if (fired) totals[name] = (totals[name] ?? 0) + 1
+  for (let from = 0; ; from += CALIBRATION_PAGE_SIZE) {
+    const { data, error } = await client
+      .from('game_strength_analyses')
+      .select('detail')
+      .order('room_id', { ascending: true })
+      .range(from, from + CALIBRATION_PAGE_SIZE - 1)
+    if (error) throw new Error(error.message)
+    const rows = (data ?? []) as Array<{ detail: unknown }>
+    if (rows.length === 0) break
+
+    for (const row of rows) {
+      const white = seatSignals(row.detail, 'white')
+      const black = seatSignals(row.detail, 'black')
+      if (!white || !black) continue
+      measuredGames += 1
+      measuredSeats += 2
+      for (const signals of [white, black]) {
+        for (const name of RECORDED_SIGNALS) {
+          if (signals[name] === true) totals[name] += 1
+        }
       }
     }
+
+    if (rows.length < CALIBRATION_PAGE_SIZE) break
   }
 
-  // Signals absent from the data still need a zero, otherwise the gate would skip
-  // them rather than judge them.
-  for (const name of [
-    'bimodalPlay',
-    'steadyThinking',
-    'playedAboveLevel',
-    'timeIgnoresComplexity',
-    'engineLikeAccuracy',
-    'newAccount',
-  ]) {
-    if (totals[name] === undefined) totals[name] = 0
+  return {
+    measuredGames,
+    measuredSeats,
+    signalCounts: measuredSeats > 0 ? totals : null,
   }
-
-  return totals
 }

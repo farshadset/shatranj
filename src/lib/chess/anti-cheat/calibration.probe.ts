@@ -1,10 +1,11 @@
 import {
   assessCalibration,
   warningsPermitted,
-  MIN_CLEAN_GAMES,
+  MIN_ANALYSED_GAMES,
   MIN_AGREEING_SIGNALS,
-  MAX_CLEAN_SIGNAL_RATE
+  MAX_SIGNAL_RATE
 } from './calibration'
+import { verdictFor, type SignalSet } from './scoring'
 import { DEFAULT_SETTINGS } from './store'
 
 /**
@@ -22,10 +23,11 @@ function check(name: string, actual: unknown, expected: unknown) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}: got ${String(actual)}, want ${String(expected)}`)
 }
 
-/** A well-calibrated site: lots of clean games, signals that stay quiet on them. */
+/** A well-calibrated site: lots of analysed games, signals that stay quiet. */
 function healthy(overrides: Partial<Parameters<typeof assessCalibration>[0]> = {}) {
   return assessCalibration({
-    cleanGames: 1000,
+    measuredGames: 500,
+    measuredSeats: 1000,
     signalCounts: {
       bimodalPlay: 2,
       steadyThinking: 3,
@@ -42,19 +44,19 @@ function healthy(overrides: Partial<Parameters<typeof assessCalibration>[0]> = {
 function main() {
   console.log('=== a healthy site passes ===\n')
   const ok = healthy()
-  console.log(`cleanGames=${ok.cleanGames} fpRate=${ok.falsePositiveRate}`)
+  console.log(`measuredGames=${ok.measuredGames} seats=${ok.measuredSeats} rate=${ok.highestSignalRate}`)
   console.log('blockers:', ok.blockers.length === 0 ? 'none' : ok.blockers)
   check('ready', ok.ready, true)
-  check('false positive rate', ok.falsePositiveRate, 0.005)
+  check('highest signal rate', ok.highestSignalRate, 0.005)
   check('no blockers', ok.blockers.length, 0)
 
   console.log('\n=== every reason to stay closed ===\n')
 
   // This is the current state of the deployment: 17 decided games.
-  const today = healthy({ cleanGames: 17 })
+  const today = healthy({ measuredGames: 17, measuredSeats: 34 })
   check('too few games is not ready', today.ready, false)
-  check('the shortfall is reported', today.gamesNeeded, MIN_CLEAN_GAMES - 17)
-  check('thirty games is the bar', MIN_CLEAN_GAMES, 30)
+  check('the shortfall is reported', today.gamesNeeded, MIN_ANALYSED_GAMES - 17)
+  check('thirty games is the bar', MIN_ANALYSED_GAMES, 30)
   check('it says why', today.blockers.some((b) => b.includes('needed before')), true)
 
   // Disarmed, however much data exists. This is the shipped default.
@@ -70,23 +72,47 @@ function main() {
       steadyThinking: 0,
       playedAboveLevel: 0,
       timeIgnoresComplexity: 0,
-      // 8% of honest games raise this. Threshold is 1%.
+      // 8% of measured seats raise this. Threshold is 7%.
       engineLikeAccuracy: 80,
       newAccount: 0,
     },
   })
-  console.log(`  worst signal rate: ${(noisy.falsePositiveRate ?? 0) * 100}%`)
+  console.log(`  worst signal rate: ${((noisy.highestSignalRate ?? 0) * 100).toFixed(2)}%`)
   check('a noisy signal blocks readiness', noisy.ready, false)
-  check('it names the rate', noisy.blockers.some((b) => b.includes('clean games')), true)
+  check('it names the rate', noisy.blockers.some((b) => b.includes('measured seats')), true)
 
-  // No measurements at all: a false-positive rate cannot be assumed to be zero.
+  // No measurements at all: a firing rate cannot be assumed to be zero.
   const unmeasured = healthy({ signalCounts: null })
   check('unmeasured is not ready', unmeasured.ready, false)
   check('unknown rate is stated', unmeasured.blockers.some((b) => b.includes('No signal')), true)
 
   // Games but no per-signal data. Safe answer, not a pass.
-  const partial = assessCalibration({ cleanGames: 5000, armed: true })
+  const partial = assessCalibration({
+    measuredGames: 500,
+    measuredSeats: 1000,
+    signalCounts: null,
+    armed: true,
+  })
   check('games without signal data do not pass', partial.ready, false)
+
+  // One seat firing in 1000 is 0.1% per seat. Dividing by 500 games would report
+  // 0.2%, and a count of 50 would report 10% instead of the true 5%.
+  const perSeat = healthy({
+    signalCounts: {
+      bimodalPlay: 0,
+      steadyThinking: 0,
+      playedAboveLevel: 50,
+      timeIgnoresComplexity: 0,
+      engineLikeAccuracy: 0,
+      newAccount: 0,
+    },
+  })
+  check('the rate denominator is seats', perSeat.highestSignalRate, 0.05)
+  check('five percent of seats passes', perSeat.ready, true)
+
+  // A game-derived count must never pass off two-seat rates.
+  const inconsistent = healthy({ measuredGames: 1000, measuredSeats: 1000 })
+  check('inconsistent seat count blocks the gate', inconsistent.ready, false)
 
   console.log('\n=== arming intent does not override the data ===\n')
 
@@ -103,18 +129,29 @@ function main() {
   check('armed and calibrated is permitted', armedHealthy.permitted, true)
 
   console.log('\n=== the thresholds themselves ===\n')
-  check('the bar is 7% of clean games', MAX_CLEAN_SIGNAL_RATE, 0.07)
-  // One signal alone must not be enough to accuse: the warning path requires two
-  // agreeing signals, and so does the flagged verdict that refunds a rating.
+  check('the bar is 7% of measured seats', MAX_SIGNAL_RATE, 0.07)
   check('two independent signals are required', MIN_AGREEING_SIGNALS, 2)
-  check('one signal alone cannot reach the flagged band', healthy().cleanGames > 0, true)
 
-  // The scored weights mean playedAboveLevel alone reaches 0.6, so flagged is gated
-  // on a count of agreeing signals in addition to the score. Verified by construction
-  // rather than asserted.
-  const single = { ...healthy().signalRates }
-  console.log(`  min games required: ${MIN_CLEAN_GAMES}`)
-  console.log(`  signal counts: ${JSON.stringify(single)}`)
+  const emptySignals: SignalSet = {
+    bimodalPlay: false,
+    steadyThinking: false,
+    timeIgnoresComplexity: false,
+    engineLikeAccuracy: false,
+    playedAboveLevel: true,
+    newAccount: false,
+    qualityDeviation: 1.5,
+  }
+  const twoSignals: SignalSet = { ...emptySignals, timeIgnoresComplexity: true }
+  check(
+    'one signal alone is watch, never flagged',
+    verdictFor([{ score: 0.6, signals: emptySignals }]),
+    'watch'
+  )
+  check(
+    'two agreeing signals can be flagged',
+    verdictFor([{ score: 0.85, signals: twoSignals }]),
+    'flagged'
+  )
 
   console.log('')
   console.log(failures === 0 ? 'ALL CHECKS PASSED' : `${failures} CHECK(S) FAILED`)

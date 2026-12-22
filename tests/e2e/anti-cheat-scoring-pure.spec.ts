@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { Chess } from 'chess.js'
 
+import { assessCalibration, MIN_ANALYSED_GAMES } from '@/lib/chess/anti-cheat/calibration'
 import type { EngineMove } from '@/lib/chess/anti-cheat/engine-protocol'
 import {
   analyseGameWith,
@@ -172,5 +173,75 @@ test.describe('anti-cheat signals and verdict', () => {
     const low: SignalSet = { ...signals, playedAboveLevel: false, newAccount: true }
     expect(signalCount(low)).toBe(1)
     expect(verdictFor([{ score: scoreSignals(low), signals: low }])).toBe('clean')
+  })
+})
+
+test.describe('anti-cheat calibration gate', () => {
+  const quiet = {
+    bimodalPlay: 0,
+    steadyThinking: 0,
+    playedAboveLevel: 0,
+    timeIgnoresComplexity: 0,
+    engineLikeAccuracy: 0,
+    newAccount: 0,
+  }
+
+  test('signal rates divide by measured seats, not games', () => {
+    const report = assessCalibration({
+      measuredGames: 500,
+      measuredSeats: 1000,
+      signalCounts: { ...quiet, playedAboveLevel: 50 },
+      armed: true,
+    })
+    expect(report.signalRates?.playedAboveLevel).toBe(0.05)
+    expect(report.highestSignalRate).toBe(0.05)
+    expect(report.ready).toBe(true)
+  })
+
+  test('a signal firing above 7% of measured seats blocks calibration', () => {
+    const report = assessCalibration({
+      measuredGames: 500,
+      measuredSeats: 1000,
+      signalCounts: { ...quiet, timeIgnoresComplexity: 71 },
+      armed: true,
+    })
+    expect(report.highestSignalRate).toBe(0.071)
+    expect(report.ready).toBe(false)
+    expect(report.blockers.some((blocker) => blocker.includes('7.10% of measured seats'))).toBe(
+      true
+    )
+  })
+
+  test('games with no signal detail cannot pass the gate', () => {
+    const report = assessCalibration({
+      measuredGames: 100,
+      measuredSeats: 200,
+      signalCounts: null,
+      armed: true,
+    })
+    expect(report.ready).toBe(false)
+    expect(report.blockers.some((blocker) => blocker.includes('No signal'))).toBe(true)
+  })
+
+  test('fewer than thirty measured games is not calibrated', () => {
+    const report = assessCalibration({
+      measuredGames: MIN_ANALYSED_GAMES - 1,
+      measuredSeats: (MIN_ANALYSED_GAMES - 1) * 2,
+      signalCounts: quiet,
+      armed: true,
+    })
+    expect(report.ready).toBe(false)
+    expect(report.gamesNeeded).toBe(1)
+  })
+
+  test('an armed detector without a consistent seat sample is blocked', () => {
+    const report = assessCalibration({
+      measuredGames: 100,
+      measuredSeats: 100,
+      signalCounts: quiet,
+      armed: true,
+    })
+    expect(report.ready).toBe(false)
+    expect(report.blockers.some((blocker) => blocker.includes('inconsistent'))).toBe(true)
   })
 })
