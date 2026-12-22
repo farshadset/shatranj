@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom'
 import {
   HelpCircle,
   Loader2,
+  Pencil,
   Plus,
   Search,
   Shield,
@@ -30,6 +31,7 @@ import {
   createHubClub,
   fetchHubClubs,
   joinHubClub,
+  updateHubClub,
 } from '@/lib/club-hub/client'
 import {
   CLUB_DESCRIPTION_MAX,
@@ -107,16 +109,17 @@ export function ClubHubPage({
   const [activeTab, setActiveTab] = useState<ClubHubTab>(() =>
     initialOverview?.myClub ? 'overview' : 'join',
   )
-  const [createOpen, setCreateOpen] = useState(false)
+  const [formMode, setFormMode] = useState<'create' | 'edit' | null>(null)
+  const formOpen = formMode !== null
   const [helpOpen, setHelpOpen] = useState(false)
   const [host, setHost] = useState<HTMLElement | null>(null)
-  const createTitleId = useId()
+  const formTitleId = useId()
   const helpTitleId = useId()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [emblem, setEmblem] = useState<EmblemId>('bolt')
-  const [createBusy, setCreateBusy] = useState(false)
-  const [createError, setCreateError] = useState<string | null>(null)
+  const [formBusy, setFormBusy] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [joiningId, setJoiningId] = useState<string | null>(null)
   const [joinError, setJoinError] = useState<string | null>(null)
@@ -170,23 +173,33 @@ export function ClubHubPage({
     }
   }, [overview, myClub, activeTab])
 
-  const closeCreate = useCallback(() => {
-    setCreateOpen(false)
+  const closeForm = useCallback(() => {
+    setFormMode(null)
     setName('')
     setDescription('')
     setEmblem('bolt')
-    setCreateError(null)
+    setFormError(null)
     setSuggestions([])
   }, [])
 
+  const openEditForm = useCallback(() => {
+    if (!myClub || !myClub.canManage) return
+    setName(myClub.name)
+    setDescription(myClub.description)
+    setEmblem(myClub.emblem)
+    setFormError(null)
+    setSuggestions([])
+    setFormMode('edit')
+  }, [myClub])
+
   useEffect(() => {
-    if (!createOpen) return
+    if (!formOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !createBusy) closeCreate()
+      if (event.key === 'Escape' && !formBusy) closeForm()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [createOpen, createBusy, closeCreate])
+  }, [formOpen, formBusy, closeForm])
 
   useEffect(() => {
     if (!helpOpen) return
@@ -197,55 +210,82 @@ export function ClubHubPage({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [helpOpen])
 
-  const submitCreate = useCallback(
+  const submitForm = useCallback(
     async (event: FormEvent) => {
       event.preventDefault()
-      if (createBusy) return
-      setCreateBusy(true)
-      setCreateError(null)
+      if (formBusy || !formMode) return
+      if (formMode === 'edit' && (!myClub || !myClub.canManage)) return
+      const activeMode = formMode
+      setFormBusy(true)
+      setFormError(null)
       setSuggestions([])
       try {
-        const club = await createHubClub({
+        const input = {
           name: name.trim(),
           tag: clubTagForEmblem(emblem),
           description: description.trim(),
           emblem,
-        })
-        setName('')
-        setDescription('')
-        setEmblem('bolt')
-        setOverview((current) => {
-          if (!current) return current
-          return {
-            ...current,
-            myClub: club,
-            clubs: current.clubs.some((item) => item.id === club.id)
-              ? current.clubs.map((item) =>
-                  item.id === club.id
-                    ? { ...item, isMine: true, memberCount: club.memberCount }
-                    : item,
-                )
-              : current.clubs,
-          }
-        })
-        setActiveTab('overview')
-        setCreateOpen(false)
-        showAppToast(`کلاب «${club.name}» ساخته شد.`, 'success')
+        }
+        if (activeMode === 'edit' && myClub) {
+          const club = await updateHubClub(myClub.id, input)
+          setOverview((current) => {
+            if (!current) return current
+            return {
+              ...current,
+              myClub: club,
+              clubs: current.clubs.map((item) =>
+                item.id === club.id
+                  ? {
+                      ...item,
+                      name: club.name,
+                      tag: club.tag,
+                      description: club.description,
+                      emblem: club.emblem,
+                      rating: club.rating,
+                      memberCount: club.memberCount,
+                    }
+                  : item,
+              ),
+            }
+          })
+          showAppToast(`اطلاعات کلاب «${club.name}» ذخیره شد.`, 'success')
+        } else {
+          const club = await createHubClub(input)
+          setOverview((current) => {
+            if (!current) return current
+            return {
+              ...current,
+              myClub: club,
+              clubs: current.clubs.some((item) => item.id === club.id)
+                ? current.clubs.map((item) =>
+                    item.id === club.id
+                      ? { ...item, isMine: true, memberCount: club.memberCount }
+                      : item,
+                  )
+                : current.clubs,
+            }
+          })
+          setActiveTab('overview')
+          showAppToast(`کلاب «${club.name}» ساخته شد.`, 'success')
+        }
+        closeForm()
         void load(search)
       } catch (error: unknown) {
-        setCreateError(
+        setFormError(
           error instanceof HubClubClientError
             ? error.message
-            : 'ساختن کلاب انجام نشد.',
+            : activeMode === 'edit'
+              ? 'ذخیرهٔ تغییرات انجام نشد.'
+              : 'ساختن کلاب انجام نشد.',
         )
         if (error instanceof HubClubClientError) {
           setSuggestions(error.suggestions)
         }
       } finally {
-        setCreateBusy(false)
+        setFormBusy(false)
       }
     },
-    [createBusy, name, description, emblem, load, search],
+    [formBusy, formMode, myClub, name, description, emblem, closeForm, load, search],
   )
 
   const handleJoin = useCallback(
@@ -311,9 +351,9 @@ export function ClubHubPage({
                   <button
                     type="button"
                     onClick={() => {
-                      setCreateError(null)
+                      setFormError(null)
                       setSuggestions([])
-                      setCreateOpen(true)
+                      setFormMode('create')
                     }}
                     data-testid="club-hub-create-open"
                     className={primaryButton}
@@ -424,6 +464,18 @@ export function ClubHubPage({
                           {fa(myClub.warPoints)}
                         </span>
                       </span>
+                      {myClub.canManage ? (
+                        <button
+                          type="button"
+                          onClick={openEditForm}
+                          data-testid="club-hub-edit-open"
+                          aria-label="ویرایش اطلاعات کلاب"
+                          title="ویرایش اطلاعات کلاب"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[#3A3A3A] bg-[#2A2A2A] text-slate-400 transition hover:border-[#4d4d4d] hover:bg-[#333333] hover:text-slate-100"
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 </div>
@@ -700,47 +752,54 @@ export function ClubHubPage({
         </section>
       </div>
 
-      {createOpen && host
+      {formOpen && host
         ? createPortal(
             <div
               className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4"
               role="presentation"
               onClick={() => {
-                if (!createBusy) closeCreate()
+                if (!formBusy) closeForm()
               }}
             >
               <form
-                id="club-hub-create-form"
-                onSubmit={submitCreate}
+                id={`club-hub-${formMode}-form`}
+                onSubmit={submitForm}
                 role="dialog"
                 aria-modal="true"
-                aria-labelledby={createTitleId}
+                aria-labelledby={formTitleId}
                 className="max-h-[calc(100dvh-2rem)] w-full max-w-3xl space-y-4 overflow-y-auto rounded-2xl border border-[#3A3A3A] bg-[#1E1E1E] p-5 text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
-                data-testid="club-hub-create-form"
+                data-testid={`club-hub-${formMode}-form`}
                 onClick={(event) => event.stopPropagation()}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1">
                     <h2
-                      id={createTitleId}
+                      id={formTitleId}
                       className="flex items-center gap-1.5 text-base font-black text-white"
                     >
-                      <Plus
-                        className="h-4 w-4"
-                        strokeWidth={3}
-                        aria-hidden="true"
-                      />
-                      ساخت کلاب تازه
+                      {formMode === 'edit' ? (
+                        <Pencil className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Plus
+                          className="h-4 w-4"
+                          strokeWidth={3}
+                          aria-hidden="true"
+                        />
+                      )}
+                      {formMode === 'edit'
+                        ? 'ویرایش اطلاعات کلاب'
+                        : 'ساخت کلاب تازه'}
                     </h2>
                     <p className="text-xs leading-6 text-slate-400">
-                      با ساخت کلاب مدیر آن می‌شوی و بقیه می‌توانند از فهرست به
-                      تو بپیوندند.
+                      {formMode === 'edit'
+                        ? 'نام، توضیح و نشان کلاب را تغییر بده.'
+                        : 'با ساخت کلاب مدیر آن می‌شوی و بقیه می‌توانند از فهرست به تو بپیوندند.'}
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={closeCreate}
-                    disabled={createBusy}
+                    onClick={closeForm}
+                    disabled={formBusy}
                     aria-label="بستن"
                     title="بستن"
                     className="shrink-0 rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] p-1.5 text-slate-300 transition hover:border-[#4d4d4d] hover:bg-[#333333] disabled:cursor-not-allowed disabled:opacity-60"
@@ -749,12 +808,12 @@ export function ClubHubPage({
                   </button>
                 </div>
 
-                {createError ? (
+                {formError ? (
                   <p
                     role="alert"
                     className="rounded-lg border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
                   >
-                    {createError}
+                    {formError}
                   </p>
                 ) : null}
 
@@ -770,7 +829,7 @@ export function ClubHubPage({
                         onClick={() => {
                           setName(suggestion)
                           setSuggestions([])
-                          setCreateError(null)
+                          setFormError(null)
                         }}
                         className="rounded-full border border-[#3A3A3A] bg-[#2A2A2A] px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-[#4d4d4d] hover:bg-[#333333]"
                       >
@@ -792,7 +851,7 @@ export function ClubHubPage({
                       maxLength={CLUB_NAME_MAX}
                       placeholder="مثلاً: عقاب"
                       className={inputClass}
-                      data-testid="club-hub-create-name"
+                      data-testid={`club-hub-${formMode}-name`}
                       required
                     />
                     <span className="block text-[10px] font-normal text-slate-500">
@@ -818,7 +877,7 @@ export function ClubHubPage({
                     rows={2}
                     placeholder="کلاب ما برای بازی‌های دوستانه و جنگ‌های ماهانه است."
                     className={inputClass}
-                    data-testid="club-hub-create-description"
+                    data-testid={`club-hub-${formMode}-description`}
                   />
                   <span className="block text-[10px] font-normal text-slate-500">
                     {fa(description.length)} / {fa(CLUB_DESCRIPTION_MAX)}
@@ -828,23 +887,23 @@ export function ClubHubPage({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="submit"
-                    disabled={createBusy}
-                    data-testid="club-hub-create-submit"
+                    disabled={formBusy}
+                    data-testid={`club-hub-${formMode}-submit`}
                     className={primaryButton}
                   >
-                    {createBusy ? (
+                    {formBusy ? (
                       <Loader2
                         className="h-4 w-4 animate-spin"
                         aria-hidden="true"
                       />
                     ) : null}
-                    ثبت
+                    {formMode === 'edit' ? 'ذخیره' : 'ثبت'}
                   </button>
                   <button
                     type="button"
-                    onClick={closeCreate}
-                    disabled={createBusy}
-                    data-testid="club-hub-create-cancel"
+                    onClick={closeForm}
+                    disabled={formBusy}
+                    data-testid={`club-hub-${formMode}-cancel`}
                     className={secondaryButton}
                   >
                     لغو

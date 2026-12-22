@@ -86,7 +86,9 @@ test.describe('club hub persistence', () => {
     const leaderName = `chlead${suffix}`
     const memberName = `chmem${suffix}`
     const clubName = `Cl${suffix.slice(-5)}`
+    const editedClubName = `Ed${suffix.slice(-5)}`
     const description = 'کلاب تستی ماندگاری'
+    const editedDescription = 'توضیح ویرایش‌شده'
     const memberContext = await browser.newContext({
       baseURL: 'http://127.0.0.1:3001',
     })
@@ -111,8 +113,25 @@ test.describe('club hub persistence', () => {
       await expect(leaderPage.getByTestId('club-hub-title')).toHaveText(clubName)
       await expect(leaderPage.getByTestId('club-hub-overview')).toContainText(description)
 
+      await expect(leaderPage.getByTestId('club-hub-edit-open')).toBeVisible()
+      await leaderPage.getByTestId('club-hub-edit-open').click()
+      const editForm = leaderPage.getByTestId('club-hub-edit-form')
+      await expect(editForm).toBeVisible()
+      await expect(leaderPage.getByTestId('club-hub-edit-name')).toHaveValue(clubName)
+      await expect(leaderPage.getByTestId('club-hub-edit-description')).toHaveValue(description)
+      await leaderPage.getByTestId('club-hub-edit-name').fill(editedClubName)
+      await leaderPage.getByTestId('club-hub-edit-description').fill(editedDescription)
+      await editForm.getByRole('radio', { name: 'تاج' }).click()
+      await leaderPage.getByTestId('club-hub-edit-submit').click()
+
+      await expect(editForm).toBeHidden({ timeout: 30_000 })
+      tracked.clubName = editedClubName
+      await expect(leaderPage.getByTestId('club-hub-title')).toHaveText(editedClubName)
+      await expect(leaderPage.getByTestId('club-hub-overview')).toContainText(editedDescription)
+
       await leaderPage.reload({ waitUntil: 'load' })
-      await expect(leaderPage.getByTestId('club-hub-title')).toHaveText(clubName)
+      await expect(leaderPage.getByTestId('club-hub-title')).toHaveText(editedClubName)
+      await expect(leaderPage.getByTestId('club-hub-overview')).toContainText(editedDescription)
       await leaderPage.getByTestId('club-hub-tab-members').click()
       await expect(leaderPage.getByTestId('club-hub-members')).toContainText(leaderName)
 
@@ -120,7 +139,7 @@ test.describe('club hub persistence', () => {
       await memberPage.goto('/club', { waitUntil: 'load' })
       const row = memberPage
         .locator('[data-testid="club-hub-list"] [data-testid^="club-hub-row-"]')
-        .filter({ hasText: clubName })
+        .filter({ hasText: editedClubName })
       await expect(row).toHaveCount(1)
       await expect(async () => {
         if (
@@ -132,20 +151,21 @@ test.describe('club hub persistence', () => {
           return
         }
         await row.locator('[data-testid^="club-hub-join-"]').click({ timeout: 2_000 })
-        await expect(memberPage.getByTestId('club-hub-title')).toHaveText(clubName, {
+        await expect(memberPage.getByTestId('club-hub-title')).toHaveText(editedClubName, {
           timeout: 1_500,
         })
       }).toPass({ timeout: 30_000 })
 
       await memberPage.reload({ waitUntil: 'load' })
-      await expect(memberPage.getByTestId('club-hub-title')).toHaveText(clubName)
+      await expect(memberPage.getByTestId('club-hub-title')).toHaveText(editedClubName)
+      await expect(memberPage.getByTestId('club-hub-edit-open')).toHaveCount(0)
       await memberPage.getByTestId('club-hub-tab-members').click()
       await expect(memberPage.getByTestId('club-hub-members')).toContainText(leaderName)
       await expect(memberPage.getByTestId('club-hub-members')).toContainText(memberName)
 
       const { url, headers } = serviceHeaders()
       const clubResponse = await fetch(
-        `${url}/rest/v1/club_hub_clubs?normalized_name=eq.${encodeURIComponent(clubName.toLowerCase())}&select=id,name,tag,description,emblem,leader_profile_id,disbanded_at`,
+        `${url}/rest/v1/club_hub_clubs?normalized_name=eq.${encodeURIComponent(editedClubName.toLowerCase())}&select=id,name,tag,description,emblem,leader_profile_id,disbanded_at`,
         { headers, signal: AbortSignal.timeout(15_000) },
       )
       const clubs = (await clubResponse.json()) as Array<{
@@ -159,11 +179,21 @@ test.describe('club hub persistence', () => {
       }>
       expect(clubs).toHaveLength(1)
       const club = clubs[0]
-      expect(club.name).toBe(clubName)
-      expect(club.tag).toBe('BOLT')
-      expect(club.description).toBe(description)
-      expect(club.emblem).toBe('bolt')
+      expect(club.name).toBe(editedClubName)
+      expect(club.tag).toBe('CROWN')
+      expect(club.description).toBe(editedDescription)
+      expect(club.emblem).toBe('crown')
       expect(club.disbanded_at).toBeNull()
+
+      const forbiddenEdit = await memberPage.request.patch(`/api/club/${club.id}`, {
+        data: {
+          name: `No${suffix.slice(-5)}`,
+          tag: 'BOLT',
+          description: 'تغییر غیرمجاز',
+          emblem: 'bolt',
+        },
+      })
+      expect(forbiddenEdit.status()).toBe(403)
 
       const leaderResponse = await fetch(
         `${url}/rest/v1/profiles?id=eq.${club.leader_profile_id}&select=username`,
@@ -181,6 +211,9 @@ test.describe('club hub persistence', () => {
       expect(members).toHaveLength(2)
     } finally {
       await memberContext.close().catch(() => {})
+      if (clubName !== editedClubName) {
+        await cleanupClubHubTest(clubName, [])
+      }
       await cleanupClubHubTest(tracked.clubName, tracked.usernames)
       trackedCleanup.delete(tracked)
     }

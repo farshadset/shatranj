@@ -71,6 +71,21 @@ export async function createHubClub(input: {
   return result.club
 }
 
+export function updateHubClub(
+  clubId: string,
+  input: {
+    name: string
+    tag: string
+    description: string
+    emblem: string
+  },
+): Promise<HubClubDetail> {
+  return request<{ club: HubClubDetail }>(
+    `/api/club/${encodeURIComponent(clubId)}`,
+    { method: 'PATCH', body: JSON.stringify(input) },
+  ).then((result) => result.club)
+}
+
 export function joinHubClub(
   clubId: string,
 ): Promise<{ club: HubClubDetail }> {

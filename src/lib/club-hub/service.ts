@@ -7,6 +7,7 @@ import {
   isClubEmblem,
   validateHubClubInput,
   type ClubEmblem,
+  type HubClubFields,
 } from '@/lib/club-hub/rules'
 import type {
   HubClubDetail,
@@ -421,10 +422,10 @@ export async function getHubClubsOverview(
   }
 }
 
-export async function createHubClub(
+async function validateHubClubWrite(
   viewer: HubClubViewer,
   input: { name: unknown; tag: unknown; description?: unknown; emblem?: unknown },
-): Promise<HubClubDetail> {
+): Promise<HubClubFields> {
   const validation = validateHubClubInput(input)
   if (!validation.ok) {
     if (validation.error.moderationCategory) {
@@ -443,19 +444,49 @@ export async function createHubClub(
           : 'CLUB_NAME_INVALID'
     throw new HubClubError(400, code, validation.error.message)
   }
+  return validation.value
+}
+
+export async function createHubClub(
+  viewer: HubClubViewer,
+  input: { name: unknown; tag: unknown; description?: unknown; emblem?: unknown },
+): Promise<HubClubDetail> {
+  const validated = await validateHubClubWrite(viewer, input)
 
   try {
     const result = await rpc<{ club: HubClubRow }>('club_hub_create', {
       p_profile_id: viewer.profileId,
       p_username: viewer.username,
-      p_name: validation.value.name,
-      p_tag: validation.value.tag,
-      p_description: validation.value.description,
-      p_emblem: validation.value.emblem,
+      p_name: validated.name,
+      p_tag: validated.tag,
+      p_description: validated.description,
+      p_emblem: validated.emblem,
     })
     return getHubClubDetail(result.club.id, viewer)
   } catch (error: unknown) {
-    throw await translateHubWriteError(error, validation.value.name)
+    throw await translateHubWriteError(error, validated.name)
+  }
+}
+
+export async function updateHubClub(
+  viewer: HubClubViewer,
+  clubId: string,
+  input: { name: unknown; tag: unknown; description?: unknown; emblem?: unknown },
+): Promise<HubClubDetail> {
+  const validated = await validateHubClubWrite(viewer, input)
+
+  try {
+    await rpc('club_hub_update', {
+      p_club_id: clubId,
+      p_profile_id: viewer.profileId,
+      p_name: validated.name,
+      p_tag: validated.tag,
+      p_description: validated.description,
+      p_emblem: validated.emblem,
+    })
+    return getHubClubDetail(clubId, viewer)
+  } catch (error: unknown) {
+    throw await translateHubWriteError(error, validated.name)
   }
 }
 
