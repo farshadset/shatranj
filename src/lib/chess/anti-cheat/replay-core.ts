@@ -130,7 +130,11 @@ interface PositionedMove extends StoredMove {
  * The clock includes increment, which has to be added back: with a 2 second
  * increment a move that took no thought still appears to take two seconds.
  */
-function thinkTime(move: PositionedMove, previous: PositionedMove | null): number {
+function thinkTime(
+  move: PositionedMove,
+  previous: PositionedMove | null,
+  incrementMs: number
+): number {
   if (!previous) {
     // No previous row means no elapsed interval to measure. The first move of a
     // game is skipped from timing rather than reported as instant.
@@ -138,7 +142,7 @@ function thinkTime(move: PositionedMove, previous: PositionedMove | null): numbe
   }
   const clockBefore = move.color === 'white' ? previous.whiteTimeMs : previous.blackTimeMs
   const clockAfter = move.color === 'white' ? move.whiteTimeMs : move.blackTimeMs
-  const spent = clockBefore - clockAfter
+  const spent = clockBefore - clockAfter + Math.max(0, incrementMs)
   return Math.max(0, spent)
 }
 
@@ -187,16 +191,7 @@ function measureTiming(
   previous: PositionedMove | null,
   incrementMs: number
 ): number {
-  if (!previous) {
-    // No previous row means no elapsed interval to measure. The first move of a
-    // game is skipped from timing rather than reported as instant.
-    return 0
-  }
-  // The increment is added back to the elapsed time. With a 2 second increment a
-  // move played with no thought still shows the clock rising by 2 seconds, which
-  // would make every move look like it consumed time and would flatten the very
-  // spread the timing signal depends on.
-  return Math.max(0, thinkTime(move, previous) - Math.max(0, incrementMs))
+  return thinkTime(move, previous, incrementMs)
 }
 
 /**

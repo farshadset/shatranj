@@ -141,6 +141,52 @@ test.describe('anti-cheat replay scoring', () => {
     expect(bc4.evalAfterCp).toBeNull()
     expect(bc4.cpLoss).toBe(40)
   })
+
+  test('think time adds the increment back after the stored clock gain', async () => {
+    const chess = new Chess()
+    const clocks = [
+      [59_000, 60_000],
+      [59_000, 57_000],
+      [57_000, 57_000],
+      [57_000, 56_000],
+      [57_500, 56_000],
+      [57_500, 55_500],
+    ]
+    const moves: StoredMove[] = ['e4', 'e6', 'Nf3', 'Nc6', 'Bb5', 'a6'].map(
+      (san, index) => {
+        const move = chess.move(san)
+        return {
+          ply: index + 1,
+          san,
+          fromSquare: move.from,
+          toSquare: move.to,
+          createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index * 5)),
+          whiteTimeMs: clocks[index][0],
+          blackTimeMs: clocks[index][1],
+        }
+      }
+    )
+    const game: GameForAnalysis = {
+      roomId: 'increment-test',
+      startFen: new Chess().fen(),
+      moves,
+      whiteKey: 'u:white',
+      blackKey: 'u:black',
+      whiteName: 'White',
+      blackName: 'Black',
+      opponentIsBot: false,
+      timeControlMs: 60_000,
+      incrementMs: 1_000,
+    }
+
+    const analysis = await analyseGameWith(
+      game,
+      OPTIONS,
+      new FakeProvider(new Map<string, EngineMove | null>())
+    )
+    expect(analysis.white.plies.map((ply) => ply.thinkMs)).toEqual([0, 3_000, 500])
+    expect(analysis.black.plies.map((ply) => ply.thinkMs)).toEqual([4_000, 2_000, 1_500])
+  })
 })
 
 test.describe('anti-cheat signals and verdict', () => {
