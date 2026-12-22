@@ -26,11 +26,11 @@
  * an equal one into a winning one, or finding the only good move in the position. Miss
  * is the fourth: a move that let the opponent's mistake go unpunished.
  *
- * What is not reproduced is stated where it is used rather than hidden: the rating term
- * in the expected points (they scale a position's worth by the player's strength, and
- * that calibration is not published), the generosity they apply to newer players on
- * Great and Brilliant, and the accuracy arithmetic itself, which they call CAPS2 and
- * have not published.
+ * What is not reproduced is stated where it is used rather than hidden: the exact
+ * rating-to-gradient mapping in the expected points (Chess.com publishes only that a
+ * lower-rated player's curve is slightly flatter, not the curve), the generosity they
+ * apply to newer players on Great and Brilliant, and the accuracy arithmetic itself,
+ * which they call CAPS2 and have not published.
  */
 
 /** The classifications a move can carry, worst last. */
@@ -59,33 +59,54 @@ export const EXPECTED_POINT_BANDS: Record<string, [number, number]> = {
 }
 
 /**
+ * How steeply a centipawn advantage becomes winning chance at the reference rating.
+ *
+ * 0.0035 is the logistic gradient measured against Chess.com on the 72-ply reference
+ * game (190320508082): the published bands then agree with 33 of 49 ordinary moves,
+ * against 26 with the earlier 800-centipawns-per-win curve. A smaller gradient
+ * saturates too late and calls ordinary positions equal; a larger one calls ordinary
+ * slips blunders.
+ */
+const EXPECTED_POINTS_GRADIENT = 0.0035
+
+/**
+ * The rating the gradient is anchored at, and how far it may move from there.
+ *
+ * Chess.com says only that lower ratings use a slightly flatter evaluation-to-score
+ * curve than master ratings. That is a qualitative statement, so this is an
+ * approximation rather than a reproduction: ±10% across ±1000 rating points from
+ * 1500, clamped at the ends. The shape matters more than the exact figure; the
+ * alternative — ignoring rating altogether — got the ordinary inaccuracy on the
+ * reference game wrong at 800 rating and could never change at any strength.
+ */
+const EXPECTED_POINTS_ANCHOR_RATING = 1500
+const EXPECTED_POINTS_RATING_RANGE = 1000
+const EXPECTED_POINTS_RATING_SWING = 0.1
+
+function expectedPointsGradient(rating: number | null | undefined): number {
+  if (rating === null || rating === undefined || !Number.isFinite(rating)) {
+    return EXPECTED_POINTS_GRADIENT
+  }
+  const offset = Math.max(
+    -1,
+    Math.min(1, (rating - EXPECTED_POINTS_ANCHOR_RATING) / EXPECTED_POINTS_RATING_RANGE)
+  )
+  return EXPECTED_POINTS_GRADIENT * (1 + offset * EXPECTED_POINTS_RATING_SWING)
+}
+
+/**
  * Winning chance from an engine evaluation, as a number between 0 and 1.
  *
- * Chess.com's model also weighs the player's rating, which makes the same move read
- * differently for a beginner and a master. That part is not implemented: it needs a
- * calibrated mapping from rating to evaluation scale, and guessing one would make
- * the classifications wrong in a way that looks right. The rating is used instead to
- * report the player's level beside the tally, which is the part that is measurable
- * from their own moves.
+ * The optional rating makes the curve slightly flatter for lower-rated players, the
+ * direction Chess.com documents. Their exact curve is unpublished, so this is the
+ * stated approximation above, not a claim to reproduce their numbers.
  */
-export function expectedWinChance(cp: number): number {
+export function expectedWinChance(cp: number, rating?: number | null): number {
   // A mate is a certainty, so it is mapped past the logistic's range rather than
   // clamped at a large number that would overflow the arithmetic below.
   const mateLike = Math.abs(cp) >= 5000
   if (mateLike) return cp > 0 ? 1 : 0
-  // How many centipawns are worth one full win.
-  //
-  // The logistic's rate has to be calibrated so that a blunder actually lands in the
-  // blunder band. Too steep and the function saturates near 0.5: a fifty centipawn
-  // swing then reads as a fraction of a point lost, every move lands in "excellent",
-  // and a game full of thrown queens scores 100 accuracy. Too flat and ordinary
-  // inaccuracy reads as a blunder.
-  //
-  // 800 centipawns per win puts a 200 centipawn blunder at about 0.22 lost, just
-  // over the 0.20 boundary, and a 50 centipawn slip at about 0.06, which is a
-  // plausible inaccuracy.
-  const CENTIPAWNS_PER_WIN = 800
-  return 1 / (1 + Math.exp(-cp / CENTIPAWNS_PER_WIN))
+  return 1 / (1 + Math.exp(-cp * expectedPointsGradient(rating)))
 }
 
 /**

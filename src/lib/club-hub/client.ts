@@ -86,6 +86,13 @@ export function updateHubClub(
   ).then((result) => result.club)
 }
 
+export function deleteHubClub(clubId: string): Promise<void> {
+  return request<{ ok: boolean }>(
+    `/api/club/${encodeURIComponent(clubId)}`,
+    { method: 'DELETE' },
+  ).then(() => undefined)
+}
+
 export function joinHubClub(
   clubId: string,
 ): Promise<{ club: HubClubDetail }> {

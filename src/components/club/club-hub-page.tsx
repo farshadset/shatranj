@@ -17,6 +17,7 @@ import {
   Plus,
   Search,
   Shield,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react'
@@ -29,6 +30,7 @@ import { showAppToast } from '@/components/ui/app-toast'
 import {
   HubClubClientError,
   createHubClub,
+  deleteHubClub,
   fetchHubClubs,
   joinHubClub,
   updateHubClub,
@@ -111,9 +113,13 @@ export function ClubHubPage({
   )
   const [formMode, setFormMode] = useState<'create' | 'edit' | null>(null)
   const formOpen = formMode !== null
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
   const [host, setHost] = useState<HTMLElement | null>(null)
   const formTitleId = useId()
+  const deleteTitleId = useId()
+  const deleteDescriptionId = useId()
   const helpTitleId = useId()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -175,6 +181,8 @@ export function ClubHubPage({
 
   const closeForm = useCallback(() => {
     setFormMode(null)
+    setDeleteConfirmOpen(false)
+    setDeleteError(null)
     setName('')
     setDescription('')
     setEmblem('bolt')
@@ -188,6 +196,8 @@ export function ClubHubPage({
     setDescription(myClub.description)
     setEmblem(myClub.emblem)
     setFormError(null)
+    setDeleteConfirmOpen(false)
+    setDeleteError(null)
     setSuggestions([])
     setFormMode('edit')
   }, [myClub])
@@ -195,11 +205,17 @@ export function ClubHubPage({
   useEffect(() => {
     if (!formOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !formBusy) closeForm()
+      if (event.key !== 'Escape' || formBusy) return
+      if (deleteConfirmOpen) {
+        setDeleteConfirmOpen(false)
+        setDeleteError(null)
+        return
+      }
+      closeForm()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [formOpen, formBusy, closeForm])
+  }, [formOpen, formBusy, deleteConfirmOpen, closeForm])
 
   useEffect(() => {
     if (!helpOpen) return
@@ -287,6 +303,35 @@ export function ClubHubPage({
     },
     [formBusy, formMode, myClub, name, description, emblem, closeForm, load, search],
   )
+
+  const confirmDeleteClub = useCallback(async () => {
+    if (formBusy || !myClub || !myClub.canManage) return
+    const club = myClub
+    setFormBusy(true)
+    setDeleteError(null)
+    try {
+      await deleteHubClub(club.id)
+      setOverview((current) => {
+        if (!current) return current
+        return {
+          ...current,
+          myClub: null,
+          clubs: current.clubs.filter((item) => item.id !== club.id),
+        }
+      })
+      closeForm()
+      showAppToast(`کلاب «${club.name}» حذف شد.`, 'success')
+      void load(search)
+    } catch (error: unknown) {
+      setDeleteError(
+        error instanceof HubClubClientError
+          ? error.message
+          : 'حذف کلاب انجام نشد.',
+      )
+    } finally {
+      setFormBusy(false)
+    }
+  }, [formBusy, myClub, closeForm, load, search])
 
   const handleJoin = useCallback(
     async (club: HubClubSummary) => {
@@ -884,32 +929,137 @@ export function ClubHubPage({
                   </span>
                 </label>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={formBusy}
+                      data-testid={`club-hub-${formMode}-submit`}
+                      className={primaryButton}
+                    >
+                      {formBusy ? (
+                        <Loader2
+                          className="h-4 w-4 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      {formMode === 'edit' ? 'ذخیره' : 'ثبت'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeForm}
+                      disabled={formBusy}
+                      data-testid={`club-hub-${formMode}-cancel`}
+                      className={secondaryButton}
+                    >
+                      لغو
+                    </button>
+                  </div>
+                  {formMode === 'edit' && myClub?.canManage ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteError(null)
+                        setDeleteConfirmOpen(true)
+                      }}
+                      disabled={formBusy}
+                      data-testid="club-hub-delete-open"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      حذف کلاب
+                    </button>
+                  ) : null}
+                </div>
+              </form>
+            </div>,
+            host,
+          )
+        : null}
+
+      {deleteConfirmOpen && host
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-4"
+              role="presentation"
+              onClick={() => {
+                if (!formBusy) {
+                  setDeleteConfirmOpen(false)
+                  setDeleteError(null)
+                }
+              }}
+            >
+              <div
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby={deleteTitleId}
+                aria-describedby={deleteDescriptionId}
+                className="w-full max-w-sm rounded-2xl border border-[#3A3A3A] bg-[#1E1E1E] p-5 text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.7)]"
+                data-testid="club-hub-delete-confirm"
+                onClick={(event) => event.stopPropagation()}
+              >
+                <div className="flex items-start gap-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-rose-500/15 text-rose-300">
+                    <Trash2 className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <h2
+                      id={deleteTitleId}
+                      className="text-base font-black text-white"
+                    >
+                      حذف کلاب «{myClub?.name ?? ''}»
+                    </h2>
+                    <p
+                      id={deleteDescriptionId}
+                      className="text-xs leading-6 text-slate-400"
+                    >
+                      آیا از حذف کلاب مطمئنی؟ همهٔ اعضا از کلاب خارج می‌شوند و
+                      این کار قابل بازگشت نیست.
+                    </p>
+                  </div>
+                </div>
+
+                {deleteError ? (
+                  <p
+                    role="alert"
+                    className="mt-4 rounded-lg border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                  >
+                    {deleteError}
+                  </p>
+                ) : null}
+
+                <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
                   <button
-                    type="submit"
+                    type="button"
+                    onClick={() => {
+                      setDeleteConfirmOpen(false)
+                      setDeleteError(null)
+                    }}
                     disabled={formBusy}
-                    data-testid={`club-hub-${formMode}-submit`}
-                    className={primaryButton}
+                    data-testid="club-hub-delete-cancel"
+                    className={secondaryButton}
+                  >
+                    انصراف
+                  </button>
+                  <button
+                    type="button"
+                    onClick={confirmDeleteClub}
+                    disabled={formBusy}
+                    data-testid="club-hub-delete-confirm-submit"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {formBusy ? (
                       <Loader2
                         className="h-4 w-4 animate-spin"
                         aria-hidden="true"
                       />
-                    ) : null}
-                    {formMode === 'edit' ? 'ذخیره' : 'ثبت'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={closeForm}
-                    disabled={formBusy}
-                    data-testid={`club-hub-${formMode}-cancel`}
-                    className={secondaryButton}
-                  >
-                    لغو
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    حذف کلاب
                   </button>
                 </div>
-              </form>
+              </div>
             </div>,
             host,
           )

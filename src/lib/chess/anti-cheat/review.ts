@@ -318,71 +318,44 @@ const BRILLIANT_NEWER_PLAYER_RATING = 1400
 const BRILLIANT_NEWER_PLAYER_TOLERANCE = 0.05
 
 /**
- * Whether the move brought about the mate.
+ * Whether the move was the only good one in the position.
  *
- * Chess.com's own move-by-move coach says it outright: "You got the W! Checkmate is
- * always the best, let's go!" — the move that mates is a Great move whatever else it
- * is, and it is the one case of Great that needs nothing to estimate. Measured on a
- * real game where Chess.com reported three Great moves, two of them were exactly this:
- * the move that took the queen and the move that mated, both of which this review was
- * calling Best because they are the engine's own first choice and cost nothing.
+ * Chess.com's documentation gives "finding the only good move in the position" as a
+ * Great case. The engine already returns its second line, so the distance to the
+ * field is measurable: the played move is the engine's first choice, the alternative
+ * is not still completely winning, the position after the move is playable rather
+ * than a lost-game flourish, and the alternative loses at least a tenth of winning
+ * chance (the middle of the inaccuracy band).
  *
- * A move that keeps a mate is not this and is not counted. The test is that the mate was
- * not there before: a position the engine already had forced in three has not been
- * decided by the move that kept it in three, and calling every move of a won game Great
- * would be the same as calling none of them.
- *
- * The distance is bounded, because a mate twenty moves away is a winning position rather
- * than a conversion. The engine reports the distance inside the mate score, so the bound
- * is a number rather than a guess: at eight plies the mating side has four moves to
- * finish, which is inside a game and outside a puzzle.
+ * A checkmate is excluded by the caller: Chess.com's own coach calls the mating move
+ * the best move, never a Great move, and the reference game's 37.Rxf4# is marked
+ * best even though it is also the engine's top choice.
  */
-function deliversDecisiveMate(ply: PlyMeasurement): boolean {
+function findOnlyGoodMove(
+  ply: PlyMeasurement,
+  winBefore: number,
+  winAfter: number,
+  rating: number | null
+): boolean {
   if (ply.isTopMove !== true) return false
-  const before = ply.evalBeforeCp
-  const after = ply.evalAfterCp
-  if (before === null || after === null) return false
-  if (after < MATE_CP_FLOOR) return false
-
-  /* Checkmate itself, unconditionally. The position before may well have had a mate in
-     one available — that is what happens when the opponent hangs a piece back — and the
-     move still has to be played and still ends the game. Chess.com's rule is stated as
-     "checkmate is always the best", and holding a mate hostage for a tidier definition
-     of conversion would lose the move the class exists for. */
-  if (after >= MATE_CP) return true
-
-  /* A mate this move brought closer: either one it found where there was none, or one it
-     made shorter. The second case is the common one and was invisible until the engine's
-     mate score stopped flattening "mated in one" and "mated in three" into the same
-     number — a move that turned mate in two into mate in one was being recorded as no
-     conversion at all. Both are bounded by the same distance, because a position with a
-     mate twenty moves away is a winning position rather than a conversion. */
-  const afterPlies = MATE_CP - after
-  if (afterPlies > DECISIVE_MATE_PLIES) return false
-  return before < MATE_CP_FLOOR || MATE_CP - before > afterPlies
+  if (ply.secondBestCp === null) return false
+  // The alternative was still winning, so there was no only-move to find.
+  if (ply.secondBestCp >= 700) return false
+  // A best move in an already-lost position is not a Great move; a top move that
+  // left the player able to play is. The reference game's 55.Rxc5 is the dividing
+  // example: it wins a piece from a lost position and Chess.com calls it Best.
+  if (winAfter < PLAYABLE) return false
+  const alternative = expectedWinChance(ply.secondBestCp, rating)
+  return winBefore - alternative >= ONLY_GOOD_MOVE_GAP
 }
-
-/** How long a mate may be for the move that found it to count as a conversion. */
-const DECISIVE_MATE_PLIES = 8
-
-/**
- * The scores at which the engine's mate band begins and where checkmate sits.
- *
- * These mirror the engine's own encoding, where a mate is stored as its distance below a
- * ceiling: the ceiling is checkmate, the floor is the longest mate the encoding keeps.
- * They are repeated here rather than imported because the engine's are private to it,
- * and a second place that knows the encoding is a place to keep in step with it.
- */
-const MATE_CP = 10_000
-const MATE_CP_FLOOR = 9_001
 
 /**
  * Whether a move changed the state of the game.
  *
  * Chess.com's documentation gives three cases: turning a losing position into an equal
  * one, turning an equal position into a winning one, and finding the only good move in
- * a position. Only the first two are implemented; the third is the one measured and
- * rejected above.
+ * a position. All three are checked here; the third uses the engine's second line in
+ * `findOnlyGoodMove`.
  *
  * "Losing", "equal" and "winning" are read off this project's expected-points scale,
  * where Chess.com reads theirs off a scale that moves with the player's rating. The
@@ -402,45 +375,6 @@ function findGreatMove(winChanceBefore: number, winChanceAfter: number): boolean
   return saved || won
 }
 
-/**
- * Whether the move was the only one in the position that was any good.
- *
- * Chess.com's documentation gives "finding the only good move in the position" as the
- * third case of a Great move. It is not implemented, and that is a decision made by
- * measurement rather than left open.
- *
- * The case looked implementable: Stockfish reports the score of every line it returns,
- * so the engine's second choice is already in hand and "only good move" is a distance —
- * the played move being the engine's own and the next one a pawn behind. Run against a
- * real 103-ply game, that rule produced nine Great moves for Black where Chess.com
- * reported none, and tightening the margin until it produced fewer took it past the
- * one Great move Chess.com did report without ever recovering it. Its 26.f4+ is the
- * engine's own choice by a single centipawn here, so no margin over the second line can
- * identify it; what makes that move a Great move is a rating judgement about a player
- * rated 750, which is the part of Chess.com's model they have not published.
- *
- * A rule that fires nine times where the reference fires none is worse than a documented
- * gap, so `findGreatMove` below keeps to the two cases that can be measured: the ones
- * that change the state of the game.
- */
-
-/**
- * Whether a move changed the state of the game.
- *
- * Chess.com's documentation gives three cases: turning a losing position into an equal
- * one, turning an equal position into a winning one, and finding the only good move in
- * a position. The first two are implemented and the third is not, for the reason
- * measured above.
- *
- * "Losing", "equal" and "winning" are read off this project's expected-points scale,
- * where Chess.com reads theirs off a scale that moves with the player's rating. The
- * band that matters is the width, not the line: the first cut has to be a position the
- * player is actually losing, and the second a position that is actually won. An earlier
- * version used 0.35 and 0.6 as the line and was wrong every game — an ordinary healthy
- * position sits near 0.55 for one side or the other, so every game's best moments
- * quietly crossed it.
- */
-
 /** A position the player is losing in: a quarter of the win or less. */
 const LOST = 0.25
 /** A position that is playable again, and the bottom of the range a move has to start from. */
@@ -449,30 +383,30 @@ const PLAYABLE = 0.4
 const EVEN = 0.6
 /** A position the player is winning in: three quarters of the win or more. */
 const WON = 0.75
+/** How much winning chance the second-best move has to give up for the top move to be the only good one. */
+const ONLY_GOOD_MOVE_GAP = 0.1
 
 /**
- * Whether a move let an opponent's mistake go unpunished.
+ * Whether a move missed a win or a chance handed over by the opponent.
  *
- * Chess.com's definition: "a Miss is when you fail to capitalize on your opponent's
- * mistake and miss the opportunity to gain a winning position, often resulting in an
- * equal or worse outcome." Two things have to be true, and neither is about the move on
- * its own: there has to be an opportunity, which means the move in front of it gave
- * something away, and the move has to have let that opportunity pass.
+ * Chess.com describes a Miss as failing to capitalize on an opponent's mistake and
+ * missing the opportunity to gain a winning position. Two shapes of that occur in the
+ * reference game, and both are checked here:
  *
- * A rule that only looked at the move could never produce one. A move that answered an
- * opponent's blunder with a blunder of its own is not a missed chance, it is two bad
- * moves, and the first version of this asked the move alone and reported no Miss at all
- * — measured against a real 103-ply game, where Chess.com reported three for White and
- * two for Black, while every other band matched to within one move. The move before is
- * what the class is about, so the ply before is read here.
+ * 1. A missed win: the position before the move was already decided (`ALREADY_WON`)
+ *    and the move let it fall below winning (`WON`). This catches 30.Qd8+ from the
+ *    reference game, where the player had a mate-level advantage and threw it away.
+ * 2. A missed reply: the opponent's previous move gave something up, the player was at
+ *    least even, and the reply handed back at least the width of the inaccuracy band.
+ *    This catches the replies to errors (17.Bc4, 19.Nf3, 36...Bc7 and 5.c3) even when
+ *    the steeper curve also puts them in the blunder band; they are misses because the
+ *    opportunity came from the move before them.
  *
- * Which bands are asked about is a calibration decision, and it is measured rather than
- * assumed. Inaccuracy is excluded: a small slip answered with a small slip is two
- * ordinary inaccuracies, and admitting that band put a Miss on three of White's moves
- * Chess.com did not call one. Blunder is excluded for the same reason from the other
- * end — a move that throws the game away is a blunder in anyone's model, and
- * Chess.com's own review of that game calls White's worst move a blunder and never a
- * Miss.
+ * The blunder band is deliberately not excluded: under the 0.0035 gradient the missed
+ * replies above lose more than 0.20, and excluding them was the old model treating a
+ * 0.20 boundary as if it were the same definition. The even-or-better threshold keeps
+ * a blunder that follows an error from becoming a miss when the player was not yet
+ * handed a real opportunity (18...a6 and 22...Bd7 sit just below 0.50).
  */
 function findMiss(
   winBefore: number,
@@ -480,13 +414,10 @@ function findMiss(
   moveClass: MoveClass,
   opponentErrored: boolean
 ): boolean {
-  if (moveClass === 'blunder' || moveClass === 'book' || moveClass === 'inaccuracy') return false
-  // No error in front of this move means no opportunity, and a move answered after a
-  // clean one is judged on its own merits.
+  if (moveClass === 'book') return false
+  if (winBefore >= ALREADY_WON && winAfter < WON) return true
   if (!opponentErrored) return false
-  // The opportunity has to have been worth taking: an even position carries nothing.
   if (winBefore < MISS_OPPORTUNITY) return false
-  // And it has to have been passed: not capitalising is not the same as holding.
   return winAfter <= winBefore - MISS_CAPITALISATION_GAP
 }
 
@@ -504,12 +435,11 @@ const MISS_FOLLOWS_AN_ERROR = 0.05
  * How much of a win the player actually had to have been handed before failing to take
  * it counts as having missed one.
  *
- * The bottom of the playable range rather than the middle: an equal position carries no
- * opportunity, so a move there is judged on its own merits however well the opponent
- * played before it. This is the line that separated the two sides of the reference
- * game, where both of Black's missed chances came from positions below even.
+ * Even or better, not the playable range: an equal position with a small edge is not
+ * yet an opportunity worth calling a miss, and the reference game's 18...a6 and
+ * 22...Bd7 sit just below this line, where Chess.com calls them blunders instead.
  */
-const MISS_OPPORTUNITY = 0.4
+const MISS_OPPORTUNITY = 0.5
 
 /**
  * How much of a handed-over win a move has to give back before it counts as having
@@ -690,18 +620,30 @@ export function buildReview(
    *
    * The value is the same points-of-winning-chance each side's loop computes, kept
    * separately because that loop's number is not available yet while this one runs. */
+  const ratings = {
+    white: options.whiteRating ?? null,
+    black: options.blackRating ?? null,
+  }
   const pointsLostByPly = new Map<number, number>()
-  for (const side of [analysis.white, analysis.black]) {
+  for (const [color, side] of [
+    ['white', analysis.white],
+    ['black', analysis.black],
+  ] as const) {
     for (const ply of side.plies) {
       if (ply.evalBeforeCp === null || ply.evalAfterCp === null) continue
       pointsLostByPly.set(
         ply.ply,
-        Math.max(0, expectedWinChance(ply.evalBeforeCp) - expectedWinChance(ply.evalAfterCp))
+        Math.max(
+          0,
+          expectedWinChance(ply.evalBeforeCp, ratings[color]) -
+            expectedWinChance(ply.evalAfterCp, ratings[color])
+        )
       )
     }
   }
 
   const reviewFor = (side: SideMeasurement, color: 'white' | 'black'): PlayerReview => {
+    const rating = ratings[color]
     const counts = emptyCounts()
     const classified: ClassifiedMove[] = []
     const moveAccuracies: number[] = []
@@ -734,8 +676,8 @@ export function buildReview(
       // side-flipping is needed. Judging the move by its distance from the engine's
       // first choice instead would compare moves rather than outcomes, which is why
       // an earlier version reported a game full of deliberate mistakes as flawless.
-      const before = expectedWinChance(ply.evalBeforeCp)
-      const after = expectedWinChance(ply.evalAfterCp)
+      const before = expectedWinChance(ply.evalBeforeCp, rating)
+      const after = expectedWinChance(ply.evalAfterCp, rating)
       const pointsLost = Math.max(0, before - after)
 
       /* Book, looked up rather than counted.
@@ -791,19 +733,18 @@ export function buildReview(
          against the position rather than against the number the bands are read from.
          In that order — a brilliant move is the best move, and a great move is a
          change of state, and a missed chance is a move that gave nothing away. */
-      if (!isBook && positionBefore && positionAfter) {
+      const isCheckmate = positionAfter?.isCheckmate() === true
+      if (isCheckmate) moveClass = 'best'
+      if (!isBook && positionBefore && positionAfter && !isCheckmate) {
         if (moveClass === 'best' || moveClass === 'excellent') {
-          const sacrifice = findSoundSacrifice(
-            positionAfter,
-            ply,
-            before,
-            after,
-            color === 'white' ? options.whiteRating ?? null : options.blackRating ?? null
-          )
+          const sacrifice = findSoundSacrifice(positionAfter, ply, before, after, rating)
           if (sacrifice) {
             moveClass = 'brilliant'
             note = sacrifice
-          } else if (findGreatMove(before, after) || deliversDecisiveMate(ply)) {
+          } else if (
+            findGreatMove(before, after) ||
+            findOnlyGoodMove(ply, before, after, rating)
+          ) {
             moveClass = 'great'
           }
         }

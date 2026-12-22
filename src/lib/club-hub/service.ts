@@ -501,3 +501,17 @@ export async function joinHubClub(
     throw translateHubClubError(error)
   }
 }
+
+export async function deleteHubClub(
+  viewer: HubClubViewer,
+  clubId: string,
+): Promise<void> {
+  try {
+    await rpc('club_hub_delete', {
+      p_club_id: clubId,
+      p_profile_id: viewer.profileId,
+    })
+  } catch (error: unknown) {
+    throw translateHubClubError(error)
+  }
+}

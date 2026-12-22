@@ -1,6 +1,10 @@
 import { jsonResponse } from '@/lib/chess/http'
 import { hubClubErrorResponse } from '@/lib/club-hub/errors'
-import { resolveHubClubViewer, updateHubClub } from '@/lib/club-hub/service'
+import {
+  deleteHubClub,
+  resolveHubClubViewer,
+  updateHubClub,
+} from '@/lib/club-hub/service'
 
 export const dynamic = 'force-dynamic'
 
@@ -33,6 +37,21 @@ export async function PATCH(
       },
       200,
     )
+  } catch (error) {
+    return hubClubErrorResponse(error)
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  props: { params: Promise<{ clubId: string }> },
+): Promise<Response> {
+  const params = await props.params
+  try {
+    const viewer = await resolveHubClubViewer(request, { required: true })
+    if (!viewer) throw new Error('unreachable')
+    await deleteHubClub(viewer, params.clubId)
+    return jsonResponse({ ok: true }, 200)
   } catch (error) {
     return hubClubErrorResponse(error)
   }

@@ -195,6 +195,9 @@ test.describe('club hub persistence', () => {
       })
       expect(forbiddenEdit.status()).toBe(403)
 
+      const forbiddenDelete = await memberPage.request.delete(`/api/club/${club.id}`)
+      expect(forbiddenDelete.status()).toBe(403)
+
       const leaderResponse = await fetch(
         `${url}/rest/v1/profiles?id=eq.${club.leader_profile_id}&select=username`,
         { headers, signal: AbortSignal.timeout(15_000) },
@@ -209,6 +212,37 @@ test.describe('club hub persistence', () => {
       )
       const members = (await memberResponse.json()) as Array<{ profile_id: string }>
       expect(members).toHaveLength(2)
+
+      await leaderPage.bringToFront()
+      await leaderPage.getByTestId('club-hub-edit-open').click()
+      const deleteConfirm = leaderPage.getByTestId('club-hub-delete-confirm')
+      await leaderPage.getByTestId('club-hub-delete-open').click()
+      await expect(deleteConfirm).toBeVisible()
+      await expect(deleteConfirm).toContainText('آیا از حذف کلاب مطمئنی؟')
+      await leaderPage.getByTestId('club-hub-delete-cancel').click()
+      await expect(deleteConfirm).toBeHidden()
+      await expect(leaderPage.getByTestId('club-hub-title')).toHaveText(editedClubName)
+      await expect(leaderPage.getByTestId('club-hub-edit-form')).toBeVisible()
+
+      await leaderPage.getByTestId('club-hub-delete-open').click()
+      await expect(deleteConfirm).toBeVisible()
+      await leaderPage.getByTestId('club-hub-delete-confirm-submit').click()
+      await expect(deleteConfirm).toBeHidden({ timeout: 30_000 })
+      await expect(leaderPage.getByTestId('club-hub-edit-form')).toBeHidden()
+      await expect(leaderPage.getByTestId('club-hub-title')).toHaveCount(0)
+      await expect(leaderPage.getByTestId('club-hub-create-open')).toBeVisible()
+
+      const afterDeleteResponse = await fetch(
+        `${url}/rest/v1/club_hub_clubs?normalized_name=eq.${encodeURIComponent(editedClubName.toLowerCase())}&select=id`,
+        { headers, signal: AbortSignal.timeout(15_000) },
+      )
+      const afterDeleteClubs = (await afterDeleteResponse.json()) as Array<{ id: string }>
+      expect(afterDeleteClubs).toHaveLength(0)
+      const afterDeleteMembers = await fetch(
+        `${url}/rest/v1/club_hub_members?club_id=eq.${club.id}&select=profile_id`,
+        { headers, signal: AbortSignal.timeout(15_000) },
+      )
+      expect(await afterDeleteMembers.json()).toHaveLength(0)
     } finally {
       await memberContext.close().catch(() => {})
       if (clubName !== editedClubName) {
