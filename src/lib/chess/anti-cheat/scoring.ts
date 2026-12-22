@@ -1,6 +1,7 @@
 import type { GameAnalysis, SideMeasurement } from './types'
 import { analyseBimodality, ENGINE_ELO } from './bimodality'
 import { MIN_AGREEING_SIGNALS } from './calibration'
+import { LIVE_SIGNAL_STATUS } from './capability'
 import type { BimodalityResult } from './bimodality'
 
 /**
@@ -439,16 +440,26 @@ export const DISABLED_SIGNALS: ReadonlySet<keyof SignalSet> = new Set([
   'bimodalPlay'
 ])
 
-/** Whether a signal counts toward the decision rather than merely being recorded. */
+/**
+ * Whether a signal counts toward the decision rather than merely being recorded.
+ *
+ * Only enabled signals that a measurement has shown to separate cheating count.
+ * Disabled signals are excluded so they cannot manufacture agreement, and enabled but
+ * unvalidated signals are excluded because their corroboration would be an unproven
+ * measurement wearing the authority of the validated one.
+ */
 export function signalCounts(name: keyof SignalSet): boolean {
-  return !DISABLED_SIGNALS.has(name)
+  return LIVE_SIGNAL_STATUS.some(
+    (signal) => signal.name === name && signal.enabled && signal.measuresSomething
+  )
 }
 
 /**
- * How many live signals fired.
+ * How many validated signals fired.
  *
- * Counting the disabled ones would let a dead detector manufacture agreement, and the
- * decision requires several signals to agree before it says anything.
+ * Counting disabled or unvalidated signals would let a dead or unproven measurement
+ * manufacture agreement, and the decision requires several validated signals to agree
+ * before it says anything.
  */
 export function signalCount(signals: SignalSet): number {
   return (Object.keys(signals) as Array<keyof SignalSet>).filter((name) => {
@@ -527,21 +538,21 @@ export type Decision = {
 /**
  * Weight per signal in the suspicion score.
  *
- * The three disabled signals are given zero rather than removed, so the stored score
- * keeps its shape and a reviewer can still see that the measurement was taken. What
- * they must not do is contribute.
+ * Only validated signals carry weight. The disabled and enabled-but-unvalidated
+ * signals are given zero rather than removed, so the stored score keeps its shape and
+ * a reviewer can still see that the measurement was taken. What they must not do is
+ * contribute.
  *
- * The remaining weights are not calibrated probabilities, because there is no data
- * that would support calling them that. They order the signals so the two that
- * measure something outweigh the one that only describes the account.
+ * The remaining weight is not a calibrated probability, because there is no data that
+ * would support calling it one.
  */
 const SIGNAL_WEIGHTS: Record<Exclude<keyof SignalSet, 'qualityDeviation'>, number> = {
   bimodalPlay: 0,
   steadyThinking: 0,
   playedAboveLevel: 0.6,
-  timeIgnoresComplexity: 0.25,
+  timeIgnoresComplexity: 0,
   engineLikeAccuracy: 0,
-  newAccount: 0.15,
+  newAccount: 0,
 }
 
 /**
@@ -556,7 +567,7 @@ export function scoreSignals(signals: SignalSet): number {
   for (const [name, weight] of Object.entries(SIGNAL_WEIGHTS) as Array<
     [Exclude<keyof SignalSet, 'qualityDeviation'>, number]
   >) {
-    if (signals[name]) score += weight
+    if (signalCounts(name) && signals[name]) score += weight
   }
   // Rounded to two places so the stored value is stable and comparable, rather
   // than carrying floating point noise into the database.
@@ -578,10 +589,10 @@ export type GameVerdict = 'clean' | 'watch' | 'flagged'
  * The stored verdict for a game, from the two sides' scores and signals.
  *
  * A single signal cannot reach the flagged band even though playedAboveLevel carries
- * the largest weight (0.6 on its own): flagged requires at least two live signals to
- * agree, matching `decide`'s `minAgreeingSignals`. Without that check a one-sigma
- * departure alone voided the game's rating, which is exactly the false-positive harm
- * the two-signal rule exists to prevent.
+ * the largest weight (0.6 on its own): flagged requires at least two validated
+ * signals to agree, matching `decide`'s `minAgreeingSignals`. Without that check a
+ * one-sigma departure alone voided the game's rating, which is exactly the
+ * false-positive harm the two-signal rule exists to prevent.
  */
 export function verdictFor(
   sides: ReadonlyArray<{ score: number; signals: SignalSet }>

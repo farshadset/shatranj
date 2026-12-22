@@ -8,6 +8,7 @@ import {
   type EngineAnswerProvider,
 } from '@/lib/chess/anti-cheat/replay-core'
 import {
+  decide,
   scoreSignals,
   signalCount,
   verdictFor,
@@ -209,16 +210,50 @@ test.describe('anti-cheat signals and verdict', () => {
     expect(verdictFor([{ score: scoreSignals(signals), signals }])).toBe('watch')
   })
 
-  test('two agreeing signals can reach the flagged band', () => {
-    const two: SignalSet = { ...signals, timeIgnoresComplexity: true }
-    expect(signalCount(two)).toBe(2)
-    expect(verdictFor([{ score: scoreSignals(two), signals: two }])).toBe('flagged')
+  test('unvalidated signals are recorded but do not add score or agreement', () => {
+    const unvalidated: SignalSet = {
+      ...signals,
+      timeIgnoresComplexity: true,
+      newAccount: true,
+    }
+    expect(signalCount(unvalidated)).toBe(1)
+    expect(scoreSignals(unvalidated)).toBe(0.6)
+    expect(verdictFor([{ score: scoreSignals(unvalidated), signals: unvalidated }])).toBe(
+      'watch'
+    )
   })
 
-  test('a single low-weight signal stays clean', () => {
+  test('an unvalidated account signal alone does not enter the queue', () => {
     const low: SignalSet = { ...signals, playedAboveLevel: false, newAccount: true }
-    expect(signalCount(low)).toBe(1)
+    expect(signalCount(low)).toBe(0)
+    expect(scoreSignals(low)).toBe(0)
     expect(verdictFor([{ score: scoreSignals(low), signals: low }])).toBe('clean')
+  })
+
+  test('the warning path stays closed while only one signal is validated', () => {
+    const everySignal: SignalSet = {
+      bimodalPlay: true,
+      steadyThinking: true,
+      timeIgnoresComplexity: true,
+      engineLikeAccuracy: true,
+      playedAboveLevel: true,
+      newAccount: true,
+      qualityDeviation: 9,
+    }
+    const decision = decide({
+      history: {
+        baselineElo: 1500,
+        baselineSamples: 50,
+        flaggedPlays: 50,
+        reportsReceived: 0,
+        baselineTrusted: true,
+      },
+      signals: everySignal,
+      minGamesFlagged: 1,
+    })
+    expect(decision.action).toBe('record')
+    expect(decision.agreeingSignals).toBe(1)
+    expect(decision.score).toBe(0.6)
   })
 })
 

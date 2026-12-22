@@ -5,7 +5,7 @@ import {
   MIN_AGREEING_SIGNALS,
   MAX_SIGNAL_RATE
 } from './calibration'
-import { verdictFor, type SignalSet } from './scoring'
+import { scoreSignals, verdictFor, type SignalSet } from './scoring'
 import { DEFAULT_SETTINGS } from './store'
 
 /**
@@ -141,16 +141,21 @@ function main() {
     newAccount: false,
     qualityDeviation: 1.5,
   }
-  const twoSignals: SignalSet = { ...emptySignals, timeIgnoresComplexity: true }
+  const unvalidatedSecond: SignalSet = { ...emptySignals, timeIgnoresComplexity: true }
   check(
     'one signal alone is watch, never flagged',
     verdictFor([{ score: 0.6, signals: emptySignals }]),
     'watch'
   )
   check(
-    'two agreeing signals can be flagged',
-    verdictFor([{ score: 0.85, signals: twoSignals }]),
-    'flagged'
+    'an unvalidated second signal adds no score',
+    scoreSignals(unvalidatedSecond),
+    0.6
+  )
+  check(
+    'an unvalidated second signal cannot flag',
+    verdictFor([{ score: 0.85, signals: unvalidatedSecond }]),
+    'watch'
   )
 
   console.log('')

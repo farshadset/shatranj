@@ -126,9 +126,10 @@ for (const name of ['steadyThinking', 'engineLikeAccuracy', 'bimodalPlay'] as co
 }
 
 check(
-  'a disabled signal does not count toward agreement',
+  'only a validated signal counts toward agreement',
   signalCounts('playedAboveLevel') &&
-    signalCounts('newAccount') &&
+    !signalCounts('newAccount') &&
+    !signalCounts('timeIgnoresComplexity') &&
     !signalCounts('bimodalPlay') &&
     !signalCounts('steadyThinking') &&
     !signalCounts('engineLikeAccuracy')

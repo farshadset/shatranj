@@ -24,12 +24,13 @@ export const DISABLED_REASONS: Readonly<Record<string, string>> = {
 }
 
 /**
- * Signals that count toward a decision, and what each is worth.
+ * Signals that are enabled, and whether each has been measured to separate cheating
+ * from ordinary play.
  *
- * `measuresSomething` is the honest column. It is false for signals that are computed,
- * stored and weighted, but which no measurement has shown to separate cheating from
- * ordinary play. They are still recorded because the record is what a future
- * recalibration would be done from.
+ * `measuresSomething` is the honest column. Enabled signals with false are computed,
+ * stored and reported, but do not contribute to the score or count toward the
+ * agreement needed for a decision. They are still recorded because the record is what
+ * a future recalibration would be done from.
  */
 export const LIVE_SIGNAL_STATUS: ReadonlyArray<{
   name: string
@@ -47,13 +48,13 @@ export const LIVE_SIGNAL_STATUS: ReadonlyArray<{
     name: 'newAccount',
     enabled: true,
     measuresSomething: false,
-    note: 'Account age relative to this site. A description of the account rather than of the play, so it cannot on its own support anything. It is here to corroborate, not to accuse, and it fired on none of the 1010 real player-games measured.'
+    note: 'Account age relative to this site. A description of the account rather than of the play, so it cannot support a decision. It is recorded for measurement only and does not count toward the agreement requirement; it fired on none of the 1010 real player-games measured.'
   },
   {
     name: 'timeIgnoresComplexity',
     enabled: true,
     measuresSomething: false,
-    note: 'Think time not responding to position complexity. Measured on nineteen thousand real three-minute games, the median correlation between think time and legal move count is 0.01, with half of honest games negative. Human think time in a no-increment game is driven by tension and clock, not by how many moves exist, so legal move count is a poor proxy and this measurement is noise around zero. Separately, only 4.8% of seats produce a ratio at all, because a game needs five-or-fewer and fifteen-or-more legal moves in quantity. Measured, and not usable.'
+    note: 'Think time not responding to position complexity. Measured on nineteen thousand real three-minute games, the median correlation between think time and legal move count is 0.01, with half of honest games negative. Human think time in a no-increment game is driven by tension and clock, not by how many moves exist, so legal move count is a poor proxy and this measurement is noise around zero. Separately, only 4.8% of seats produce a ratio at all, because a game needs five-or-fewer and fifteen-or-more legal moves in quantity. Recorded for measurement only; it does not contribute to the score or count toward a decision.'
   },
   {
     name: 'steadyThinking',

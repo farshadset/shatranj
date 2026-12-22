@@ -59,29 +59,28 @@ export const MIN_ANALYSED_GAMES = 30
 export const MAX_SIGNAL_RATE = 0.07
 
 /**
- * How many live signals must fire before anything is said to a player.
+ * How many validated signals must fire before anything is said to a player.
  *
- * Two, and it now means two *enabled* signals. Three of the six signals are switched
- * off because real games showed they do not separate anything, and counting a disabled
- * one would let a dead detector manufacture the agreement this rule exists to demand.
+ * Two, and it means two *validated* signals. Three of the six signals are switched
+ * off because real games showed they do not separate anything; the other two that
+ * remain enabled are measured and recorded but have not been validated, so they do
+ * not count either. Counting either kind would let an unproven measurement manufacture
+ * the agreement this rule exists to demand.
  *
- * The rule only bites when something is armed. In its current state the live signals
- * are the within-player deviation, the account's age relative to this site, and the
- * weaker complexity reading, so the realistic path to two is a player whose recent play
- * departs from their own history *and* whose account is young. That is a narrow
- * combination on purpose.
+ * The rule only bites when something is armed. In its current state only the
+ * within-player deviation is validated, so the warning path is deliberately
+ * unreachable until a second signal is validated.
  */
 export const MIN_AGREEING_SIGNALS = 2
 
 /**
- * Signals that are enabled and can contribute to a decision.
+ * Signals that are enabled, including the two that are not yet validated.
  *
  * Kept as an explicit list rather than derived from the signal object, because that
  * object still carries the three disabled measurements for the record and their presence
- * in a shape is not the same as their being available to act on. Having one name for the
- * live surface means the tests and the status output can state how narrow it is, which
- * is otherwise invisible from the code: six signals are computed, three are switched
- * off, and two of the remaining three produce nothing.
+ * in a shape is not the same as their being available to act on. Of the three enabled
+ * signals only playedAboveLevel is validated and counts toward a decision; the other
+ * two remain in calibration and reporting so a future measurement can judge them.
  */
 export const LIVE_SIGNALS = ['playedAboveLevel', 'timeIgnoresComplexity', 'newAccount'] as const
 
