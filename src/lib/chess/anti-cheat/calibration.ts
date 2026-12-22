@@ -40,7 +40,7 @@ export const MIN_ANALYSED_GAMES = 30
  * accusations the design exists to avoid.
  *
  * The denominator is seats, not games, because a signal is measured per player and
- * a game has two of them. Counting a rate per game halves the apparent firing rate.
+ * a game has two of them. A seat total divided by games doubles the apparent rate.
  * The sample is not filtered by verdict, so a signal that fires often cannot hide
  * by turning its own games into watch or flagged rows.
  *
