@@ -88,5 +88,10 @@
     "postcss": "^8.4.31",
     "tailwindcss": "^3.3.5",
     "typescript": "^5.2.2"
+  },
+  "overrides": {
+    "geoip-lite": {
+      "ip-address": "^10.7.8"
+    }
   }
 }

@@ -412,9 +412,7 @@ export function ClubHubPage({
                   </button>
                 ) : null}
               </div>
-              <h1 className="text-2xl font-black leading-tight text-white lg:text-3xl">
-                کلاب
-              </h1>
+              <span aria-hidden="true" />
               <div className="flex items-center gap-1.5 justify-self-end">
                 <Link
                   href="/club/clubs"
@@ -434,11 +432,20 @@ export function ClubHubPage({
                 >
                   <HelpCircle className="h-5 w-5" aria-hidden="true" />
                 </button>
+                {myClub?.canManage ? (
+                  <button
+                    type="button"
+                    onClick={openEditForm}
+                    data-testid="club-hub-edit-open"
+                    aria-label="ویرایش اطلاعات کلاب"
+                    title="ویرایش اطلاعات کلاب"
+                    className="grid h-9 w-9 place-items-center rounded-full border border-[#3A3A3A] bg-[#2A2A2A] text-slate-300 transition hover:border-[#4d4d4d] hover:bg-[#333333] hover:text-white"
+                  >
+                    <Pencil className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                ) : null}
               </div>
             </div>
-            <p className="mx-auto max-w-2xl text-xs leading-6 text-slate-300 lg:text-sm">
-              یک کلاب بساز یا به یکی بپیوند. با شرکت در رقابت‌ها امتیاز خودت و کلابت را بالا ببر.
-            </p>
           </header>
 
           {loading && !overview ? (
@@ -470,58 +477,15 @@ export function ClubHubPage({
           {overview ? (
             <>
               {myClub ? (
-                <div className="flex flex-row-reverse items-center gap-4">
+                <div className="flex items-center gap-4">
                   <ClubEmblemAvatar emblem={myClub.emblem} size={96} />
-                  <div className="relative flex min-w-0 flex-1 flex-col lg:block">
-                    <div
-                      dir="ltr"
-                      className="mt-4 flex items-center gap-2 lg:mt-0 lg:pr-8"
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className="truncate text-base font-bold text-white"
+                      data-testid="club-hub-title"
                     >
-                      <p
-                        className="truncate text-base font-bold text-white"
-                        data-testid="club-hub-title"
-                      >
-                        {myClub.name}
-                      </p>
-                    </div>
-                    <div
-                      className="order-first mt-0 flex flex-wrap items-center justify-start gap-x-6 gap-y-2 text-xs text-slate-400 lg:mt-4"
-                      data-testid="club-hub-facts"
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>
-                          امتیاز{' '}
-                          <span className="font-semibold text-slate-200">
-                            {fa(myClub.rating)}
-                          </span>
-                        </span>
-                      </span>
-                      <span>
-                        <span className="font-semibold text-slate-200">
-                          {fa(myClub.memberCount)}
-                        </span>{' '}
-                        عضو
-                      </span>
-                      <span>
-                        امتیاز جنگ{' '}
-                        <span className="font-semibold text-slate-200">
-                          {fa(myClub.warPoints)}
-                        </span>
-                      </span>
-                      {myClub.canManage ? (
-                        <button
-                          type="button"
-                          onClick={openEditForm}
-                          data-testid="club-hub-edit-open"
-                          aria-label="ویرایش اطلاعات کلاب"
-                          title="ویرایش اطلاعات کلاب"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[#3A3A3A] bg-[#2A2A2A] text-slate-400 transition hover:border-[#4d4d4d] hover:bg-[#333333] hover:text-slate-100"
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </div>
+                      {myClub.name}
+                    </p>
                   </div>
                 </div>
               ) : null}
@@ -558,6 +522,9 @@ export function ClubHubPage({
                 </div>
               ) : (
                 <>
+                  <p className="mx-auto max-w-2xl text-xs leading-6 text-slate-300 lg:text-sm">
+                    یک کلاب بساز یا به یکی بپیوند. با شرکت در رقابت‌ها امتیاز خودت و کلابت را بالا ببر.
+                  </p>
                   {tabs.length > 0 ? (
                     <div
                       className="flex border-b border-[#3A3A3A]"
@@ -594,16 +561,11 @@ export function ClubHubPage({
                       className="profile-tab-pane space-y-4"
                       data-testid="club-hub-overview"
                     >
-                      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                      <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
                         <ClubStatCard
                           label="امتیاز کلاب"
                           value={fa(myClub.rating)}
                           hint="میانگین ریتینگ اعضا"
-                        />
-                        <ClubStatCard
-                          label="امتیاز جنگ"
-                          value={fa(myClub.warPoints)}
-                          hint="مجموع امتیازهای جنگ"
                         />
                         <ClubStatCard
                           label="اعضا"
@@ -835,11 +797,11 @@ export function ClubHubPage({
                         ? 'ویرایش اطلاعات کلاب'
                         : 'ساخت کلاب تازه'}
                     </h2>
-                    <p className="text-xs leading-6 text-slate-400">
-                      {formMode === 'edit'
-                        ? 'نام، توضیح و نشان کلاب را تغییر بده.'
-                        : 'با ساخت کلاب مدیر آن می‌شوی و بقیه می‌توانند از فهرست به تو بپیوندند.'}
-                    </p>
+                    {formMode === 'create' ? (
+                      <p className="text-xs leading-6 text-slate-400">
+                        با ساخت کلاب مدیر آن می‌شوی و بقیه می‌توانند از فهرست به تو بپیوندند.
+                      </p>
+                    ) : null}
                   </div>
                   <button
                     type="button"
@@ -884,6 +846,14 @@ export function ClubHubPage({
                   </div>
                 ) : null}
 
+                <div className="block space-y-2 text-xs text-slate-200">
+                  نشان کلاب
+                  <EmblemPicker
+                    value={emblem}
+                    onChange={setEmblem}
+                    label="نشان کلاب"
+                  />
+                </div>
                 <label className="block space-y-2 text-xs text-slate-200">
                   نام کلاب
                   <input
@@ -902,14 +872,6 @@ export function ClubHubPage({
                     {fa(name.length)} / {fa(CLUB_NAME_MAX)}
                   </span>
                 </label>
-                <div className="block space-y-2 text-xs text-slate-200">
-                  نشان کلاب
-                  <EmblemPicker
-                    value={emblem}
-                    onChange={setEmblem}
-                    label="نشان کلاب"
-                  />
-                </div>
 
                 <label className="block space-y-2 text-xs text-slate-200">
                   توضیح کوتاه
@@ -948,7 +910,7 @@ export function ClubHubPage({
                       onClick={closeForm}
                       disabled={formBusy}
                       data-testid={`club-hub-${formMode}-cancel`}
-                      className={secondaryButton}
+                      className={primaryButton}
                     >
                       لغو
                     </button>
