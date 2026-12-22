@@ -249,7 +249,7 @@ export function ClubDirectoryPage({
             </div>
           ) : overview ? (
             <div
-              className="flex flex-col gap-3"
+              className="space-y-1"
               data-testid="club-directory-list"
             >
               {overview.clubs.map((club) => {
@@ -258,34 +258,28 @@ export function ClubDirectoryPage({
                 return (
                   <article
                     key={club.id}
-                    className="relative flex flex-col gap-3 rounded-xl border border-[#3A3A3A] bg-[#2A2A2A] p-4 transition-colors hover:border-[#4d4d4d] md:flex-row md:items-center md:gap-4"
+                    className="relative flex flex-row-reverse items-center justify-between gap-3 rounded-lg border border-[#3A3A3A] bg-[#2A2A2A] px-3 py-2 transition-colors hover:border-[#4d4d4d]"
                     data-testid={`club-directory-card-${club.id}`}
                   >
                     <Link
                       href={`/club/clubs/${club.id}`}
                       aria-label={`مشاهده کلاب ${club.name}`}
                       data-testid={`club-directory-open-${club.id}`}
-                      className="absolute inset-0 z-10 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b757]/70"
+                      className="absolute inset-0 z-10 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b757]/70"
                     />
-                    <dl className="grid grid-cols-2 gap-2 text-center md:w-60 md:shrink-0">
-                      <div className="rounded-lg border border-[#3A3A3A] bg-[#222222] px-2 py-1.5">
-                        <dt className="text-[10px] text-slate-500">امتیاز</dt>
-                        <dd className="text-sm font-bold text-slate-100">
-                          {fa(club.rating)}
-                        </dd>
-                      </div>
-                      <div className="rounded-lg border border-[#3A3A3A] bg-[#222222] px-2 py-1.5">
-                        <dt className="text-[10px] text-slate-500">اعضا</dt>
-                        <dd className="text-sm font-bold text-slate-100">
-                          {fa(club.memberCount)}
-                        </dd>
-                      </div>
-                    </dl>
-
-                    <div className="flex min-w-0 flex-1 items-start justify-end gap-3">
-                      <div className="min-w-0">
+                    <div className="flex flex-row-reverse min-w-0 items-center gap-3">
+                      <span
+                        aria-hidden="true"
+                        className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-[4px] bg-[#3A3A3A]"
+                      >
+                        <EmblemArtwork
+                          emblem={club.emblem}
+                          className="h-[70%] w-[70%] object-contain"
+                        />
+                      </span>
+                      <div className="min-w-0 text-left">
                         <div className="flex flex-wrap items-center justify-end gap-2">
-                          <h2 className="truncate text-base font-bold text-white">
+                          <h2 className="truncate text-sm font-semibold text-slate-100">
                             {club.name}
                           </h2>
                           {club.isMine ? (
@@ -294,44 +288,34 @@ export function ClubDirectoryPage({
                             </span>
                           ) : null}
                         </div>
-                        <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-400">
+                        <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-400">
                           {club.description || 'بدون توضیح'}
                         </p>
+                        <p className="mt-0.5 text-[10px] text-slate-500">
+                          امتیاز {fa(club.rating)} · {fa(club.memberCount)}{' '}
+                          عضو
+                        </p>
                       </div>
-                      <span
-                        aria-hidden="true"
-                        className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-[6px] bg-[#3A3A3A]"
-                      >
-                        <EmblemArtwork
-                          emblem={club.emblem}
-                          className="h-[70%] w-[70%] object-contain"
-                        />
-                      </span>
                     </div>
 
                     {canJoin ? (
-                      <div className="relative z-20 mt-auto md:mt-0 md:w-36 md:shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void handleJoin(club.id)}
-                          disabled={joiningId !== null}
-                          data-testid={`club-directory-join-${club.id}`}
-                          className={`${primaryButton} w-full px-3 py-2 text-xs`}
-                        >
-                          {joining ? (
-                            <Loader2
-                              className="h-4 w-4 animate-spin"
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <UserPlus
-                              className="h-4 w-4"
-                              aria-hidden="true"
-                            />
-                          )}
-                          عضویت در کلاب
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleJoin(club.id)}
+                        disabled={joiningId !== null}
+                        data-testid={`club-directory-join-${club.id}`}
+                        className={`${primaryButton} relative z-20 shrink-0 px-3 py-2 text-[11px]`}
+                      >
+                        {joining ? (
+                          <Loader2
+                            className="h-4 w-4 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <UserPlus className="h-4 w-4" aria-hidden="true" />
+                        )}
+                        عضویت
+                      </button>
                     ) : null}
                   </article>
                 )
