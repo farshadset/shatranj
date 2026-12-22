@@ -157,66 +157,29 @@ export function moveAccuracy(pointsLost: number): number {
  * This is a calibration against a reference implementation, not a derivation, and the
  * difference matters enough to say plainly what it is and is not.
  *
- * The gap it closes was measured, not guessed. On a real 103-ply game this review scored
- * 85 and 84 against Chess.com's 65.7 and 68.2 for the same game, and three candidate
- * causes were tested and ruled out one at a time before this was introduced:
+ * It belongs to the expected-points curve above it. The original gentler curve was
+ * calibrated on two reference games and the product chose 2.0 as a deliberately harsh
+ * reading; that table no longer applies after the curve moved to Chess.com's steeper
+ * logistic, because the same factor then under-scored the 72-ply reference game at
+ * 35 / 37 against Chess.com's 43.1 / 43.2. Re-measured on that reference at depth 16,
+ * with both seats' ratings applied to the curve:
  *
- *   - Search depth. Running the whole game again at depth 21 moved the mean points lost
- *     from 0.0297 to 0.0286 and crossed nine band edges out of 103. The engine is not
- *     the cause.
- *   - The engine build. The project ships Stockfish's lite network; re-running the game
- *     on the full network moved fifteen band edges and left the accuracy at 85 and 84.
- *     Not the cause either, though it did fix individual moves.
- *   - The aggregation. Dropping the harmonic component of Lichess's model made it worse
- *     (86 and 85). Kept.
+ *   factor   this review (Chess.com 43.1 / 43.2)
+ *   1.25     44 / 46
+ *   1.40     43 / 45
+ *   1.55     41 / 43
+ *   1.75     38 / 41
+ *   2.00     35 / 37
  *
- * What is left is the per-move score, and the arithmetic shows why it cannot be reached
- * by rearranging what is already here: feeding Chess.com's own tally for that game —
- * their counts of every class — through their own published curve gives 79 and 78, and
- * the plain mean of those scores gives 87. Their 65.7 is not produced by their published
- * numbers under any aggregation of them. The part that lands there is CAPS2, which they
- * have not published.
+ * 1.40 keeps both sides within two points of Chess.com and is the compromise used
+ * here. It is fitted to the one fully labelled reference game available, so another
+ * game may ask for a different constant; it must never be applied to the bands, only
+ * to the per-move score.
  *
- * The value was then measured against a second real game rather than trusted from the
- * first, which is what a constant fitted to one game deserves. Both games were then run
- * through every candidate in a single pass, so the table compares like with like:
- *
- *   factor   game one (65.7 / 68.2)   game two (51.3 / 66.2)   total error   worst
- *   1.00     81 / 81                  74 / 88                  72.6          22.7
- *   1.25     77 / 77                  67 / 85                  54.6          18.8
- *   1.50     73 / 72                  60 / 83                  36.6          16.8
- *   1.75     69 / 67                  51 / 80                  18.6          13.8
- *   2.00     65 / 61                  41 / 77                  29.0          10.8
- *   2.25     60 / 54                  39 / 75                  41.0          14.2
- *   2.50     55 / 47                  37 / 72                  52.0          21.2
- *
- * 1.75 is the value with the smallest total error, and it puts three of the four numbers
- * within three points of Chess.com's. What it cannot do is the fourth: Black in the
- * second game, where every factor leaves this review between eleven and twenty-two points
- * high. The two games want opposite corrections — the first wants a harsher score, the
- * second a gentler one — and a single constant can only average that, which is why the
- * honest description of this number is a compromise between two references rather than a
- * calibration of either.
- *
- * It is applied to the score only. Applying the same factor to the bands — the tempting
- * "fix", since it is the same number — was measured and rejected: at 2.0 it turns four
- * of White's moves in the first game into blunders where Chess.com reports one, and
- * trades one wrong number for a wrong move list.
- *
- * Being constant, it does not change who played better. The mapping from quality to
- * score stays monotone, so two players are still separated exactly as before; what
- * changes is where the number sits.
- *
- * What the site then chose to do with that finding is a product decision rather than a
- * measurement: 2.00 is not the best fit to Chess.com, and this review no longer claims
- * to be one. 2.00 is the harsher reading — the same play scores lower, a single missed
- * game reads like what it was, and a game with one real blunder no longer comes out in
- * the sixties. Ordered by strictness the table above is the ladder, and 2.00 is the
- * last rung whose ordering of the two reference games still matches the reference's
- * own; past it the second game's ordering breaks. That is the reason for stopping here
- * rather than climbing.
+ * The aggregation is Lichess's published model (see accuracyFrom below); Chess.com's
+ * CAPS2 arithmetic is unpublished and this does not claim to reproduce it.
  */
-const ACCURACY_CALIBRATION = 2.0
+const ACCURACY_CALIBRATION = 1.4
 
 /**
  * Whether a move gave up material on purpose and got away with it.
@@ -327,6 +290,11 @@ const BRILLIANT_NEWER_PLAYER_TOLERANCE = 0.05
  * than a lost-game flourish, and the alternative loses at least a tenth of winning
  * chance (the inaccuracy/mistake boundary).
  *
+ * Taking an undefended piece is excluded: Chess.com does not call collecting a
+ * hanging piece a Great find even when it is the only good move. The reference
+ * game's 5...Qxd5 and 15...Kxf7 meet every other condition and are marked there,
+ * while 29.Qxd7+ captures a defended bishop and is called Great.
+ *
  * A checkmate is excluded by the caller: Chess.com's own coach calls the mating move
  * the best move, never a Great move, and the reference game's final 36...Rxf4# is marked
  * best even though it is also the engine's top choice.
@@ -335,8 +303,10 @@ function findOnlyGoodMove(
   ply: PlyMeasurement,
   winBefore: number,
   winAfter: number,
-  rating: number | null
+  rating: number | null,
+  freeCapture: boolean
 ): boolean {
+  if (freeCapture) return false
   if (ply.isTopMove !== true) return false
   if (ply.secondBestCp === null) return false
   // The alternative was still winning, so there was no only-move to find.
@@ -474,6 +444,30 @@ function pieceValueOf(type: string): number {
     default:
       return 0
   }
+}
+
+/**
+ * Whether a capture simply picks up a piece the opponent left undefended.
+ *
+ * Asked before the move is played, from the opponent's point of view: a piece with
+ * no defender at all is hanging, while one that can be recaptured is a trade even
+ * when the defender is pinned and cannot legally take back. That distinction is
+ * what keeps 29.Qxd7+ in the reference game a Great move while the two undefended
+ * captures are not.
+ */
+function capturesFreeMaterial(chess: Chess, move: { san: string }): boolean {
+  let played
+  try {
+    played = copyOf(chess).move(move.san)
+  } catch {
+    return false
+  }
+  if (!played?.captured) return false
+  const capturedSquare = played.isEnPassant()
+    ? (`${played.to[0]}${played.from[1]}` as Square)
+    : played.to
+  const capturedColor = played.color === 'w' ? 'b' : 'w'
+  return chess.attackers(capturedSquare, capturedColor).length === 0
 }
 
 /**
@@ -743,7 +737,13 @@ export function buildReview(
             note = sacrifice
           } else if (
             findGreatMove(before, after) ||
-            findOnlyGoodMove(ply, before, after, rating)
+            findOnlyGoodMove(
+              ply,
+              before,
+              after,
+              rating,
+              capturesFreeMaterial(positionBefore, move)
+            )
           ) {
             moveClass = 'great'
           }

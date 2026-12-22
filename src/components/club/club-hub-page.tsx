@@ -812,7 +812,7 @@ export function ClubHubPage({
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={formTitleId}
-                className="max-h-[calc(100dvh-2rem)] w-full max-w-3xl space-y-4 overflow-y-auto rounded-2xl border border-[#3A3A3A] bg-[#1E1E1E] p-5 text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
+                className="max-h-[calc(100dvh-2rem)] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-[#3A3A3A] bg-[#1E1E1E] p-5 text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.65)]"
                 data-testid={`club-hub-${formMode}-form`}
                 onClick={(event) => event.stopPropagation()}
               >
@@ -884,33 +884,31 @@ export function ClubHubPage({
                   </div>
                 ) : null}
 
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
-                  <label className="block space-y-2 text-xs text-slate-200">
-                    نام کلاب
-                    <input
-                      value={name}
-                      onChange={(event) => {
-                        setName(event.target.value)
-                        setSuggestions([])
-                      }}
-                      maxLength={CLUB_NAME_MAX}
-                      placeholder="مثلاً: عقاب"
-                      className={inputClass}
-                      data-testid={`club-hub-${formMode}-name`}
-                      required
-                    />
-                    <span className="block text-[10px] font-normal text-slate-500">
-                      {fa(name.length)} / {fa(CLUB_NAME_MAX)}
-                    </span>
-                  </label>
-                  <div className="block space-y-2 text-xs text-slate-200">
-                    نشان کلاب
-                    <EmblemPicker
-                      value={emblem}
-                      onChange={setEmblem}
-                      label="نشان کلاب"
-                    />
-                  </div>
+                <label className="block space-y-2 text-xs text-slate-200">
+                  نام کلاب
+                  <input
+                    value={name}
+                    onChange={(event) => {
+                      setName(event.target.value)
+                      setSuggestions([])
+                    }}
+                    maxLength={CLUB_NAME_MAX}
+                    placeholder="مثلاً: عقاب"
+                    className={inputClass}
+                    data-testid={`club-hub-${formMode}-name`}
+                    required
+                  />
+                  <span className="block text-[10px] font-normal text-slate-500">
+                    {fa(name.length)} / {fa(CLUB_NAME_MAX)}
+                  </span>
+                </label>
+                <div className="block space-y-2 text-xs text-slate-200">
+                  نشان کلاب
+                  <EmblemPicker
+                    value={emblem}
+                    onChange={setEmblem}
+                    label="نشان کلاب"
+                  />
                 </div>
 
                 <label className="block space-y-2 text-xs text-slate-200">
