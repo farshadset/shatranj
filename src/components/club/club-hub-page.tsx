@@ -646,8 +646,8 @@ export function ClubHubPage({
                                       className="h-[70%] w-[70%] object-contain"
                                     />
                                   </span>
-                                  <div className="min-w-0">
-                                    <div className="flex flex-wrap items-center gap-2">
+                                  <div className="min-w-0 text-left">
+                                    <div className="flex flex-wrap items-center justify-end gap-2">
                                       <span className="truncate text-sm font-semibold text-slate-100">
                                         {club.name}
                                       </span>
