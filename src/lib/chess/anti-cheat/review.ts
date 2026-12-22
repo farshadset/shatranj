@@ -325,10 +325,10 @@ const BRILLIANT_NEWER_PLAYER_TOLERANCE = 0.05
  * field is measurable: the played move is the engine's first choice, the alternative
  * is not still completely winning, the position after the move is playable rather
  * than a lost-game flourish, and the alternative loses at least a tenth of winning
- * chance (the middle of the inaccuracy band).
+ * chance (the inaccuracy/mistake boundary).
  *
  * A checkmate is excluded by the caller: Chess.com's own coach calls the mating move
- * the best move, never a Great move, and the reference game's 37.Rxf4# is marked
+ * the best move, never a Great move, and the reference game's final 36...Rxf4# is marked
  * best even though it is also the engine's top choice.
  */
 function findOnlyGoodMove(
@@ -342,7 +342,7 @@ function findOnlyGoodMove(
   // The alternative was still winning, so there was no only-move to find.
   if (ply.secondBestCp >= 700) return false
   // A best move in an already-lost position is not a Great move; a top move that
-  // left the player able to play is. The reference game's 55.Rxc5 is the dividing
+  // left the player able to play is. The reference game's 28.Rxc5 (ply 55) is the dividing
   // example: it wins a piece from a lost position and Chess.com calls it Best.
   if (winAfter < PLAYABLE) return false
   const alternative = expectedWinChance(ply.secondBestCp, rating)
@@ -398,7 +398,7 @@ const ONLY_GOOD_MOVE_GAP = 0.1
  *    reference game, where the player had a mate-level advantage and threw it away.
  * 2. A missed reply: the opponent's previous move gave something up, the player was at
  *    least even, and the reply handed back at least the width of the inaccuracy band.
- *    This catches the replies to errors (17.Bc4, 19.Nf3, 36...Bc7 and 5.c3) even when
+ *    This catches the replies to errors (9.Bc4, 10.Nf3, 18...Bc7 and 3.c3) even when
  *    the steeper curve also puts them in the blunder band; they are misses because the
  *    opportunity came from the move before them.
  *
@@ -406,7 +406,7 @@ const ONLY_GOOD_MOVE_GAP = 0.1
  * replies above lose more than 0.20, and excluding them was the old model treating a
  * 0.20 boundary as if it were the same definition. The even-or-better threshold keeps
  * a blunder that follows an error from becoming a miss when the player was not yet
- * handed a real opportunity (18...a6 and 22...Bd7 sit just below 0.50).
+ * handed a real opportunity (9...a6 and 11...Bd7 sit just below 0.50).
  */
 function findMiss(
   winBefore: number,
@@ -436,8 +436,8 @@ const MISS_FOLLOWS_AN_ERROR = 0.05
  * it counts as having missed one.
  *
  * Even or better, not the playable range: an equal position with a small edge is not
- * yet an opportunity worth calling a miss, and the reference game's 18...a6 and
- * 22...Bd7 sit just below this line, where Chess.com calls them blunders instead.
+ * yet an opportunity worth calling a miss, and the reference game's 9...a6 and
+ * 11...Bd7 sit just below this line, where Chess.com calls them blunders instead.
  */
 const MISS_OPPORTUNITY = 0.5
 
@@ -571,7 +571,7 @@ function opponentErroredBefore(ply: number, pointsLostByPly: Map<number, number>
 export interface ReviewOptions {
   /** The engine's own strength. */
   engineElo?: number
-  /** The seats' own ratings, for the brilliant check's generosity. */
+  /** The seats' own ratings, for the expected-points curve and brilliant check. */
   whiteRating?: number | null
   blackRating?: number | null
 }

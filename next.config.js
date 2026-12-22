@@ -76,6 +76,13 @@ const nextConfig = {
     '/api/profile/avatar': ['./node_modules/nsfwjs/dist/models/mobilenet_v2_mid/**/*'],
   },
   images: {
+    // Next 16 blocks local image query strings unless the exact query is configured.
+    // Unversioned local images stay allowed by the first entry; the club banner keeps
+    // its cache-busting version without opening arbitrary query strings.
+    localPatterns: [
+      { pathname: '/**', search: '' },
+      { pathname: '/club-banner.png', search: '?v=4' },
+    ],
     // Next.js defaults images.contentSecurityPolicy to
     // "script-src 'none'; frame-src 'none'; sandbox;" when unset, which blocks
     // every script and turns the page into plain HTML. Override it with a
