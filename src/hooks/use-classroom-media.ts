@@ -98,7 +98,6 @@ function signalOf(event: ClassroomEvent): ClassroomSignal | null {
 export function useClassroomMedia(
   session: ClassroomSession | null,
   controller: ClassroomController,
-  roomToken: string | null,
 ): ClassroomMedia {
   const [inCall, setInCall] = useState(false)
   const [joining, setJoining] = useState(false)
@@ -628,15 +627,12 @@ export function useClassroomMedia(
 
   const loadTurnServers = useCallback(async (): Promise<void> => {
     const roomId = sessionRef.current?.room.roomId
-    if (!roomId || !roomToken) return
+    if (!roomId) return
     clearTurnTimer()
     try {
       const response = await fetch(
         `/api/classroom/rooms/${encodeURIComponent(roomId)}/turn`,
-        {
-          headers: { 'x-classroom-token': roomToken },
-          cache: 'no-store',
-        },
+        { cache: 'no-store' },
       )
       if (!response.ok) throw new Error(`turn credentials: ${response.status}`)
       const data = (await response.json()) as {
@@ -678,7 +674,7 @@ export function useClassroomMedia(
         }, 300_000)
       }
     }
-  }, [clearTurnTimer, roomToken, scheduleTurnRefresh])
+  }, [clearTurnTimer, scheduleTurnRefresh])
 
   useEffect(() => {
     refreshTurnRef.current = () => {
@@ -747,11 +743,11 @@ export function useClassroomMedia(
 
   /**
    * Rejoins the call after the reload triggered by `requestPageReload`. The room
-   * itself comes back by itself (the seat token is in localStorage); the one-shot
+   * itself comes back by itself (the seat token is in its HttpOnly cookie); the one-shot
    * session flag is the only thing that says this page load was a call recovery.
    */
   useEffect(() => {
-    if (!session || !roomToken || inCall || joining) return
+    if (!session || inCall || joining) return
     if (rejoinAttemptedRef.current || typeof window === 'undefined') return
     let pending = false
     try {
@@ -764,7 +760,7 @@ export function useClassroomMedia(
     if (!pending) return
     rejoinAttemptedRef.current = true
     void joinCall()
-  }, [session, roomToken, inCall, joining, joinCall])
+  }, [session, inCall, joining, joinCall])
 
   const leaveCall = useCallback(async () => {
     await signalRef.current(null, { type: 'hangup' })

@@ -5,6 +5,7 @@ import {
 } from '@/lib/classroom/classroom-service'
 import { requireClassroomAccount } from '@/lib/classroom/auth'
 import { classroomErrorResponse } from '@/lib/classroom/http'
+import { classroomTokenCookie } from '@/lib/classroom/cookie'
 import { recordViewerIdentity } from '@/lib/identity/account-links'
 import { ChessApiError } from '@/lib/chess/api-error'
 import { parseJson } from '@/lib/chess/http'
@@ -58,7 +59,10 @@ export async function POST(request: Request): Promise<Response> {
     }
     return Response.json(result, {
       status: 200,
-      headers: { 'Cache-Control': 'no-store, max-age=0' },
+      headers: {
+        'Cache-Control': 'no-store, max-age=0',
+        'Set-Cookie': classroomTokenCookie(result.session.room.roomId, result.token),
+      },
     })
   } catch (error: unknown) {
     return classroomErrorResponse(error)

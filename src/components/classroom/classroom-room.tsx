@@ -736,18 +736,16 @@ function ClassroomMatchBar({
 export function ClassroomRoomView({
   session,
   controller,
-  roomToken,
   onLeft,
 }: {
   session: ClassroomSession
   controller: ClassroomController
-  roomToken: string | null
   onLeft: (options?: { keepToken?: boolean; notice?: string }) => void
 }) {
   const room = session.room
   const state = room.state
   const isHost = session.me.role === 'host'
-  const media = useClassroomMedia(session, controller, roomToken)
+  const media = useClassroomMedia(session, controller)
   const callLimit = classroomCallLimit(room.maxParticipants)
   const inCallCount = session.participants.filter((entry) => entry.online && entry.inCall).length
   const callTooLarge = !session.me.inCall && inCallCount >= callLimit

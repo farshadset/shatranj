@@ -1,3 +1,4 @@
+import { readClassroomCookie } from './cookie'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { Chess, type Move, type Square } from 'chess.js'
 
@@ -176,8 +177,10 @@ export function newClassroomRoomId(): string {
   return `${pick(ROOM_ADJECTIVES)}-${pick(ROOM_NOUNS)}-${randomBytes(3).toString('hex')}`
 }
 
-export function readClassroomToken(request: Request): string {
-  return (request.headers.get('x-classroom-token') ?? '').trim()
+export function readClassroomToken(request: Request, roomId: string): string {
+  const header = (request.headers.get('x-classroom-token') ?? '').trim()
+  if (header) return header
+  return readClassroomCookie(request, roomId)
 }
 
 /**

@@ -12,16 +12,18 @@ import { useClassroom } from '@/hooks/use-classroom'
 import { CLASSROOM_IDLE_CLOSE_MS } from '@/lib/classroom/limits'
 import {
   ClassroomClientError,
-  clearStoredClassroomToken,
   createClassroomRoom,
   fetchNearbyClassroom,
+  forgetClassroomRoom,
+  hasRememberedClassroomRoom,
   joinClassroomRoom,
   joinNearbyClassroom,
   leaveClassroomRoom,
-  listStoredClassroomRoomIds,
+  listRememberedClassroomRoomIds,
+  migrateLegacyClassroomSeat,
+  migrateLegacyClassroomSeats,
   peekClassroomRoom,
-  readStoredClassroomToken,
-  storeClassroomToken,
+  rememberClassroomRoom,
   type ClassroomSeatSummary,
 } from '@/lib/classroom/client'
 import { getGuestName } from '@/lib/chess/client'
@@ -69,8 +71,8 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
   const [title, setTitle] = useState('کلاس درس')
   const [joinId, setJoinId] = useState('')
   const [lobbyMode, setLobbyMode] = useState<'online' | 'offline'>('online')
-  const [token, setToken] = useState<string | null>(null)
-  const [tokenReady, setTokenReady] = useState(false)
+  const [hasSeat, setHasSeat] = useState(false)
+  const [seatReady, setSeatReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [lobbyNotice, setLobbyNotice] = useState<string | null>(null)
@@ -82,33 +84,44 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
   const autoClosingRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
-    const storedName =
-      window.localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim() ?? ''
-    setName(storedName || getGuestName())
-    setToken(normalizedRoomId ? readStoredClassroomToken(normalizedRoomId) : null)
-    setTokenReady(true)
+    let stopped = false
+    const prepare = async () => {
+      const storedName =
+        window.localStorage.getItem(PROFILE_USERNAME_STORAGE_KEY)?.trim() ?? ''
+      setName(storedName || getGuestName())
+      if (normalizedRoomId) {
+        await migrateLegacyClassroomSeat(normalizedRoomId)
+      } else {
+        await migrateLegacyClassroomSeats()
+      }
+      if (stopped) return
+      setHasSeat(normalizedRoomId ? hasRememberedClassroomRoom(normalizedRoomId) : false)
+      setSeatReady(true)
+    }
+    void prepare()
+    return () => {
+      stopped = true
+    }
   }, [normalizedRoomId])
 
-  const controller = useClassroom(normalizedRoomId, tokenReady ? token : null)
+  const controller = useClassroom(normalizedRoomId, seatReady && hasSeat)
 
   useEffect(() => {
-    if (!tokenReady || normalizedRoomId) return
+    if (!seatReady || normalizedRoomId) return
     let stopped = false
     const scan = async () => {
-      const candidates = listStoredClassroomRoomIds()
-        .map((id) => ({ id, token: readStoredClassroomToken(id) }))
-        .filter((entry): entry is { id: string; token: string } => Boolean(entry.token))
+      const candidates = listRememberedClassroomRoomIds()
       const summaries = await Promise.all(
         candidates.slice(0, 8).map(async (entry) => {
           try {
-            const summary = await peekClassroomRoom(entry.id, entry.token)
+            const summary = await peekClassroomRoom(entry)
             return summary.myRole === 'host' ? summary : null
           } catch (error: unknown) {
             if (
               error instanceof ClassroomClientError &&
               (error.status === 401 || error.status === 404)
             ) {
-              clearStoredClassroomToken(entry.id)
+              forgetClassroomRoom(entry)
             }
             return null
           }
@@ -129,7 +142,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
       stopped = true
       window.clearInterval(refresh)
     }
-  }, [normalizedRoomId, tokenReady])
+  }, [normalizedRoomId, seatReady])
 
   useEffect(() => {
     if (hostedRooms.length === 0) return
@@ -140,8 +153,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
 
   const closeHostedRoom = useCallback(async (room: ClassroomSeatSummary) => {
     if (hostedBusy) return
-    const storedToken = readStoredClassroomToken(room.roomId)
-    if (!storedToken) {
+    if (!hasRememberedClassroomRoom(room.roomId)) {
       setHostedRooms((previous) => previous.filter((entry) => entry.roomId !== room.roomId))
       setPendingClose(null)
       return
@@ -150,13 +162,13 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
     setFormError(null)
     setLobbyNotice(null)
     try {
-      await leaveClassroomRoom(room.roomId, storedToken, 'close')
-      clearStoredClassroomToken(room.roomId)
+      await leaveClassroomRoom(room.roomId, 'close')
+      forgetClassroomRoom(room.roomId)
       setHostedRooms((previous) => previous.filter((entry) => entry.roomId !== room.roomId))
       setLobbyNotice('کلاس بسته شد.')
     } catch (error: unknown) {
       if (error instanceof ClassroomClientError && (error.status === 401 || error.status === 404)) {
-        clearStoredClassroomToken(room.roomId)
+        forgetClassroomRoom(room.roomId)
         setHostedRooms((previous) => previous.filter((entry) => entry.roomId !== room.roomId))
         setLobbyNotice('این کلاس از قبل بسته شده بود.')
       } else {
@@ -191,14 +203,14 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
   }, [hostedRooms, hostedBusy, now, closeHostedRoom])
 
   useEffect(() => {
-    if (!token || !controller.error) return
+    if (!hasSeat || !controller.error) return
     if (
       controller.errorCode === 'CLASSROOM_UNAUTHORIZED' ||
       controller.errorCode === 'CLASSROOM_NOT_FOUND' ||
       controller.errorCode === 'CLASSROOM_BANNED'
     ) {
-      clearStoredClassroomToken(normalizedRoomId)
-      setToken(null)
+      forgetClassroomRoom(normalizedRoomId)
+      setHasSeat(false)
       if (controller.errorCode === 'CLASSROOM_NOT_FOUND') {
         setLobbyNotice(
           'این کلاس بسته شده است. برای ساخت کلاس تازه یا پیوستن به کلاس دیگر، شناسه را وارد کنید.',
@@ -207,7 +219,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
         setLobbyNotice(controller.error)
       }
     }
-  }, [token, controller.error, controller.errorCode, normalizedRoomId])
+  }, [hasSeat, controller.error, controller.errorCode, normalizedRoomId])
 
   const handleCreate = useCallback(
     async (mode: 'online' | 'offline') => {
@@ -221,7 +233,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
           name: name.trim() || getGuestName(),
           mode,
         })
-        storeClassroomToken(result.session.room.roomId, result.token)
+        rememberClassroomRoom(result.session.room.roomId)
         router.push(`/classroom?room=${result.session.room.roomId}`)
       } catch (error: unknown) {
         setFormError(
@@ -247,14 +259,14 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
           { code: 'CLASSROOM_NEARBY_NOT_FOUND', status: 404 },
         )
       }
-      if (readStoredClassroomToken(nearby.room.roomId)) {
+      if (hasRememberedClassroomRoom(nearby.room.roomId)) {
         router.push(`/classroom?room=${nearby.room.roomId}`)
         return
       }
       const result = await joinNearbyClassroom({
         name: name.trim() || getGuestName(),
       })
-      storeClassroomToken(result.session.room.roomId, result.token)
+      rememberClassroomRoom(result.session.room.roomId)
       router.push(`/classroom?room=${result.session.room.roomId}`)
     } catch (error: unknown) {
       setFormError(
@@ -284,21 +296,20 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
       setFormError(null)
       setLobbyNotice(null)
       try {
-        const existing = readStoredClassroomToken(id)
-        if (existing) {
+        if (hasRememberedClassroomRoom(id)) {
           if (id === normalizedRoomId) {
-            setToken(existing)
+            setHasSeat(true)
           } else {
             router.push(`/classroom?room=${id}`)
           }
           return
         }
-        const result = await joinClassroomRoom(id, {
+        await joinClassroomRoom(id, {
           name: name.trim() || getGuestName(),
         })
-        storeClassroomToken(id, result.token)
+        rememberClassroomRoom(id)
         if (id === normalizedRoomId) {
-          setToken(result.token)
+          setHasSeat(true)
         } else {
           router.push(`/classroom?room=${id}`)
         }
@@ -323,8 +334,8 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
 
   const left = useCallback(
     (options?: { keepToken?: boolean; notice?: string }) => {
-      if (!options?.keepToken) clearStoredClassroomToken(normalizedRoomId)
-      setToken(null)
+      if (!options?.keepToken) forgetClassroomRoom(normalizedRoomId)
+      setHasSeat(false)
       setLobbyNotice(options?.notice ?? null)
       setFormError(null)
       router.push('/classroom')
@@ -662,7 +673,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
     )
   }
 
-  if (!tokenReady) {
+  if (!seatReady) {
     return (
       <LobbyShell>
         <p className="text-sm text-[#b9b5ae]">در حال باز کردن کلاس…</p>
@@ -670,7 +681,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
     )
   }
 
-  if (token && controller.session) {
+  if (hasSeat && controller.session) {
     return (
       <div
         className="flex min-h-screen flex-col bg-[#1e1e1e] lg:flex-row lg:gap-4 lg:bg-[#262626]"
@@ -681,7 +692,6 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
           <ClassroomRoomView
             session={controller.session}
             controller={controller}
-            roomToken={token}
             onLeft={left}
           />
         </main>
@@ -689,7 +699,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
     )
   }
 
-  if (token && controller.loading) {
+  if (hasSeat && controller.loading) {
     return (
       <LobbyShell>
         <div className="mx-auto w-full max-w-md rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-5">
@@ -702,7 +712,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
     )
   }
 
-  if (token && !controller.session && controller.connection === 'retrying') {
+  if (hasSeat && !controller.session && controller.connection === 'retrying') {
     return (
       <LobbyShell>
         <div className="mx-auto w-full max-w-md rounded-[4px] border border-[#3f3b38] bg-[#1e1e1e] p-5">
@@ -712,7 +722,7 @@ export function ClassroomPage({ roomId }: { roomId: string }) {
           </p>
           <button
             type="button"
-            onClick={() => setToken(readStoredClassroomToken(normalizedRoomId))}
+            onClick={() => window.location.reload()}
             className={`${LOBBY_SECONDARY} mt-3`}
           >
             تلاش دوباره

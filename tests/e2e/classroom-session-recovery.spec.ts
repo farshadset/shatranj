@@ -31,13 +31,13 @@ async function openClassroom(
   const separator = cookie.indexOf('=')
   const name = cookie.slice(0, separator)
   const value = cookie.slice(separator + 1)
-  await page.context().addCookies([{ name, value, url: BASE }])
-  await page.addInitScript(
-    ([id, roomToken]) => {
-      window.localStorage.setItem(`chillichess.classroom.${id}.token`, roomToken)
-    },
-    [roomId, token],
-  )
+  await page.context().addCookies([
+    { name, value, url: BASE },
+    { name: `chilli-classroom-${roomId}`, value: token, url: `${BASE}/api/classroom/rooms/${roomId}` },
+  ])
+  await page.addInitScript((id) => {
+    window.localStorage.setItem(`chillichess.classroom.${id}.seat`, '1')
+  }, roomId)
   await page.goto(`/classroom?room=${roomId}`)
 }
 

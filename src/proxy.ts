@@ -92,13 +92,65 @@ function allowed(principal: AdminPrincipal, rule: Rule, method: string): boolean
   return hasPermission(principal.permissions, permission)
 }
 
+function pageCsp(nonce: string): string {
+  const isDev = process.env.NODE_ENV === 'development'
+  let connectSrc = "'self'"
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
+  if (supabaseUrl) {
+    try {
+      const url = new URL(supabaseUrl)
+      const wsProtocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+      connectSrc += ` ${url.origin} ${wsProtocol}//${url.host}`
+    } catch {
+      // A malformed URL is caught by next.config at build time; the CSP stays same-origin.
+    }
+  }
+  if (isDev) connectSrc += ' ws://localhost:* ws://127.0.0.1:*'
+  const directives = [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'${isDev ? " 'unsafe-eval'" : ''}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "media-src 'self' blob:",
+    `connect-src ${connectSrc}`,
+    "worker-src 'self' blob:",
+    "frame-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ]
+  if (!isDev) directives.push('upgrade-insecure-requests')
+  return directives.join('; ')
+}
+
+function pageRequestInit(request: NextRequest): { headers: Headers; csp: string } {
+  const nonce = Buffer.from(crypto.randomUUID()).toString('base64')
+  const csp = pageCsp(nonce)
+  const headers = new Headers(request.headers)
+  headers.set('x-nonce', nonce)
+  headers.set('Content-Security-Policy', csp)
+  return { headers, csp }
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
+  const page = !pathname.startsWith('/api/')
+  const pageInit = page ? pageRequestInit(request) : null
+  const pageResponse = (): NextResponse => {
+    if (!pageInit) return NextResponse.next()
+    const response = NextResponse.next({
+      request: { headers: pageInit.headers },
+    })
+    response.headers.set('Content-Security-Policy', pageInit.csp)
+    return response
+  }
 
   const rule = RULES.find(
     (entry) => pathname === entry.prefix || pathname.startsWith(`${entry.prefix}/`),
   )
-  if (!rule) return NextResponse.next()
+  if (!rule) return pageResponse()
 
   const principal =
     isAdminConfigured()
@@ -106,7 +158,7 @@ export async function proxy(request: NextRequest) {
       : null
 
   if (principal && allowed(principal, rule, request.method)) {
-    return NextResponse.next()
+    return pageResponse()
   }
 
   if (rule.api) {
@@ -141,83 +193,13 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/admin/admins',
-    '/admin/admins/:path*',
-    '/admin/settings',
-    '/admin/settings/:path*',
-    '/admin/news',
-    '/admin/news/:path*',
-    '/admin/scale',
-    '/admin/scale/:path*',
-    '/admin/discounts',
-    '/admin/discounts/:path*',
-    '/admin/clubs',
-    '/admin/clubs/:path*',
-    '/admin/arena',
-    '/admin/arena/:path*',
-    '/admin/learn',
-    '/admin/learn/:path*',
-    '/admin/games',
-    '/admin/games/:path*',
-    '/admin/unmatched',
-    '/admin/unmatched/:path*',
-    '/admin/sessions',
-    '/admin/sessions/:path*',
-    '/admin/visits',
-    '/admin/visits/:path*',
-    '/admin/errors',
-    '/admin/errors/:path*',
-    '/admin/players',
-    '/admin/players/:path*',
-    '/admin/anti-cheat',
-    '/admin/anti-cheat/:path*',
-    '/admin/chat',
-    '/admin/chat/:path*',
-    '/admin/backups',
-    '/admin/backups/:path*',
-    '/api/admin/overview',
-    '/api/admin/overview/:path*',
-    '/api/admin/games',
-    '/api/admin/games/:path*',
-    '/api/admin/players',
-    '/api/admin/players/:path*',
-    '/api/admin/play-bans',
-    '/api/admin/play-bans/:path*',
-    '/api/admin/sessions',
-    '/api/admin/sessions/:path*',
-    '/api/admin/anti-cheat',
-    '/api/admin/anti-cheat/:path*',
-    '/api/admin/chat',
-    '/api/admin/chat/:path*',
-    '/api/admin/news',
-    '/api/admin/news/:path*',
-    '/api/admin/deepseek',
-    '/api/admin/deepseek/:path*',
-    '/api/admin/discounts',
-    '/api/admin/discounts/:path*',
-    '/api/admin/clubs',
-    '/api/admin/clubs/:path*',
-    '/api/admin/arena',
-    '/api/admin/arena/:path*',
-    '/api/admin/unmatched',
-    '/api/admin/unmatched/:path*',
-    '/api/admin/errors',
-    '/api/admin/errors/:path*',
-    '/api/admin/scale',
-    '/api/admin/scale/:path*',
-    '/api/admin/backups',
-    '/api/admin/backups/:path*',
-    '/api/admin/password',
-    '/api/admin/password/:path*',
-    '/api/admin/webauthn/register',
-    '/api/admin/webauthn/register/:path*',
-    '/api/admin/webauthn/passkeys',
-    '/api/admin/webauthn/passkeys/:path*',
-    '/api/admin/users',
-    '/api/admin/users/:path*',
-    '/api/admin/audit',
-    '/api/admin/audit/:path*',
-    '/api/admin/activity',
-    '/api/admin/activity/:path*',
+    {
+      source: '/((?!api|_next/static|_next/image|favicon.ico|models|ort|engine|icons|sounds|club-banner.png).*)',
+      missing: [
+        { type: 'header', key: 'next-router-prefetch' },
+        { type: 'header', key: 'purpose', value: 'prefetch' },
+      ],
+    },
+    '/api/admin/:path*',
   ],
 }

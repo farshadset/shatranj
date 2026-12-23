@@ -7,6 +7,7 @@ import {
   readClassroomToken,
 } from '@/lib/classroom/classroom-service'
 import { classroomErrorResponse, normalizeClassroomRoomId } from '@/lib/classroom/http'
+import { clearClassroomTokenCookie } from '@/lib/classroom/cookie'
 import { requireClassroomAccount } from '@/lib/classroom/auth'
 import { ChessApiError } from '@/lib/chess/api-error'
 import { parseJson } from '@/lib/chess/http'
@@ -23,7 +24,7 @@ export async function GET(request: Request, props: ClassroomRouteContext): Promi
   const params = await props.params;
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
-    const token = readClassroomToken(request)
+    const token = readClassroomToken(request, roomId)
     const url = new URL(request.url)
 
     if (url.searchParams.get('peek') === '1') {
@@ -69,7 +70,7 @@ export async function POST(request: Request, props: ClassroomRouteContext): Prom
   const params = await props.params;
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
-    const token = readClassroomToken(request)
+    const token = readClassroomToken(request, roomId)
     const limited = consumeApiRateLimit({
       scope: 'classroom-action',
       request,
@@ -92,7 +93,7 @@ export async function DELETE(request: Request, props: ClassroomRouteContext): Pr
   const params = await props.params;
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
-    const token = readClassroomToken(request)
+    const token = readClassroomToken(request, roomId)
     const limited = consumeApiRateLimit({
       scope: 'classroom-action',
       request,
@@ -105,7 +106,15 @@ export async function DELETE(request: Request, props: ClassroomRouteContext): Pr
       throw new ChessApiError(400, 'CLASSROOM_BAD_MODE', 'حالت خروج نامعتبر است.')
     }
     await leaveClassroom(roomId, token, rawMode ?? undefined)
-    return Response.json({ ok: true }, { headers: { 'Cache-Control': 'no-store, max-age=0' } })
+    return Response.json(
+      { ok: true },
+      {
+        headers: {
+          'Cache-Control': 'no-store, max-age=0',
+          'Set-Cookie': clearClassroomTokenCookie(roomId),
+        },
+      },
+    )
   } catch (error: unknown) {
     return classroomErrorResponse(error)
   }

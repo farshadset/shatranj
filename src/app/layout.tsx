@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next'
+import { connection } from 'next/server'
 import localFont from 'next/font/local'
 import { AppToast } from '@/components/ui/app-toast'
 import { RoomLeaveWatcher } from '@/components/chess/room-leave-watcher'
@@ -82,11 +83,15 @@ export const viewport: Viewport = {
   themeColor: '#020617',
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
+  // Nonces are minted per request in src/proxy.ts; a prerendered page cannot carry
+  // one, so every route waits for the request before React renders the document.
+  await connection()
+
   return (
     // The interface is Persian, so the document itself is RTL. `dir` lives here
     // rather than on individual pages because /online, /offline and /personal all

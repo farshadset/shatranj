@@ -26,7 +26,7 @@ export async function GET(request: Request, props: { params: Promise<{ roomId: s
   const params = await props.params;
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
-    const token = readClassroomToken(request)
+    const token = readClassroomToken(request, roomId)
     const participantId = await holdClassroomParticipant(roomId, token)
     const changed = await waitForRoomChange(
       classroomDoorbellKey(roomId, participantId),

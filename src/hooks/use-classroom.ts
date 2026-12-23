@@ -114,9 +114,9 @@ function boundedEvents(events: ClassroomEvent[], chatLimit: number): ClassroomEv
  * The timeout is not an error — it is the heartbeat, and it is also what keeps the
  * participant row's `last_seen_at` fresh.
  */
-export function useClassroom(roomId: string, token: string | null): ClassroomController {
+export function useClassroom(roomId: string, hasSeat: boolean): ClassroomController {
   const [session, setSession] = useState<ClassroomSession | null>(null)
-  const [loading, setLoading] = useState(Boolean(roomId && token))
+  const [loading, setLoading] = useState(Boolean(roomId && hasSeat))
   const [error, setError] = useState<string | null>(null)
   const [errorCode, setErrorCode] = useState<string | null>(null)
   const [connection, setConnection] = useState<ClassroomConnection>('connecting')
@@ -125,12 +125,7 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
 
   const sessionRef = useRef<ClassroomSession | null>(null)
   const lastEventId = useRef<number | undefined>(undefined)
-  const tokenRef = useRef(token)
   const browsedOlderRef = useRef(false)
-
-  useEffect(() => {
-    tokenRef.current = token
-  }, [token])
 
   const commit = useCallback((next: ClassroomSession, replaceEvents: boolean) => {
     const previous = sessionRef.current
@@ -158,9 +153,8 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
   }, [])
 
   const refresh = useCallback(async () => {
-    const currentToken = tokenRef.current
-    if (!roomId || !currentToken) return
-    const next = await fetchClassroomSession(roomId, currentToken)
+    if (!roomId) return
+    const next = await fetchClassroomSession(roomId)
     commit(next, false)
     setError(null)
     setErrorCode(null)
@@ -168,7 +162,7 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
   }, [roomId, commit])
 
   useEffect(() => {
-    if (!roomId || !token) {
+    if (!roomId || !hasSeat) {
       sessionRef.current = null
       lastEventId.current = undefined
       browsedOlderRef.current = false
@@ -248,7 +242,7 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
 
     const readSnapshot = (): Promise<ClassroomSession> =>
       withDeadline((signal) =>
-        fetchClassroomSession(roomId, token, lastEventId.current, undefined, signal),
+        fetchClassroomSession(roomId, lastEventId.current, undefined, signal),
       )
 
     const openDoorbell = () => {
@@ -256,12 +250,12 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
       controller = doorbellController
       return {
         controller: doorbellController,
-        promise: waitForClassroomChange(roomId, token, doorbellController.signal),
+        promise: waitForClassroomChange(roomId, doorbellController.signal),
       }
     }
 
     const pollRoom = async (): Promise<void> => {
-      await withDeadline((signal) => heartbeatClassroomRoom(roomId, token, signal))
+      await withDeadline((signal) => heartbeatClassroomRoom(roomId, signal))
       const next = await readSnapshot()
       if (stopped) return
       commit(next, false)
@@ -271,7 +265,7 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
     const loop = async () => {
       try {
         const first = await withDeadline((signal) =>
-          fetchClassroomSession(roomId, token, undefined, undefined, signal),
+          fetchClassroomSession(roomId, undefined, undefined, signal),
         )
         if (stopped) return
         commit(first, true)
@@ -405,17 +399,16 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
       stopped = true
       controller?.abort()
     }
-  }, [roomId, token, commit])
+  }, [roomId, hasSeat, commit])
 
   const act = useCallback(
     async (
       action: ClassroomStateAction,
       options?: { silent?: boolean },
     ): Promise<boolean> => {
-      const currentToken = tokenRef.current
-      if (!roomId || !currentToken) return false
+      if (!roomId) return false
       try {
-        const next = await sendClassroomAction(roomId, currentToken, action)
+        const next = await sendClassroomAction(roomId, action)
         commit(next, false)
         setError(null)
         setErrorCode(null)
@@ -427,7 +420,7 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
           actionError.code === 'STALE_VERSION'
         ) {
           try {
-            const next = await fetchClassroomSession(roomId, currentToken)
+            const next = await fetchClassroomSession(roomId)
             commit(next, false)
           } catch {
             // The poll loop will retry; the message below still explains the rejection.
@@ -445,10 +438,9 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
 
   const chat = useCallback(
     async (text: string): Promise<boolean> => {
-      const currentToken = tokenRef.current
-      if (!roomId || !currentToken) return false
+      if (!roomId) return false
       try {
-        const { event } = await sendClassroomChat(roomId, currentToken, text)
+        const { event } = await sendClassroomChat(roomId, text)
         setSession((previous) => {
           if (!previous || previous.events.some((entry) => entry.id === event.id)) return previous
           const events: ClassroomEvent[] = [...previous.events, event].sort(
@@ -472,10 +464,9 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
 
   const signal = useCallback(
     async (targetId: string | null, payload: ClassroomSignal): Promise<void> => {
-      const currentToken = tokenRef.current
-      if (!roomId || !currentToken) return
+      if (!roomId) return
       try {
-        await sendClassroomSignal(roomId, currentToken, targetId, payload)
+        await sendClassroomSignal(roomId, targetId, payload)
       } catch (signalError: unknown) {
         // A full call is the caller's problem to show; a dropped ICE candidate is not.
         if (
@@ -493,9 +484,8 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
   )
 
   const loadOlderChats = useCallback(async (): Promise<boolean> => {
-    const currentToken = tokenRef.current
     const current = sessionRef.current
-    if (!roomId || !currentToken || !current || loadingOlderChats) return false
+    if (!roomId || !current || loadingOlderChats) return false
     const oldestChat = current.events.find((event) => event.kind === 'chat')
     if (!oldestChat) {
       setHasOlderChats(false)
@@ -503,7 +493,7 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
     }
     setLoadingOlderChats(true)
     try {
-      const next = await fetchClassroomSession(roomId, currentToken, undefined, oldestChat.id)
+      const next = await fetchClassroomSession(roomId, undefined, oldestChat.id)
       const older = next.events.filter((event) => event.kind === 'chat')
       browsedOlderRef.current = true
       if (older.length === 0) setHasOlderChats(false)
@@ -521,19 +511,17 @@ export function useClassroom(roomId: string, token: string | null): ClassroomCon
   }, [roomId, commit, loadingOlderChats])
 
   const leave = useCallback(async (): Promise<void> => {
-    const currentToken = tokenRef.current
-    if (!roomId || !currentToken) return
+    if (!roomId) return
     try {
-      await leaveClassroomRoom(roomId, currentToken, 'leave')
+      await leaveClassroomRoom(roomId, 'leave')
     } catch (leaveError: unknown) {
       console.warn('[classroom] leave failed', leaveError)
     }
   }, [roomId])
 
   const close = useCallback(async (): Promise<void> => {
-    const currentToken = tokenRef.current
-    if (!roomId || !currentToken) return
-    await leaveClassroomRoom(roomId, currentToken, 'close')
+    if (!roomId) return
+    await leaveClassroomRoom(roomId, 'close')
   }, [roomId])
 
   return {

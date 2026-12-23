@@ -36,7 +36,7 @@ export async function POST(request: Request, props: { params: Promise<{ roomId: 
   const params = await props.params;
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
-    const token = readClassroomToken(request)
+    const token = readClassroomToken(request, roomId)
     const limited = consumeApiRateLimit({
       scope: 'classroom-signal',
       request,

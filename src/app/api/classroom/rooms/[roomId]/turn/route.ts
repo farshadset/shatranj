@@ -25,7 +25,7 @@ export async function GET(request: Request, props: ClassroomRouteContext): Promi
   try {
     const roomId = normalizeClassroomRoomId(params.roomId)
     const viewer = await requireClassroomAccount(request)
-    const token = readClassroomToken(request)
+    const token = readClassroomToken(request, roomId)
     const limited = consumeApiRateLimit({
       scope: 'classroom-turn',
       request,

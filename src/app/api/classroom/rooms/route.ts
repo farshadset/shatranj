@@ -5,6 +5,7 @@ import {
 import { requireClassroomAccount } from '@/lib/classroom/auth'
 import { recordViewerIdentity } from '@/lib/identity/account-links'
 import { classroomErrorResponse } from '@/lib/classroom/http'
+import { classroomTokenCookie } from '@/lib/classroom/cookie'
 import { parseJson } from '@/lib/chess/http'
 import { apiRateLimitResponse, consumeApiRateLimit } from '@/lib/security/api-rate-limit'
 import { crossOriginRejection } from '@/lib/security/request-guards'
@@ -46,7 +47,10 @@ export async function POST(request: Request): Promise<Response> {
     }
     return Response.json(result, {
       status: 201,
-      headers: { 'Cache-Control': 'no-store, max-age=0' },
+      headers: {
+        'Cache-Control': 'no-store, max-age=0',
+        'Set-Cookie': classroomTokenCookie(result.session.room.roomId, result.token),
+      },
     })
   } catch (error: unknown) {
     return classroomErrorResponse(error)
