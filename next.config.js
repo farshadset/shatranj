@@ -104,6 +104,17 @@ const nextConfig = {
     // the cheaper mistake to make deliberately than by accident.
     const immutable = [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }]
     return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Frame-Options', value: 'DENY' },
+          // Only framing is locked down here; a full script/worker policy needs nonces
+          // for Next's inline bootstraps and the engine's blob workers.
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
+      },
       { source: '/models/:path*', headers: immutable },
       { source: '/ort/:path*', headers: immutable },
       // The in-browser Stockfish: 1.8MB the player downloads once per device. The file
