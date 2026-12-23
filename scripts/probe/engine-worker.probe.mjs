@@ -11,14 +11,15 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const root = resolve(process.cwd(), "public", "engine");
+const probeRoot = resolve(process.cwd(), "scripts", "probe");
 const FILES = [
-  "_probe.html",
-  "_shim.js",
-  "stockfish-19-lite-single.js",
-  "stockfish-19-lite-single.wasm",
+  ["_probe.html", probeRoot],
+  ["_shim.js", probeRoot],
+  ["stockfish-19-lite-single.js", root],
+  ["stockfish-19-lite-single.wasm", root],
 ];
 const contents = new Map(
-  await Promise.all(FILES.map(async (name) => [name, await readFile(join(root, name))]))
+  await Promise.all(FILES.map(async ([name, dir]) => [name, await readFile(join(dir, name))]))
 );
 
 const server = createServer((req, res) => {

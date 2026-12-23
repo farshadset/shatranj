@@ -35,7 +35,6 @@
     "anti-cheat:eval:assist": "tsx src/lib/chess/anti-cheat/evalSynthAssist.ts /tmp/chessfraud/synth.jsonl",
     "anti-cheat:calibrate": "tsx src/lib/chess/anti-cheat/calibrate.ts",
     "anti-cheat:probe": "for f in thresholds deviation bimodality calibration warning-ladder review after-position evasion marker; do npx tsx src/lib/chess/anti-cheat/$f.probe.ts || exit 1; done",
-    "analysis:probe": "npx tsx src/lib/chess/analysis/review-store.probe.ts",
     "coach:openings": "npx tsx scripts/generate-coach-openings.mts",
     "coach:audio": "npx tsx scripts/generate-coach-audio.mts",
     "coach:audio:mac": "npx tsx scripts/generate-coach-audio.mts --engine mac --seeds 16 --label mac-dariush",
