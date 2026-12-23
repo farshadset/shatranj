@@ -80,7 +80,7 @@
   "devDependencies": {
     "@playwright/test": "^1.59.1",
     "@types/geoip-lite": "^1.4.4",
-    "@types/node": "^20.8.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.16",
