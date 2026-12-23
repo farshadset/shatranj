@@ -66,25 +66,13 @@ export async function GET(request: Request): Promise<Response> {
   const referer = readReferer(new URL(request.url).searchParams.get('ref'), imageUrl)
 
   try {
-    const upstream = await fetch(imageUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
-        Referer: referer,
-        Accept: 'image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8',
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    })
+    const upstream = await fetchAllowedImage(imageUrl, referer)
+    if (!upstream) {
+      return new Response('Not allowed', { status: 400 })
+    }
 
     if (!upstream.ok) {
       return placeholder()
-    }
-
-    // Checked again after following redirects. A redirect to an address off the allowlist
-    // would otherwise walk straight past the check above and fetch whatever it pointed at.
-    if (!isAllowedImageUrl(upstream.url)) {
-      return new Response('Not allowed', { status: 400 })
     }
 
     const contentType = upstream.headers.get('content-type') ?? ''
@@ -118,6 +106,52 @@ export async function GET(request: Request): Promise<Response> {
     // a blank pixel and the text is still readable.
     return placeholder()
   }
+}
+
+/** Redirects followed while fetching an image. */
+const MAX_REDIRECTS = 3
+
+/**
+ * Fetches an allowlisted image, following only redirects that stay on the allowlist.
+ *
+ * Following redirects automatically would issue the request to the redirect target before
+ * the allowlist check could run, so each hop is fetched manually and checked first.
+ */
+async function fetchAllowedImage(start: URL, referer: string): Promise<Response | null> {
+  let current = start
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const upstream = await fetch(current, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+        Referer: referer,
+        Accept: 'image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8',
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    })
+
+    if (upstream.status < 300 || upstream.status >= 400) {
+      return upstream
+    }
+
+    const location = upstream.headers.get('location')
+    if (!location) {
+      return upstream
+    }
+
+    let next: URL
+    try {
+      next = new URL(location, current)
+    } catch {
+      return null
+    }
+    if (!isAllowedImageUrl(next.toString())) {
+      return null
+    }
+    current = next
+  }
+  return null
 }
 
 /**

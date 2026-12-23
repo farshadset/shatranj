@@ -26,6 +26,14 @@ jobs:
       - run: npm ci
       - name: Audit dependencies
         run: npm audit --audit-level=high --registry=https://registry.npmjs.org
+      # src/data/puzzles.json is generated from the Lichess dump and gitignored, so a
+      # fresh checkout has no module for the imports that typecheck against it.
+      - name: Provide puzzle catalogue stub for typecheck
+        run: |
+          mkdir -p src/data
+          cat > src/data/puzzles.json <<'EOF'
+          {"generatedAt":"2026-01-01T00:00:00.000Z","source":"ci-stub","license":"CC0","ratingRange":[600,2799],"count":1,"themes":["mateIn1"],"puzzles":[{"id":"stub","fen":"8/7p/8/p4p2/3K1P2/1kP3P1/7P/8 w - - 0 40","moves":["c3c4","a5a4"],"rating":610,"ratingDeviation":109,"solverColor":"b","themes":["mateIn1"],"gameUrl":""}]}
+          EOF
       - run: npx tsc --noEmit
       - run: npm run lint
 

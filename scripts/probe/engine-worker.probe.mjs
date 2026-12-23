@@ -11,18 +11,30 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const root = resolve(process.cwd(), "public", "engine");
-const server = createServer(async (req, res) => {
-  const path = req.url.split("?")[0].split("#")[0];
-  try {
-    const body = await readFile(join(root, path === "/" ? "_probe.html" : path));
-    if (path.endsWith(".wasm")) res.writeHead(200, { "content-type": "application/wasm" });
-    else if (path.endsWith(".js")) res.writeHead(200, { "content-type": "text/javascript" });
-    else res.writeHead(200, { "content-type": "text/html" });
-    res.end(body);
-  } catch {
+const FILES = [
+  "_probe.html",
+  "_shim.js",
+  "stockfish-19-lite-single.js",
+  "stockfish-19-lite-single.wasm",
+];
+const contents = new Map(
+  await Promise.all(FILES.map(async (name) => [name, await readFile(join(root, name))]))
+);
+
+const server = createServer((req, res) => {
+  const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+  const name =
+    pathname === "/" ? "_probe.html" : pathname.replace(/^\/engine\//, "").replace(/^\/+/, "");
+  const body = contents.get(name);
+  if (!body) {
     res.writeHead(404);
     res.end("no");
+    return;
   }
+  if (name.endsWith(".wasm")) res.writeHead(200, { "content-type": "application/wasm" });
+  else if (name.endsWith(".js")) res.writeHead(200, { "content-type": "text/javascript" });
+  else res.writeHead(200, { "content-type": "text/html" });
+  res.end(body);
 });
 await new Promise((resolve) => server.listen(0, resolve));
 const url = `http://127.0.0.1:${server.address().port}/`;
