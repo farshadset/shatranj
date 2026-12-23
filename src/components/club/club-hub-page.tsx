@@ -486,6 +486,14 @@ export function ClubHubPage({
                     >
                       {myClub.name}
                     </p>
+                    {myClub.description ? (
+                      <p
+                        className="mt-1 text-xs leading-6 text-slate-300"
+                        data-testid="club-hub-description"
+                      >
+                        {myClub.description}
+                      </p>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
@@ -522,9 +530,11 @@ export function ClubHubPage({
                 </div>
               ) : (
                 <>
-                  <p className="mx-auto max-w-2xl text-xs leading-6 text-slate-300 lg:text-sm">
-                    یک کلاب بساز یا به یکی بپیوند. با شرکت در رقابت‌ها امتیاز خودت و کلابت را بالا ببر.
-                  </p>
+                  {!myClub ? (
+                    <p className="mx-auto max-w-2xl text-xs leading-6 text-slate-300 lg:text-sm">
+                      یک کلاب بساز یا به یکی بپیوند. با شرکت در رقابت‌ها امتیاز خودت و کلابت را بالا ببر.
+                    </p>
+                  ) : null}
                   {tabs.length > 0 ? (
                     <div
                       className="flex border-b border-[#3A3A3A]"
@@ -577,14 +587,6 @@ export function ClubHubPage({
                           value={fa(myClub.warsPlayed)}
                           hint={myClub.warEnabled ? 'جنگ فعال است' : 'جنگ غیرفعال'}
                         />
-                      </div>
-                      <div className="rounded-xl bg-[#2A2A2A] px-4 py-3">
-                        <p className="text-[11px] font-bold text-slate-400">
-                          دربارهٔ کلاب
-                        </p>
-                        <p className="mt-1 text-xs leading-6 text-slate-200">
-                          {myClub.description || 'این کلاب هنوز توضیحی ندارد.'}
-                        </p>
                       </div>
                     </div>
                   ) : null}

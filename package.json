@@ -25,6 +25,7 @@
     "snapshot": "bash scripts/snapshot.sh",
     "data:puzzles": "node scripts/import-puzzles.mjs",
     "assets:fetch": "node scripts/fetch-assets.mjs",
+    "geoip:update": "node scripts/geoip-update.cjs",
     "model:quantize": "python3 scripts/quantize-maia.py",
     "bot:calibrate": "node scripts/maia-rating-probe.mjs",
     "bot:faces": "node --experimental-strip-types scripts/bot-faces.mjs",

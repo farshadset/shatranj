@@ -111,7 +111,7 @@ test.describe('club hub persistence', () => {
 
       await expect(createForm).toBeHidden({ timeout: 30_000 })
       await expect(leaderPage.getByTestId('club-hub-title')).toHaveText(clubName)
-      await expect(leaderPage.getByTestId('club-hub-overview')).toContainText(description)
+      await expect(leaderPage.getByTestId('club-hub-description')).toHaveText(description)
 
       await expect(leaderPage.getByTestId('club-hub-edit-open')).toBeVisible()
       await leaderPage.getByTestId('club-hub-edit-open').click()
@@ -127,11 +127,11 @@ test.describe('club hub persistence', () => {
       await expect(editForm).toBeHidden({ timeout: 30_000 })
       tracked.clubName = editedClubName
       await expect(leaderPage.getByTestId('club-hub-title')).toHaveText(editedClubName)
-      await expect(leaderPage.getByTestId('club-hub-overview')).toContainText(editedDescription)
+      await expect(leaderPage.getByTestId('club-hub-description')).toHaveText(editedDescription)
 
       await leaderPage.reload({ waitUntil: 'load' })
       await expect(leaderPage.getByTestId('club-hub-title')).toHaveText(editedClubName)
-      await expect(leaderPage.getByTestId('club-hub-overview')).toContainText(editedDescription)
+      await expect(leaderPage.getByTestId('club-hub-description')).toHaveText(editedDescription)
       await leaderPage.getByTestId('club-hub-tab-members').click()
       await expect(leaderPage.getByTestId('club-hub-members')).toContainText(leaderName)
 
